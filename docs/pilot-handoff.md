@@ -2,6 +2,8 @@
 
 Este checklist cubre el [#7]. Completarlo requiere autorización para el piloto y la evidencia de compatibilidad del [#6]. El piloto usa dos backends personales y un portal con dos proyectos.
 
+La [fase 1 local](../verify/pilot/evidence.md) verificó DietApp y Guía Redactado con sus servidores reales. Railway solo ofrecía entornos de producción. El orden de un rollout posterior autorizado es DietApp y después Guía Redactado.
+
 ## Antes de habilitar el piloto
 
 - [ ] Confirmar una comparación local completa del #6 con GlitchTip v6.2.6. Registrar el commit, el identificador de la imagen candidata, la versión del SDK y los resultados de ambos sistemas.
