@@ -26,7 +26,8 @@ class ProjectPage(HTMLParser):
         self.webhook = None
         self.in_dsn = False
         self.in_frames = False
-        self.frames = []
+        self.in_frame_function = False
+        self.frame_functions = []
         self.feed(body)
 
     def handle_starttag(self, tag, attrs):
@@ -37,20 +38,24 @@ class ProjectPage(HTMLParser):
             self.in_dsn = True
         if tag == "ol" and attrs.get("class") == "frames":
             self.in_frames = True
+        if tag == "strong" and self.in_frames:
+            self.in_frame_function = True
         if tag == "input" and attrs.get("id") == "webhook-url":
             self.webhook = attrs.get("value")
 
     def handle_endtag(self, tag):
         if tag == "code":
             self.in_dsn = False
+        if tag == "strong":
+            self.in_frame_function = False
         if tag == "ol":
             self.in_frames = False
 
     def handle_data(self, data):
         if self.in_dsn:
             self.dsn += data.strip()
-        if self.in_frames:
-            self.frames.append(data)
+        if self.in_frame_function:
+            self.frame_functions.append(data.strip())
 
 
 def require(condition, message):
@@ -150,7 +155,7 @@ class Portal:
             matches = {path: body for path, body in own.items() if marker in html.unescape(body)}
             require(len(matches) == 1, f"Expected exactly one occurrence for {alias}, found {len(matches)}")
             path, body = next(iter(matches.items()))
-            require(frame and any(frame in text for text in ProjectPage(body).frames),
+            require(frame and frame in ProjectPage(body).frame_functions,
                     f"Expected application stack frame for {alias}")
             event_id = path.rsplit("/", 1)[1]
             require(marker not in foreign_listings and
