@@ -8,7 +8,7 @@ Este mapa ayuda a elegir incrementos de GoodSentry. El [spec #3] fija el alcance
 - **Documentado:** las [guías de GlitchTip] consultadas el 22 de noviembre de 2026 evolucionan con el producto. Las [notas de 7.0], por ejemplo, anuncian alertas por entorno, un destinatario Slack y cambios de permisos y simbolicación. No atribuir esas novedades a v6.2.6. Las notas de [6.1] y [6.2] ayudan a ubicar funciones en el tiempo; tampoco acreditan una ejecución en v6.2.6.
 - **Observado en la referencia:** solo si una corrida identificada en GlitchTip muestra el resultado esperado. El flujo de errores de servidor tiene una [observación histórica][evidencia #5] y una [comparación DSN-only][evidencia #6].
 - **Histórico:** la [investigación de octubre] registra fuentes y el tag, no un resultado de ejecución en GlitchTip. La [guía del GoodSentry anterior] registra comprobaciones de la implementación anterior, entre ellas SDKs, triaje y receptores locales. Sirven para elegir qué probar, no como evidencia de GlitchTip ni del reinicio.
-- **Verificado en la candidata:** solo después de ejecutar el flujo sobre una imagen identificada de GoodSentry y observar el resultado. El flujo del [#6] se verificó con la [imagen candidata y evidencia registradas][evidencia #6].
+- **Verificado en la candidata:** solo después de ejecutar el flujo sobre una imagen identificada de GoodSentry y observar el resultado. Los flujos del [#6] y el [#8] tienen evidencia local de la candidata. [Comparación DSN-only][evidencia #6] · [Recibo y fallo de webhook][evidencia #8].
 
 ## Alcance comprometido
 
@@ -16,7 +16,7 @@ Este mapa ayuda a elegir incrementos de GoodSentry. El [spec #3] fija el alcance
 | --- | --- | --- |
 | Primer incremento: investigar un error de backend ([#6]) | [Inicio] y [Errores]: crear o elegir un proyecto, obtener su DSN, enviar un error con el SDK y abrir el issue. | Crear o elegir el proyecto y obtener su DSN. Enviar la misma excepción sintética desde un backend de prueba con el SDK oficial, fuera de producción, cambiando solo el DSN y manteniendo SDK, código y el resto de la configuración. En la referencia y la candidata, abrir el issue y su ocurrencia en el proyecto esperado y leer mensaje y stack. Con dos proyectos y eventos distinguibles, cada evento aparece en el suyo y no en el otro. Un HTTP exitoso no basta. [Verificado localmente][evidencia #6]. |
 | Piloto posterior ([#7]) | Los [proyectos][Inicio] reciben errores por separado. No es un flujo de paridad de despliegue. | Usar la imagen verificada en un portal Railway con dos backends personales, cada uno con su proyecto y DSN. Integrar el SDK oficial donde falte. Verificar el aislamiento fuera de producción; en producción, observar solo errores naturales. No configurar alertas ni webhooks en el piloto. |
-| Siguiente incremento, independiente: alerta por webhook ([#8]) | [Errores] describe reglas de frecuencia y un destinatario webhook. No especifica aquí un contrato de payload. | Un receptor controlado procesa la notificación y conserva un recibo asociado al issue o evento. En otra prueba, provocar un fallo de entrega y comprobar que el error sigue guardado y se pueden leer mensaje y stack. No depende del piloto ni promete reutilizar receptores existentes. |
+| Siguiente incremento, independiente: alerta por webhook ([#8]) | [Errores] describe reglas de frecuencia y un destinatario webhook. No especifica aquí un contrato de payload. | Un receptor controlado procesa la notificación y conserva un recibo asociado al issue o evento. En otra prueba, provocar un fallo de entrega y comprobar que el error sigue guardado y se pueden leer mensaje y stack. No depende del piloto ni promete reutilizar receptores existentes. [Verificado localmente][evidencia #8]. |
 
 La entrega inicial conserva la apariencia de GoodSentry. CI migra y arranca con la misma imagen Go y PostgreSQL externo, sin worker separado obligatorio. En Railway, se ejecuta la migración de esa imagen antes del arranque. Son decisiones de GoodSentry, no comportamientos que deba copiar de GlitchTip.
 
@@ -70,3 +70,4 @@ Para cada flujo elegido, registrar fecha, artefacto de GlitchTip, imagen candida
 
 [evidencia #5]: ../verify/reference/evidence.md
 [evidencia #6]: ../verify/candidate/evidence.md
+[evidencia #8]: ../verify/webhook/evidence.md
