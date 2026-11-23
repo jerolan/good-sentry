@@ -12,6 +12,7 @@ from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from uuid import uuid4
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -33,8 +34,10 @@ base = "http://127.0.0.1:" + env["SMOKE_PORT"]
 auth = "Basic " + base64.b64encode(("smoke:" + env["SMOKE_PASSWORD"]).encode()).decode()
 opener = build_opener(ProxyHandler({}), NoRedirect())
 
-def request(path, data=None):
-    req = Request(urljoin(base, path), data=data, headers={"Authorization": auth})
+def request(path, data=None, *, headers=None):
+    if headers is None:
+        headers = {"Authorization": auth}
+    req = Request(urljoin(base, path), data=data, headers=headers)
     try:
         with opener.open(req, timeout=3) as response:
             return response.status, response.headers, response.read().decode()
@@ -73,6 +76,45 @@ def inspect(project):
             events[event.rsplit("/", 1)[-1]] = event
     return events
 
+def create_project(name):
+    status, headers, _ = request("/projects", urlencode({"name": name}).encode())
+    location = headers.get("Location", "")
+    assert status == 303 and re.fullmatch(r"/projects/[1-9][0-9]*", location), (
+        f"Project creation returned HTTP {status}"
+    )
+    return location
+
+def project_dsn(location):
+    body = html.unescape(get(location))
+    matches = re.findall(r"http://[^\s\"'<>]+", body)
+    dsns = [value for value in matches if urlsplit(value).hostname == "127.0.0.1" and
+            urlsplit(value).port == int(env["SMOKE_PORT"]) and urlsplit(value).username]
+    assert dsns, "Project page did not contain a local DSN"
+    return dsns[0]
+
+def send_stackless_occurrence(project):
+    dsn = urlsplit(project_dsn(project))
+    event_id = uuid4().hex
+    event = {"event_id": event_id, "exception": {"values": [{"type": "Error", "value": "Stack omitted by SDK"}]}}
+    payload = "\n".join(json.dumps(part) for part in (
+        {"event_id": event_id}, {"type": "event"}, event
+    )).encode()
+    status, _, body = request(f"/api{dsn.path}/envelope/", payload, headers={
+        "Content-Type": "application/x-sentry-envelope",
+        "X-Sentry-Auth": f"Sentry sentry_key={dsn.username}",
+    })
+    assert status == 200, f"Stackless envelope should be accepted, got HTTP {status}"
+    assert json.loads(body)["id"] == event_id, "Ingest response did not identify the occurrence"
+    return event_id
+
+def verify_stackless_occurrence(project, event_id):
+    events = inspect(project)
+    assert event_id in events, "Sanitized occurrence without frames is missing from the portal"
+    page = html.unescape(get(events[event_id]))
+    assert "Stack omitted by SDK" in page
+    assert "No stack trace available" in page
+    print(f"Stackless occurrence {event_id}: {events[event_id]}")
+
 def receiver_attempts():
     with opener.open("http://127.0.0.1:" + env["RECEIVER_PORT"] + "/inspect", timeout=3) as response:
         return json.load(response) or []
@@ -108,6 +150,7 @@ def verify(state):
         page = html.unescape(get(found[i][own]))
         assert "goodsentry reference: synthetic backend exception" in page
         assert "captureSyntheticException" in page
+        assert "main.go" in page
         foreign_path = found[1-i][other].replace(state["projects"][1-i] + "/", state["projects"][i] + "/", 1)
         get(foreign_path, 404)
     verify_webhooks(state, found)
@@ -125,30 +168,29 @@ except HTTPError as error:
 if phase == "create":
     projects, ids = [], []
     for name in ("smoke one", "smoke two"):
-        status, headers, _ = request("/projects", urlencode({"name": name}).encode())
-        location = headers.get("Location", "")
-        assert status == 303 and re.fullmatch(r"/projects/[^/]+", location), f"Project creation: HTTP {status}, Location {location!r}"
+        location = create_project(name)
         projects.append(location)
         endpoint = "/success" if len(projects) == 1 else "/failure"
         status, headers, _ = request(location + "/webhook", urlencode({"url": "http://receiver:8090" + endpoint}).encode())
         assert status == 303 and headers.get("Location") == location, f"Webhook configuration: HTTP {status}, Location {headers.get('Location')!r}"
-        body = html.unescape(get(location))
-        matches = re.findall(r"http://[^\s\"'<>]+", body)
-        dsns = [value for value in matches if urlsplit(value).hostname == "127.0.0.1" and
-                urlsplit(value).port == int(env["SMOKE_PORT"]) and urlsplit(value).username]
-        assert dsns, "Project page did not contain a local DSN"
-        result = subprocess.run([fixture], env={**os.environ, "SENTRY_DSN": dsns[0]}, capture_output=True, text=True, timeout=30)
+        result = subprocess.run([fixture], env={**os.environ, "SENTRY_DSN": project_dsn(location)}, capture_output=True, text=True, timeout=30)
         assert result.returncode == 0, "SDK fixture failed: " + result.stderr
         event_id = result.stdout.strip()
         assert re.fullmatch(r"[0-9a-f]{32}", event_id), "Fixture did not return an SDK event ID"
         ids.append(event_id)
     assert ids[0] != ids[1], "Fixture returned duplicate SDK event IDs"
-    state = {"projects": projects, "ids": ids}
+    stackless_project = create_project("smoke without frames")
+    stackless_id = send_stackless_occurrence(stackless_project)
+    state = {"projects": projects, "ids": ids, "stackless_project": stackless_project,
+             "stackless_id": stackless_id}
     verify(state)
+    verify_stackless_occurrence(stackless_project, stackless_id)
     with open(state_file, "w", encoding="utf-8") as f:
         json.dump(state, f)
 elif phase == "verify":
     with open(state_file, encoding="utf-8") as f:
-        verify(json.load(f))
+        state = json.load(f)
+    verify(state)
+    verify_stackless_occurrence(state["stackless_project"], state["stackless_id"])
 else:
     raise SystemExit("Unknown phase")
