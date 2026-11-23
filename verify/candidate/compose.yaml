@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+    environment:
+      POSTGRES_PASSWORD: ${SMOKE_PASSWORD:?}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes: ["pg-data:/var/lib/postgresql"]
+  app:
+    image: ${SMOKE_IMAGE:?}
+    environment:
+      DATABASE_URL: postgres://postgres:${SMOKE_PASSWORD:?}@postgres:5432/postgres
+      PUBLIC_URL: http://127.0.0.1:${SMOKE_PORT:?}
+      PORT: "8080"
+      PORTAL_USER: smoke
+      PORTAL_PASSWORD: ${SMOKE_PASSWORD:?}
+    ports: ["127.0.0.1:${SMOKE_PORT:?}:8080"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  pg-data:

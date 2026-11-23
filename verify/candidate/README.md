@@ -1,0 +1,5 @@
+# Candidate public functional smoke
+
+Run `bash verify/candidate/smoke.sh [FIXTURE_BINARY]` with Docker Compose, Bash, Python 3 and Go installed. The optional executable is the unchanged binary built from `verify/reference/fixture`; omit it to build that fixture. The script builds the root Dockerfile once, migrates twice and starts and restarts that same image. It creates two projects and verifies both SDK event IDs, their exception and stack frame through authenticated public pages, isolation, direct cross-project 404s, and persistence after restart.
+
+The run owns a unique Compose project, network, disposable PostgreSQL volume and image, with a randomly selected loopback port and synthetic credentials. Cleanup targets only those resources. Use a local non-production Docker context. If address pools are exhausted, choose an unused private IPv4 subnet after checking routes and existing Docker networks, then set `SMOKE_SUBNET` to that CIDR. A port allocation race requires retrying the run.
