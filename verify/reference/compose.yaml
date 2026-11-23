@@ -1,0 +1,41 @@
+# Local-only adaptation of GlitchTip's official all-in-one Compose sample:
+# https://glitchtip.com/documentation/install/#docker-compose
+services:
+  postgres:
+    image: postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+    command: ["-c", "max_locks_per_transaction=512"]
+    environment:
+      POSTGRES_PASSWORD: ${REFERENCE_DATABASE_PASSWORD:?Use reference.sh}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - pg-data:/var/lib/postgresql
+
+  web:
+    image: glitchtip/glitchtip:6.2.6@sha256:a3d8eb1b36c1e1603d55ab32711ea3dd8115874742a781a57391a62a16e0dff6
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${REFERENCE_PORT:?Use reference.sh}:8000"
+    environment:
+      DATABASE_URL: postgres://postgres:${REFERENCE_DATABASE_PASSWORD:?Use reference.sh}@postgres:5432/postgres
+      SECRET_KEY: ${REFERENCE_SECRET_KEY:?Use reference.sh}
+      EMAIL_URL: consolemail://
+      DEFAULT_FROM_EMAIL: reference@example.com
+      GLITCHTIP_DOMAIN: http://127.0.0.1:${REFERENCE_PORT:?Use reference.sh}
+      SERVER_ROLE: all_in_one
+      VALKEY_URL: ""
+      ENABLE_USER_REGISTRATION: "False"
+      ENABLE_ORGANIZATION_CREATION: "True"
+      ALLOWED_HOSTS: 127.0.0.1
+      GLITCHTIP_ENABLE_UPTIME: "False"
+    volumes:
+      - uploads:/code/uploads
+
+volumes:
+  pg-data:
+  uploads:
