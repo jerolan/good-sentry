@@ -12,14 +12,17 @@ image="$project:local"
 files=(-f "$here/compose.yaml")
 python3 - "$image" > "$run/env" <<'PY'
 import secrets, socket, sys
-with socket.socket() as sock:
+with socket.socket() as sock, socket.socket() as receiver_sock:
     sock.bind(("127.0.0.1", 0))
+    receiver_sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
+    receiver_port = receiver_sock.getsockname()[1]
 print("SMOKE_PORT=" + str(port))
+print("RECEIVER_PORT=" + str(receiver_port))
 print("SMOKE_PASSWORD=" + secrets.token_hex(24))
 print("SMOKE_IMAGE=" + sys.argv[1])
 PY
-compose() { env -u SMOKE_PORT -u SMOKE_PASSWORD -u SMOKE_IMAGE docker compose --env-file "$run/env" -p "$project" "${files[@]}" "$@"; }
+compose() { env -u SMOKE_PORT -u SMOKE_PASSWORD -u SMOKE_IMAGE -u RECEIVER_PORT docker compose --env-file "$run/env" -p "$project" "${files[@]}" "$@"; }
 cleanup() {
   status=$?
   trap - EXIT
@@ -48,6 +51,10 @@ if [[ -z "$fixture" ]]; then
 fi
 [[ -x "$fixture" ]] || { echo "Fixture must be an executable binary" >&2; exit 1; }
 fixture="$(realpath "$fixture")"
+CGO_ENABLED=0 go build -trimpath -o "$run/receiver" "$root/verify/webhook/receiver.go"
+chmod 755 "$run/receiver"
+printf "services:\n  receiver:\n    image: %s\n    entrypoint: [/receiver]\n    volumes: [\"%s:/receiver:ro\"]\n    ports: [\"127.0.0.1:%s:8090\"]\n" "$image" "$run/receiver" "$(sed -n 's/^RECEIVER_PORT=//p' "$run/env")" > "$run/receiver.yaml"
+files+=(-f "$run/receiver.yaml")
 docker build -t "$image" "$root"
 image_id="$(docker image inspect --format '{{.Id}}' "$image")"
 echo "Candidate image: $image_id"
@@ -59,7 +66,7 @@ check_image() {
 compose up -d --wait --wait-timeout 90 postgres
 compose run --rm --no-deps app migrate
 compose run --rm --no-deps app migrate
-compose up -d --no-deps app
+compose up -d --no-deps app receiver
 check_image
 python3 "$here/check.py" create "$run/env" "$fixture" "$run/state.json"
 compose restart app

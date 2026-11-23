@@ -13,9 +13,10 @@ import (
 )
 
 type project struct {
-	ID   int64
-	Name string
-	Key  string
+	ID         int64
+	Name       string
+	Key        string
+	WebhookURL string
 }
 
 type issue struct {
@@ -65,8 +66,13 @@ func (p *portal) projects(ctx context.Context) ([]project, error) {
 
 func (p *portal) project(ctx context.Context, projectID int64) (project, error) {
 	result := project{ID: projectID}
-	err := p.db.QueryRow(ctx, "SELECT name, ingest_key FROM projects WHERE id = $1", projectID).Scan(&result.Name, &result.Key)
+	err := p.db.QueryRow(ctx, "SELECT name, ingest_key, webhook_url FROM projects WHERE id = $1", projectID).Scan(&result.Name, &result.Key, &result.WebhookURL)
 	return result, err
+}
+
+func (p *portal) setWebhook(ctx context.Context, projectID int64, webhookURL string) error {
+	var id int64
+	return p.db.QueryRow(ctx, "UPDATE projects SET webhook_url = $2 WHERE id = $1 RETURNING id", projectID, webhookURL).Scan(&id)
 }
 
 func (p *portal) issues(ctx context.Context, projectID int64) ([]issue, error) {
@@ -118,19 +124,19 @@ func (p *portal) event(ctx context.Context, projectID, issueID int64, id string)
 
 var errDuplicateEvent = errors.New("duplicate event")
 
-func (p *portal) saveEvent(ctx context.Context, projectID int64, item event) error {
+func (p *portal) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
 	var top frame
 	if len(item.Frames) > 0 {
 		top = item.Frames[len(item.Frames)-1]
 	}
 	identity, err := json.Marshal([4]string{item.Type, item.Message, top.Function, top.Filename})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	fingerprint := sha256.Sum256(identity)
+	var issueID int64
 
 	err = pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
-		var issueID int64
 		err := tx.QueryRow(ctx, `
 			INSERT INTO issues (project_id, fingerprint, title) VALUES ($1, $2, $3)
 			ON CONFLICT (project_id, fingerprint) DO UPDATE SET title = EXCLUDED.title
@@ -152,7 +158,7 @@ func (p *portal) saveEvent(ctx context.Context, projectID int64, item event) err
 		return nil
 	})
 	if errors.Is(err, errDuplicateEvent) {
-		return nil
+		return 0, nil
 	}
-	return err
+	return issueID, err
 }

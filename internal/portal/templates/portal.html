@@ -112,6 +112,17 @@
               <p class="muted">Use this DSN to configure your application SDK.</p>
               <code class="dsn">{{.DSN}}</code>
             </section>
+            <section class="card" aria-labelledby="webhook-heading">
+              <h2 id="webhook-heading">Webhook</h2>
+              <p class="muted">Send a notification for each new event. Leave blank to disable.</p>
+              <form action="/projects/{{.Project.ID}}/webhook" method="post" class="create-form">
+                <label for="webhook-url">Webhook URL</label>
+                <div class="form-row">
+                  <input id="webhook-url" name="url" type="url" maxlength="2048" value="{{.Project.WebhookURL}}" placeholder="https://example.com/webhook">
+                  <button type="submit">Save webhook</button>
+                </div>
+              </form>
+            </section>
             <section class="card" aria-labelledby="issues-heading">
               <div class="card-heading">
                 <div>

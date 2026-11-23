@@ -47,6 +47,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string) http.Handle
 	operator.HandleFunc("GET /{$}", p.listProjects)
 	operator.HandleFunc("POST /projects", p.addProject)
 	operator.HandleFunc("GET /projects/{project}", p.showProject)
+	operator.HandleFunc("POST /projects/{project}/webhook", p.updateWebhook)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)
 
@@ -119,6 +120,25 @@ func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+}
+
+func (p *portal) updateWebhook(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid webhook form", http.StatusBadRequest)
+		return
+	}
+	value := strings.TrimSpace(r.PostForm.Get("url"))
+	if !validWebhookURL(value) {
+		http.Error(w, "Invalid webhook URL", http.StatusBadRequest)
+		return
+	}
+	projectID := positiveID(r.PathValue("project"))
+	if err := p.setWebhook(r.Context(), projectID, value); err != nil {
+		readError(w, r, "update webhook", err)
+		return
+	}
+	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10), http.StatusSeeOther)
 }
 
 func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
@@ -224,9 +244,13 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request) {
 	case event.ID == "":
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		if err := p.saveEvent(r.Context(), projectID, event); err != nil {
+		issueID, err := p.saveEvent(r.Context(), projectID, event)
+		if err != nil {
 			readError(w, r, "save occurrence", err)
 			return
+		}
+		if issueID != 0 && selectedProject.WebhookURL != "" {
+			sendWebhook(selectedProject.WebhookURL, projectID, issueID, event.ID)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		// Validation restricts event.ID to hexadecimal characters.

@@ -73,6 +73,25 @@ def inspect(project):
             events[event.rsplit("/", 1)[-1]] = event
     return events
 
+def receiver_attempts():
+    with opener.open("http://127.0.0.1:" + env["RECEIVER_PORT"] + "/inspect", timeout=3) as response:
+        return json.load(response) or []
+
+def verify_webhooks(state, found):
+    for _ in range(30):
+        attempts = receiver_attempts()
+        if all(any(a.get("event_id") == event for a in attempts) for event in state["ids"]):
+            break
+        time.sleep(1)
+    for i, event in enumerate(state["ids"]):
+        path = found[i][event]
+        issue = path.split("/")[-3]
+        project = state["projects"][i].split("/")[-1]
+        endpoint = "/success" if i == 0 else "/failure"
+        matching = [a for a in attempts if a.get("event_id") == event and str(a.get("project_id")) == project and str(a.get("issue_id")) == issue and a.get("path") == endpoint]
+        assert matching, f"Missing or invalid webhook attempt for event {event}, project {project}, issue {issue}, endpoint {endpoint}"
+        print(f"Webhook {endpoint}: project {project}, issue {issue}, event {event}, receiver status {204 if i == 0 else 503}")
+
 def verify(state):
     for attempt in range(30):
         found = [inspect(p) for p in state["projects"]]
@@ -91,6 +110,7 @@ def verify(state):
         assert "captureSyntheticException" in page
         foreign_path = found[1-i][other].replace(state["projects"][1-i] + "/", state["projects"][i] + "/", 1)
         get(foreign_path, 404)
+    verify_webhooks(state, found)
     print("Both SDK events are visible only in their own project.")
     if phase == "verify":
         for i in range(2):
@@ -109,6 +129,9 @@ if phase == "create":
         location = headers.get("Location", "")
         assert status == 303 and re.fullmatch(r"/projects/[^/]+", location), f"Project creation: HTTP {status}, Location {location!r}"
         projects.append(location)
+        endpoint = "/success" if len(projects) == 1 else "/failure"
+        status, headers, _ = request(location + "/webhook", urlencode({"url": "http://receiver:8090" + endpoint}).encode())
+        assert status == 303 and headers.get("Location") == location, f"Webhook configuration: HTTP {status}, Location {headers.get('Location')!r}"
         body = html.unescape(get(location))
         matches = re.findall(r"http://[^\s\"'<>]+", body)
         dsns = [value for value in matches if urlsplit(value).hostname == "127.0.0.1" and

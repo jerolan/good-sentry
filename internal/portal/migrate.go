@@ -22,25 +22,33 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 		if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS goodsentry_migrations (version integer PRIMARY KEY)"); err != nil {
 			return err
 		}
-		if err := checkSchema(ctx, tx); !errors.Is(err, pgx.ErrNoRows) {
-			return err
+		for _, migration := range []struct {
+			version int
+			sql     string
+		}{
+			{1, initialSchema}, {2, "ALTER TABLE projects ADD COLUMN webhook_url text NOT NULL DEFAULT ''"},
+		} {
+			var version int
+			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if _, err := tx.Exec(ctx, migration.sql); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO goodsentry_migrations (version) VALUES ($1)", migration.version); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(ctx, initialSchema); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "INSERT INTO goodsentry_migrations (version) VALUES (1)")
-		return err
+		return nil
 	})
 }
 
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
-	return checkSchema(ctx, db)
-}
-
-func checkSchema(ctx context.Context, db interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 1").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 2").Scan(&version)
 }
