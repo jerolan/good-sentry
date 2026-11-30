@@ -104,7 +104,7 @@ def seed_state():
     }
 
 
-def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release="", feature_tag="", tags=None, verify_receipt=False, text_probe=""):
+def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release="", feature_tag="", tags=None, verify_receipt=False, text_probe="", frame_probe=""):
     return subprocess.check_output([scratch / "fixture"], text=True, env={
         **os.environ,
         "SENTRY_DSN": state["dsn"],
@@ -117,6 +117,7 @@ def send_exception(state, environment="reference-test", *, variant="", retry="",
         "GOODSENTRY_FIXTURE_TAGS": json.dumps(tags or {}),
         "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1" if verify_receipt else "",
         "GOODSENTRY_FIXTURE_TEXT_PROBE": text_probe,
+        "GOODSENTRY_FIXTURE_FRAME_PROBE": frame_probe,
         "GOODSENTRY_FIXTURE_NO_RELEASE": "1" if release is None else "",
 
     }).strip()
@@ -3128,7 +3129,7 @@ def seed_sdk_tag_roundtrip(state):
                                "billing_marker": "[Filtered]", "pem_marker": "[Filtered]"}),
         ("tag-opt-out", {"enabled": False}, {}),
         ("tag-empty-policy", {}, {}),
-        ("tag-override", {"enabled": True, "scrub_defaults": False, "sensitive_keys": ["tenant_code", "type", "blocked_uri", "script_sample"],
+        ("tag-override", {"enabled": True, "scrub_defaults": False, "sensitive_keys": ["tenant_code", "type", "blocked_uri", "script_sample", "filename"],
                           "safe_keys": ["authToken"], "placeholder": "[Hidden]"},
          {"tenant_code": "[Hidden]", "billing_marker": "[Hidden]", "pem_marker": "[Hidden]"}),
     )
@@ -3341,6 +3342,57 @@ def verify_csp_policy_roundtrip(state, phase):
     print(f"CSP policies preserved exact report fields, issue titles and event IDs in {phase}.")
 
 
+def frame_policy_expectation(fixture, value):
+    text = "[Filtered]" if fixture["slug"] == "tag-default" else value
+    filename = "[Hidden]" if fixture["slug"] == "tag-override" else f"fixture/frames/{text}"
+    return {"function": f"fixtureStackSymbol {text}", "filename": filename,
+            "module": f"fixture/module/{text}", "lineNo": 731}
+
+
+def read_reference_frame_policy(state, fixture, event_id, value):
+    issue = grouping_reference_event(state, fixture, event_id)
+    headers = release_bearer(state["token"])
+    path = f"/api/0/projects/{state['org']}/{fixture['slug']}/events/{event_id}/"
+    event = json.loads(request(path, headers=headers))
+    entries = {entry["type"]: entry["data"] for entry in event["entries"]}
+    frames = entries["exception"]["values"][-1]["stacktrace"]["frames"]
+    observed = next(frame for frame in frames if frame.get("lineNo") == 731)
+    expected = frame_policy_expectation(fixture, value)
+    assert {name: observed.get(name) for name in expected} == expected, (fixture["slug"], observed)
+    assert event["culprit"] == expected["module"] + " in " + expected["function"]
+    return issue
+
+
+def read_candidate_frame_policy(fixture, event_id, value):
+    project = f"/projects/{fixture['id']}"
+    path = project + f"/issues/{fixture['frame_issue']}/events/{event_id}"
+    page = html.unescape(request(path, headers=candidate_authorization()))
+    expected = frame_policy_expectation(fixture, value)
+    assert expected["function"] in page and expected["filename"] in page and ":731" in page
+    if fixture["slug"] == "tag-default":
+        assert value not in page
+    return event_id
+
+
+def verify_frame_policy_roundtrip(state, phase):
+    fixtures = [item for item in state["sdk_tag_roundtrip"] if item["slug"] != "tag-empty-policy"]
+    reference_value = "firstframe@example.test"
+    for fixture in fixtures:
+        candidate_value = "secondframe@example.test" if fixture["slug"] == "tag-default" else reference_value
+        if phase == "reference":
+            event_id = send_exception(fixture, "frame-scrub", frame_probe=reference_value, verify_receipt=True)
+            fixture["frame_before"] = event_id
+            fixture["frame_issue"] = read_reference_frame_policy(state, fixture, event_id, reference_value)
+        elif phase == "candidate":
+            read_candidate_frame_policy(fixture, fixture["frame_before"], reference_value)
+            event_id = send_exception(fixture, "frame-scrub", frame_probe=candidate_value, verify_receipt=True)
+            fixture["frame_after"] = read_candidate_frame_policy(fixture, event_id, candidate_value)
+        else:
+            for event_id, value in ((fixture["frame_before"], reference_value), (fixture["frame_after"], candidate_value)):
+                assert read_reference_frame_policy(state, fixture, event_id, value) == fixture["frame_issue"]
+    print(f"SDK frame scrubbing preserved visible fields, original line and issue location in {phase}.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -3370,6 +3422,7 @@ if phase == "reference":
     seed_sdk_tag_roundtrip(state)
     seed_sdk_text_scrub(state)
     verify_csp_policy_roundtrip(state, "reference")
+    verify_frame_policy_roundtrip(state, "reference")
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3421,6 +3474,7 @@ elif phase == "candidate":
     verify_candidate_sdk_tag_roundtrip(state)
     verify_candidate_sdk_text_scrub(state)
     verify_csp_policy_roundtrip(state, "candidate")
+    verify_frame_policy_roundtrip(state, "candidate")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
     by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
@@ -3513,6 +3567,7 @@ elif phase == "return":
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
     verify_csp_policy_roundtrip(state, "return")
+    verify_frame_policy_roundtrip(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

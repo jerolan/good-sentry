@@ -317,10 +317,12 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 				// Keep the occurrence and withhold fields that need a valid policy.
 				item.Tags = nil
 				item.Details = nil
-				item = fallbackCSPPolicy.eventCSP(item.withFilteredText())
+				item = fallbackEventPolicy.eventCSP(item.withFilteredText())
+				item = fallbackEventPolicy.eventFrames(item)
 			}
 		}
 		item = scrubPolicy.eventText(item)
+		item = scrubPolicy.eventFrames(item)
 		item = scrubPolicy.eventCSP(item)
 		tags := scrubPolicy.eventTags(item)
 		data, issueAttributes, hash := glitchTipV7EventData(item)

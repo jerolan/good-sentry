@@ -20,6 +20,16 @@ type EventScrubPolicy struct {
 	safeKeys    map[string]bool
 }
 
+// When a stored project policy cannot be interpreted, redact the captured text
+// while preserving the structural values required by the shared schema.
+var fallbackEventPolicy = EventScrubPolicy{
+	enabled: true, placeholder: "[Filtered]",
+	wholeKeys: tagKeySet([]string{
+		"blocked_uri", "document_uri", "effective_directive", "original_policy", "script_sample",
+		"function", "filename", "module",
+	}),
+}
+
 var (
 	tagPEM   = regexp.MustCompile(`(?s)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----.*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----`)
 	tagCard  = regexp.MustCompile(`\b[0-9](?:[ -]*[0-9]){12,18}\b`)

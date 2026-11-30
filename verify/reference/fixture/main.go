@@ -62,6 +62,7 @@ func run(dsn string) error {
 	if feature := os.Getenv("GOODSENTRY_FIXTURE_FEATURE_TAG"); feature != "" {
 		customTags["parity_feature"] = feature
 	}
+	frameProbe := os.Getenv("GOODSENTRY_FIXTURE_FRAME_PROBE")
 	if err := sentry.Init(sentry.ClientOptions{
 		Dsn:         dsn,
 		Environment: environment,
@@ -69,6 +70,17 @@ func run(dsn string) error {
 		ServerName:  "synthetic-backend",
 		HTTPClient:  client,
 		BeforeSend: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+			if frameProbe != "" && len(event.Exception) > 0 {
+				trace := event.Exception[len(event.Exception)-1].Stacktrace
+				if trace != nil && len(trace.Frames) > 0 {
+					last := &trace.Frames[len(trace.Frames)-1]
+					last.Function = "fixtureStackSymbol " + frameProbe
+					last.Filename = "fixture/frames/" + frameProbe
+					last.Module = "fixture/module/" + frameProbe
+					last.Lineno = 731
+					last.InApp = true
+				}
+			}
 			if len(customTags) > 0 {
 				event.Tags = customTags
 			}
@@ -96,6 +108,9 @@ func run(dsn string) error {
 	}
 	if text := os.Getenv("GOODSENTRY_FIXTURE_TEXT_PROBE"); text != "" {
 		message = "fixture orchard diagnostic " + text
+	}
+	if frameProbe != "" {
+		message = "fixture stack redaction"
 	}
 	id := captureSyntheticException(message)
 	if id == nil {

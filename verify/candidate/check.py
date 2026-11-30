@@ -742,6 +742,18 @@ def verify_csp_occurrence(project):
     raise AssertionError("CSP report is missing from the project")
 
 
+def verify_native_frame_scrub(project, ids):
+    occurrences = inspect(project)
+    paths = [occurrences[event_id] for event_id in ids]
+    assert len({path.split("/events/")[0] for path in paths}) == 1
+    for path in paths:
+        detail = html.unescape(get(path))
+        assert "fixtureStackSymbol [Filtered]" in detail
+        assert "fixture/frames/[Filtered]" in detail and ":731" in detail
+        assert "@example.test" not in detail
+    print("Native stack preserved one issue and both captured frames after filtering their text.")
+
+
 def verify_browser_occurrences(project, ids):
     events = inspect(project)
     for kind, event_id in ids.items():
@@ -869,6 +881,11 @@ if phase == "create":
         timeout=65,
     ))
     verify_browser_occurrences(stackless_project, browser_ids)
+    frame_ids = [subprocess.check_output([fixture], text=True, timeout=30, env={
+        **os.environ, "SENTRY_DSN": project_dsn(stackless_project),
+        "GOODSENTRY_FIXTURE_FRAME_PROBE": probe,
+    }).strip() for probe in ("nativefirstframe@example.test", "nativesecondframe@example.test")]
+    verify_native_frame_scrub(stackless_project, frame_ids)
     report_ids = {}
     for mode in ("legacy", "modern", "embed"):
         dsn = project_dsn(stackless_project)
@@ -899,7 +916,7 @@ if phase == "create":
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
     state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "named_resolution": named_resolution, "next_resolution": next_resolution, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
-             "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
+             "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids, "frame_ids": frame_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
     observe_native_short_id(stackless_project, stackless_id)
@@ -915,6 +932,7 @@ elif phase == "verify":
     verify_legacy_occurrence(state["stackless_project"], state["legacy_id"])
     assert verify_csp_occurrence(state["stackless_project"]) == state["csp_id"]
     verify_browser_occurrences(state["stackless_project"], state["browser_ids"])
+    verify_native_frame_scrub(state["stackless_project"], state["frame_ids"])
     verify_native_reports(state["stackless_project"], state["report_ids"])
     verify_native_rotation(state["rotation"])
     verify_native_environment(state["environment"])

@@ -1,12 +1,5 @@
 package portal
 
-var fallbackCSPPolicy = EventScrubPolicy{
-	enabled: true, placeholder: "[Filtered]",
-	wholeKeys: tagKeySet([]string{
-		"blocked_uri", "document_uri", "effective_directive", "original_policy", "script_sample",
-	}),
-}
-
 func (policy EventScrubPolicy) eventCSP(item event) event {
 	if !policy.enabled || item.CSP == nil {
 		return item

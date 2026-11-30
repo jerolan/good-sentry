@@ -224,6 +224,7 @@ var errDuplicateEvent = errors.New("duplicate event")
 
 func (s *nativeStore) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
 	item = s.scrubPolicy.eventText(item)
+	item = s.scrubPolicy.eventFrames(item)
 	item = s.scrubPolicy.eventCSP(item)
 	// Persist an absent stack as an empty JSON array.
 	if item.Frames == nil {
