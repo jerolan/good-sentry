@@ -18,20 +18,19 @@ import (
 )
 
 const (
-	maxCompressedRequestBytes = 2 << 20
-	maxDecodedPayloadBytes    = 4 << 20
-	maxPlainEnvelopeBytes     = 5 << 20
-	maxPlainJSONBytes         = 15 << 20
-	maxZstdWindow             = 8 << 20
+	maxRequestBytes        = 15 << 20
+	maxDecodedPayloadBytes = 5 << 20
+	maxZstdWindow          = 8 << 20
 )
 
 var (
-	errInvalidEnvelope = errors.New("invalid envelope")
-	errEnvelopeTooBig  = errors.New("envelope is too large")
-	errDeflateBody     = errors.New("invalid deflate body")
-	errBrotliBody      = errors.New("invalid Brotli body")
-	errZstdBody        = errors.New("invalid Zstandard body")
-	errContentEncoding = errors.New("unsupported content encoding")
+	errInvalidEnvelope      = errors.New("invalid envelope")
+	errEnvelopeTooBig       = errors.New("envelope is too large")
+	errDecodedPayloadTooBig = errors.New("decoded request body is too large")
+	errDeflateBody          = errors.New("invalid deflate body")
+	errBrotliBody           = errors.New("invalid Brotli body")
+	errZstdBody             = errors.New("invalid Zstandard body")
+	errContentEncoding      = errors.New("unsupported content encoding")
 )
 
 func ingestKey(r *http.Request) string {
@@ -53,9 +52,9 @@ func ingestKey(r *http.Request) string {
 func readIngestPayload(w http.ResponseWriter, r *http.Request, transport ingestTransport) ([]byte, error) {
 	encoding := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding")))
 	if encoding == "" || encoding == "identity" {
-		limit := int64(maxPlainJSONBytes)
+		limit := int64(maxRequestBytes)
 		if transport == envelopeTransport {
-			limit = maxPlainEnvelopeBytes
+			limit = maxDecodedPayloadBytes
 		}
 		payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
@@ -64,7 +63,7 @@ func readIngestPayload(w http.ResponseWriter, r *http.Request, transport ingestT
 		return payload, nil
 	}
 
-	var body io.Reader = http.MaxBytesReader(w, r.Body, maxCompressedRequestBytes)
+	var body io.Reader = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 	switch encoding {
 	case "gzip":
 		decoded, err := gzip.NewReader(body)
@@ -107,14 +106,14 @@ func readDeflatePayload(body io.Reader) ([]byte, error) {
 	if err == nil {
 		payload, err := readBoundedPayload(wrapped)
 		wrapped.Close()
-		if err == nil || errors.Is(err, errEnvelopeTooBig) {
+		if err == nil || errors.Is(err, errDecodedPayloadTooBig) {
 			return payload, err
 		}
 	}
 	raw := flate.NewReader(bytes.NewReader(wire))
 	defer raw.Close()
 	payload, err := readBoundedPayload(raw)
-	if errors.Is(err, errEnvelopeTooBig) {
+	if errors.Is(err, errDecodedPayloadTooBig) {
 		return nil, err
 	}
 	if err != nil {
@@ -125,11 +124,11 @@ func readDeflatePayload(body io.Reader) ([]byte, error) {
 
 func readBoundedPayload(body io.Reader) ([]byte, error) {
 	payload, err := io.ReadAll(io.LimitReader(body, maxDecodedPayloadBytes+1))
+	if len(payload) > maxDecodedPayloadBytes {
+		return nil, errDecodedPayloadTooBig
+	}
 	if err != nil {
 		return nil, err
-	}
-	if len(payload) > maxDecodedPayloadBytes {
-		return nil, errEnvelopeTooBig
 	}
 	return payload, nil
 }
@@ -138,13 +137,16 @@ func compressedReadError(err, malformed error) error {
 	if err == nil {
 		return nil
 	}
-	if normalized := envelopeReadError(err); normalized == errEnvelopeTooBig {
+	if normalized := envelopeReadError(err); normalized != errInvalidEnvelope {
 		return normalized
 	}
 	return malformed
 }
 
 func envelopeReadError(err error) error {
+	if errors.Is(err, errDecodedPayloadTooBig) {
+		return errDecodedPayloadTooBig
+	}
 	var limit *http.MaxBytesError
 	if errors.Is(err, errEnvelopeTooBig) || errors.As(err, &limit) {
 		return errEnvelopeTooBig

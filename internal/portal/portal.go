@@ -604,9 +604,10 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 	switch {
 	case errors.Is(err, errContentEncoding):
 		http.Error(w, err.Error(), http.StatusUnsupportedMediaType)
-	case errors.Is(err, errEnvelopeTooBig):
+	case errors.Is(err, errEnvelopeTooBig),
+		transport == envelopeTransport && errors.Is(err, errDecodedPayloadTooBig):
 		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
-	case errors.Is(err, errDeflateBody), errors.Is(err, errBrotliBody), errors.Is(err, errZstdBody):
+	case errors.Is(err, errDecodedPayloadTooBig), errors.Is(err, errDeflateBody), errors.Is(err, errBrotliBody), errors.Is(err, errZstdBody):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case err != nil:
 		http.Error(w, err.Error(), invalidPayload)

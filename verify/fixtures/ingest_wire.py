@@ -1,7 +1,10 @@
 """Send ordinary SDK-shaped requests to a disposable loopback project."""
 
+import base64
+import gzip
 import json
 import os
+import random
 import re
 import subprocess
 from urllib.error import HTTPError
@@ -12,6 +15,7 @@ import zlib
 
 
 PLAIN_WIRE_LIMITS = {"envelope": 5 << 20, "store": 15 << 20, "security": 15 << 20}
+GZIP_DECODED_LIMITS = dict.fromkeys(PLAIN_WIRE_LIMITS, 5 << 20)
 COMPRESSION_FORMATS = {"deflate": ("zlib", "raw"), "br": ("br",), "zstd": ("zstd",)}
 
 
@@ -22,6 +26,21 @@ class NoRedirect(HTTPRedirectHandler):
 
 def item_header(length):
     return (json.dumps({"type": "event", "length": length}) + "\n").encode()
+
+
+def size_json(payload, length, encoding):
+    assert length >= len(payload)
+    if not encoding:
+        return payload.ljust(length)
+    assert encoding == "gzip" and payload.endswith(b"}")
+    prefix = payload[:-1] + b',"fixture_padding":"'
+    suffix = b'"}'
+    # Alphanumeric sample data keeps the number of wire bytes in the ordinary
+    # range for this decoded size and distinguishes the previous input limit.
+    available = length - len(prefix) - len(suffix)
+    assert available >= 0
+    random_bytes = random.Random(2317).randbytes(3 * (available // 4))
+    return (prefix + base64.b64encode(random_bytes) + suffix).ljust(length)
 
 
 def send_ingest(fixture, transport, marker, encoding="", *, body_size=None):
@@ -38,8 +57,7 @@ def send_ingest(fixture, transport, marker, encoding="", *, body_size=None):
         if body_size is not None:
             item_bytes = body_size - len(envelope) - 1
             event_size = item_bytes - len(item_header(item_bytes))
-            assert event_size >= len(event)
-            event = event.ljust(event_size)
+            event = size_json(event, event_size, encoding)
         payload = envelope + item_header(len(event)) + event + b"\n"
     elif transport == "store":
         headers["Content-Type"] = "application/json"
@@ -58,11 +76,15 @@ def send_ingest(fixture, transport, marker, encoding="", *, body_size=None):
             "original-policy": "style-src 'self'",
         }}).encode()
     if body_size is not None:
-        assert not encoding and body_size >= len(payload)
         if transport != "envelope":
-            payload = payload.ljust(body_size)
+            payload = size_json(payload, body_size, encoding)
         assert len(payload) == body_size
-    if encoding in ("zlib", "raw"):
+    if encoding == "gzip":
+        headers["Content-Encoding"] = encoding
+        payload = gzip.compress(payload, mtime=0)
+        if body_size is not None:
+            assert (2 << 20) < len(payload) < body_size
+    elif encoding in ("zlib", "raw"):
         headers["Content-Encoding"] = "deflate"
         payload = zlib.compress(payload, wbits=15 if encoding == "zlib" else -15)
     elif encoding in ("br", "zstd"):

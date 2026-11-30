@@ -30,7 +30,7 @@ class Links(HTMLParser):
                 self.links.append(value)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fixtures"))
-from ingest_wire import COMPRESSION_FORMATS, PLAIN_WIRE_LIMITS, send_ingest
+from ingest_wire import COMPRESSION_FORMATS, GZIP_DECODED_LIMITS, PLAIN_WIRE_LIMITS, send_ingest
 
 phase, env_file, fixture, state_file = sys.argv[1:]
 with open(env_file, encoding="utf-8") as f:
@@ -770,16 +770,18 @@ def capture_native_compressed(project, security_url):
     return events
 
 
-def capture_native_plain_limits(project, security_url):
+def capture_native_wire_limits(project, security_url, limits, encoding=""):
     fixture = {"dsn": project_dsn(project), "security_url": security_url}
     events = {}
-    for transport, limit in PLAIN_WIRE_LIMITS.items():
-        marker = "nativeplain-" + transport
-        event_id, status, _, _ = send_ingest(fixture, transport, marker, body_size=limit)
+    mode = encoding or "plain"
+    for transport, limit in limits.items():
+        marker = f"native{mode}-{transport}"
+        event_id, status, _, _ = send_ingest(fixture, transport, marker, encoding, body_size=limit)
         assert status == (201 if transport == "security" else 200), (transport, status)
         events[marker] = native_wire_id(project, transport, marker, event_id)
-        _, status, _, _ = send_ingest(fixture, transport, "nativeoversized-" + transport, body_size=limit + 1)
-        assert status == 413, (transport, status)
+        _, status, _, _ = send_ingest(fixture, transport, f"nativeoversized-{mode}-{transport}", encoding, body_size=limit + 1)
+        exceeds_limit = 400 if encoding and transport != "envelope" else 413
+        assert status == exceeds_limit, (transport, encoding, status)
     assert "nativeoversized" not in get(project)
     return events
 
@@ -791,7 +793,7 @@ def verify_native_wire_captures(project, events):
         expected = (f"https://{marker}.assets.example.test/theme.css"
                     if "security" in marker else "local wire " + marker)
         assert expected in page
-    print("Native envelope, store, and CSP captured plain requests at each limit and supported compressed requests.")
+    print("Native envelope, store, and CSP preserved plain and gzip boundary captures and the compressed fixtures.")
 
 
 def verify_native_frame_search(project, control, ids):
@@ -941,7 +943,8 @@ if phase == "create":
                         "GOODSENTRY_CSP_POLICY_FIXTURE": "1"}, check=True, timeout=15)
     csp_id = verify_csp_occurrence(stackless_project)
     wire_ids = capture_native_compressed(stackless_project, reporting_url.group(0))
-    wire_ids.update(capture_native_plain_limits(stackless_project, reporting_url.group(0)))
+    wire_ids.update(capture_native_wire_limits(stackless_project, reporting_url.group(0), PLAIN_WIRE_LIMITS))
+    wire_ids.update(capture_native_wire_limits(stackless_project, reporting_url.group(0), GZIP_DECODED_LIMITS, encoding="gzip"))
     verify_native_wire_captures(stackless_project, wire_ids)
     browser_ids = json.loads(subprocess.check_output(
         ["python3", "-B", legacy_fixture.with_name("browser_sdk.py"), "native"],

@@ -26,7 +26,7 @@ run = Path(run)
 scratch = Path(scratch)
 repo = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo / "verify/fixtures"))
-from ingest_wire import COMPRESSION_FORMATS, PLAIN_WIRE_LIMITS, send_ingest
+from ingest_wire import COMPRESSION_FORMATS, GZIP_DECODED_LIMITS, PLAIN_WIRE_LIMITS, send_ingest
 cookies = CookieJar()
 http = build_opener(ProxyHandler({}), HTTPCookieProcessor(cookies))
 project_name = "Synthetic Backend"
@@ -3648,29 +3648,35 @@ def verify_partial_throttle(state, phase):
         assert rejected_transports == set(transports), (phase, rejected_transports)
 
 
-def verify_identity_size(state, phase):
+def verify_body_sizes(state, phase):
+    verify_wire_size(state, phase, "plain", PLAIN_WIRE_LIMITS)
+    verify_wire_size(state, phase, "gzip", GZIP_DECODED_LIMITS, encoding="gzip")
+
+
+def verify_wire_size(state, phase, name, limits, encoding=""):
     if phase == "reference":
-        fixture = ingest_fixture_project(state["org"], "backend", "plain-body-limit")
+        fixture = ingest_fixture_project(state["org"], "backend", name + "-body-limit")
         fixture["events"] = []
-        state["identity_limit"] = fixture
-    fixture = state["identity_limit"]
+        state[name + "_limit"] = fixture
+    fixture = state[name + "_limit"]
     if phase == "return":
         for transport, event_id, marker in fixture["events"]:
             assert read_wire_capture_reference(state, fixture, transport, event_id, marker) == event_id
         verify_wire_capture_totals(state, fixture, phase)
-        print("GlitchTip read both generations of accepted plain requests at the measured boundary.")
+        print(f"GlitchTip read both generations of accepted {name} requests at the measured boundary.")
         return
     if phase == "candidate":
         for transport, event_id, marker in fixture["events"]:
             assert read_wire_capture_candidate(fixture, transport, event_id, marker) == event_id
 
-    for transport, limit in PLAIN_WIRE_LIMITS.items():
+    for transport, limit in limits.items():
         for size in range(limit - 1, limit + 2):
-            marker = f"plain{phase}-{transport}-{size}"
-            event_id, status, _, _ = send_ingest(fixture, transport, marker, body_size=size)
-            print(f"Plain request in {phase}, {transport}/{size}: HTTP {status}")
+            marker = f"{name}{phase}-{transport}-{size}"
+            event_id, status, _, _ = send_ingest(fixture, transport, marker, encoding, body_size=size)
+            print(f"{name} request in {phase}, {transport}/{size}: HTTP {status}")
             success = 201 if transport == "security" else 200
-            assert status == (success if size <= limit else 413), (transport, size, status)
+            exceeds_limit = 400 if encoding and transport != "envelope" else 413
+            assert status == (success if size <= limit else exceeds_limit), (transport, size, status)
             if size <= limit:
                 if phase == "reference":
                     observed = read_wire_capture_reference(state, fixture, transport, event_id, marker)
@@ -3761,7 +3767,7 @@ if phase == "reference":
     verify_hard_pause(state, "reference")
     verify_compressed_roundtrip(state, "reference")
     verify_partial_throttle(state, "reference")
-    verify_identity_size(state, "reference")
+    verify_body_sizes(state, "reference")
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3818,7 +3824,7 @@ elif phase == "candidate":
     verify_hard_pause(state, "candidate")
     verify_compressed_roundtrip(state, "candidate")
     verify_partial_throttle(state, "candidate")
-    verify_identity_size(state, "candidate")
+    verify_body_sizes(state, "candidate")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
     by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
@@ -3916,7 +3922,7 @@ elif phase == "return":
     verify_hard_pause(state, "return")
     verify_compressed_roundtrip(state, "return")
     verify_partial_throttle(state, "return")
-    verify_identity_size(state, "return")
+    verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

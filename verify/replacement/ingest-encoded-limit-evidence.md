@@ -1,0 +1,9 @@
+# Apply the default decoded intake limit
+
+The pinned GlitchTip v7.0.0 accepted gzip bodies with 5,242,880 decoded bytes through envelope, legacy store, and CSP. At 5,242,881 decoded bytes, the reference returned HTTP 413 for envelope and HTTP 400 for store and CSP. These were valid gzip requests containing ordinary fixture data. Each gzip body occupied more than 2 MiB on the wire. The previous GoodSentry implementation returned 413 below the decoded envelope limit. [Reference defaults](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/settings.py) · [Reference JSON parser](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/api/parsers.py)
+
+On November 30, 2026, both services matched the gzip outcomes one byte below, at, and one byte above the 5 MiB decoded limit. Each accepted six requests, and GlitchTip read the same twelve event IDs after switching back. The exact issue totals excluded every excess body. PostgreSQL 18.7, the public URL, and the DSN were unchanged. Native GoodSentry accepted the exact limit, rejected the next byte, and read the three accepted event IDs after restarting. The full plain-body and small compressed regressions passed in the same run.
+
+GoodSentry uses a 15 MiB wire reader and a 5 MiB decoded limit for supported request encodings. The public boundary evidence is for gzip. The common decoded limit for deflate, Brotli, and Zstandard was reviewed in code. The 8 MiB Zstandard window cap remains in effect. A decoder-level error at the wire limit can still produce HTTP 400 and the compressed wire boundary was reviewed from the source and reader configuration. Overrides, additional boundary cases, and per-key configuration remain in [#33](https://github.com/jerolan/good-sentry/issues/33).
+
+The shared replacement candidate image digest was `sha256:18e443a6845f3663d77125275e1a4bce00f4cc8d8baaacdb027e3a81327af917`.
