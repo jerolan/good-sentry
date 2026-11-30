@@ -11,6 +11,7 @@ from uuid import uuid4
 import zlib
 
 
+PLAIN_WIRE_LIMITS = {"envelope": 5 << 20, "store": 15 << 20, "security": 15 << 20}
 COMPRESSION_FORMATS = {"deflate": ("zlib", "raw"), "br": ("br",), "zstd": ("zstd",)}
 
 
@@ -19,7 +20,11 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def send_ingest(fixture, transport, marker, encoding=""):
+def item_header(length):
+    return (json.dumps({"type": "event", "length": length}) + "\n").encode()
+
+
+def send_ingest(fixture, transport, marker, encoding="", *, body_size=None):
     dsn = urlsplit(fixture["dsn"])
     assert dsn.scheme == "http" and dsn.hostname == "127.0.0.1" and dsn.port and dsn.username
     assert dsn.path[1:].isdigit() and re.fullmatch(r"[a-z0-9-]+", marker)
@@ -29,8 +34,13 @@ def send_ingest(fixture, transport, marker, encoding=""):
     headers = {"X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={dsn.username}"}
     if transport == "envelope":
         headers["Content-Type"] = "application/x-sentry-envelope"
-        payload = (json.dumps({"event_id": event_id}) + "\n" +
-                   json.dumps({"type": "event", "length": len(event)}) + "\n").encode() + event + b"\n"
+        envelope = (json.dumps({"event_id": event_id}) + "\n").encode()
+        if body_size is not None:
+            item_bytes = body_size - len(envelope) - 1
+            event_size = item_bytes - len(item_header(item_bytes))
+            assert event_size >= len(event)
+            event = event.ljust(event_size)
+        payload = envelope + item_header(len(event)) + event + b"\n"
     elif transport == "store":
         headers["Content-Type"] = "application/json"
         payload = event
@@ -47,6 +57,11 @@ def send_ingest(fixture, transport, marker, encoding=""):
             "effective-directive": "style-src-elem", "disposition": "report", "status-code": 200,
             "original-policy": "style-src 'self'",
         }}).encode()
+    if body_size is not None:
+        assert not encoding and body_size >= len(payload)
+        if transport != "envelope":
+            payload = payload.ljust(body_size)
+        assert len(payload) == body_size
     if encoding in ("zlib", "raw"):
         headers["Content-Encoding"] = "deflate"
         payload = zlib.compress(payload, wbits=15 if encoding == "zlib" else -15)
@@ -61,7 +76,7 @@ def send_ingest(fixture, transport, marker, encoding=""):
         payload = b"incomplete compressed stream"
     client = build_opener(ProxyHandler({}), NoRedirect())
     try:
-        response = client.open(Request(url, data=payload, headers=headers), timeout=5)
+        response = client.open(Request(url, data=payload, headers=headers), timeout=15 if body_size is not None else 5)
     except HTTPError as error:
         response = error
     with response:

@@ -592,7 +592,7 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 		writeIngestThrottle(w, transport, retrySeconds)
 		return
 	}
-	payload, err := readIngestPayload(w, r)
+	payload, err := readIngestPayload(w, r, transport)
 	var captured envelopeCapture
 	if err == nil {
 		if transport == legacyStoreTransport {

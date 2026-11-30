@@ -47,7 +47,7 @@ func (p *portal) captureCSP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	payload, err := readIngestPayload(w, r)
+	payload, err := readIngestPayload(w, r, cspReportTransport)
 	switch {
 	case errors.Is(err, errContentEncoding):
 		http.Error(w, err.Error(), http.StatusUnsupportedMediaType)

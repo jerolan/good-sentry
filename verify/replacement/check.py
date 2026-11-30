@@ -26,7 +26,7 @@ run = Path(run)
 scratch = Path(scratch)
 repo = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo / "verify/fixtures"))
-from ingest_wire import COMPRESSION_FORMATS, send_ingest
+from ingest_wire import COMPRESSION_FORMATS, PLAIN_WIRE_LIMITS, send_ingest
 cookies = CookieJar()
 http = build_opener(ProxyHandler({}), HTTPCookieProcessor(cookies))
 project_name = "Synthetic Backend"
@@ -3648,6 +3648,38 @@ def verify_partial_throttle(state, phase):
         assert rejected_transports == set(transports), (phase, rejected_transports)
 
 
+def verify_identity_size(state, phase):
+    if phase == "reference":
+        fixture = ingest_fixture_project(state["org"], "backend", "plain-body-limit")
+        fixture["events"] = []
+        state["identity_limit"] = fixture
+    fixture = state["identity_limit"]
+    if phase == "return":
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_reference(state, fixture, transport, event_id, marker) == event_id
+        verify_wire_capture_totals(state, fixture, phase)
+        print("GlitchTip read both generations of accepted plain requests at the measured boundary.")
+        return
+    if phase == "candidate":
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_candidate(fixture, transport, event_id, marker) == event_id
+
+    for transport, limit in PLAIN_WIRE_LIMITS.items():
+        for size in range(limit - 1, limit + 2):
+            marker = f"plain{phase}-{transport}-{size}"
+            event_id, status, _, _ = send_ingest(fixture, transport, marker, body_size=size)
+            print(f"Plain request in {phase}, {transport}/{size}: HTTP {status}")
+            success = 201 if transport == "security" else 200
+            assert status == (success if size <= limit else 413), (transport, size, status)
+            if size <= limit:
+                if phase == "reference":
+                    observed = read_wire_capture_reference(state, fixture, transport, event_id, marker)
+                else:
+                    observed = read_wire_capture_candidate(fixture, transport, event_id, marker)
+                fixture["events"].append([transport, observed, marker])
+    verify_wire_capture_totals(state, fixture, phase)
+
+
 def verify_compressed_roundtrip(state, phase):
     for codec, formats in COMPRESSION_FORMATS.items():
         verify_compressed_codec(state, phase, codec, formats)
@@ -3729,6 +3761,7 @@ if phase == "reference":
     verify_hard_pause(state, "reference")
     verify_compressed_roundtrip(state, "reference")
     verify_partial_throttle(state, "reference")
+    verify_identity_size(state, "reference")
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3785,6 +3818,7 @@ elif phase == "candidate":
     verify_hard_pause(state, "candidate")
     verify_compressed_roundtrip(state, "candidate")
     verify_partial_throttle(state, "candidate")
+    verify_identity_size(state, "candidate")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
     by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
@@ -3882,6 +3916,7 @@ elif phase == "return":
     verify_hard_pause(state, "return")
     verify_compressed_roundtrip(state, "return")
     verify_partial_throttle(state, "return")
+    verify_identity_size(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

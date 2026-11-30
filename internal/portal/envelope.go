@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	maxRequestBytes  = 2 << 20
-	maxEnvelopeBytes = 4 << 20
-	maxZstdWindow    = 8 << 20
+	maxCompressedRequestBytes = 2 << 20
+	maxDecodedPayloadBytes    = 4 << 20
+	maxPlainEnvelopeBytes     = 5 << 20
+	maxPlainJSONBytes         = 15 << 20
+	maxZstdWindow             = 8 << 20
 )
 
 var (
@@ -48,10 +50,22 @@ func ingestKey(r *http.Request) string {
 	return ""
 }
 
-func readIngestPayload(w http.ResponseWriter, r *http.Request) ([]byte, error) {
-	var body io.Reader = http.MaxBytesReader(w, r.Body, maxRequestBytes)
-	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))) {
-	case "", "identity":
+func readIngestPayload(w http.ResponseWriter, r *http.Request, transport ingestTransport) ([]byte, error) {
+	encoding := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding")))
+	if encoding == "" || encoding == "identity" {
+		limit := int64(maxPlainJSONBytes)
+		if transport == envelopeTransport {
+			limit = maxPlainEnvelopeBytes
+		}
+		payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+		if err != nil {
+			return nil, envelopeReadError(err)
+		}
+		return payload, nil
+	}
+
+	var body io.Reader = http.MaxBytesReader(w, r.Body, maxCompressedRequestBytes)
+	switch encoding {
 	case "gzip":
 		decoded, err := gzip.NewReader(body)
 		if err != nil {
@@ -110,11 +124,11 @@ func readDeflatePayload(body io.Reader) ([]byte, error) {
 }
 
 func readBoundedPayload(body io.Reader) ([]byte, error) {
-	payload, err := io.ReadAll(io.LimitReader(body, maxEnvelopeBytes+1))
+	payload, err := io.ReadAll(io.LimitReader(body, maxDecodedPayloadBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(payload) > maxEnvelopeBytes {
+	if len(payload) > maxDecodedPayloadBytes {
 		return nil, errEnvelopeTooBig
 	}
 	return payload, nil
