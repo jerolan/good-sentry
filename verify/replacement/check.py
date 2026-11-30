@@ -3686,6 +3686,72 @@ def verify_wire_size(state, phase, name, limits, encoding=""):
     verify_wire_capture_totals(state, fixture, phase)
 
 
+def seed_project_key_detail(state):
+    org = "tied-catalog"
+    organization = json.loads(request(f"/api/0/organizations/{org}/"))
+    team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "key-detail"}))["slug"]
+    fixture = ingest_fixture_project(org, team, "client-key-detail")
+    root = f"/api/0/projects/{org}/{fixture['slug']}/keys/"
+    default = json.loads(request(root))[0]
+    quota = {"window": 60, "count": 2}
+    tokens = state["deploy_api"]["tokens"]
+    limited = json.loads(request(root, 201, payload={"name": "SDK key with saved limit", "rateLimit": quota},
+                                 headers=release_bearer(tokens["project:admin"])))
+    assert limited["rateLimit"] == quota and limited["name"] == "SDK key with saved limit"
+    assert default["rateLimit"] is None
+    for document in (default, limited):
+        assert document["projectID"] == int(fixture["id"])
+        assert "isActive" not in document
+        assert document["id"] == document["public"] and document["label"] == document["name"]
+        assert document["dsn"]["public"] == document["dsn"]["secret"]
+        assert urlsplit(document["dsn"]["public"]).path == f"/{fixture['id']}"
+        assert urlsplit(document["dsn"]["security"]).path == f"/api/{fixture['id']}/security/"
+    member = login_comment_author()
+    member_read = member.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "scopes": ["project:read"], "label": "project key membership fixture",
+    })["token"]
+    other = json.loads(request(f"/api/0/projects/{state['org']}/control/keys/"))[0]
+    return {
+        "root": root, "numeric_root": root.replace(f"/{org}/", f"/{organization['id']}/"),
+        "default": default, "limited": limited, "member_read": member_read,
+        "unrelated": f"/api/0/projects/{state['org']}/control/keys/{other['id']}/",
+    }
+
+
+def read_project_key_detail(path, token, expected):
+    observed = json.loads(request(path, headers=release_bearer(token)))
+    expected = dict(expected)
+    # Both APIs serialize UTC timestamps. Compare their instants across JSON encoders.
+    observed["dateCreated"] = datetime.fromisoformat(observed["dateCreated"].replace("Z", "+00:00"))
+    expected["dateCreated"] = datetime.fromisoformat(expected["dateCreated"].replace("Z", "+00:00"))
+    mismatched = sorted(
+        name for name in set(observed) | set(expected)
+        if name not in observed or name not in expected or observed[name] != expected[name]
+    )
+    assert not mismatched, mismatched
+
+
+def verify_project_key_detail(state, phase):
+    if phase == "reference":
+        state["key_detail_api"] = seed_project_key_detail(state)
+    fixture = state["key_detail_api"]
+    tokens = state["deploy_api"]["tokens"]
+    normal_path = fixture["root"] + fixture["default"]["id"] + "/"
+    quota_path = fixture["root"] + fixture["limited"]["id"] + "/"
+    read_project_key_detail(normal_path, state["token"], fixture["default"])
+    for token in (state["token"], tokens["project:write"], tokens["project:admin"], fixture["member_read"]):
+        read_project_key_detail(quota_path, token, fixture["limited"])
+    read_project_key_detail(fixture["numeric_root"] + fixture["limited"]["id"] + "/", state["token"], fixture["limited"])
+    request(quota_path, 403, headers=release_bearer(tokens["member-project:write"]))
+    request(quota_path, 403, headers=release_bearer(tokens["member-project:releases"]))
+    request(fixture["unrelated"], 404, headers=release_bearer(fixture["member_read"]))
+    request(quota_path.replace("/client-key-detail/", "/unrelated-project/"), 404, headers=release_bearer(state["token"]))
+    request(fixture["root"] + "d999f6ce-7bd9-4efa-afe3-dc7d6f0629af/", 404, headers=release_bearer(state["token"]))
+    no_browser = session_check.Browser(base)
+    no_browser.request(quota_path, 401 if phase == "candidate" else (401, 403))
+    print(f"Project key detail in {phase} preserved DSN, CSP URL, and quota metadata with scoped project and role isolation.")
+
+
 def verify_compressed_roundtrip(state, phase):
     for codec, formats in COMPRESSION_FORMATS.items():
         verify_compressed_codec(state, phase, codec, formats)
@@ -3778,6 +3844,7 @@ if phase == "reference":
     print("GlitchTip registered a release and preserved its metadata through project and organization retries.")
     seed_release_catalog(state)
     seed_deploy_api(state)
+    verify_project_key_detail(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -3854,6 +3921,7 @@ elif phase == "candidate":
     state["release_catalog"]["candidate"] = catalog_slice(state)
     verify_catalog_tied_timestamps(state)
     verify_candidate_deploy_api(state)
+    verify_project_key_detail(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -3922,6 +3990,7 @@ elif phase == "return":
     verify_hard_pause(state, "return")
     verify_compressed_roundtrip(state, "return")
     verify_partial_throttle(state, "return")
+    verify_project_key_detail(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

@@ -1,0 +1,9 @@
+# Read an existing project key by REST
+
+The pinned GlitchTip v7.0.0 project key detail resolves the organization by slug or numeric ID and matches the key's public UUID within the requested project. The response includes `projectID`, `id`, `public`, `name`, `label`, `dateCreated`, `rateLimit`, and the DSN object. The legacy `dsn.secret` property repeats the public DSN. The pinned API exposes creation times at millisecond precision. GoodSentry reads the existing key and builds its URLs from the same public origin. [Reference route](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/api.py) · [Response schema](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/schema.py)
+
+On November 30, 2026, the two services returned matching records for a default key with a null rate limit and a key with a saved count of 2 and a window of 60. Existing `project:read`, `project:write`, and `project:admin` owner tokens could read the detail. The regular member read with `project:read` and received 403 with a write-only or unrelated scope. Requests for a missing key, a different project, or an organization outside the member's scope returned 404. The prior candidate returned 401 for an authorized detail request. [Reference authorization](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/api/permissions.py)
+
+GlitchTip returned the same key documents after GoodSentry ran against the same PostgreSQL 18.7 container, URL, and DSNs. A focused replay and the full replacement suite passed. Native GoodSentry passed its public smoke. Key quota enforcement, key creation by REST, and the paginated key catalogue have separate coverage work. [Ingest limits](https://github.com/jerolan/good-sentry/issues/33) · [Project administration](https://github.com/jerolan/good-sentry/issues/37)
+
+The full replacement candidate image digest was `sha256:fa6b77c939e267cc570a074b0c483d4b0dc657ee96a244bf8539b643c048c1b0`.

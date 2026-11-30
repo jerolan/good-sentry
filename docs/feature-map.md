@@ -37,6 +37,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Alta de proyecto | Crear en un equipo existente, elegir nombre, slug y plataforma, consultar su DSN y enviar un primer error. [Inicio] · [proyectos] | Creación y DSN observados. [Corrida][prueba 7] | Alta nativa y en base compartida verificadas. GlitchTip leyó el proyecto, su equipo, el mismo DSN y el primer error. [Corrida][prueba alta] |
 | Administración de proyectos | Listar con el alcance correspondiente, editar metadata y equipos y eliminar proyectos. [proyectos] | Pendiente para el ciclo de administración. | Pendiente · [#37] |
 | Claves y DSN | Listar claves, consultar cada DSN, crear una clave adicional y revocar la anterior después de una transición con ambas activas. [proyectos] | Listado, solapamiento y revocación observados. [Corrida][prueba claves] | Rotación verificada en modo nativo y sobre la misma base. GlitchTip leyó las claves activas y las ocurrencias tras el regreso. [Corrida][prueba claves] · [#36] |
+| Detalle REST de clave de proyecto | Consultar el DSN, URL CSP, UUID y rateLimit de una clave existente con un token de proyecto. [proyectos] | Se observaron metadatos guardados, valor nulo y el alcance combinado del token y el rol. [Corrida][prueba detalle clave] | Ambos servicios devolvieron el mismo documento sobre la misma base. Se verificó separación de proyecto y organización y el rechazo por alcance. [Corrida][prueba detalle clave] · [#83] |
 | Entornos de proyecto | Registrar el entorno recibido del SDK, consultarlo en el evento y gestionar las vistas visible, oculta y completa del proyecto. [entornos] · [notas] | Entorno del SDK, vistas y cambio de visibilidad observados. [Corrida][prueba entornos] | Verificado en modo nativo y en ambos sentidos sobre la misma base, con un segundo proyecto como control. [Corrida][prueba entornos] · [#38] |
 | Entornos de organización | Consultar el catálogo y su visibilidad en la organización. [entornos] | Pendiente | Pendiente · [#35] |
 
@@ -247,6 +248,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#35]: https://github.com/jerolan/good-sentry/issues/35
 [#38]: https://github.com/jerolan/good-sentry/issues/38
 [prueba claves]: ../verify/replacement/key-rotation-evidence.md
+[prueba detalle clave]: ../verify/replacement/project-key-detail-evidence.md
+[#83]: https://github.com/jerolan/good-sentry/issues/83
 [prueba alta]: ../verify/replacement/onboarding-evidence.md
 [#36]: https://github.com/jerolan/good-sentry/issues/36
 [#37]: https://github.com/jerolan/good-sentry/issues/37
