@@ -52,8 +52,8 @@ if [[ -z "$fixture" ]]; then
 fi
 [[ -x "$fixture" ]] || { echo "Fixture must be an executable binary" >&2; exit 1; }
 fixture="$(realpath "$fixture")"
-export GOODSENTRY_BROTLI_FIXTURE="$run/brotli"
-(cd "$root" && GOWORK=off go build -mod=readonly -trimpath -o "$GOODSENTRY_BROTLI_FIXTURE" ./verify/fixtures/brotli)
+export GOODSENTRY_COMPRESSION_FIXTURE="$run/compress"
+(cd "$root" && GOWORK=off go build -mod=readonly -trimpath -o "$GOODSENTRY_COMPRESSION_FIXTURE" ./verify/fixtures/compress)
 CGO_ENABLED=0 go build -trimpath -o "$run/receiver" "$root/verify/webhook/receiver.go"
 chmod 755 "$run/receiver"
 printf "services:\n  receiver:\n    image: %s\n    entrypoint: [/receiver]\n    volumes: [\"%s:/receiver:ro\"]\n    ports: [\"127.0.0.1:%s:8090\"]\n" "$image" "$run/receiver" "$(sed -n 's/^RECEIVER_PORT=//p' "$run/env")" > "$run/receiver.yaml"

@@ -11,7 +11,7 @@ from uuid import uuid4
 import zlib
 
 
-COMPRESSION_FORMATS = {"deflate": ("zlib", "raw"), "br": ("br",)}
+COMPRESSION_FORMATS = {"deflate": ("zlib", "raw"), "br": ("br",), "zstd": ("zstd",)}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -50,10 +50,10 @@ def send_ingest(fixture, transport, marker, encoding=""):
     if encoding in ("zlib", "raw"):
         headers["Content-Encoding"] = "deflate"
         payload = zlib.compress(payload, wbits=15 if encoding == "zlib" else -15)
-    elif encoding == "br":
-        headers["Content-Encoding"] = "br"
-        payload = subprocess.run([os.environ["GOODSENTRY_BROTLI_FIXTURE"]], input=payload,
-                                 stdout=subprocess.PIPE, check=True, timeout=5).stdout
+    elif encoding in ("br", "zstd"):
+        headers["Content-Encoding"] = encoding
+        payload = subprocess.run([os.environ["GOODSENTRY_COMPRESSION_FIXTURE"], encoding],
+                                 input=payload, stdout=subprocess.PIPE, check=True, timeout=5).stdout
     elif encoding:
         codec = encoding.removeprefix("invalid-")
         assert encoding != codec and codec in COMPRESSION_FORMATS

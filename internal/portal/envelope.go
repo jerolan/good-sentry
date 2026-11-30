@@ -14,11 +14,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/andybalholm/brotli"
+	"github.com/klauspost/compress/zstd"
 )
 
 const (
 	maxRequestBytes  = 2 << 20
 	maxEnvelopeBytes = 4 << 20
+	maxZstdWindow    = 8 << 20
 )
 
 var (
@@ -26,6 +28,7 @@ var (
 	errEnvelopeTooBig  = errors.New("envelope is too large")
 	errDeflateBody     = errors.New("invalid deflate body")
 	errBrotliBody      = errors.New("invalid Brotli body")
+	errZstdBody        = errors.New("invalid Zstandard body")
 	errContentEncoding = errors.New("unsupported content encoding")
 )
 
@@ -60,13 +63,15 @@ func readIngestPayload(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 		return readDeflatePayload(body)
 	case "br":
 		payload, err := readBoundedPayload(brotli.NewReader(body))
-		if err == nil {
-			return payload, nil
+		return payload, compressedReadError(err, errBrotliBody)
+	case "zstd":
+		decoded, err := zstd.NewReader(body, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxZstdWindow))
+		if err != nil {
+			return nil, errZstdBody
 		}
-		if envelopeReadError(err) == errEnvelopeTooBig {
-			return nil, errEnvelopeTooBig
-		}
-		return nil, errBrotliBody
+		defer decoded.Close()
+		payload, err := readBoundedPayload(decoded)
+		return payload, compressedReadError(err, errZstdBody)
 	default:
 		return nil, errContentEncoding
 	}
@@ -113,6 +118,16 @@ func readBoundedPayload(body io.Reader) ([]byte, error) {
 		return nil, errEnvelopeTooBig
 	}
 	return payload, nil
+}
+
+func compressedReadError(err, malformed error) error {
+	if err == nil {
+		return nil
+	}
+	if normalized := envelopeReadError(err); normalized == errEnvelopeTooBig {
+		return normalized
+	}
+	return malformed
 }
 
 func envelopeReadError(err error) error {

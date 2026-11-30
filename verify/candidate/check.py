@@ -773,7 +773,7 @@ def verify_native_compressed(project, events):
         expected = (f"https://{marker}.assets.example.test/theme.css"
                     if "security" in marker else "local wire " + marker)
         assert expected in page
-    print("Native envelope, store and CSP captures survived wrapped deflate, raw deflate, Brotli, and restart.")
+    print("Native envelope, store and CSP captures survived wrapped deflate, raw deflate, Brotli, Zstandard, and restart.")
 
 
 def verify_native_frame_search(project, control, ids):
