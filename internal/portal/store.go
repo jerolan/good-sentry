@@ -18,6 +18,8 @@ type eventStore interface {
 	project(context.Context, int64) (project, error)
 	projectKeys(context.Context, int64) ([]projectKey, error)
 	projectEnvironments(context.Context, int64, environmentVisibility) ([]projectEnvironment, error)
+	issueOrganizations(context.Context) ([]issueOrganization, error)
+	lookupIssue(context.Context, string, string, int64) (issueLocation, error)
 	authenticateProject(context.Context, int64, string) (project, error)
 	issues(context.Context, int64) ([]issue, error)
 	issue(context.Context, int64, int64) (issue, error)
@@ -43,9 +45,11 @@ type project struct {
 }
 
 type issue struct {
-	ID    int64
-	Title string
-	Count int64
+	ID          int64
+	Title       string
+	Count       int64
+	ShortNumber int64
+	ShortID     string
 }
 
 type event struct {
@@ -132,11 +136,16 @@ func (s *nativeStore) issues(ctx context.Context, projectID int64) ([]issue, err
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[issue])
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (issue, error) {
+		var item issue
+		err := row.Scan(&item.ID, &item.Title, &item.Count)
+		item.ShortNumber = item.ID
+		return item, err
+	})
 }
 
 func (s *nativeStore) issue(ctx context.Context, projectID, issueID int64) (issue, error) {
-	result := issue{ID: issueID}
+	result := issue{ID: issueID, ShortNumber: issueID}
 	err := s.db.QueryRow(ctx, `
 		SELECT i.title, count(*)
 		FROM issues i JOIN events e ON (i.project_id, i.id) = (e.project_id, e.issue_id)

@@ -188,6 +188,19 @@ def send_stackless_occurrence(project):
     assert json.loads(body)["id"] == event_id, "Ingest response did not identify the occurrence"
     return event_id
 
+def observe_native_short_id(project, event_id):
+    event_path = inspect(project)[event_id]
+    issue_path = event_path.split("/events/", 1)[0]
+    detail = get(issue_path)
+    code = re.search(r'<p class="eyebrow">([A-Z0-9_-]+)</p>', detail).group(1)
+    assert re.fullmatch(r"VERIFIED-NATIVE-ONBOARDING-[0-9A-V]+", code)
+    query = urlencode({"organization": "workspace", "short_id": code.lower()})
+    status, headers, _ = request("/issues/lookup?" + query)
+    assert status == 303 and headers.get("Location") == issue_path
+    query = urlencode({"organization": "other-workspace", "short_id": code})
+    get("/issues/lookup?" + query, 404)
+    print(f"Native short ID {code} resolved to the original issue.")
+
 def verify_stackless_occurrence(project, event_id):
     events = inspect(project)
     assert event_id in events, "Sanitized occurrence without frames is missing from the portal"
@@ -355,6 +368,7 @@ if phase == "create":
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
+    observe_native_short_id(stackless_project, stackless_id)
     verify_legacy_occurrence(stackless_project, legacy_id)
     with open(state_file, "w", encoding="utf-8") as f:
         json.dump(state, f)
@@ -363,6 +377,7 @@ elif phase == "verify":
         state = json.load(f)
     verify(state)
     verify_stackless_occurrence(state["stackless_project"], state["stackless_id"])
+    observe_native_short_id(state["stackless_project"], state["stackless_id"])
     verify_legacy_occurrence(state["stackless_project"], state["legacy_id"])
     assert verify_csp_occurrence(state["stackless_project"]) == state["csp_id"]
     verify_browser_occurrences(state["stackless_project"], state["browser_ids"])

@@ -51,7 +51,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Anonimización y depuración de datos | Aplicar reglas de instancia y proyecto al recibir telemetría y consultar el resultado depurado en interfaces autenticadas. [configuración de instancia] · [administración de proyectos] | Pendiente | Pendiente · [#34] |
 | CSP y reportes de seguridad del navegador | Configurar la URL del proyecto en `report-uri` y consultar el informe CSP. [CSP] · [ingesta] | Reporte `application/csp-report` y campos observados por API. [Corrida][prueba CSP] | URL, reporte de Chromium y lectura verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba CSP] |
 | Agrupación de errores Go | Mantener el issue al recibir de nuevo la misma excepción con el mismo DSN, separar una excepción distinta e ignorar el reintento del mismo ID. [Errores] · [eventos] | Agrupación predeterminada y excepción distinta observadas. [Corrida][prueba agrupación] | ID y recuento verificados con cada servicio como primer escritor. [Corrida][prueba agrupación] · [#39] |
-| Búsqueda, filtros y tendencias | Buscar por texto o ID corto, filtrar por proyecto, tags, entorno y tiempo, y consultar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Índice y filtros por entorno a nivel de issue pendientes · [#15] |
+| Consulta por ID corto | Resolver un ID corto de issue en la organización elegida y abrir su detalle. [ID corto] | API autenticada observada con mayúsculas, minúsculas y una organización de control. [Corrida][prueba ID corto] | Lookup en portal y conservación del ID corto verificados en ambos sentidos sobre la misma base. [Corrida][prueba ID corto] · [#40] |
+| Búsqueda, filtros y tendencias | Buscar por texto, filtrar por proyecto, tags, entorno y tiempo, y consultar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Índice y filtros por entorno a nivel de issue pendientes · [#15] |
 | Triaje de issues | Cambiar estado, asignar según roles, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente |
 | Comentarios y detalle | Añadir, editar y borrar comentarios. Navegar ocurrencias, examinar tags, contexto y stack, y consultar el JSON de un evento. [rutas web] · [eventos] | Detalle de una ocurrencia observado por API. [Corrida][prueba 7] | Pendiente |
 | Feedback | Enviar `user_report` o `feedback` y consultar el reporte asociado a una ocurrencia reciente. [ingesta] · [eventos] | Ambos formatos y asociación observados por API. [Corrida][prueba feedback] | Ambos formatos y el SDK moderno verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba feedback] |
@@ -105,6 +106,9 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba ID corto]: ../verify/replacement/short-id-evidence.md
+[ID corto]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/api/issues.py
+[#40]: https://github.com/jerolan/good-sentry/issues/40
 [prueba agrupación]: ../verify/replacement/grouping-evidence.md
 [#39]: https://github.com/jerolan/good-sentry/issues/39
 [prueba entornos]: ../verify/replacement/environments-evidence.md

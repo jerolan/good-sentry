@@ -96,6 +96,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
 	}
 	operator.HandleFunc("GET /{$}", p.listProjects)
+	operator.HandleFunc("GET /issues/lookup", p.lookupShortID)
 	operator.HandleFunc("GET /projects/{project}", p.showProject)
 	operator.HandleFunc("GET /projects/{project}/environments", p.showEnvironments)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
@@ -174,10 +175,16 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	organizations, err := p.issueOrganizations(r.Context())
+	if err != nil {
+		readError(w, r, "list issue organizations", err)
+		return
+	}
 	render(w, "projects", struct {
-		Projects []project
-		Teams    []projectTeam
-	}{projects, teams})
+		Projects      []project
+		Teams         []projectTeam
+		Organizations []issueOrganization
+	}{projects, teams, organizations})
 }
 
 func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
@@ -258,6 +265,9 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list issues", err)
 		return
 	}
+	for index := range issues {
+		issues[index].ShortID = displayShortID(selectedProject, issues[index].ShortNumber)
+	}
 	keys, err := p.projectKeys(r.Context(), projectID)
 	if err != nil {
 		readError(w, r, "list project keys", err)
@@ -306,6 +316,7 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "read feedback", err)
 		return
 	}
+	selectedIssue.ShortID = displayShortID(selectedProject, selectedIssue.ShortNumber)
 	render(w, "issue", struct {
 		Project project
 		Issue   issue

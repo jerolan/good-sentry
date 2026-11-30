@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
@@ -540,6 +540,7 @@ def assert_reference_issue_count(state, issue_id, count):
     path = f"/api/0/issues/{issue_id}/"
     data = json.loads(request(path, headers=headers))
     assert int(data["count"]) == count, f"GlitchTip issue {issue_id} count should be {count}"
+    return data["shortId"]
 
 
 def grouping_candidate_issues(group):
@@ -572,7 +573,7 @@ def seed_grouping(state):
     assert grouping_reference_event(state, group, group["matching"][1]) == group["issue_id"]
     group["distinct_issue_id"] = grouping_reference_event(state, group, group["distinct"])
     assert group["distinct_issue_id"] != group["issue_id"]
-    assert_reference_issue_count(state, group["issue_id"], 2)
+    group["short_id"] = assert_reference_issue_count(state, group["issue_id"], 2)
     assert_reference_issue_count(state, group["distinct_issue_id"], 1)
     print(f"Reference grouped fixture occurrences in issue {group['issue_id']}: {', '.join(group['matching'])}")
 
@@ -614,6 +615,70 @@ def verify_grouping_on_return(state):
         print(f"{side}-first issue {group['issue_id']} kept its identity and count; final SDK event {last}")
 
 
+
+def observe_short_id_reference(state, group, organization, code, expected=200):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    body = request(f"/api/0/organizations/{organization}/shortids/{quote(code, safe='')}/",
+                   expected, headers=headers)
+    if expected == 200:
+        result = json.loads(body)
+        assert result["groupId"] == group["issue_id"]
+        assert result["projectSlug"] == group["slug"]
+        assert result["shortId"] == group["short_id"]
+
+
+def seed_short_id(state):
+    state["lookup_control_org"] = json.loads(request("/api/0/organizations/", 201, payload={
+        "name": "Lookup Control",
+    }))["slug"]
+    group = state["grouping"]["reference"]
+    observe_short_id_reference(state, group, state["org"], group["short_id"].lower())
+    observe_short_id_reference(state, group, state["lookup_control_org"], group["short_id"], 404)
+    observe_short_id_reference(state, group, state["org"], group["slug"] + "-VV", 404)
+    print(f"GlitchTip resolved {group['short_id']} to issue {group['issue_id']} in its organization")
+
+
+def look_up_candidate_issue(state, group, organization, short_id, expected=200):
+    headers = candidate_authorization()
+    path = "/issues/lookup?" + urlencode({"organization": organization, "short_id": short_id})
+    if expected != 200:
+        request(path, expected, headers=headers)
+        return
+    try:
+        with http.open(Request(base + path, headers=headers), timeout=5) as reply:
+            assert urlsplit(reply.geturl()).path == f"/projects/{group['id']}/issues/{group['issue_id']}"
+            body = html.unescape(reply.read().decode())
+    except HTTPError as error:
+        raise AssertionError(f"GoodSentry short-ID lookup returned HTTP {error.code}") from error
+    assert group["short_id"] in body
+    assert group["matching"][0] in body
+
+
+def verify_candidate_short_id(state):
+    reference = state["grouping"]["reference"]
+    root = html.unescape(request("/", headers=candidate_authorization()))
+    assert '<form action="/issues/lookup" method="get"' in root
+    assert f'<option value="{state["org"]}">' in root and 'name="short_id"' in root
+    look_up_candidate_issue(state, reference, state["org"], " " + reference["short_id"].lower() + " ")
+    look_up_candidate_issue(state, reference, state["lookup_control_org"], reference["short_id"], 404)
+    look_up_candidate_issue(state, reference, state["org"], reference["slug"] + "-VV", 404)
+    look_up_candidate_issue(state, reference, state["org"], reference["slug"] + "-ZZZ", 404)
+    look_up_candidate_issue(state, reference, state["org"], reference["slug"] + "-VVVVVVV", 404)
+
+    candidate = state["grouping"]["candidate"]
+    path = f"/projects/{candidate['id']}/issues/{candidate['issue_id']}"
+    detail = html.unescape(request(path, headers=candidate_authorization()))
+    candidate["short_id"] = re.search(r'<p class="eyebrow">([^<]+)</p>', detail).group(1)
+    assert re.fullmatch(r"CANDIDATE-FIRST-[0-9A-V]+", candidate["short_id"])
+    look_up_candidate_issue(state, candidate, state["org"], candidate["short_id"])
+
+
+def verify_short_ids_on_return(state):
+    for group in state["grouping"].values():
+        observe_short_id_reference(state, group, state["org"], group["short_id"])
+        print(f"Short ID {group['short_id']} still resolves to issue {group['issue_id']}")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -624,6 +689,7 @@ if phase == "reference":
     seed_rotation(state)
     seed_environment(state)
     seed_grouping(state)
+    seed_short_id(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -640,6 +706,7 @@ elif phase == "candidate":
     wait_for("/healthz", 204)
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
+    verify_candidate_short_id(state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)
@@ -680,5 +747,6 @@ elif phase == "return":
     verify_rotation_on_return(state)
     verify_environments_on_return(state)
     verify_grouping_on_return(state)
+    verify_short_ids_on_return(state)
 else:
     raise SystemExit("Unknown replacement phase")

@@ -91,7 +91,7 @@ func (s *glitchTipV7Store) authenticateProject(ctx context.Context, projectID in
 }
 
 const glitchTipV7IssueQuery = `
-	SELECT i.id, i.title, x.count
+	SELECT i.id, i.title, x.count, COALESCE(i.short_id, -1)
 	FROM issue_events_issue i
 	JOIN projects_project p ON p.id = i.project_id
 	JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
@@ -102,13 +102,18 @@ func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64) ([]issue
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[issue])
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (issue, error) {
+		return scanGlitchTipV7Issue(row)
+	})
 }
 
 func (s *glitchTipV7Store) issue(ctx context.Context, projectID, issueID int64) (issue, error) {
+	return scanGlitchTipV7Issue(s.db.QueryRow(ctx, glitchTipV7IssueQuery+` AND i.id = $2`, projectID, issueID))
+}
+
+func scanGlitchTipV7Issue(row pgx.Row) (issue, error) {
 	var item issue
-	err := s.db.QueryRow(ctx, glitchTipV7IssueQuery+` AND i.id = $2`, projectID, issueID).
-		Scan(&item.ID, &item.Title, &item.Count)
+	err := row.Scan(&item.ID, &item.Title, &item.Count, &item.ShortNumber)
 	return item, err
 }
 

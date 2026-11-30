@@ -30,6 +30,22 @@
                 <p class="subtitle">Monitor application errors across your projects.</p>
               </div>
             </div>
+            {{if .Organizations}}
+            <section class="card create-card" aria-labelledby="lookup-heading">
+              <h2 id="lookup-heading">Find an issue by ID</h2>
+              <form action="/issues/lookup" method="get" class="create-form project-create-form">
+                <label for="lookup-organization">Organization</label>
+                <select id="lookup-organization" name="organization" required>
+                  {{range .Organizations}}
+                  <option value="{{.Slug}}">{{.Name}}</option>
+                  {{end}}
+                </select>
+                <label for="lookup-code">Short ID</label>
+                <input id="lookup-code" name="short_id" type="text" required maxlength="64" placeholder="MY-PROJECT-1A">
+                <button type="submit">Find issue</button>
+              </form>
+            </section>
+            {{end}}
             {{if .Teams}}
             <section class="card create-card" aria-labelledby="create-heading">
               <h2 id="create-heading">Create a project</h2>
@@ -185,6 +201,7 @@
                         <tr>
                           <td>
                             <a class="table-link" href="/projects/{{$projectID}}/issues/{{.ID}}">{{.Title}}</a>
+                            {{if .ShortID}}<small class="event-id">{{.ShortID}}</small>{{end}}
                         </td>
                         <td>{{.Count}}</td>
                       </tr>
@@ -304,7 +321,7 @@
           <main class="content">
             <div class="page-heading">
               <div>
-                <p class="eyebrow">ISSUE</p>
+                <p class="eyebrow">{{if .Issue.ShortID}}{{.Issue.ShortID}}{{else}}ISSUE{{end}}</p>
                 <h1>{{.Issue.Title}}</h1>
                 <p class="subtitle">{{.Issue.Count}} events · {{.Project.Name}}</p>
               </div>
