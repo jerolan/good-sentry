@@ -4593,6 +4593,104 @@ def verify_account_project_catalog(state, phase):
     print(f"REST account project catalog in {phase} preserved organization documents, isolation and cursors.")
 
 
+def scoped_created_project(state, root, org, team, payload, write_token, expected_slug, member, rate):
+    client = session_check.Browser(base)
+    document = client.document(root, 201, method="POST", payload=payload, headers=release_bearer(write_token))
+    assert document["name"] == payload["name"] and document["slug"] == expected_slug
+    assert document["platform"] == payload.get("platform") and document["eventThrottleRate"] == rate
+    assert document["isMember"] is member and document["firstEvent"] is None and "organization" not in document
+    detail = f"/api/0/projects/{org}/{expected_slug}/"
+    get_document = project_rest_document(detail, state["token"])
+    get_document.pop("organization")
+    assert_project_rest_document(document, {**get_document, "isMember": member})
+    keys = json.loads(request(detail + "keys/", headers=release_bearer(state["token"])))
+    assert len(keys) == 1 and keys[0]["projectID"] == int(document["id"])
+    assert urlsplit(keys[0]["dsn"]["public"]).path == "/" + document["id"]
+    return {"id": document["id"], "slug": expected_slug, "org": org, "team": team, "detail": detail,
+            "dsn": keys[0]["dsn"]["public"], "security_url": keys[0]["dsn"]["security"],
+            "document": get_document, "events": []}
+
+
+def verify_scoped_created_project(state, fixture, phase):
+    token = state["token"]
+    current = project_rest_document(fixture["detail"], token)
+    current.pop("organization")
+    assert (current["firstEvent"] is not None) == bool(fixture["events"])
+    assert_project_rest_document(current, {**fixture["document"], "firstEvent": current["firstEvent"]})
+    keys = json.loads(request(fixture["detail"] + "keys/", headers=release_bearer(token)))
+    assert [key["dsn"]["public"] for key in keys] == [fixture["dsn"]]
+    teams, _, count = read_catalog_page(fixture["detail"] + "teams/", token)
+    assert count == 1 and [team["slug"] for team in teams] == [fixture["team"]]
+    for transport, event_id, marker in fixture["events"]:
+        if phase == "candidate":
+            assert read_wire_capture_candidate(fixture, transport, event_id, marker) == event_id
+        else:
+            assert read_wire_capture_reference({**state, "org": fixture["org"]}, fixture, transport, event_id, marker) == event_id
+
+
+def verify_team_project_create(state, phase):
+    if phase == "reference":
+        state["team_project_create_api"] = {"projects": [], "role_projects": [], "name_projects": []}
+    fixtures = state["team_project_create_api"]
+    for old in fixtures["projects"] + fixtures["role_projects"] + fixtures["name_projects"]:
+        verify_scoped_created_project(state, old, phase)
+    if phase == "return":
+        recent = fixtures["projects"][-1]
+        record_project_api_event({**state, "org": recent["org"]}, recent, phase, "rest-project-returned-dsn")
+        for item in fixtures["projects"]:
+            verify_wire_capture_totals({**state, "org": item["org"]}, item, phase)
+        print("GlitchTip read REST-created projects, both sets of occurrences and the original DSNs after switching back.")
+        return
+
+    attached = state["project_team_attach_api"]
+    org, team = attached["org"], attached["initial"]["slug"]
+    root = f"/api/0/teams/{org}/{team}/projects/"
+    role_org, role_team = "team-link-role", attached["role_base"]["slug"]
+    role_root = f"/api/0/teams/{role_org}/{role_team}/projects/"
+    tokens = state["deploy_api"]["tokens"]
+    writer = tokens["project:write" if phase == "reference" else "project:admin"]
+    member_writer = tokens["member-project:write"]
+    client = session_check.Browser(base)
+    payload = {"name": "Café REST Create", "slug": "Ignored_Mixed", "platform": "python", "eventThrottleRate": "0"}
+    client.request(root, 403, method="POST", headers=release_bearer(state["token"]), payload=payload)
+    client.request(root, 403, method="POST", headers=release_bearer(member_writer), payload=payload)
+    client.request(f"/api/0/teams/{state['org']}/backend/projects/", 404, method="POST",
+                   headers=release_bearer(member_writer), payload=payload)
+    missing = root.replace(f"/{team}/", "/missing-project-team/")
+    client.request(missing, 404, method="POST", headers=release_bearer(writer), payload=payload)
+    client.request(root, 422, method="POST", headers=release_bearer(writer), payload={"slug": "missing-name"})
+    expected = "cafe-rest-create" if phase == "reference" else "cafe-rest-create-2"
+    item = scoped_created_project(state, root, org, team, payload, writer, expected, True, 0)
+    fixtures["projects"].append(item)
+    record_project_api_event({**state, "org": org}, item, phase, f"rest-project-{phase}-new-dsn")
+    if phase == "candidate":
+        prior = fixtures["projects"][0]
+        record_project_api_event({**state, "org": org}, prior, phase, "rest-project-candidate-original-dsn")
+    for project in fixtures["projects"]:
+        verify_wire_capture_totals({**state, "org": org}, project, phase)
+
+    role_payload = {"name": "New", "slug": None, "platform": None, "event_throttle_rate": 23}
+    role_slug = "new-1" if phase == "reference" else "new-1-2"
+    role_fixture = scoped_created_project(state, role_root, role_org, role_team, role_payload,
+                                          member_writer, role_slug, False, 23)
+    fixtures["role_projects"].append(role_fixture)
+    first_phase = phase == "reference"
+    for name, slug in (
+        ("日本語" if first_phase else "東京", "-2" if first_phase else "-3"),
+        ("A" * 64, "a" * 50 if first_phase else "a" * 48 + "-2"),
+    ):
+        name_fixture = scoped_created_project(state, root, org, team, {"name": name}, writer, slug, True, 0)
+        fixtures["name_projects"].append(name_fixture)
+
+    if phase == "candidate":
+        for invalid_rate in (None, 101):
+            client.request(root, 422, method="POST", headers=release_bearer(writer), payload={
+                "name": "Create Scope Rejected", "eventThrottleRate": invalid_rate,
+            })
+        request(f"/api/0/projects/{org}/create-scope-rejected/", 404, headers=release_bearer(state["token"]))
+    print(f"REST project create in {phase} generated slugs, roles, a team link and one working initial DSN.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -4701,6 +4799,7 @@ if phase == "reference":
     verify_team_project_catalog(state, "reference")
     verify_org_project_catalog(state, "reference")
     verify_account_project_catalog(state, "reference")
+    verify_team_project_create(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4790,6 +4889,7 @@ elif phase == "candidate":
     verify_team_project_catalog(state, "candidate")
     verify_org_project_catalog(state, "candidate")
     verify_account_project_catalog(state, "candidate")
+    verify_team_project_create(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4870,6 +4970,7 @@ elif phase == "return":
     verify_team_project_catalog(state, "return")
     verify_org_project_catalog(state, "return")
     verify_account_project_catalog(state, "return")
+    verify_team_project_create(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

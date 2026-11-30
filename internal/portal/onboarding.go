@@ -107,7 +107,10 @@ func (s *glitchTipV7Store) createProject(ctx context.Context, input projectInput
 	if utf8.RuneCountInString(input.Name) > 64 {
 		return 0, errSharedProjectName
 	}
-	key := randomEventID()
+	var platform *string
+	if input.Platform != "" {
+		platform = &input.Platform
+	}
 	var projectID int64
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var organizationID int64
@@ -116,21 +119,27 @@ func (s *glitchTipV7Store) createProject(ctx context.Context, input projectInput
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `
-			INSERT INTO projects_project (organization_id, name, slug, platform,
-				created, scrub_ip_addresses, is_deleted, event_throttle_rate)
-			VALUES ($1, $2, $3, NULLIF($4, ''), CURRENT_TIMESTAMP, true, false, 0)
-			RETURNING id`, organizationID, input.Name, input.Slug, input.Platform).Scan(&projectID)
+		err = tx.QueryRow(ctx, insertGlitchTipProjectSQL+" RETURNING id",
+			organizationID, input.Name, input.Slug, platform, 0).Scan(&projectID)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO teams_team_projects (team_id, project_id) VALUES ($1, $2)", input.TeamID, projectID); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO projects_projectkey (project_id, public_key, name, created, is_active)
-			VALUES ($1, $2::text::uuid, '', CURRENT_TIMESTAMP, true)`, projectID, key)
-		return err
+		return addGlitchTipProjectRelations(ctx, tx, input.TeamID, projectID)
 	})
 	return projectID, err
+}
+
+const insertGlitchTipProjectSQL = `
+	INSERT INTO projects_project (organization_id, name, slug, platform,
+		created, scrub_ip_addresses, is_deleted, event_throttle_rate)
+	VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP, true, false, $5)`
+
+func addGlitchTipProjectRelations(ctx context.Context, tx pgx.Tx, teamID, projectID int64) error {
+	if _, err := tx.Exec(ctx, "INSERT INTO teams_team_projects (team_id, project_id) VALUES ($1, $2)", teamID, projectID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO projects_projectkey (project_id, public_key, name, created, is_active)
+		VALUES ($1, $2::text::uuid, '', CURRENT_TIMESTAMP, true)`, projectID, randomEventID())
+	return err
 }

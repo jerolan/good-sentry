@@ -162,6 +162,9 @@ func readProjectAPIUpdate(fields map[string]json.RawMessage) (projectAPIUpdate, 
 		}
 		if update.slug == nil || *update.slug == "" {
 			slug := projectSlugFromName(update.name)
+			if slug == "" {
+				slug = "project"
+			}
 			update.slug = &slug
 		}
 		if !validGlitchTipAPIText(*update.slug, 50) || !projectRESTSlugPattern.MatchString(*update.slug) {
@@ -210,12 +213,8 @@ func projectSlugFromName(name string) string {
 	}
 	slug := strings.Trim(value.String(), "-_")
 	slug = strings.TrimRight(slug[:min(len(slug), 50)], "-_")
-	switch slug {
-	case "":
-		return "project"
-	case "new":
+	if slug == "new" {
 		return "new-1"
-	default:
-		return slug
 	}
+	return slug
 }
