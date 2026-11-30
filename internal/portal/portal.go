@@ -106,6 +106,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.eventStore = shared
 		p.sharedAccounts = shared
 		operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
+		mux.HandleFunc("GET /api/0/users/{user}/{$}", p.accountProfileAPI)
 		operator.HandleFunc("GET "+accountTokenPortalPath, p.accountTokensPage)
 		operator.HandleFunc("GET "+accountTokenPortalPath+"/{token}", p.accountTokenValuePage)
 		operator.HandleFunc("GET "+accountTokenPortalFormPath, p.accountTokenCreateForm)

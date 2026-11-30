@@ -5489,6 +5489,76 @@ def verify_account_token_portal_revocation(state, phase):
     print(f"Account token portal revocation in {phase} preserved the control token and isolated the owner.")
 
 
+
+def seed_account_profile_details():
+    path = "/api/0/users/me/"
+    accounts = {}
+    for service in ("first", "second"):
+        browser, credentials = session_check.reference_signup(base, f"profile-{service}@example.com")
+        browser.document("/api/0/api-tokens/", 201, method="POST", payload={
+            "label": f"Profile {service} reader", "scopes": [],
+        })
+        if service == "first":
+            options = {"timezone": "America/Mexico_City", "stacktraceOrder": 1, "language": "es",
+                       "clock24Hours": True, "preferredTheme": "dark"}
+            changed = browser.document(path, method="PUT", payload={"name": "Shared Profile Owner", "options": options})
+            assert changed["options"] == options and changed["name"] == "Shared Profile Owner"
+        accounts[service] = {"credentials": credentials}
+    return accounts
+
+
+def account_profile_snapshot(document):
+    assert set(document) == {"id", "name", "email", "username", "lastLogin", "dateJoined", "isActive",
+                             "isSuperuser", "hasPasswordAuth", "options", "identities", "chatwootIdentifierHash"}
+    assert set(document["options"]) == {"timezone", "stacktraceOrder", "language", "clock24Hours", "preferredTheme"}
+    assert document["isActive"] is True and document["isSuperuser"] is False
+    assert document["username"] == document["email"] and document["hasPasswordAuth"] is True
+    assert document["chatwootIdentifierHash"] is None
+    assert document["lastLogin"] is not None and document["lastLogin"].endswith("Z")
+    for identity in document["identities"]:
+        assert set(identity) == {"id", "uid", "provider", "username", "email", "lastLogin", "dateJoined"}
+    return {key: value for key, value in document.items() if key != "lastLogin"}
+
+
+def verify_account_profile_details(state, phase):
+    root = "/api/0/users/"
+    path = root + "me/"
+    if phase == "reference":
+        state["account_profile_details"] = seed_account_profile_details()
+    accounts = state["account_profile_details"]
+    first = sign_in_for_account_token_catalog(accounts["first"], phase)
+    second = sign_in_for_account_token_catalog(accounts["second"], phase)
+    public = session_check.Browser(base)
+    first_doc, second_doc = first.document(path), second.document(path)
+    assert first_doc["id"] != second_doc["id"]
+    assert first_doc["email"] == accounts["first"]["credentials"]["email"]
+    assert second_doc["email"] == accounts["second"]["credentials"]["email"]
+    if phase == "reference":
+        accounts["expected"] = [account_profile_snapshot(first_doc), account_profile_snapshot(second_doc)]
+    else:
+        assert [account_profile_snapshot(first_doc), account_profile_snapshot(second_doc)] == accounts["expected"]
+
+    numeric_self = root + first_doc["id"] + "/"
+    numeric_other = root + second_doc["id"] + "/"
+    assert first.document(numeric_self) == first_doc
+    assert first.document(numeric_other) == first_doc
+    first.request(root + "not-a-user/", 422)
+    public.request(path, 401)
+    if phase == "candidate":
+        public.request(path, 401, headers=candidate_authorization())
+        with first.opener.open(base + path, timeout=5) as reply:
+            assert "no-store" in reply.headers.get("Cache-Control", "")
+    token = second.document("/api/0/api-tokens/")[0]
+    assert token["scopes"] == []
+    headers = release_bearer(token["token"])
+    assert public.document(path, headers=headers) == second_doc
+    assert first.document(path, headers=headers) == second_doc
+    invalid = release_bearer("0" * 64)
+    public.request(path, 401, headers=invalid)
+    assert first.document(path, headers=invalid) == first_doc
+    print(f"REST account profile in {phase} preserved profile data and authenticating-account isolation.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5608,6 +5678,7 @@ if phase == "reference":
     verify_account_token_revocation(state, "reference")
     verify_account_token_portal_creation(state, "reference")
     verify_account_token_portal_revocation(state, "reference")
+    verify_account_profile_details(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5709,6 +5780,7 @@ elif phase == "candidate":
     verify_account_token_portal(state)
     verify_account_token_portal_creation(state, "candidate")
     verify_account_token_portal_revocation(state, "candidate")
+    verify_account_profile_details(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5800,6 +5872,7 @@ elif phase == "return":
     verify_account_token_revocation(state, "return")
     verify_account_token_portal_creation(state, "return")
     verify_account_token_portal_revocation(state, "return")
+    verify_account_profile_details(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

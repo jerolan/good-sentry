@@ -200,6 +200,13 @@ func verifyReferencePassword(password, encoded string) bool {
 	return err == nil && subtle.ConstantTimeCompare(actual, expected) == 1
 }
 
+const sharedAccountSessionSQL = `
+WITH current_account AS (
+	SELECT u.id FROM users_user u
+	WHERE u.id = $1 AND u.is_active AND sha256(convert_to(u.password, 'UTF8')) = $2
+		AND NOT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = u.id)
+)`
+
 func (s *glitchTipV7Store) browserAccountCurrent(ctx context.Context, identity browserIdentity) (bool, error) {
 	var encoded string
 	err := s.db.QueryRow(ctx, `

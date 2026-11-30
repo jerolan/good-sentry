@@ -15,14 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const accountTokenWriteSessionSQL = `
-WITH current_account AS (
-	SELECT u.id FROM users_user u
-	WHERE u.id = $1 AND u.is_active AND sha256(convert_to(u.password, 'UTF8')) = $2
-		AND NOT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = u.id)
-)`
-
-const accountTokenCreateSQL = accountTokenWriteSessionSQL + `,
+const accountTokenCreateSQL = sharedAccountSessionSQL + `,
 inserted AS (
 	INSERT INTO api_tokens_apitoken (user_id, token, label, scopes, created)
 	SELECT id, $3, $4, $5, clock_timestamp()
@@ -31,7 +24,7 @@ inserted AS (
 )
 SELECT t.id, ` + glitchTipAccountTokenDateSQL + ` FROM inserted t`
 
-const accountTokenRevokeSQL = accountTokenWriteSessionSQL + `,
+const accountTokenRevokeSQL = sharedAccountSessionSQL + `,
 removed AS (
 	DELETE FROM api_tokens_apitoken AS t
 	USING current_account AS a
