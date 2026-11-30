@@ -223,21 +223,30 @@
                   <p class="muted">Errors grouped by issue.</p>
                 </div>
               </div>
-              {{if or .Environments .Environment}}
-                <form action="/projects/{{.Project.ID}}" method="get" class="issue-environment-filter">
-                  <label for="issue-environment">
-                    Environment
-                    <select id="issue-environment" name="environment">
-                      <option value="">All environments</option>
-                      {{if .OtherEnvironment}}<option value="{{.OtherEnvironment}}" selected hidden>{{.OtherEnvironment}}</option>{{end}}
-                      {{range .Environments}}
-                      <option value="{{.Name}}"{{if eq $.Environment .Name}} selected{{end}}>{{.Name}}</option>
-                      {{end}}
-                    </select>
-                  </label>
-                  <button type="submit">Filter issues</button>
-                </form>
-              {{end}}
+              <form action="/projects/{{.Project.ID}}" method="get" class="issue-environment-filter">
+                <label for="issue-status-filter">
+                  Status
+                  <select id="issue-status-filter" name="status">
+                    <option value="">All statuses</option>
+                    {{range .StatusOptions}}
+                    <option value="{{.Code}}"{{if eq $.Status .Code}} selected{{end}}>{{.Label}}</option>
+                    {{end}}
+                  </select>
+                </label>
+                {{if or .Environments .Environment}}
+                <label for="issue-environment">
+                  Environment
+                  <select id="issue-environment" name="environment">
+                    <option value="">All environments</option>
+                    {{if .OtherEnvironment}}<option value="{{.OtherEnvironment}}" selected hidden>{{.OtherEnvironment}}</option>{{end}}
+                    {{range .Environments}}
+                    <option value="{{.Name}}"{{if eq $.Environment .Name}} selected{{end}}>{{.Name}}</option>
+                    {{end}}
+                  </select>
+                </label>
+                {{end}}
+                <button type="submit">Filter issues</button>
+              </form>
               {{if .Issues}}
                 <div class="table-wrap">
                   <table>
@@ -265,7 +274,9 @@
               </div>
             {{else}}
               <div class="empty">
-                {{if .Environment}}
+                {{if .Status}}
+                <strong>No issues match these filters</strong>
+                {{else if .Environment}}
                 <strong>No issues in {{.Environment}}</strong>
                 {{else}}
                 <strong>No issues yet</strong>

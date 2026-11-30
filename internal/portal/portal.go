@@ -342,7 +342,17 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid environment name", http.StatusBadRequest)
 		return
 	}
-	issues, err := p.issues(r.Context(), projectID, environment)
+	statusCode := r.URL.Query().Get("status")
+	var selectedStatus *issueStatus
+	if statusCode != "" {
+		value, valid := parseIssueStatus(statusCode)
+		if !valid {
+			http.Error(w, "Invalid issue status filter", http.StatusBadRequest)
+			return
+		}
+		selectedStatus = &value
+	}
+	issues, err := p.issues(r.Context(), projectID, environment, selectedStatus)
 	if err != nil {
 		readError(w, r, "list issues", err)
 		return
@@ -388,7 +398,9 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		Environments     []projectEnvironment
 		Environment      string
 		OtherEnvironment string
-	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil, environments, environment, otherEnvironment})
+		Status           string
+		StatusOptions    []issueStatus
+	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:]})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

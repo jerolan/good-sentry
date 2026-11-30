@@ -2716,6 +2716,69 @@ def verify_person_assignment_on_return(state):
     print("GlitchTip read the same user IDs assigned by GoodSentry on the original issues.")
 
 
+def expect_reference_status_filter(state, group, status, environment, expected):
+    filters = {"project": group["id"], "query": "is:" + status}
+    if environment:
+        filters["environment"] = environment
+    path = f"/api/0/organizations/{state['org']}/issues/?" + urlencode(filters)
+    headers = {"Authorization": "Bearer " + state["token"]}
+    document = json.loads(request(path, headers=headers))
+    assert {str(issue["id"]): int(issue["count"]) for issue in document} == expected
+
+
+def seed_issue_status_filter(state):
+    group = state["environment_filter"]
+    reference_status(state, group["ordinary"], "resolved")
+    reference_status(state, group["different"], "ignored")
+    expect_reference_status_filter(state, group, "resolved", "filter-preprod", {group["ordinary"]: 2})
+    expect_reference_status_filter(state, group, "ignored", "filter-production", {group["different"]: 1})
+    expect_reference_status_filter(state, group, "ignored", "filter-preprod", {})
+    expect_reference_status_filter(state, group, "unresolved", "", {})
+    print("GlitchTip intersected issue state with environment and kept the issue's total occurrence count.")
+
+
+def expect_candidate_status_filter(state, status, environment, expected):
+    group = state["environment_filter"]
+    prefix = f"/projects/{group['id']}"
+    query = urlencode({"status": status, "environment": environment})
+    page = html.unescape(request(prefix + "?" + query, headers=candidate_authorization()))
+    assert 'id="issue-status-filter"' in page, "GoodSentry did not offer issue status filtering"
+    assert f'value="{status}" selected' in page
+    if environment:
+        assert f'value="{environment}" selected' in page
+    rows = re.findall(
+        r'<a class="table-link" href="' + re.escape(prefix) + r'/issues/([0-9]+)">.*?</td>\s*<td>([0-9]+)</td>',
+        page, re.S,
+    )
+    assert {issue_id: int(count) for issue_id, count in rows} == expected
+    if not rows:
+        assert "No issues match these filters" in page
+
+
+def verify_candidate_status_filters_before_event(state):
+    group = state["environment_filter"]
+    expect_candidate_status_filter(state, "resolved", "filter-preprod", {group["ordinary"]: 2})
+    expect_candidate_status_filter(state, "ignored", "filter-production", {group["different"]: 1})
+    expect_candidate_status_filter(state, "ignored", "filter-preprod", {})
+    expect_candidate_status_filter(state, "unresolved", "", {})
+
+
+def verify_candidate_status_filters_after_event(state):
+    group = state["environment_filter"]
+    expect_candidate_status_filter(state, "resolved", "filter-preprod", {})
+    expect_candidate_status_filter(state, "unresolved", "filter-preprod", {group["ordinary"]: 3})
+    expect_candidate_status_filter(state, "ignored", "filter-production", {group["different"]: 1})
+    print("GoodSentry moved the reopened issue into the unresolved filter with its original issue ID and all occurrences.")
+
+
+def verify_status_filters_on_return(state):
+    group = state["environment_filter"]
+    expect_reference_status_filter(state, group, "resolved", "filter-preprod", {})
+    expect_reference_status_filter(state, group, "unresolved", "filter-preprod", {group["ordinary"]: 3})
+    expect_reference_status_filter(state, group, "ignored", "filter-production", {group["different"]: 1})
+    print("GlitchTip retained status and environment filtering over GoodSentry's new occurrence.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -2728,6 +2791,7 @@ if phase == "reference":
     seed_grouping(state)
     seed_short_id(state)
     seed_environment_filter(state)
+    seed_issue_status_filter(state)
     seed_issue_status(state)
     seed_sdk_release(state)
     seed_manual_release(state)
@@ -2772,7 +2836,9 @@ elif phase == "candidate":
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
     verify_candidate_short_id(state)
+    verify_candidate_status_filters_before_event(state)
     verify_candidate_environment_filter(state)
+    verify_candidate_status_filters_after_event(state)
     verify_candidate_issue_status(state)
     verify_candidate_sdk_release(state)
     verify_candidate_manual_release(state)
@@ -2843,6 +2909,7 @@ elif phase == "return":
     verify_grouping_on_return(state)
     verify_short_ids_on_return(state)
     verify_environment_filter_on_return(state)
+    verify_status_filters_on_return(state)
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

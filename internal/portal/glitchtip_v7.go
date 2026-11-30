@@ -116,8 +116,9 @@ const glitchTipV7IssueScope = `
 	JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
 	WHERE p.id = $1 AND NOT p.is_deleted AND NOT i.is_deleted`
 
-func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64, environment string) ([]issue, error) {
+func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64, environment string, status *issueStatus) ([]issue, error) {
 	rows, err := s.db.Query(ctx, glitchTipV7IssueFields+glitchTipV7IssueScope+`
+		AND ($3::smallint IS NULL OR x.status = $3)
 		AND ($2 = '' OR EXISTS (
 			SELECT 1 FROM issue_events_issuetag t
 			JOIN issue_events_tagkey k ON k.id = t.tag_key_id
@@ -129,7 +130,7 @@ func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64, environm
 			SELECT 1 FROM issue_events_issueevent e WHERE e.issue_id = i.id
 				AND e.organization_id = p.organization_id AND e.tags->>'environment' = $2
 		))
-		ORDER BY x.last_seen DESC, i.id DESC`, projectID, environment)
+		ORDER BY x.last_seen DESC, i.id DESC`, projectID, environment, status)
 	if err != nil {
 		return nil, err
 	}

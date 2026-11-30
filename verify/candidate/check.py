@@ -226,6 +226,33 @@ def verify_native_issue_filter(state):
     assert "No issues in unknown-environment" in page
     print("Native issue environment filter preserved totals and excluded the unrelated issue.")
 
+def set_native_project_filter_states(state):
+    for key, status in (("group", "resolved"), ("unrelated", "ignored")):
+        assert request(state[key] + "/status", urlencode({"status": status}).encode())[0] == 303
+    verify_native_status_filter(state, "resolved")
+    assert request(state["group"] + "/status", b"status=unresolved")[0] == 303
+    verify_native_status_filter(state, "unresolved")
+    get(state["project"] + "?status=not-a-status", expected=400)
+
+
+def verify_native_status_filter(state, status):
+    prefix = state["project"]
+    def filtered(query_status, environment):
+        query = urlencode({"status": query_status, "environment": environment})
+        page = html.unescape(get(prefix + "?" + query))
+        assert 'id="issue-status-filter"' in page
+        assert f'value="{query_status}" selected' in page
+        assert f'value="{environment}" selected' in page
+        return page
+
+    body = filtered(status, "native-filter-preprod")
+    row = next(row for row in re.findall(r"<tr>(.*?)</tr>", body, re.S) if state["group"] in row)
+    assert "<td>2</td>" in row and state["unrelated"] + '"' not in body
+    assert state["unrelated"] + '"' in filtered("ignored", "native-filter-production")
+    assert "No issues match these filters" in filtered("ignored", "native-filter-preprod")
+    print("Native status and environment filters preserved issue totals.")
+
+
 def observe_native_issue_status():
     project = create_project("native triage")
     dsn = project_dsn(project)
@@ -760,6 +787,7 @@ if phase == "create":
     verify_native_reports(stackless_project, report_ids)
     environment = observe_native_environment(stackless_project, projects[1])
     issue_filter = observe_native_issue_filter()
+    set_native_project_filter_states(issue_filter)
     triage = observe_native_issue_status()
     assign_native_issue_team(triage)
     write_native_issue_comment(triage)
@@ -795,6 +823,7 @@ elif phase == "verify":
     verify_native_rotation(state["rotation"])
     verify_native_environment(state["environment"])
     verify_native_issue_filter(state["issue_filter"])
+    verify_native_status_filter(state["issue_filter"], "unresolved")
     verify_native_issue_status(state["triage"])
     verify_native_issue_team(state["triage"])
     verify_native_issue_comment(state["triage"])

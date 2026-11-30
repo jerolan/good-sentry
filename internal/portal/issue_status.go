@@ -16,6 +16,17 @@ const (
 	issueIgnored
 )
 
+var issueStatusOptions = [...]issueStatus{issueUnresolved, issueResolved, issueIgnored}
+
+func parseIssueStatus(code string) (issueStatus, bool) {
+	for _, status := range issueStatusOptions {
+		if status.Code() == code {
+			return status, true
+		}
+	}
+	return issueUnresolved, false
+}
+
 func (s issueStatus) Code() string {
 	switch s {
 	case issueUnresolved:
@@ -96,15 +107,8 @@ func (p *portal) setIssueStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid issue status form", http.StatusBadRequest)
 		return
 	}
-	var status issueStatus
-	switch r.PostForm.Get("status") {
-	case "unresolved":
-		status = issueUnresolved
-	case "resolved":
-		status = issueResolved
-	case "ignored":
-		status = issueIgnored
-	default:
+	status, valid := parseIssueStatus(r.PostForm.Get("status"))
+	if !valid {
 		http.Error(w, "Invalid issue status", http.StatusBadRequest)
 		return
 	}
