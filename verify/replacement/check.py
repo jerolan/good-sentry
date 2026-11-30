@@ -5206,6 +5206,70 @@ def verify_account_token_catalog(state, phase):
     print(f"API token catalogue in {phase} preserved account isolation, cursor exchange and exact token digests.")
 
 
+
+def verify_account_token_creation(state, phase):
+    root = "/api/0/api-tokens/"
+    account = state["session_fixture"]["account"]
+    owner = sign_in_for_account_token_catalog(account, phase)
+    other = sign_in_for_account_token_catalog(state["account_token_catalog"]["empty"], phase)
+    own_project = f"/api/0/projects/{account['org']}/{account['project']['slug']}/"
+    foreign_project = state.get("token_create_foreign_project",
+                                f"/api/0/projects/{state['org']}/synthetic-backend/")
+    rows, _, _ = read_catalog_page_with(owner.opener, root, {}, no_store=(phase == "candidate"))
+    if phase == "reference":
+        state["account_token_creation"] = {
+            "baseline": [account_token_metadata(row) for row in rows], "created": [],
+        }
+    fixture = state["account_token_creation"]
+    public = session_check.Browser(base)
+    if phase != "candidate":
+        public.request(session_check.SESSION_API, 401)
+
+    def verify_catalog():
+        records, _, hits = read_catalog_page_with(owner.opener, root, {}, no_store=(phase == "candidate"))
+        expected = fixture["baseline"] + fixture["created"]
+        assert hits == len(expected)
+        assert {row["id"]: account_token_metadata(row) for row in records} == {
+            row["id"]: row for row in expected
+        }, "Owner token set or digest changed"
+        created = {row["id"] for row in fixture["created"]}
+        for record in records:
+            if record["id"] not in created:
+                continue
+            headers = release_bearer(record["token"])
+            if "project:read" in record["scopes"]:
+                project = public.document(own_project, headers=headers)
+                assert str(project["id"]) == str(account["project"]["id"])
+                public.request(foreign_project, 404, headers=headers)
+            else:
+                public.request(own_project, 403, headers=headers)
+        expect_account_token_page(other, root, [], 0, phase)
+
+    verify_catalog()
+    if phase != "return":
+        label = f"Own project reader ({phase})"
+        payload = {"label": label, "scopes": ["org:read", "project:read", "project:read"]}
+        read = owner.document(root, 201, method="POST", payload=payload)
+        assert read["label"] == label and read["scopes"] == ["project:read", "org:read"]
+        public.request(root, 401, method="POST", payload=payload)
+        public.request(root, 401, method="POST", payload=payload, headers=release_bearer(read["token"]))
+        if phase == "candidate":
+            public.request(root, 401, method="POST", payload=payload, headers=candidate_authorization())
+            owner.request(root, 403, method="POST", payload=payload,
+                          headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+            owner.request(root, 415, method="POST", form={"label": label, "scopes": "1"})
+        mask = owner.document(root, 201, method="POST", payload={"label": None, "scopes": 1})
+        assert mask["label"] == "" and mask["scopes"] == ["project:read"]
+        empty = owner.document(root, 201, method="POST", payload={"scopes": []})
+        assert empty["label"] == "" and empty["scopes"] == []
+        fixture["created"].extend(account_token_metadata(record) for record in (read, mask, empty))
+        for invalid in ({"scopes": ["no-such-scope"]}, {"label": "Missing scopes"},
+                        {"scopes": None}, {"label": "L" * 256, "scopes": ["project:read"]}):
+            owner.request(root, 422, method="POST", payload=invalid)
+        verify_catalog()
+    print(f"Account token creation in {phase} preserved ownership, exact digests and scoped project use.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5321,6 +5385,7 @@ if phase == "reference":
     verify_project_portal_team_unlink(state, "reference")
     verify_project_portal_delete(state, "reference")
     verify_account_token_catalog(state, "reference")
+    verify_account_token_creation(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5417,6 +5482,7 @@ elif phase == "candidate":
     verify_project_portal_team_unlink(state, "candidate")
     verify_project_portal_delete(state, "candidate")
     verify_account_token_catalog(state, "candidate")
+    verify_account_token_creation(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5504,6 +5570,7 @@ elif phase == "return":
     verify_project_portal_team_unlink(state, "return")
     verify_project_portal_delete(state, "return")
     verify_account_token_catalog(state, "return")
+    verify_account_token_creation(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

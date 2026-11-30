@@ -98,11 +98,13 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	}
 	operator := http.NewServeMux()
 	mux := http.NewServeMux()
+	crossOrigin := http.NewCrossOriginProtection()
 	if storage == StorageGlitchTipV7 {
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
 		p.eventStore = shared
 		p.sharedAccounts = shared
 		operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
+		mux.Handle("POST /api/0/api-tokens/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.createAccountToken), true)))
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
 		mux.HandleFunc("PUT /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
 		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/{$}", p.deleteProjectAPI)
@@ -214,10 +216,9 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	mux.HandleFunc("GET "+feedbackWidgetPath+"{$}", p.embedFeedback)
 	mux.HandleFunc("POST "+feedbackWidgetPath+"{$}", p.embedFeedback)
 	mux.HandleFunc("GET /login", p.showLogin)
-	crossOrigin := http.NewCrossOriginProtection()
 	mux.Handle("POST /login", crossOrigin.Handler(http.HandlerFunc(p.signIn)))
 	mux.Handle("POST /logout", crossOrigin.Handler(http.HandlerFunc(p.signOut)))
-	mux.Handle("/", crossOrigin.Handler(p.authenticate(operator)))
+	mux.Handle("/", crossOrigin.Handler(p.authenticate(operator, false)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -226,7 +227,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	})
 }
 
-func (p *portal) authenticate(next http.Handler) http.Handler {
+func (p *portal) authenticate(next http.Handler, allowAccountWrite bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		token := sessionToken(r)
@@ -240,7 +241,7 @@ func (p *portal) authenticate(next http.Handler) http.Handler {
 			if !active {
 				p.sessions.remove(token)
 				present = false
-			} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			} else if !allowAccountWrite && r.Method != http.MethodGet && r.Method != http.MethodHead {
 				http.Error(w, "This account has read access", http.StatusForbidden)
 				return
 			}

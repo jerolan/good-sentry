@@ -1,0 +1,116 @@
+package portal
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"mime"
+	"net/http"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const accountTokenCreateSQL = `
+WITH inserted AS (
+	INSERT INTO api_tokens_apitoken (user_id, token, label, scopes, created)
+	SELECT u.id, $3, $4, $5, clock_timestamp()
+	FROM users_user u
+	WHERE u.id = $1 AND u.is_active AND sha256(convert_to(u.password, 'UTF8')) = $2
+		AND NOT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = u.id)
+	RETURNING id, created
+)
+SELECT t.id, ` + glitchTipAccountTokenDateSQL + ` FROM inserted t`
+
+type accountTokenDocument struct {
+	ID      int64    `json:"id"`
+	Label   string   `json:"label"`
+	Created string   `json:"created"`
+	Scopes  []string `json:"scopes"`
+	Token   string   `json:"token"`
+}
+
+func (p *portal) createAccountToken(w http.ResponseWriter, r *http.Request) {
+	setGlitchTipAPIHeaders(w)
+	session, _ := currentBrowserSession(r.Context())
+	if session.accountID <= 0 {
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeGlitchTipAPIError(w, http.StatusUnsupportedMediaType, "Expected application/json.")
+		return
+	}
+
+	var record accountTokenDocument
+	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	if fields == nil {
+		writeAccountTokenValidation(w, "msg", "Expected a JSON object.")
+		return
+	}
+	if value, ok := fields["label"]; ok && (json.Unmarshal(value, &record.Label) != nil ||
+		!validGlitchTipAPIText(record.Label, 255)) {
+		writeAccountTokenValidation(w, "msg", "Label must contain at most 255 valid characters.")
+		return
+	}
+	mask, valid := readAccountTokenScopes(fields["scopes"])
+	if !valid {
+		writeAccountTokenValidation(w, "scopes", "Invalid scope")
+		return
+	}
+
+	var secret [32]byte
+	rand.Read(secret[:])
+	record.Token = hex.EncodeToString(secret[:])
+	record.Scopes = make([]string, 0)
+	for index, name := range glitchTipAccountTokenScopes {
+		if mask&(1<<index) != 0 {
+			record.Scopes = append(record.Scopes, name)
+		}
+	}
+	err = p.db.QueryRow(r.Context(), accountTokenCreateSQL, session.accountID,
+		session.passwordVersion[:], record.Token, record.Label, mask).Scan(&record.ID, &record.Created)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "account token creation failed")
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(record)
+}
+
+func readAccountTokenScopes(raw json.RawMessage) (int64, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	if raw[0] != '[' {
+		mask := int64(-1)
+		err := json.Unmarshal(raw, &mask)
+		return mask, err == nil && mask >= 0 && mask < 1<<len(glitchTipAccountTokenScopes)
+	}
+	var scopes []string
+	if json.Unmarshal(raw, &scopes) != nil {
+		return 0, false
+	}
+	var mask int64
+	for _, scope := range scopes {
+		index := slices.Index(glitchTipAccountTokenScopes, scope)
+		if index < 0 {
+			return 0, false
+		}
+		mask |= 1 << index
+	}
+	return mask, true
+}
+
+func writeAccountTokenValidation(w http.ResponseWriter, field, detail string) {
+	w.WriteHeader(http.StatusUnprocessableEntity)
+	_ = json.NewEncoder(w).Encode(map[string][]map[string]string{"detail": {{field: detail}}})
+}

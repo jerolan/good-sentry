@@ -16,6 +16,12 @@ var glitchTipAccountTokenScopes = []string{
 	"member:read", "member:write", "member:admin",
 }
 
+const glitchTipAccountTokenDateSQL = `to_char(t.created AT TIME ZONE 'UTC',
+	CASE WHEN t.created = date_trunc('second', t.created)
+		THEN 'YYYY-MM-DD"T"HH24:MI:SS"Z"'
+		ELSE 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+	END)`
+
 func (p *portal) accountTokenCatalog(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	accountID := currentAccountID(r.Context())
@@ -54,11 +60,7 @@ SELECT (SELECT count(*) FROM (SELECT 1 FROM owned_tokens LIMIT %d) AS counted),
 		SELECT jsonb_agg(jsonb_build_object(
 			'id', t.id, 'position', t.created, 'document', jsonb_build_object(
 				'id', t.id,
-				'created', to_char(t.created AT TIME ZONE 'UTC',
-					CASE WHEN t.created = date_trunc('second', t.created)
-						THEN 'YYYY-MM-DD"T"HH24:MI:SS"Z"'
-						ELSE 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
-					END),
+				'created', `+glitchTipAccountTokenDateSQL+`,
 				'label', t.label,
 				'scopes', ARRAY(
 					SELECT name FROM unnest($7::text[]) WITH ORDINALITY AS flags(name, bit)
