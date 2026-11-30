@@ -24,12 +24,6 @@ type projectKeyView struct {
 	SecurityURL string
 }
 
-type projectKeyManager interface {
-	canManageProjectKeys(context.Context, int64) (bool, error)
-	addProjectKey(context.Context, int64, string) error
-	revokeProjectKey(context.Context, int64, int64) error
-}
-
 func (s *nativeStore) projectKeys(ctx context.Context, projectID int64) ([]projectKey, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT id, public_key, name, true FROM project_keys
@@ -40,7 +34,7 @@ func (s *nativeStore) projectKeys(ctx context.Context, projectID int64) ([]proje
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectKey])
 }
 
-func (s *nativeStore) canManageProjectKeys(context.Context, int64) (bool, error) {
+func (s *nativeStore) canEditProject(context.Context, int64) (bool, error) {
 	return true, nil
 }
 
@@ -91,7 +85,7 @@ func (s *glitchTipV7Store) projectKeys(ctx context.Context, projectID int64) ([]
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectKey])
 }
 
-const glitchTipManageProjectKeys = `
+const glitchTipProjectEditScope = `
 	SELECT 1 FROM projects_project p
 	JOIN organizations_ext_organization o ON o.id = p.organization_id
 	JOIN organizations_ext_organizationuser m ON m.organization_id = o.id
@@ -99,9 +93,9 @@ const glitchTipManageProjectKeys = `
 	WHERE p.id = $1 AND u.email = $2 AND u.is_active
 		AND NOT p.is_deleted AND NOT o.is_deleted AND m.role IN (1, 2, 3)`
 
-func (s *glitchTipV7Store) canManageProjectKeys(ctx context.Context, projectID int64) (bool, error) {
+func (s *glitchTipV7Store) canEditProject(ctx context.Context, projectID int64) (bool, error) {
 	var allowed bool
-	err := s.db.QueryRow(ctx, "SELECT EXISTS ("+glitchTipManageProjectKeys+")", projectID, s.operatorEmail).Scan(&allowed)
+	err := s.db.QueryRow(ctx, "SELECT EXISTS ("+glitchTipProjectEditScope+")", projectID, s.operatorEmail).Scan(&allowed)
 	return allowed, err
 }
 
@@ -110,7 +104,7 @@ func (s *glitchTipV7Store) addProjectKey(ctx context.Context, projectID int64, n
 	return s.db.QueryRow(ctx, `
 		INSERT INTO projects_projectkey (project_id, public_key, name, created, is_active)
 		SELECT $1, $3::text::uuid, $4, CURRENT_TIMESTAMP, true
-		WHERE EXISTS (`+glitchTipManageProjectKeys+`) RETURNING id`,
+		WHERE EXISTS (`+glitchTipProjectEditScope+`) RETURNING id`,
 		projectID, s.operatorEmail, randomEventID(), name).Scan(&id)
 }
 
@@ -118,7 +112,7 @@ func (s *glitchTipV7Store) revokeProjectKey(ctx context.Context, projectID, keyI
 	var id int64
 	return s.db.QueryRow(ctx, `
 		DELETE FROM projects_projectkey WHERE project_id = $1 AND id = $3
-		AND EXISTS (`+glitchTipManageProjectKeys+`) RETURNING id`, projectID, s.operatorEmail, keyID).Scan(&id)
+		AND EXISTS (`+glitchTipProjectEditScope+`) RETURNING id`, projectID, s.operatorEmail, keyID).Scan(&id)
 }
 
 func (p *portal) projectKeyView(projectID int64, key projectKey) projectKeyView {
@@ -144,7 +138,7 @@ func (p *portal) addProjectKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := positiveID(r.PathValue("project"))
-	if err := p.keyManager.addProjectKey(r.Context(), projectID, name); err != nil {
+	if err := p.projectEditor.addProjectKey(r.Context(), projectID, name); err != nil {
 		readError(w, r, "add project key", err)
 		return
 	}
@@ -154,7 +148,7 @@ func (p *portal) addProjectKey(w http.ResponseWriter, r *http.Request) {
 func (p *portal) revokeProjectKey(w http.ResponseWriter, r *http.Request) {
 	keyID := positiveID(r.PathValue("key"))
 	projectID := positiveID(r.PathValue("project"))
-	if err := p.keyManager.revokeProjectKey(r.Context(), projectID, keyID); err != nil {
+	if err := p.projectEditor.revokeProjectKey(r.Context(), projectID, keyID); err != nil {
 		readError(w, r, "revoke project key", err)
 		return
 	}

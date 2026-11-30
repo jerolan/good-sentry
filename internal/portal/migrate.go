@@ -91,6 +91,16 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 				CREATE TRIGGER register_initial_project_key AFTER INSERT ON projects
 				FOR EACH ROW EXECUTE FUNCTION register_initial_project_key();
 			`},
+			{8, `
+				CREATE TABLE project_environments (
+					id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					project_id bigint NOT NULL REFERENCES projects (id),
+					name text NOT NULL,
+					is_hidden boolean NOT NULL DEFAULT false,
+					UNIQUE (project_id, name)
+				);
+				ALTER TABLE events ADD COLUMN environment text NOT NULL DEFAULT '';
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -114,5 +124,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 7").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 8").Scan(&version)
 }

@@ -36,7 +36,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Alta de proyecto | Crear en un equipo existente, elegir nombre, slug y plataforma, consultar su DSN y enviar un primer error. [Inicio] · [proyectos] | Creación y DSN observados. [Corrida][prueba 7] | Alta nativa y en base compartida verificadas. GlitchTip leyó el proyecto, su equipo, el mismo DSN y el primer error. [Corrida][prueba alta] |
 | Administración de proyectos | Listar con el alcance correspondiente, editar metadata y equipos y eliminar proyectos. [proyectos] | Pendiente para el ciclo de administración. | Pendiente · [#37] |
 | Claves y DSN | Listar claves, consultar cada DSN, crear una clave adicional y revocar la anterior después de una transición con ambas activas. [proyectos] | Listado, solapamiento y revocación observados. [Corrida][prueba claves] | Rotación verificada en modo nativo y sobre la misma base. GlitchTip leyó las claves activas y las ocurrencias tras el regreso. [Corrida][prueba claves] · [#36] |
-| Entornos | Registrar el entorno de un evento, listarlo, configurar su visibilidad y filtrar datos por él. [entornos] · [notas] | Pendiente | Pendiente |
+| Entornos de proyecto | Registrar el entorno recibido del SDK, consultarlo en el evento y gestionar las vistas visible, oculta y completa del proyecto. [entornos] · [notas] | Entorno del SDK, vistas y cambio de visibilidad observados. [Corrida][prueba entornos] | Verificado en modo nativo y en ambos sentidos sobre la misma base, con un segundo proyecto como control. [Corrida][prueba entornos] · [#38] |
+| Entornos de organización | Consultar el catálogo y su visibilidad en la organización. [entornos] | Pendiente | Pendiente · [#35] |
 
 ## Errores y diagnóstico
 
@@ -49,7 +50,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Límites y claves de ingesta | Aplicar límites de clave, proyecto y cuerpo, incluidas las codificaciones deflate, br y zstd que admite la referencia. [ingesta] · [proyectos] | Pendiente | Pendiente |
 | Anonimización y depuración de datos | Aplicar reglas de instancia y proyecto al recibir telemetría y consultar el resultado depurado en interfaces autenticadas. [configuración de instancia] · [administración de proyectos] | Pendiente | Pendiente · [#34] |
 | CSP y reportes de seguridad del navegador | Configurar la URL del proyecto en `report-uri` y consultar el informe CSP. [CSP] · [ingesta] | Reporte `application/csp-report` y campos observados por API. [Corrida][prueba CSP] | URL, reporte de Chromium y lectura verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba CSP] |
-| Agrupación, búsqueda y tendencias | Agrupar ocurrencias, buscar por texto o ID corto, filtrar por proyecto, tags, entorno y tiempo, y consultar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Pendiente |
+| Agrupación, búsqueda y tendencias | Agrupar ocurrencias, buscar por texto o ID corto, filtrar por proyecto, tags, entorno y tiempo, y consultar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Índice y filtros por entorno a nivel de issue pendientes · [#15] |
 | Triaje de issues | Cambiar estado, asignar según roles, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente |
 | Comentarios y detalle | Añadir, editar y borrar comentarios. Navegar ocurrencias, examinar tags, contexto y stack, y consultar el JSON de un evento. [rutas web] · [eventos] | Detalle de una ocurrencia observado por API. [Corrida][prueba 7] | Pendiente |
 | Feedback | Enviar `user_report` o `feedback` y consultar el reporte asociado a una ocurrencia reciente. [ingesta] · [eventos] | Ambos formatos y asociación observados por API. [Corrida][prueba feedback] | Ambos formatos y el SDK moderno verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba feedback] |
@@ -103,6 +104,10 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba entornos]: ../verify/replacement/environments-evidence.md
+[#15]: https://github.com/jerolan/good-sentry/issues/15
+[#35]: https://github.com/jerolan/good-sentry/issues/35
+[#38]: https://github.com/jerolan/good-sentry/issues/38
 [prueba claves]: ../verify/replacement/key-rotation-evidence.md
 [prueba alta]: ../verify/replacement/onboarding-evidence.md
 [#36]: https://github.com/jerolan/good-sentry/issues/36

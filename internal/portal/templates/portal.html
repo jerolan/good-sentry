@@ -118,6 +118,7 @@
                 {{if or .Project.Slug .Project.Platform}}<p class="muted">{{.Project.Slug}}{{if .Project.Platform}} · {{.Project.Platform}}{{end}}</p>{{end}}
               </div>
             </div>
+            <p class="project-settings"><a href="/projects/{{.Project.ID}}/environments">Environments</a></p>
             <section class="card dsn-card" aria-labelledby="dsn-heading">
               <h2 id="dsn-heading">Project DSNs</h2>
               {{range .Keys}}
@@ -203,6 +204,77 @@
     </div>
   </body>
 </html>
+{{end}}
+{{define "environments"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Environments · {{.Project.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <div class="layout">
+        <aside class="sidebar">
+          <a class="brand" href="/">
+            <span class="brand-mark">G</span>GoodSentry</a>
+          <div class="sidebar-label">WORKSPACE</div>
+          <nav aria-label="Main navigation">
+            <a class="nav-link active" href="/">▦ <span>Projects</span></a>
+          </nav>
+        </aside>
+        <div class="workspace">
+          <header class="topbar">
+            <a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / Environments
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <h1>Environments</h1>
+            </div>
+            <nav class="environment-filters" aria-label="Environment visibility">
+              <a href="?visibility=visible"{{if eq .Visibility "visible"}} aria-current="page"{{end}}>Visible</a>
+              <a href="?visibility=hidden"{{if eq .Visibility "hidden"}} aria-current="page"{{end}}>Hidden</a>
+              <a href="?visibility=all"{{if eq .Visibility "all"}} aria-current="page"{{end}}>All</a>
+            </nav>
+            <section class="card">
+              {{if .Items}}
+                <div class="table-wrap">
+                  <table aria-label="Project environments">
+                    <thead>
+                      <tr>
+                        <th scope="col">Name</th>
+                        <th scope="col">Visibility</th>
+                        {{if .Editable}}<th scope="col">Action</th>{{end}}
+                      </tr>
+                    </thead>
+                    <tbody>
+                    {{range .Items}}
+                      <tr>
+                        <td>{{.Name}}</td>
+                        <td>{{if .Hidden}}Hidden{{else}}Visible{{end}}</td>
+                        {{if $.Editable}}
+                        <td>
+                          <form action="/projects/{{$.Project.ID}}/environments/{{.ID}}" method="post">
+                            <input type="hidden" name="hidden" value="{{if .Hidden}}false{{else}}true{{end}}">
+                            <button type="submit">{{if .Hidden}}Show environment{{else}}Hide environment{{end}}</button>
+                          </form>
+                        </td>
+                        {{end}}
+                      </tr>
+                    {{end}}
+                    </tbody>
+                  </table>
+                </div>
+              {{else}}
+                <p class="muted">No environments match this view.</p>
+              {{end}}
+            </section>
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
 {{end}}
 {{define "issue"}}
   <!doctype html>
@@ -351,6 +423,12 @@
                   <dt>Event ID</dt>
                   <dd class="break">{{.Event.ID}}</dd>
                 </div>
+                {{if .Event.Environment}}
+                <div>
+                  <dt>Environment</dt>
+                  <dd>{{.Event.Environment}}</dd>
+                </div>
+                {{end}}
                 <div class="full">
                   <dt>Message</dt>
                   <dd class="message">

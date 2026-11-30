@@ -141,6 +141,38 @@ def verify_native_rotation(rotation):
     reject_revoked_dsn(rotation["original"])
     print("Native DSN rotation preserved overlapping and post-rotation SDK events and revoked the original key.")
 
+def observe_native_environment(project, control):
+    name = "native-preprod"
+    dsn = project_dsn(project)
+    event_id = subprocess.check_output([fixture], text=True, timeout=30,
+                                       env={**os.environ, "SENTRY_DSN": dsn, "SENTRY_ENVIRONMENT": name}).strip()
+    path = project + "/environments"
+    visible = html.unescape(get(path))
+    row = next(row for row in re.findall(r"<tr>(.*?)</tr>", visible, re.S) if f">{name}<" in row)
+    assert "Hide environment" in row
+    action = re.search(r'action="([^"]+)"', row).group(1)
+    status, _, _ = request(action, urlencode({"hidden": "true"}).encode())
+    assert status == 303
+    state = {"project": project, "control": control, "name": name, "events": [event_id]}
+    # Another occurrence must not make a hidden environment visible again.
+    state["events"].append(subprocess.check_output([fixture], text=True, timeout=30,
+                            env={**os.environ, "SENTRY_DSN": dsn, "SENTRY_ENVIRONMENT": name}).strip())
+    verify_native_environment(state)
+    return state
+
+def verify_native_environment(state):
+    path = state["project"] + "/environments"
+    name = state["name"]
+    assert name not in get(path)
+    assert name in get(path + "?visibility=hidden")
+    assert name in get(path + "?visibility=all")
+    assert name not in get(state["control"] + "/environments?visibility=all")
+    events = inspect(state["project"])
+    for event_id in state["events"]:
+        body = html.unescape(get(events[event_id]))
+        assert re.search(r"<dt>Environment</dt>\s*<dd>" + re.escape(name) + r"</dd>", body)
+    print("Native environment stayed hidden and both events kept the original environment.")
+
 def send_stackless_occurrence(project):
     dsn = urlsplit(project_dsn(project))
     event_id = uuid4().hex
@@ -316,9 +348,10 @@ if phase == "create":
                        check=True, timeout=15, env={**os.environ, "SENTRY_DSN": dsn})
         report_ids[mode] = associated
     verify_native_reports(stackless_project, report_ids)
+    environment = observe_native_environment(stackless_project, projects[1])
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"environment": environment, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -335,5 +368,6 @@ elif phase == "verify":
     verify_browser_occurrences(state["stackless_project"], state["browser_ids"])
     verify_native_reports(state["stackless_project"], state["report_ids"])
     verify_native_rotation(state["rotation"])
+    verify_native_environment(state["environment"])
 else:
     raise SystemExit("Unknown phase")

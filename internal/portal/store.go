@@ -17,6 +17,7 @@ type eventStore interface {
 	projects(context.Context) ([]project, error)
 	project(context.Context, int64) (project, error)
 	projectKeys(context.Context, int64) ([]projectKey, error)
+	projectEnvironments(context.Context, int64, environmentVisibility) ([]projectEnvironment, error)
 	authenticateProject(context.Context, int64, string) (project, error)
 	issues(context.Context, int64) ([]issue, error)
 	issue(context.Context, int64, int64) (issue, error)
@@ -58,6 +59,7 @@ type event struct {
 	MessageOnly bool
 	LogMessage  string
 	Level       string
+	Environment string
 }
 
 type frame struct {
@@ -158,9 +160,9 @@ func (s *nativeStore) events(ctx context.Context, projectID, issueID int64) ([]e
 func (s *nativeStore) event(ctx context.Context, projectID, issueID int64, id string) (event, error) {
 	result := event{ID: id}
 	err := s.db.QueryRow(ctx, `
-		SELECT message, exception_type, frames, received_at, csp_report, event_details FROM events
+		SELECT message, exception_type, frames, received_at, csp_report, event_details, environment FROM events
 		WHERE project_id = $1 AND issue_id = $2 AND id = $3`, projectID, issueID, id).
-		Scan(&result.Message, &result.Type, &result.Frames, &result.ReceivedAt, &result.CSP, &result.Details)
+		Scan(&result.Message, &result.Type, &result.Frames, &result.ReceivedAt, &result.CSP, &result.Details, &result.Environment)
 	return result, err
 }
 
@@ -184,9 +186,9 @@ func (s *nativeStore) saveEvent(ctx context.Context, projectID int64, item event
 			return err
 		}
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO events (project_id, issue_id, id, message, exception_type, frames, csp_report, event_details)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-			ON CONFLICT (project_id, id) DO NOTHING`, projectID, issueID, item.ID, item.Message, item.Type, item.Frames, item.CSP, item.Details)
+			INSERT INTO events (project_id, issue_id, id, message, exception_type, frames, csp_report, event_details, environment)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			ON CONFLICT (project_id, id) DO NOTHING`, projectID, issueID, item.ID, item.Message, item.Type, item.Frames, item.CSP, item.Details, item.Environment)
 		if err != nil {
 			return err
 		}
@@ -194,7 +196,12 @@ func (s *nativeStore) saveEvent(ctx context.Context, projectID int64, item event
 			// Roll back the issue upsert as well, including a new issue on a conflicting retry.
 			return errDuplicateEvent
 		}
-		return nil
+		if item.Environment != "" {
+			_, err = tx.Exec(ctx, `
+				INSERT INTO project_environments (project_id, name) VALUES ($1, $2)
+				ON CONFLICT (project_id, name) DO NOTHING`, projectID, item.Environment)
+		}
+		return err
 	})
 	if errors.Is(err, errDuplicateEvent) {
 		return 0, nil

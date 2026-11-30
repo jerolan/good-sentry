@@ -38,7 +38,8 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 		  AND to_regclass('issue_events_userreport') IS NOT NULL
 		  AND to_regclass('projects_projectkey') IS NOT NULL
 		  AND to_regclass('projects_projectcounter') IS NOT NULL
-		  AND to_regclass('teams_team_projects') IS NOT NULL`).Scan(&ready)
+		  AND to_regclass('teams_team_projects') IS NOT NULL
+		  AND to_regclass('environments_environmentproject') IS NOT NULL`).Scan(&ready)
 	if err != nil {
 		return err
 	}
@@ -112,7 +113,7 @@ func (s *glitchTipV7Store) issue(ctx context.Context, projectID, issueID int64) 
 }
 
 const glitchTipV7EventQuery = `
-	SELECT replace(COALESCE(e.event_id, e.id)::text, '-', ''), e.title, e.timestamp, e.data
+	SELECT replace(COALESCE(e.event_id, e.id)::text, '-', ''), e.title, e.timestamp, e.data, COALESCE(e.tags->>'environment', '')
 	FROM issue_events_issueevent e
 	JOIN issue_events_issue i ON i.id = e.issue_id
 	JOIN projects_project p ON p.id = i.project_id AND p.organization_id = e.organization_id
@@ -120,10 +121,11 @@ const glitchTipV7EventQuery = `
 
 type glitchTipV7Data struct {
 	eventDetails
-	Message   string                 `json:"message,omitempty"`
-	Logentry  *sentryMessage         `json:"logentry,omitempty"`
-	Exception *glitchTipV7Exceptions `json:"exception,omitempty"`
-	CSP       *cspReport             `json:"csp,omitempty"`
+	Message     string                 `json:"message,omitempty"`
+	Logentry    *sentryMessage         `json:"logentry,omitempty"`
+	Exception   *glitchTipV7Exceptions `json:"exception,omitempty"`
+	CSP         *cspReport             `json:"csp,omitempty"`
+	Environment string                 `json:"environment,omitempty"`
 }
 
 type glitchTipV7Exceptions struct {
@@ -133,7 +135,7 @@ type glitchTipV7Exceptions struct {
 func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 	var item event
 	var raw json.RawMessage
-	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw); err != nil {
+	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw, &item.Environment); err != nil {
 		return event{}, err
 	}
 
@@ -144,6 +146,9 @@ func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 		return item, nil
 	}
 	item.Details = decodeEventDetails(fields["contexts"], fields["breadcrumbs"])
+	if item.Environment == "" {
+		item.Environment = eventEnvironment(fields["environment"])
+	}
 	var report *cspReport
 	if json.Unmarshal(fields["csp"], &report) == nil && report != nil {
 		item.CSP = report
@@ -185,7 +190,11 @@ func (s *glitchTipV7Store) event(ctx context.Context, projectID, issueID int64, 
 }
 
 func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
-	data := glitchTipV7Data{CSP: item.CSP}
+	data := glitchTipV7Data{CSP: item.CSP, Environment: item.Environment}
+	tags := map[string]string{}
+	if item.Environment != "" {
+		tags["environment"] = item.Environment
+	}
 	if item.Details != nil {
 		data.eventDetails = *item.Details
 	}
@@ -243,6 +252,9 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		}
 
 		now := time.Now().UTC()
+		if err := registerGlitchTipEnvironment(ctx, tx, orgID, projectID, item.Environment, now); err != nil {
+			return err
+		}
 		issueID, err = glitchTipV7Issue(ctx, tx, projectID, hash, now, issueAttributes)
 		if err != nil {
 			return err
@@ -250,8 +262,8 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		_, err = tx.Exec(ctx, `
 			INSERT INTO issue_events_issueevent (id, event_id, timestamp, issue_id, organization_id,
 				type, level, title, transaction, data, tags, hashes)
-			VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $10, '{}'::jsonb, ARRAY[$11]::text[])`,
-			occurrenceID(now), item.ID, now, issueID, orgID, issueAttributes.kind, level, issueAttributes.title, issueAttributes.transaction, data, hash)
+			VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, ARRAY[$12]::text[])`,
+			occurrenceID(now), item.ID, now, issueID, orgID, issueAttributes.kind, level, issueAttributes.title, issueAttributes.transaction, data, tags, hash)
 		if err != nil {
 			return err
 		}

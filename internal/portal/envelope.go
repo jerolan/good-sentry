@@ -248,6 +248,7 @@ func parseEvent(content []byte) (event, error) {
 		Level       json.RawMessage `json:"level"`
 		Contexts    json.RawMessage `json:"contexts"`
 		Breadcrumbs json.RawMessage `json:"breadcrumbs"`
+		Environment json.RawMessage `json:"environment"`
 	}
 	if json.Unmarshal(content, &body) != nil || !validEventID(body.ID) {
 		return event{}, errInvalidEnvelope
@@ -261,7 +262,8 @@ func parseEvent(content []byte) (event, error) {
 	}
 	captured := event{
 		ID: strings.ToLower(body.ID), Level: level, LogMessage: message,
-		Details: decodeEventDetails(body.Contexts, body.Breadcrumbs),
+		Details:     decodeEventDetails(body.Contexts, body.Breadcrumbs),
+		Environment: eventEnvironment(body.Environment),
 	}
 
 	exceptions, err := decodeSentryExceptions(body.Exception)

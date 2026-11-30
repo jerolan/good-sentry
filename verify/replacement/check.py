@@ -95,10 +95,11 @@ def seed_state():
     }
 
 
-def send_exception(state):
+def send_exception(state, environment="reference-test"):
     return subprocess.check_output([scratch / "fixture"], text=True, env={
         **os.environ,
         "SENTRY_DSN": state["dsn"],
+        "SENTRY_ENVIRONMENT": environment,
     }).strip()
 
 
@@ -243,7 +244,7 @@ def candidate_authorization():
     return {"Authorization": "Basic " + base64.b64encode(f"replacement:{password}".encode()).decode()}
 
 
-def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, browser_marker=None, report=None, name=project_name):
+def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, browser_marker=None, report=None, name=project_name, environment=None):
     headers = candidate_authorization()
     project = f"/projects/{state['projects'][project_slug]}"
     home = request("/", headers=headers)
@@ -263,6 +264,10 @@ def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, bro
         if event_path not in issue_body:
             continue
         event_page = html.unescape(request(event_path, headers=headers))
+        if environment:
+            assert re.search(r"<dt>Environment</dt>\s*<dd>" + re.escape(environment) + r"</dd>", event_page), (
+                f"Environment {environment} is missing from the occurrence"
+            )
         if report:
             reports = re.findall(r'<article class="user-report">(.*?)</article>', issue_body, flags=re.DOTALL)
             entry = next((item for item in reports if report in item and f'href="{event_path}"' in item), None)
@@ -426,6 +431,92 @@ def verify_rotation_on_return(state):
     print("Key overlap and revocation survived replacement on the same project.")
 
 
+
+def reference_environment_path(state, slug=project_slug):
+    return f"/api/0/projects/{state['org']}/{slug}/environments/"
+
+
+def observed_reference_environments(state, visibility, slug=project_slug):
+    endpoint = reference_environment_path(state, slug)
+    headers = {"Authorization": "Bearer " + state["token"]}
+    data = json.loads(request(endpoint + "?visibility=" + visibility, headers=headers))
+    return {item["name"]: item["isHidden"] for item in data}
+
+
+def read_reference_environment_event(state, event_id, environment):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    endpoint = f"/api/0/projects/{state['org']}/{project_slug}/events/{event_id}/"
+    detail = json.loads(request(endpoint, headers=headers))
+    assert {"key": "environment", "value": environment} in detail["tags"]
+
+
+def seed_environment(state):
+    name = "reference-preprod"
+    event_id = send_exception(state, name)
+    read_glitchtip(state, event_id)
+    read_reference_environment_event(state, event_id, name)
+    assert observed_reference_environments(state, "visible")[name] is False
+    assert name not in observed_reference_environments(state, "all", "control")
+    request(reference_environment_path(state) + name + "/", method="PUT", payload={
+        "name": name, "isHidden": True,
+    })
+    assert observed_reference_environments(state, "hidden")[name] is True
+    assert name not in observed_reference_environments(state, "visible")
+    state["environment_before"] = event_id
+    print(f"GlitchTip hid environment {name} for event {event_id}")
+
+
+def candidate_environments(project, visibility):
+    path = project + "/environments?visibility=" + visibility
+    status, body = response(path, headers=candidate_authorization())
+    assert status == 200, f"GoodSentry environment list returned HTTP {status}"
+    return html.unescape(body)
+
+
+def environment_action(body, name, label):
+    row = next(row for row in re.findall(r"<tr>(.*?)</tr>", body, re.S) if f">{name}<" in row)
+    assert label in row
+    return re.search(r'action="([^"]+)"', row).group(1)
+
+
+def set_candidate_environment(path, hidden):
+    data = urlencode({"hidden": str(hidden).lower()}).encode()
+    with http.open(Request(base + path, data=data, headers=candidate_authorization()), timeout=5) as reply:
+        assert reply.status == 200
+
+
+def verify_candidate_environments(state):
+    project = f"/projects/{state['projects'][project_slug]}"
+    control = f"/projects/{state['projects']['control']}"
+    ordinary = "reference-preprod"
+    first_page = candidate_environments(project, "hidden")
+    assert ordinary not in candidate_environments(project, "visible")
+    assert ordinary not in candidate_environments(control, "all")
+    read_candidate(state, state["environment_before"], environment=ordinary)
+    set_candidate_environment(environment_action(first_page, ordinary, "Show environment"), False)
+    assert ordinary in candidate_environments(project, "visible")
+
+    candidate = "candidate-preprod"
+    state["environment_after"] = send_exception(state, candidate)
+    read_candidate(state, state["environment_after"], environment=candidate)
+    visible = candidate_environments(project, "visible")
+    set_candidate_environment(environment_action(visible, candidate, "Hide environment"), True)
+    assert candidate in candidate_environments(project, "hidden")
+    assert candidate not in candidate_environments(project, "visible")
+    assert candidate not in candidate_environments(control, "all")
+
+
+def verify_environments_on_return(state):
+    ordinary = "reference-preprod"
+    candidate = "candidate-preprod"
+    assert observed_reference_environments(state, "visible")[ordinary] is False
+    assert observed_reference_environments(state, "hidden")[candidate] is True
+    assert candidate not in observed_reference_environments(state, "all", "control")
+    read_glitchtip(state, state["environment_after"])
+    read_reference_environment_event(state, state["environment_after"], candidate)
+    print(f"GlitchTip found hidden environment {candidate} for event {state['environment_after']}")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -434,6 +525,7 @@ if phase == "reference":
         "label": "replacement key verifier",
     }))["token"]
     seed_rotation(state)
+    seed_environment(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -448,6 +540,7 @@ if phase == "reference":
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
     wait_for("/healthz", 204)
+    verify_candidate_environments(state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)
@@ -486,5 +579,6 @@ elif phase == "return":
     read_reference_reports(state, state["reports_after"], "candidate")
     read_onboarded_reference(state)
     verify_rotation_on_return(state)
+    verify_environments_on_return(state)
 else:
     raise SystemExit("Unknown replacement phase")

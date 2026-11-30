@@ -34,9 +34,13 @@ func run(dsn string) error {
 			return http.ErrUseLastResponse
 		},
 	}
+	environment := os.Getenv("SENTRY_ENVIRONMENT")
+	if environment == "" {
+		environment = "reference-test"
+	}
 	if err := sentry.Init(sentry.ClientOptions{
 		Dsn:         dsn,
-		Environment: "reference-test",
+		Environment: environment,
 		Release:     "goodsentry-reference-fixture@1",
 		ServerName:  "synthetic-backend",
 		HTTPClient:  client,

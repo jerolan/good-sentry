@@ -46,11 +46,18 @@ const (
 	StorageGlitchTipV7 StorageMode = "glitchtip-v7"
 )
 
+type projectEditor interface {
+	canEditProject(context.Context, int64) (bool, error)
+	addProjectKey(context.Context, int64, string) error
+	revokeProjectKey(context.Context, int64, int64) error
+	setEnvironmentHidden(context.Context, int64, int64, bool) error
+}
+
 type portal struct {
 	eventStore
 	managedProjects *nativeStore
 	projectManager  projectManager
-	keyManager      projectKeyManager
+	projectEditor   projectEditor
 	db              *pgxpool.Pool
 	publicURL       url.URL
 	operator        [32]byte
@@ -71,24 +78,26 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.eventStore = shared
 		if shared.operatorEmail != "" {
 			p.projectManager = shared
-			p.keyManager = shared
+			p.projectEditor = shared
 		}
 	} else {
 		p.managedProjects = &nativeStore{db: db}
 		p.eventStore = p.managedProjects
 		p.projectManager = p.managedProjects
-		p.keyManager = p.managedProjects
+		p.projectEditor = p.managedProjects
 		operator.HandleFunc("POST /projects/{project}/webhook", p.updateWebhook)
 	}
 	if p.projectManager != nil {
 		operator.HandleFunc("POST /projects", p.addProject)
 	}
-	if p.keyManager != nil {
+	if p.projectEditor != nil {
 		operator.HandleFunc("POST /projects/{project}/keys", p.addProjectKey)
 		operator.HandleFunc("POST /projects/{project}/keys/{key}/revoke", p.revokeProjectKey)
+		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
 	}
 	operator.HandleFunc("GET /{$}", p.listProjects)
 	operator.HandleFunc("GET /projects/{project}", p.showProject)
+	operator.HandleFunc("GET /projects/{project}/environments", p.showEnvironments)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)
 
@@ -259,8 +268,8 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		keyViews = append(keyViews, p.projectKeyView(projectID, key))
 	}
 	var canManageKeys bool
-	if p.keyManager != nil {
-		canManageKeys, err = p.keyManager.canManageProjectKeys(r.Context(), projectID)
+	if p.projectEditor != nil {
+		canManageKeys, err = p.projectEditor.canEditProject(r.Context(), projectID)
 		if err != nil {
 			readError(w, r, "check project key permissions", err)
 			return

@@ -269,6 +269,20 @@ td:last-child,th:last-child {
   color:#71849a;
   margin:7px 0 0
 }
+.project-settings a,.environment-filters a {
+  color:#235db8;
+  text-decoration:underline;
+}
+.environment-filters {
+  display:flex;
+  gap:1.2rem;
+  margin-bottom:1rem;
+}
+.environment-filters [aria-current="page"] {
+  color:inherit;
+  font-weight:700;
+}
+
 .project-key {
   border-bottom: 1px solid #dfe5ec;
   margin-bottom: 1rem;
