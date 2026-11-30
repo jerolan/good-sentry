@@ -68,11 +68,10 @@ WITH credential AS (
 )
 `
 
-const glitchTipReleaseAPIVisible = glitchTipReleaseAPICredential + `
-, visible_release AS (
+const glitchTipReleaseAPIReachable = `
 	SELECT r.* FROM releases_release r
 	JOIN organizations_ext_organization o ON o.id = r.organization_id
-	WHERE NOT o.is_deleted AND r.version = $6
+	WHERE NOT o.is_deleted
 		AND (($3 <> 0 AND o.id = $3) OR ($3 = 0 AND $4 <> '' AND o.slug = $4))
 		AND EXISTS (
 			SELECT 1 FROM credential c
@@ -84,8 +83,10 @@ const glitchTipReleaseAPIVisible = glitchTipReleaseAPICredential + `
 			JOIN projects_project p ON p.id = rp.project_id AND p.organization_id = o.id
 			WHERE rp.release_id = r.id AND p.slug = $5 AND NOT p.is_deleted
 		))
-)
 `
+
+const glitchTipReleaseAPIVisible = glitchTipReleaseAPICredential + ", visible_release AS (" +
+	glitchTipReleaseAPIReachable + "AND r.version = $6)"
 
 const glitchTipReleaseAPIRead = glitchTipReleaseAPIVisible + ", result AS (SELECT * FROM visible_release)" + glitchTipReleaseAPIResponse
 
@@ -99,22 +100,24 @@ const glitchTipReleaseAPIResponse = `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	(
-		SELECT jsonb_build_object(
-			'version', r.version, 'shortVersion', r.version, 'ref', r.ref, 'url', r.url,
-			'dateCreated', r.created, 'dateReleased', r.released, 'data', r.data,
-			'commitCount', r.commit_count, 'deployCount', r.deploy_count,
-			'repository', CASE WHEN src.id IS NOT NULL THEN jsonb_build_object('id', src.id::text, 'name', src.name) END,
-			'projects', COALESCE((
-				SELECT jsonb_agg(jsonb_build_object('name', p.name, 'slug', p.slug) ORDER BY p.id)
-				FROM releases_release_projects rp
-				JOIN projects_project p ON p.id = rp.project_id AND p.organization_id = r.organization_id
-				WHERE rp.release_id = r.id AND NOT p.is_deleted
-			), '[]'::jsonb)
-		)
+		SELECT ` + glitchTipReleaseAPIJSON + `
 		FROM result r
 		LEFT JOIN sourcecode_repository src ON src.id = r.repository_id AND src.organization_id = r.organization_id
 	)
 `
+
+const glitchTipReleaseAPIJSON = `jsonb_build_object(
+	'version', r.version, 'shortVersion', r.version, 'ref', r.ref, 'url', r.url,
+	'dateCreated', r.created, 'dateReleased', r.released, 'data', r.data,
+	'commitCount', r.commit_count, 'deployCount', r.deploy_count,
+	'repository', CASE WHEN src.id IS NOT NULL THEN jsonb_build_object('id', src.id::text, 'name', src.name) END,
+	'projects', COALESCE((
+		SELECT jsonb_agg(jsonb_build_object('name', p.name, 'slug', p.slug) ORDER BY p.id)
+		FROM releases_release_projects rp
+		JOIN projects_project p ON p.id = rp.project_id AND p.organization_id = r.organization_id
+		WHERE rp.release_id = r.id AND NOT p.is_deleted
+	), '[]'::jsonb)
+)`
 
 type releaseAPIUpdate struct {
 	Ref        *string

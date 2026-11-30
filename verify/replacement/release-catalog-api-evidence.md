@@ -1,0 +1,11 @@
+# List releases and resume a catalog cursor
+
+GlitchTip v7.0.0 provides organization and project release catalogs at the existing GET routes with a `project:releases` bearer. The default page is ordered by the creation timestamp. The response includes an array, `Link`, `X-Hits`, and `X-Max-Hits`. A project without releases and a caller with a valid release token but no organization membership receive an empty catalog. The cursor carries a timestamp, an offset, and a direction. [Pinned release API](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/releases/api.py) · [Pinned pagination](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/api/pagination.py)
+
+GoodSentry scopes these catalogs to live organization membership and the requested project. It constructs pagination URLs from the configured public origin. Its cursors carry the reference fields and a timestamp/ID pair for ordering exact ties. The reference ignores the additional fields. The switch proof covers the distinct-timestamp cursors. Large groups with tied timestamps still inherit the reference's offset and ordering limits when a client switches back.
+
+The separate tied-timestamp fixture contains 205 synthetic releases with the same creation timestamp. GoodSentry paged through all 205 and walked back through the same pages without duplicates. The test checks the catalog through GET and uses fixture setup only to establish the identical times.
+
+On 2026-11-30 UTC, the [replacement runner](replacement.sh) read five releases and two project subsets through GlitchTip and GoodSentry image `sha256:695c02f060a9c8b3ab250dd047ba17e35feb5b6d6d8899bbde31f64ef31004ca`. Both scopes returned group membership, source references, release counts, and the expected default, empty, next, and previous pages. Both services denied revoked or under-scoped credentials, returned no records outside the token's memberships, and rejected malformed cursor and limit inputs.
+
+GoodSentry followed the next links issued by GlitchTip in both scopes. GlitchTip then followed the next links issued by GoodSentry. The PostgreSQL container, public origin, and SDK DSN stayed the same, with one active writer at a time.

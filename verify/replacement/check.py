@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
@@ -1627,6 +1627,125 @@ def verify_registered_release_on_return(state):
     print(f"GlitchTip read {registered['candidate']['version']} with its two projects and original SDK event link.")
 
 
+def read_catalog_page(path, token, expected=200):
+    browser = build_opener(ProxyHandler({}))
+    query = Request(base + path, headers=release_bearer(token))
+    try:
+        reply = browser.open(query, timeout=5)
+    except HTTPError as error:
+        assert error.code == expected, f"{path}: catalog returned {error.code}, expected {expected}"
+        return None
+    with reply:
+        assert reply.status == expected, f"{path}: catalog returned {reply.status}, expected {expected}"
+        items = json.loads(reply.read().decode())
+        links = {}
+        for url, rel, results in re.findall(r'<([^>]+)>; rel="(next|previous)"; results="(true|false)"', reply.headers["Link"]):
+            assert url.startswith(base + "/"), "Pagination link did not use the same public URL"
+            links[rel] = url[len(base):] if results == "true" else None
+        assert set(links) == {"next", "previous"}
+        assert reply.headers["X-Max-Hits"] == "1000"
+        return items, links, int(reply.headers["X-Hits"])
+
+
+def expect_catalog_page(path, state, indexes, hits):
+    items, links, count = read_catalog_page(path, state["token"])
+    assert count == hits
+    assert [item["version"] for item in items] == [f"catalog-v{index}@1" for index in indexes]
+    names = state["release_catalog"]["projects"]
+    for item, index in zip(items, indexes):
+        assert item["shortVersion"] == item["version"]
+        assert item["ref"] == f"refs/tags/catalog-{index}"
+        assert {p["slug"] for p in item["projects"]} == set(names[index])
+        assert item["commitCount"] == item["deployCount"] == 0
+    return links
+
+
+def catalog_slice(state):
+    org = state["lookup_control_org"]
+    root = f"/api/0/organizations/{org}/releases/"
+    alpha = f"/api/0/projects/{org}/catalog-alpha/releases/"
+    beta = f"/api/0/projects/{org}/catalog-beta/releases/"
+    fixture = state["release_api"]
+    for path, indexes, count in ((root, [4, 3, 2, 1, 0], 5), (alpha, [4, 3, 1, 0], 4), (beta, [4, 2, 0], 3)):
+        assert expect_catalog_page(path, state, indexes, count) == {"next": None, "previous": None}
+    for slug in ("repository-control", "no-such-catalog-project"):
+        empty = f"/api/0/projects/{org}/{slug}/releases/"
+        assert expect_catalog_page(empty, state, [], 0) == {"next": None, "previous": None}
+    assert read_catalog_page(root, fixture["outsider"]) == ([], {"next": None, "previous": None}, 0)
+    read_catalog_page(root, "", 401)
+    read_catalog_page(root, fixture["revoked"], 401)
+    read_catalog_page(root, fixture["insufficient"], 403)
+    read_catalog_page(root + "?limit=bad", state["token"], 422)
+    wrong = base64.b64encode(b"o=invalid").decode()
+    read_catalog_page(root + "?" + urlencode({"cursor": wrong}), state["token"], 422)
+
+    org_page_one = root + "?limit=2"
+    links = expect_catalog_page(org_page_one, state, [4, 3], 5)
+    assert links["previous"] is None and links["next"]
+    next_org = links["next"]
+    assert "cursor" in parse_qs(urlsplit(next_org).query)
+    second = expect_catalog_page(next_org, state, [2, 1], 5)
+    assert second["next"] and second["previous"]
+    assert expect_catalog_page(second["previous"], state, [4, 3], 5)["previous"] is None
+    final = expect_catalog_page(second["next"], state, [0], 5)
+    assert final["previous"] and final["next"] is None
+    project_page = expect_catalog_page(alpha + "?limit=2", state, [4, 3], 4)
+    next_project = project_page["next"]
+    assert next_project and project_page["previous"] is None
+    last_project = expect_catalog_page(next_project, state, [1, 0], 4)
+    assert last_project["next"] is None and last_project["previous"]
+    expect_catalog_page(last_project["previous"], state, [4, 3], 4)
+    return next_org, next_project
+
+
+def seed_release_catalog(state):
+    org = state["lookup_control_org"]
+    for slug in ("catalog-alpha", "catalog-beta"):
+        request(f"/api/0/teams/{org}/repo-control/projects/", 201, payload={
+            "name": slug, "slug": slug, "platform": "go",
+        })
+    projects = [
+        ["catalog-alpha", "catalog-beta"], ["catalog-alpha"], ["catalog-beta"], ["catalog-alpha"],
+        ["catalog-alpha", "catalog-beta"],
+    ]
+    api = f"/api/0/organizations/{org}/releases/"
+    for index, linked in enumerate(projects):
+        request(api, 201, payload={
+            "version": f"catalog-v{index}@1", "ref": f"refs/tags/catalog-{index}", "projects": linked,
+        })
+    state["release_catalog"] = {"projects": projects}
+    state["release_catalog"]["reference"] = catalog_slice(state)
+    print("GlitchTip returned ordered release catalogs, totals and working forward and reverse links.")
+
+
+def verify_catalog_tied_timestamps(state):
+    route = "/api/0/organizations/tied-catalog/releases/?limit=100"
+    def tied_page(target):
+        items, links, hits = read_catalog_page(target, state["token"])
+        assert hits == 205 and all(not release["projects"] for release in items)
+        return [release["version"] for release in items], links
+
+    first, first_links = tied_page(route)
+    second, middle_links = tied_page(first_links["next"])
+    last, last_links = tied_page(middle_links["next"])
+    assert [len(first), len(second), len(last)] == [100, 100, 5]
+    assert set(first + second + last) == {f"tied-catalog@{index:03d}" for index in range(205)}
+    assert first_links["previous"] is None and last_links["next"] is None
+    replay_middle, replay_middle_links = tied_page(last_links["previous"])
+    replay_first, replay_first_links = tied_page(replay_middle_links["previous"])
+    assert second == replay_middle and first == replay_first
+    assert replay_first_links["previous"] is None
+    assert tied_page(replay_middle_links["next"])[0] == last
+    print("GoodSentry traversed and reversed 205 releases with the same timestamp without duplicates.")
+
+
+def verify_switched_catalog(state, producer):
+    org_link, project_link = state["release_catalog"][producer]
+    expect_catalog_page(org_link, state, [2, 1], 5)
+    expect_catalog_page(project_link, state, [1, 0], 4)
+    print(f"Release catalog resumed both cursors issued by {producer}.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -1656,6 +1775,7 @@ if phase == "reference":
         "reference_parallel": register_release_concurrently(state, "api-created-concurrently-in-reference@1"),
     }
     print("GlitchTip registered a release and preserved its metadata through project and organization retries.")
+    seed_release_catalog(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -1688,6 +1808,9 @@ elif phase == "candidate":
     metadata["candidate"] = final
     print(f"GoodSentry updated {metadata['version']} using the existing release token.")
     exercise_candidate_registered_release(state)
+    verify_switched_catalog(state, "reference")
+    state["release_catalog"]["candidate"] = catalog_slice(state)
+    verify_catalog_tied_timestamps(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -1738,6 +1861,7 @@ elif phase == "return":
     verify_release_metadata_on_return(state)
     verify_release_api_document(state, state["release_metadata"]["candidate"])
     verify_registered_release_on_return(state)
+    verify_switched_catalog(state, "candidate")
     verify_manual_release_on_return(state)
     verify_release_deployment_on_return(state)
     verify_release_commits_on_return(state)

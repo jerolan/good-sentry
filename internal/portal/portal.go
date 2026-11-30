@@ -96,6 +96,11 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("PUT /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.releaseAPI)
 		mux.HandleFunc("POST /api/0/organizations/{organization}/releases/{$}", shared.registerReleaseAPI)
 		mux.HandleFunc("POST /api/0/projects/{organization}/{project}/releases/{$}", shared.registerReleaseAPI)
+		catalog := func(w http.ResponseWriter, r *http.Request) {
+			shared.releaseCatalogAPI(w, r, p.publicURL)
+		}
+		mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{$}", catalog)
+		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{$}", catalog)
 		if shared.operatorEmail != "" {
 			p.projectManager = shared
 			p.projectEditor = shared

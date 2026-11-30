@@ -61,6 +61,20 @@ print("from base64 import b32encode")
 print("from secrets import token_bytes")
 print("user = get_user_model().objects.create_user('scoped-mfa@example.com', " + repr(password) + ")")
 print("Authenticator.objects.create(user=user, type='totp', data={'secret': b32encode(token_bytes(20)).decode()})")
+print("""
+from datetime import datetime, timezone
+from apps.organizations_ext.models import Organization, OrganizationUser
+from apps.releases.models import Release
+
+# Historical fixture rows with an equal creation timestamp, only on the disposable reference.
+operator = get_user_model().objects.get(email="reference@example.com")
+catalog = Organization.objects.create(name="Tied Catalog", slug="tied-catalog")
+OrganizationUser.objects.create(organization=catalog, user=operator, role=3)
+Release.objects.bulk_create([
+    Release(organization=catalog, version=f"tied-catalog@{index:03d}") for index in range(205)
+])
+Release.objects.filter(organization=catalog).update(created=datetime(2026, 11, 30, 7, 0, tzinfo=timezone.utc))
+""")
 PYSETUP
 
 check() {
