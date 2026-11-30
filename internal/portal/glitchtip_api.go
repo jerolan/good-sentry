@@ -22,7 +22,8 @@ WITH credential AS (
 // The first three v7 API token bits grant project:read, project:write, and project:admin.
 const glitchTipProjectAdminScope = 1 << 2
 const glitchTipProjectWriteScopes = 1<<1 | glitchTipProjectAdminScope
-const glitchTipProjectReadScopes = 1<<0 | glitchTipProjectWriteScopes
+const glitchTipProjectReadScope = 1 << 0
+const glitchTipProjectReadScopes = glitchTipProjectReadScope | glitchTipProjectWriteScopes
 const glitchTipOrganizationWriteScope = 1 << 11
 const glitchTipTeamCatalogReadScopes = (7 << 4) | (7 << 10)
 

@@ -27,7 +27,7 @@ func (p *portal) projectTeamCatalogAPI(w http.ResponseWriter, r *http.Request) {
 		order, seek = "ASC", ">"
 	}
 	offset := cursor.Offset
-	if cursor.Keyset.Created != nil {
+	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
 	query := glitchTipOrganizationAccessSQL + fmt.Sprintf(`,
@@ -52,7 +52,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	(SELECT count(*) FROM (SELECT 1 FROM visible_teams LIMIT %d) AS counted),
 	COALESCE((
 		SELECT jsonb_agg(jsonb_build_object(
-			'id', t.id, 'created', t.created, 'document', jsonb_build_object(
+			'id', t.id, 'position', t.created, 'document', jsonb_build_object(
 				'id', t.id::text,
 				'slug', t.slug,
 				'dateCreated', to_char(t.created AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -68,9 +68,9 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	), '[]'::jsonb)`, seek, seek, order, order, catalogMaxHits, order, order)
 	var authenticated, scoped bool
 	var hits int
-	var items []catalogItem
+	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), query, token, glitchTipTeamCatalogReadScopes, orgID, orgSlug, projectSlug,
-		cursor.Position, offset, limit+1, cursor.Keyset.Created, cursor.Keyset.ID,
+		cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
 	).Scan(&authenticated, &scoped, &hits, &items)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project team catalog database read failed")
@@ -97,6 +97,6 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	for _, item := range page {
 		documents = append(documents, item.Document)
 	}
-	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next)
+	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next, formatCatalogTime)
 	_ = json.NewEncoder(w).Encode(documents)
 }

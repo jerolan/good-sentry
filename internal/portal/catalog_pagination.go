@@ -12,123 +12,144 @@ import (
 
 const catalogMaxHits = 1000
 
-type catalogItem struct {
+type catalogValue interface {
+	string | time.Time
+}
+
+type catalogItem[T catalogValue] struct {
 	ID       int64
-	Created  time.Time
+	Position T
 	Document json.RawMessage
 }
 
-type catalogCursor struct {
-	Position *time.Time
+type datedCatalogItem = catalogItem[time.Time]
+
+type catalogCursor[T catalogValue] struct {
+	Position *T
 	Offset   int
 	Reverse  bool
-	Keyset   catalogKeyset
+	Keyset   catalogKeyset[T]
 }
 
-type catalogKeyset struct {
-	Created *time.Time
-	ID      int64
+type catalogKeyset[T catalogValue] struct {
+	Position *T
+	ID       int64
 }
 
-func catalogQuery(query url.Values) (int, catalogCursor, bool) {
+func catalogQuery(query url.Values) (int, catalogCursor[time.Time], bool) {
+	parsePosition := func(position string) (time.Time, bool) {
+		value, _ := json.Marshal(position)
+		return parseReleaseAPIDate(value)
+	}
+	parseKeyset := func(position string) (time.Time, bool) {
+		value, err := time.Parse(time.RFC3339Nano, position)
+		return value, err == nil
+	}
+	return readCatalogQuery(query, parsePosition, parseKeyset)
+}
+
+func formatCatalogTime(value time.Time) string {
+	return value.UTC().Format(time.RFC3339Nano)
+}
+
+func readCatalogQuery[T catalogValue](query url.Values, parsePosition, parseKeyset func(string) (T, bool)) (int, catalogCursor[T], bool) {
 	limit := 50
 	if query.Has("limit") {
 		n, err := strconv.Atoi(query.Get("limit"))
 		if err != nil {
-			return limit, catalogCursor{}, false
+			return limit, catalogCursor[T]{}, false
 		}
 		if n != 0 {
 			limit = max(0, min(n, 100))
 		}
 	}
 	if !query.Has("cursor") {
-		return limit, catalogCursor{}, true
+		return limit, catalogCursor[T]{}, true
 	}
 	decoded, err := base64.StdEncoding.DecodeString(query.Get("cursor"))
 	if err != nil {
-		return limit, catalogCursor{}, false
+		return limit, catalogCursor[T]{}, false
 	}
 	fields, err := url.ParseQuery(string(decoded))
 	if err != nil {
-		return limit, catalogCursor{}, false
+		return limit, catalogCursor[T]{}, false
 	}
-	var cursor catalogCursor
+	var cursor catalogCursor[T]
 	if fields.Has("p") {
-		value, _ := json.Marshal(fields.Get("p"))
-		date, valid := parseReleaseAPIDate(value)
+		position, valid := parsePosition(fields.Get("p"))
 		if !valid {
-			return limit, catalogCursor{}, false
+			return limit, catalogCursor[T]{}, false
 		}
-		cursor.Position = &date
+		cursor.Position = &position
 	}
 	if fields.Has("t") || fields.Has("i") {
-		date, err := time.Parse(time.RFC3339Nano, fields.Get("t"))
-		id, idErr := strconv.ParseInt(fields.Get("i"), 10, 64)
-		if err != nil || idErr != nil || id <= 0 {
-			return limit, catalogCursor{}, false
+		position, valid := parseKeyset(fields.Get("t"))
+		id, err := strconv.ParseInt(fields.Get("i"), 10, 64)
+		if !valid || err != nil || id <= 0 {
+			return limit, catalogCursor[T]{}, false
 		}
-		cursor.Keyset = catalogKeyset{Created: &date, ID: id}
+		cursor.Keyset = catalogKeyset[T]{Position: &position, ID: id}
 	}
 	if fields.Has("o") {
 		offset, err := strconv.Atoi(fields.Get("o"))
 		if err != nil {
-			return limit, catalogCursor{}, false
+			return limit, catalogCursor[T]{}, false
 		}
 		cursor.Offset = max(0, min(offset, 100))
 	}
 	if fields.Has("r") {
 		reverse, err := strconv.Atoi(fields.Get("r"))
 		if err != nil {
-			return limit, catalogCursor{}, false
+			return limit, catalogCursor[T]{}, false
 		}
 		cursor.Reverse = reverse != 0
 	}
 	return limit, cursor, true
 }
 
-func catalogLinks(page, remaining []catalogItem, current catalogCursor) (previous, next *catalogCursor) {
-	var onward, back *catalogCursor
+func catalogLinks[T catalogValue](page, remaining []catalogItem[T], current catalogCursor[T]) (previous, next *catalogCursor[T]) {
+	var onward, back *catalogCursor[T]
 	if len(remaining) != 0 {
-		onward = &catalogCursor{Reverse: current.Reverse}
-		boundary := remaining[0].Created
+		onward = &catalogCursor[T]{Reverse: current.Reverse}
+		boundary := remaining[0].Position
 		if len(page) == 0 {
 			onward.Position = &boundary
 		} else {
 			last := page[len(page)-1]
-			onward.Keyset = catalogKeyset{Created: &last.Created, ID: last.ID}
-			// The reference reads the timestamp and offset and ignores the keyset.
+			onward.Keyset = catalogKeyset[T]{Position: &last.Position, ID: last.ID}
+			// The reference reads the sort value and offset and ignores the keyset.
 			index := len(page) - 1
-			for index >= 0 && page[index].Created.Equal(boundary) {
+			for index >= 0 && page[index].Position == boundary {
 				index--
 			}
 			onward.Offset = len(page) - 1 - index
 			if index >= 0 {
-				onward.Position = &page[index].Created
+				onward.Position = &page[index].Position
 			} else {
 				onward.Position = current.Position
 				onward.Offset += current.Offset
 			}
 		}
 	}
-	if current.Position != nil || current.Offset > 0 || current.Keyset.Created != nil {
-		back = &catalogCursor{Reverse: !current.Reverse, Position: current.Position}
+	if current.Position != nil || current.Offset > 0 || current.Keyset.Position != nil {
+		back = &catalogCursor[T]{Reverse: !current.Reverse, Position: current.Position}
 		if len(page) > 0 {
 			first := page[0]
-			back.Position = &first.Created
-			back.Keyset = catalogKeyset{Created: &first.Created, ID: first.ID}
+			back.Position = &first.Position
+			back.Keyset = catalogKeyset[T]{Position: &first.Position, ID: first.ID}
 			if current.Offset > 0 {
 				// Changing direction at a tied boundary starts just beyond the
 				// displayed ties and skips the copies already on this page.
 				index := 1
-				for index < len(page) && page[index].Created.Equal(page[0].Created) {
+				for index < len(page) && page[index].Position == page[0].Position {
 					index++
 				}
 				back.Offset = index
 				switch {
 				case index < len(page):
-					back.Position = &page[index].Created
+					back.Position = &page[index].Position
 				case len(remaining) > 0:
-					back.Position = &remaining[0].Created
+					back.Position = &remaining[0].Position
 				default:
 					back.Position = nil
 				}
@@ -141,13 +162,13 @@ func catalogLinks(page, remaining []catalogItem, current catalogCursor) (previou
 	return back, onward
 }
 
-func catalogLink(publicURL url.URL, relation string, cursor *catalogCursor) string {
+func catalogLink[T catalogValue](publicURL url.URL, relation string, cursor *catalogCursor[T], format func(T) string) string {
 	if cursor == nil {
 		return fmt.Sprintf(`<%s>; rel="%s"; results="false"`, publicURL.String(), relation)
 	}
 	fields := url.Values{}
 	if cursor.Position != nil {
-		fields.Set("p", cursor.Position.UTC().Format(time.RFC3339Nano))
+		fields.Set("p", format(*cursor.Position))
 	}
 	if cursor.Reverse {
 		fields.Set("r", "1")
@@ -155,8 +176,8 @@ func catalogLink(publicURL url.URL, relation string, cursor *catalogCursor) stri
 	if cursor.Offset > 0 {
 		fields.Set("o", strconv.Itoa(cursor.Offset))
 	}
-	if cursor.Keyset.Created != nil {
-		fields.Set("t", cursor.Keyset.Created.UTC().Format(time.RFC3339Nano))
+	if cursor.Keyset.Position != nil {
+		fields.Set("t", format(*cursor.Keyset.Position))
 		fields.Set("i", strconv.FormatInt(cursor.Keyset.ID, 10))
 	}
 	value := base64.StdEncoding.EncodeToString([]byte(fields.Encode()))
@@ -166,12 +187,12 @@ func catalogLink(publicURL url.URL, relation string, cursor *catalogCursor) stri
 	return fmt.Sprintf(`<%s>; rel="%s"; results="true"; cursor="%s"`, publicURL.String(), relation, value)
 }
 
-func writeCatalogHeaders(w http.ResponseWriter, r *http.Request, publicURL url.URL, hits int, previous, next *catalogCursor) {
+func writeCatalogHeaders[T catalogValue](w http.ResponseWriter, r *http.Request, publicURL url.URL, hits int, previous, next *catalogCursor[T], format func(T) string) {
 	publicURL.Path, publicURL.RawPath = r.URL.Path, r.URL.RawPath
 	query := r.URL.Query()
 	query.Del("cursor")
 	publicURL.RawQuery = query.Encode()
-	w.Header().Set("Link", catalogLink(publicURL, "previous", previous)+", "+catalogLink(publicURL, "next", next))
+	w.Header().Set("Link", catalogLink(publicURL, "previous", previous, format)+", "+catalogLink(publicURL, "next", next, format))
 	w.Header().Set("X-Max-Hits", strconv.Itoa(catalogMaxHits))
 	w.Header().Set("X-Hits", strconv.Itoa(hits))
 }

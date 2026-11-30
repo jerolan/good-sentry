@@ -28,7 +28,7 @@ func (p *portal) projectKeyCatalogAPI(w http.ResponseWriter, r *http.Request) {
 		order, seek = "ASC", ">"
 	}
 	offset := cursor.Offset
-	if cursor.Keyset.Created != nil {
+	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
 	query := glitchTipProjectAccessSQL + fmt.Sprintf(`,
@@ -48,7 +48,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	(SELECT count(*) FROM (SELECT 1 FROM visible_keys LIMIT %d) AS counted),
 	COALESCE((
 		SELECT jsonb_agg(jsonb_build_object(
-			'id', k.id, 'created', k.created, 'document', jsonb_build_object(
+			'id', k.id, 'position', k.created, 'document', jsonb_build_object(
 				'projectID', k.project_id, 'publicID', k.public_key, 'name', k.name,
 				'rateLimit', `+projectKeyRateLimitJSON+`)
 		) ORDER BY k.created %s, k.id %s)
@@ -57,10 +57,10 @@ SELECT EXISTS (SELECT 1 FROM credential),
 
 	var authenticated, scoped bool
 	var hits int
-	var items []catalogItem
+	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), query,
 		token, glitchTipProjectReadScopes, orgID, orgSlug, projectSlug,
-		cursor.Position, offset, limit+1, cursor.Keyset.Created, cursor.Keyset.ID,
+		cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
 	).Scan(&authenticated, &scoped, &hits, &items)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project key catalog database read failed")
@@ -92,8 +92,8 @@ SELECT EXISTS (SELECT 1 FROM credential),
 			writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
 			return
 		}
-		result = append(result, p.projectKeyDocument(record, item.Created))
+		result = append(result, p.projectKeyDocument(record, item.Position))
 	}
-	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next)
+	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next, formatCatalogTime)
 	_ = json.NewEncoder(w).Encode(result)
 }

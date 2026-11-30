@@ -29,7 +29,7 @@ func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Requ
 		order, seek = "ASC", ">"
 	}
 	offset := cursor.Offset
-	if cursor.Keyset.Created != nil {
+	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
 	statement := glitchTipAPICredential + ", visible_release AS NOT MATERIALIZED (" + glitchTipReleaseAPIReachable + ")," +
@@ -45,7 +45,7 @@ func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Requ
 		(SELECT count(*) FROM (SELECT 1 FROM visible_release LIMIT %d) AS counted),
 		COALESCE((
 			SELECT jsonb_agg(
-				jsonb_build_object('id', r.id, 'created', r.created, 'document', `+glitchTipReleaseAPIJSON+`)
+				jsonb_build_object('id', r.id, 'position', r.created, 'document', `+glitchTipReleaseAPIJSON+`)
 				ORDER BY r.created %s, r.id %s
 			)
 			FROM page r
@@ -53,9 +53,9 @@ func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Requ
 		), '[]'::jsonb)`, seek, seek, order, order, catalogMaxHits, order, order)
 	var authenticated, allowed bool
 	var hits int
-	var rows []catalogItem
+	var rows []datedCatalogItem
 	err := s.db.QueryRow(r.Context(), statement, token, glitchTipReleaseScope, organization, slug, project,
-		cursor.Position, offset, limit+1, cursor.Keyset.Created, cursor.Keyset.ID).Scan(&authenticated, &allowed, &hits, &rows)
+		cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID).Scan(&authenticated, &allowed, &hits, &rows)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "release catalog database read failed")
 		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
@@ -76,7 +76,7 @@ func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Requ
 	page := rows[:min(len(rows), limit)]
 	previous, next := catalogLinks(page, rows[len(page):], cursor)
 	publicURL.Path, publicURL.RawPath, publicURL.RawQuery = r.URL.Path, r.URL.RawPath, r.URL.RawQuery
-	w.Header().Set("Link", catalogLink(publicURL, "previous", previous)+", "+catalogLink(publicURL, "next", next))
+	w.Header().Set("Link", catalogLink(publicURL, "previous", previous, formatCatalogTime)+", "+catalogLink(publicURL, "next", next, formatCatalogTime))
 	w.Header().Set("X-Max-Hits", strconv.Itoa(catalogMaxHits))
 	w.Header().Set("X-Hits", strconv.Itoa(hits))
 	if cursor.Reverse {

@@ -106,6 +106,13 @@ const glitchTipProjectFieldsSQL = `
 			'isInternal', false,
 			'isPublic', false`
 
+const glitchTipProjectIsMemberSQL = `EXISTS (
+				SELECT 1 FROM teams_team_projects tp
+				JOIN teams_team_members tm ON tm.team_id = tp.team_id
+				JOIN organizations_ext_organizationuser m ON m.id = tm.organizationuser_id
+				WHERE tp.project_id = p.id AND m.organization_id = p.organization_id AND m.user_id = c.user_id
+			)`
+
 const glitchTipProjectResultSQL = `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -114,12 +121,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	(
 		SELECT jsonb_build_object(
 ` + glitchTipProjectFieldsSQL + `,
-			'isMember', EXISTS (
-				SELECT 1 FROM teams_team_projects tp
-				JOIN teams_team_members tm ON tm.team_id = tp.team_id
-				JOIN organizations_ext_organizationuser m ON m.id = tm.organizationuser_id
-				WHERE tp.project_id = p.id AND m.organization_id = p.organization_id AND m.user_id = c.user_id
-			),
+			'isMember', ` + glitchTipProjectIsMemberSQL + `,
 			'organization', jsonb_build_object(
 				'id', o.id::text,
 				'name', o.name,
