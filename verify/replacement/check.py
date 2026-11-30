@@ -4691,6 +4691,96 @@ def verify_team_project_create(state, phase):
     print(f"REST project create in {phase} generated slugs, roles, a team link and one working initial DSN.")
 
 
+def seed_project_delete(state):
+    attached = state["project_team_attach_api"]
+    org, team = attached["org"], attached["initial"]["slug"]
+    root = f"/api/0/teams/{org}/{team}/projects/"
+    writer = state["deploy_api"]["tokens"]["project:write"]
+    projects = {}
+    for kind in ("reference", "candidate", "control"):
+        slug = f"delete-fixture-{kind}"
+        fixture = scoped_created_project(state, root, org, team, {"name": slug}, writer, slug, True, 0)
+        record_project_api_event({**state, "org": org}, fixture, "reference", f"delete-before-{kind}")
+        projects[kind] = fixture
+    member = login_comment_author()
+    projects["member_admin"] = member.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "scopes": ["project:admin"], "label": "project delete role ceiling",
+    })["token"]
+    return projects
+
+
+def verify_project_delete_visibility(state, fixture, phase, *, cleaned):
+    token = state["token"]
+    request(fixture["detail"], 404, headers=release_bearer(token))
+    keys, _, count = read_catalog_page(fixture["detail"] + "keys/", token)
+    assert keys == [] and count == 0
+    filter_path = f"/api/0/teams/{fixture['org']}/{fixture['team']}/projects/"
+    projects, _, _ = read_catalog_page(filter_path, token)
+    assert fixture["id"] not in {project["id"] for project in projects}
+    if phase == "candidate":
+        request(f"/projects/{fixture['id']}", 404, headers=candidate_authorization())
+
+    if cleaned:
+        for _ in range(35):
+            teams, _, count = read_catalog_page(fixture["detail"] + "teams/", token)
+            if not teams:
+                assert count == 0
+                break
+            time.sleep(1)
+        else:
+            raise AssertionError("GlitchTip did not complete the requested project cleanup.")
+        event_id = fixture["events"][0][1]
+        request(fixture["detail"] + f"events/{event_id}/", 404, headers=release_bearer(token))
+    else:
+        teams, _, count = read_catalog_page(fixture["detail"] + "teams/", token)
+        if fixture["slug"] == "delete-fixture-candidate":
+            assert count == 1 and [team["slug"] for team in teams] == [fixture["team"]]
+        else:
+            assert teams == [] and count == 0
+    rejected_key(fixture["dsn"])
+
+
+def verify_project_delete(state, phase):
+    if phase == "reference":
+        state["project_delete_api"] = seed_project_delete(state)
+    fixtures = state["project_delete_api"]
+    control = fixtures["control"]
+    verify_scoped_created_project(state, control, phase)
+    scoped = {**state, "org": control["org"]}
+    if phase == "return":
+        verify_project_delete_visibility(state, fixtures["reference"], phase, cleaned=True)
+        verify_project_delete_visibility(state, fixtures["candidate"], phase, cleaned=True)
+        record_project_api_event(scoped, control, phase, "delete-control-return")
+        verify_wire_capture_totals(scoped, control, phase)
+        print("GlitchTip completed cleanup for the candidate-deleted project and retained the control DSN and its captures.")
+        return
+    if phase == "candidate":
+        verify_project_delete_visibility(state, fixtures["reference"], phase, cleaned=False)
+        record_project_api_event(scoped, control, phase, "delete-control-candidate")
+    fixture = fixtures[phase]
+    verify_scoped_created_project(state, fixture, phase)
+    tokens = state["deploy_api"]["tokens"]
+    client = session_check.Browser(base)
+    path = fixture["detail"]
+    for denied in (state["token"], tokens["project:write"], fixtures["member_admin"]):
+        client.request(path, 403, method="DELETE", headers=release_bearer(denied))
+    verify_scoped_created_project(state, fixture, phase)
+    admin = release_bearer(tokens["project:admin"])
+    if phase == "candidate":
+        def delete_once():
+            return session_check.Browser(base).request(path, (204, 404), method="DELETE", headers=admin)[0]
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            attempts = [executor.submit(delete_once) for _ in range(2)]
+            assert sorted(attempt.result() for attempt in attempts) == [204, 404]
+    else:
+        client.request(path, 204, method="DELETE", headers=admin)
+    client.request(path, 404, method="DELETE", headers=admin)
+    verify_project_delete_visibility(state, fixture, phase, cleaned=(phase == "reference"))
+    verify_wire_capture_totals(scoped, control, phase)
+    print(f"REST project delete in {phase} hid only the target and kept the control DSN and historical capture.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -4800,6 +4890,7 @@ if phase == "reference":
     verify_org_project_catalog(state, "reference")
     verify_account_project_catalog(state, "reference")
     verify_team_project_create(state, "reference")
+    verify_project_delete(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4890,6 +4981,7 @@ elif phase == "candidate":
     verify_org_project_catalog(state, "candidate")
     verify_account_project_catalog(state, "candidate")
     verify_team_project_create(state, "candidate")
+    verify_project_delete(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4971,6 +5063,7 @@ elif phase == "return":
     verify_org_project_catalog(state, "return")
     verify_account_project_catalog(state, "return")
     verify_team_project_create(state, "return")
+    verify_project_delete(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
