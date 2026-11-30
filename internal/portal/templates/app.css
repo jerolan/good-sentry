@@ -159,6 +159,18 @@ h2 {
 .project-settings-actions {
   align-items:baseline;
 }
+.project-team-row {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:10px;
+  padding:8px 0;
+}
+.project-team-row span {
+  overflow-wrap:anywhere;
+  min-width:0;
+}
 label {
   display:block;
   font-weight:700;

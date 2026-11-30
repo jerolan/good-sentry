@@ -403,8 +403,13 @@
             <section class="card detail-card" aria-labelledby="linked-teams-heading">
               <h2 id="linked-teams-heading">Linked teams</h2>
               {{if .Linked}}
-                <ul>
-                  {{range .Linked}}<li>{{.Slug}}</li>{{end}}
+                <ul class="item-list">
+                  {{range .Linked}}
+                    <li class="project-team-row">
+                      <span>{{.Slug}}</span>
+                      {{if $.CanLink}}<a href="/projects/{{$.Project.ID}}/teams/{{.ID}}/unlink" aria-label="Unlink {{.Slug}}">Unlink</a>{{end}}
+                    </li>
+                  {{end}}
                 </ul>
               {{else}}
                 <p class="muted">No teams are linked to this project.</p>
@@ -427,6 +432,49 @@
               {{else}}
                 <p class="muted">Managers and owners can link a team.</p>
               {{end}}
+            </section>
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
+{{end}}
+{{define "unlinkProjectTeam"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Unlink team · {{.Project.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <div class="layout">
+        <aside class="sidebar">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <div class="sidebar-label">WORKSPACE</div>
+          <nav aria-label="Main navigation">
+            <a class="nav-link active" href="/">▦ <span>Projects</span></a>
+          </nav>
+        </aside>
+        <div class="workspace">
+          <header class="topbar">
+            <span><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/teams">Teams</a></span>
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <div>
+                <h1 id="unlink-team-heading">Unlink team</h1>
+                <p class="subtitle">{{.Project.Name}} / {{.Team.Slug}}</p>
+              </div>
+            </div>
+            <section class="card detail-card">
+              <form action="/projects/{{.Project.ID}}/teams/{{.Team.ID}}/unlink" method="post" aria-labelledby="unlink-team-heading">
+                <div class="form-row project-settings-actions">
+                  <button type="submit">Unlink team</button>
+                  <a href="/projects/{{.Project.ID}}/teams">Cancel</a>
+                </div>
+              </form>
             </section>
           </main>
         </div>

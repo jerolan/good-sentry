@@ -52,6 +52,7 @@ type projectEditor interface {
 	editProjectMetadata(context.Context, int64, string, string) error
 	projectTeamLinks(context.Context, int64) ([]projectTeamLink, bool, error)
 	linkProjectTeam(context.Context, int64, int64) error
+	unlinkProjectTeam(context.Context, int64, int64) error
 	addProjectKey(context.Context, int64, string) error
 	revokeProjectKey(context.Context, int64, int64) error
 	setEnvironmentHidden(context.Context, int64, int64, bool) error
@@ -160,6 +161,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("POST /projects/{project}/settings", p.projectSettings)
 		operator.HandleFunc("GET /projects/{project}/teams", p.projectTeamsPage)
 		operator.HandleFunc("POST /projects/{project}/teams", p.projectTeamsPage)
+		operator.HandleFunc("GET /projects/{project}/teams/{team}/unlink", p.unlinkProjectTeamPage)
+		operator.HandleFunc("POST /projects/{project}/teams/{team}/unlink", p.unlinkProjectTeamPage)
 		operator.HandleFunc("POST /projects/{project}/keys", p.addProjectKey)
 		operator.HandleFunc("POST /projects/{project}/keys/{key}/revoke", p.revokeProjectKey)
 		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
