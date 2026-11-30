@@ -38,8 +38,8 @@ type eventStore interface {
 }
 
 type nativeStore struct {
-	db       *pgxpool.Pool
-	tagScrub TagScrubPolicy
+	db          *pgxpool.Pool
+	scrubPolicy EventScrubPolicy
 }
 
 type project struct {
@@ -245,7 +245,7 @@ func (s *nativeStore) saveEvent(ctx context.Context, projectID int64, item event
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO events (project_id, issue_id, id, message, exception_type, frames, csp_report, event_details, environment, release_id, tags)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10::bigint, 0), $11)
-			ON CONFLICT (project_id, id) DO NOTHING`, projectID, issueID, item.ID, item.Message, item.Type, item.Frames, item.CSP, item.Details, item.Environment, releaseID, s.tagScrub.eventTags(item))
+			ON CONFLICT (project_id, id) DO NOTHING`, projectID, issueID, item.ID, item.Message, item.Type, item.Frames, item.CSP, s.scrubPolicy.eventDetails(item.Details), item.Environment, releaseID, s.scrubPolicy.eventTags(item))
 		if err != nil {
 			return err
 		}

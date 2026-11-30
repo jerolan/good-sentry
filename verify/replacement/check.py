@@ -147,11 +147,32 @@ def send_browser_events(state, marker):
     ], text=True, env={**os.environ, "SENTRY_DSN": state["dsn"]}, timeout=65))
 
 
-def read_browser_reference(state, ids, marker):
+def expect_browser_context(context, breadcrumb_message, breadcrumb_data, scrubbed):
+    email = "[Filtered]" if scrubbed else "é@exemple.test"
+    assert context["step"] == "browser capture"
+    assert context["authToken"] == ("[Filtered]" if scrubbed else "fixture-context-marker")
+    assert context["safe_token"] == "sample-visible"
+    assert context["pipeline"] == [
+        7, True, None, {"password": "[Filtered]" if scrubbed else "fixture-nested-marker", "label": email},
+    ], context["pipeline"]
+    assert breadcrumb_message == f"before browser capture {email}"
+    assert breadcrumb_data == {
+        "step": 1, "pairs": [["csrf", "[Filtered]" if scrubbed else "fixture-pair-marker"], ["route", "sample-route"]],
+    }
+
+
+def read_browser_context_html(page, scrubbed):
+    context = re.search(r'<dt>parity_fixture</dt><dd class="break"><code>(.*?)</code>', page, re.S)
+    crumb = re.search(r'<strong>parity</strong>\s*([^<]+?)\s*<code class="break">(.*?)</code>', page, re.S)
+    assert context and crumb, "Browser occurrence omitted its context or breadcrumb data"
+    expect_browser_context(json.loads(context[1]), crumb[1].strip(), json.loads(crumb[2]), scrubbed)
+
+
+def read_browser_reference(state, ids, marker, slug=project_slug, scrubbed=True):
     org = state["org"]
     headers = {"Authorization": "Bearer " + state["token"]}
     for kind, event_id in ids.items():
-        path = f"/api/0/projects/{org}/{project_slug}/events/{event_id}/"
+        path = f"/api/0/projects/{org}/{slug}/events/{event_id}/"
         for _ in range(30):
             status, body = response(path, headers=headers)
             if status == 200:
@@ -169,9 +190,8 @@ def read_browser_reference(state, ids, marker):
                        for frame in value["stacktrace"]["frames"])
         else:
             assert entries["message"]["formatted"] == f"goodsentry browser message {marker}"
-        assert detail["contexts"]["parity_fixture"]["step"] == "browser capture"
         crumb = next(item for item in entries["breadcrumbs"]["values"] if item["category"] == "parity")
-        assert crumb["message"] == "before browser capture" and crumb["data"]["step"] == 1
+        expect_browser_context(detail["contexts"]["parity_fixture"], crumb["message"], crumb["data"], scrubbed)
         request(f"/api/0/projects/{org}/control/events/{event_id}/", 404, headers=headers)
         print(f"GlitchTip browser SDK {marker} {kind}: {event_id}")
 
@@ -299,7 +319,7 @@ def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, bro
         elif browser_kind:
             assert f"goodsentry browser {browser_kind} {browser_marker}" in event_page
             assert "parity_fixture" in event_page and "browser capture" in event_page
-            assert "before browser capture" in event_page
+            read_browser_context_html(event_page, scrubbed=True)
             if browser_kind == "exception":
                 assert "captureBrowserFixtureException" in event_page
         else:
@@ -3206,6 +3226,9 @@ if phase == "reference":
     state["csp_before"] = read_glitchtip_csp(state, "reference")
     state["browser_before"] = send_browser_events(state, "reference")
     read_browser_reference(state, state["browser_before"], "reference")
+    opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
+    opt_out["browser_before"] = send_browser_events(opt_out, "policyoff")
+    read_browser_reference(state, opt_out["browser_before"], "policyoff", opt_out["slug"], scrubbed=False)
     state["reports_before"] = send_reports(state, "reference")
     read_reference_reports(state, state["reports_before"], "reference")
     state_path.write_text(json.dumps(state))
@@ -3226,6 +3249,14 @@ elif phase == "candidate":
     verify_portal_issue_tags(state, recurred=True)
     verify_candidate_tag_filters(state, recurred=True)
     verify_candidate_sdk_tag_roundtrip(state)
+    opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
+    opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
+    by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
+    for batch in ("browser_before", "browser_after"):
+        for event_id in opt_out[batch].values():
+            path = f"/projects/{opt_out['id']}/issues/{by_event[event_id]}/events/{event_id}"
+            page = html.unescape(request(path, headers=candidate_authorization()))
+            read_browser_context_html(page, scrubbed=False)
     verify_candidate_status_filters_after_event(state)
     verify_issue_order(state, candidate=True, recurred=True)
     verify_candidate_issue_status(state)
@@ -3290,6 +3321,9 @@ elif phase == "return":
     assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
     read_browser_reference(state, state["browser_before"], "reference")
     read_browser_reference(state, state["browser_after"], "candidate")
+    opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
+    read_browser_reference(state, opt_out["browser_before"], "policyoff", opt_out["slug"], scrubbed=False)
+    read_browser_reference(state, opt_out["browser_after"], "policyafter", opt_out["slug"], scrubbed=False)
     read_reference_reports(state, state["reports_before"], "reference")
     read_reference_reports(state, state["reports_after"], "candidate")
     read_onboarded_reference(state)

@@ -48,6 +48,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Errores de navegador y mensajes | Capturar errores del navegador y mensajes del SDK, incluidos datos de contexto y breadcrumbs. [Errores] · [ingesta] · [eventos] | Chromium y Sentry Browser 11.7.0 observados. [Corrida][prueba navegador] | Excepción, mensaje, contexto y breadcrumbs verificados en modo nativo y al alternar sobre la misma base. [Corrida][prueba navegador] |
 | Ingesta por envelope | Recibir errores mediante envelope y atribuir al proyecto identificado por el DSN. [ingesta] · [proyectos] | Envelope de excepción Go observado. [Corrida][prueba 7] | Envelope y separación de dos proyectos verificados. [Reemplazo][reemplazo SDK] |
 | Tags explícitos del SDK | Conservar tags de la ocurrencia y depurarlos con la política efectiva antes de indexarlos. [ingesta] · [configuración de instancia] | Valores de ocurrencia y agregados observados con política global, desactivación y sustitución por proyecto. [Corrida][prueba tags SDK] | Ingesta, detalle, índice, filtro, reintento y vuelta a GlitchTip verificados. La migración nativa conserva los registros anteriores. [Corrida][prueba tags SDK] · [#69] |
+| Depuración de contextos y breadcrumbs | Aplicar la política efectiva a los contextos y breadcrumbs del SDK y mantener legible su estructura. [Errores] · [configuración de instancia] | Campos anidados, pares y claves permitidas observados con políticas de instancia y proyecto. [Corrida][prueba depuración contexto] | Navegador, reinicio nativo y reemplazo bidireccional verificados. Cada política produjo los mismos valores al consultar las ocurrencias. [Corrida][prueba depuración contexto] · [#70] |
 | Ingesta legacy por store | Recibir excepciones JSON planas y gzip por `store`, devolver el ID y rechazar un reintento duplicado. [ingesta] | JSON y gzip observados con el mismo proyecto y DSN. [Corrida][prueba store] | Ambas variantes verificadas en el reemplazo y JSON plano en base propia. [Corrida][prueba store] |
 | Límites y claves de ingesta | Aplicar límites de clave, proyecto y cuerpo, incluidas las codificaciones deflate, br y zstd que admite la referencia. [ingesta] · [proyectos] | Pendiente | Pendiente |
 | Anonimización y depuración de datos | Aplicar reglas de instancia y proyecto a las demás secciones de la telemetría y consultar el resultado depurado en interfaces autenticadas. [configuración de instancia] · [administración de proyectos] | Pendiente | Pendiente · [#34] |
@@ -144,6 +145,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#67]: https://github.com/jerolan/good-sentry/issues/67
 [#68]: https://github.com/jerolan/good-sentry/issues/68
 [#69]: https://github.com/jerolan/good-sentry/issues/69
+[#70]: https://github.com/jerolan/good-sentry/issues/70
 [prueba siguiente release]: ../verify/replacement/issue-next-release-resolution-evidence.md
 [#61]: https://github.com/jerolan/good-sentry/issues/61
 [prueba moderación]: ../verify/replacement/issue-comment-moderation-evidence.md
@@ -195,6 +197,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba portal tags]: ../verify/replacement/issue-portal-tags-evidence.md
 [prueba filtro tags]: ../verify/replacement/issue-tag-filter-evidence.md
 [prueba tags SDK]: ../verify/replacement/sdk-custom-tags-evidence.md
+[prueba depuración contexto]: ../verify/replacement/sdk-context-scrub-evidence.md
 [filtros de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/services.py
 [#41]: https://github.com/jerolan/good-sentry/issues/41
 [prueba ID corto]: ../verify/replacement/short-id-evidence.md

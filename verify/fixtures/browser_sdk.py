@@ -32,6 +32,7 @@ Sentry.init({
   dsn: %s,
   autoSessionTracking: false,
   sendClientReports: false,
+  normalizeDepth: 8,
   beforeSend(event) {
     if (!exception && event.exception?.values?.some(value => value.value === errorMessage)) {
       exception = event.event_id;
@@ -39,8 +40,17 @@ Sentry.init({
     return event;
   }
 });
-Sentry.setContext("parity_fixture", { step: "browser capture" });
-Sentry.addBreadcrumb({ category: "parity", message: "before browser capture", data: { step: 1 } });
+Sentry.setContext("parity_fixture", {
+  step: "browser capture",
+  authToken: "fixture-context-marker",
+  safe_token: "sample-visible",
+  pipeline: [7, true, null, {password: "fixture-nested-marker", label: "é@exemple.test"}],
+});
+Sentry.addBreadcrumb({
+  category: "parity",
+  message: "before browser capture é@exemple.test",
+  data: { step: 1, pairs: [["csrf", "fixture-pair-marker"], ["route", "sample-route"]] },
+});
 function captureBrowserFixtureException() {
   throw new Error(errorMessage);
 }
@@ -67,9 +77,9 @@ class FixturePage(BaseHTTPRequestHandler):
         if self.path == "/sdk.js":
             content, mime = sdk, "application/javascript"
         elif self.path == "/fixture.js":
-            content, mime = fixture.encode(), "application/javascript"
+            content, mime = fixture.encode("utf-8"), "application/javascript; charset=utf-8"
         elif self.path == "/":
-            content = b'<!doctype html><pre id="result"></pre><script src="/sdk.js"></script><script src="/fixture.js"></script>'
+            content = b'<!doctype html><meta charset="utf-8"><pre id="result"></pre><script src="/sdk.js"></script><script src="/fixture.js"></script>'
             mime = "text/html"
         else:
             self.send_error(404)

@@ -14,7 +14,7 @@ import (
 )
 
 type glitchTipV7Store struct {
-	tagScrub      TagScrubPolicy
+	scrubPolicy   EventScrubPolicy
 	db            *pgxpool.Pool
 	operatorEmail string
 }
@@ -250,9 +250,6 @@ func (s *glitchTipV7Store) event(ctx context.Context, projectID, issueID int64, 
 
 func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
 	data := glitchTipV7Data{CSP: item.CSP, Environment: item.Environment, Release: item.Release}
-	if item.Details != nil {
-		data.eventDetails = *item.Details
-	}
 	if item.LogMessage != "" {
 		data.Message = item.LogMessage
 		data.Logentry = &sentryMessage{Formatted: item.LogMessage}
@@ -310,15 +307,19 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 			return err
 		}
 
-		tagScrub := s.tagScrub
-		if len(item.Tags) > 0 && len(projectScrub) > 0 && string(projectScrub) != "null" {
-			tagScrub, err = ParseTagScrubPolicy(string(projectScrub))
+		scrubPolicy := s.scrubPolicy
+		if (len(item.Tags) > 0 || item.Details != nil) && len(projectScrub) > 0 && string(projectScrub) != "null" {
+			scrubPolicy, err = ParseEventScrubPolicy(string(projectScrub))
 			if err != nil {
-				// Keep the event while withholding explicit tags under an invalid project policy.
+				// Keep the occurrence and withhold fields that need a valid policy.
 				item.Tags = nil
+				item.Details = nil
 			}
 		}
-		tags := tagScrub.eventTags(item)
+		tags := scrubPolicy.eventTags(item)
+		if details := scrubPolicy.eventDetails(item.Details); details != nil {
+			data.eventDetails = *details
+		}
 		now := time.Now().UTC()
 		if err := registerGlitchTipEnvironment(ctx, tx, orgID, projectID, item.Environment, now); err != nil {
 			return err

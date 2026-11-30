@@ -747,7 +747,10 @@ def verify_browser_occurrences(project, ids):
         detail = html.unescape(get(events[event_id]))
         assert f"goodsentry browser {kind} native" in detail
         assert "parity_fixture" in detail and "browser capture" in detail
-        assert "before browser capture" in detail
+        assert "before browser capture [Filtered]" in detail
+        assert "sample-visible" in detail and "sample-route" in detail
+        for original in ("fixture-context-marker", "fixture-nested-marker", "fixture-pair-marker", "é@exemple.test"):
+            assert original not in detail
         if kind == "exception":
             assert "captureBrowserFixtureException" in detail
         print(f"Native browser SDK {kind}: {event_id}")

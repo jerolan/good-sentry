@@ -7,8 +7,8 @@ import (
 	"unicode"
 )
 
-// TagScrubPolicy applies supported GlitchTip scrubbing settings to explicit SDK tags.
-type TagScrubPolicy struct {
+// EventScrubPolicy applies supported GlitchTip scrubbing settings before event storage.
+type EventScrubPolicy struct {
 	enabled     bool
 	aggressive  bool
 	cardNumbers bool
@@ -26,10 +26,10 @@ var (
 	tagEmail = regexp.MustCompile(`[\pL\pN_][\pL\pN_.+\-]*@[\pL\pN_\-]+\.[\pL\pN_.\-]*[\pL\pN_]`)
 )
 
-// ParseTagScrubPolicy reads a complete policy. An unset policy disables scrubbing.
-func ParseTagScrubPolicy(raw string) (TagScrubPolicy, error) {
+// ParseEventScrubPolicy reads a complete policy. An unset policy disables scrubbing.
+func ParseEventScrubPolicy(raw string) (EventScrubPolicy, error) {
 	if len(strings.TrimSpace(raw)) == 0 {
-		return TagScrubPolicy{}, nil
+		return EventScrubPolicy{}, nil
 	}
 	settings := struct {
 		Enabled        bool     `json:"enabled"`
@@ -43,9 +43,9 @@ func ParseTagScrubPolicy(raw string) (TagScrubPolicy, error) {
 		SafeKeys       []string `json:"safe_keys"`
 	}{Defaults: true, CardNumbers: true, PrivateKeys: true, Placeholder: "[Filtered]"}
 	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
-		return TagScrubPolicy{}, err
+		return EventScrubPolicy{}, err
 	}
-	policy := TagScrubPolicy{
+	policy := EventScrubPolicy{
 		enabled: settings.Enabled, aggressive: settings.Aggressive, cardNumbers: settings.CardNumbers,
 		privateKeys: settings.PrivateKeys, emails: settings.Emails, placeholder: settings.Placeholder,
 		wholeKeys: tagKeySet(settings.AdditionalKeys), safeKeys: tagKeySet(settings.SafeKeys), keyTokens: make(map[string]bool),
@@ -119,7 +119,7 @@ func containsTagKey(key string, keys map[string]bool) bool {
 	return false
 }
 
-func (policy TagScrubPolicy) sensitiveTag(key string) bool {
+func (policy EventScrubPolicy) sensitiveKey(key string) bool {
 	key = strings.ReplaceAll(key, "\x00", "")
 	normalized := normalizeTagKey(key)
 	if policy.aggressive {
@@ -146,13 +146,17 @@ func (policy TagScrubPolicy) sensitiveTag(key string) bool {
 	return false
 }
 
-func (policy TagScrubPolicy) scrubTag(key, value string) string {
+func (policy EventScrubPolicy) scrubTagValue(key, value string) string {
 	if !policy.enabled {
 		return value
 	}
-	if policy.sensitiveTag(key) {
+	if policy.sensitiveKey(key) {
 		return policy.placeholder
 	}
+	return policy.scrubText(value)
+}
+
+func (policy EventScrubPolicy) scrubText(value string) string {
 	if policy.privateKeys {
 		value = tagPEM.ReplaceAllStringFunc(value, func(string) string { return policy.placeholder })
 	}

@@ -65,7 +65,7 @@ func limitEventTag(value string) string {
 	return value
 }
 
-func (policy TagScrubPolicy) eventTags(item event) map[string]string {
+func (policy EventScrubPolicy) eventTags(item event) map[string]string {
 	tags := make(map[string]string, len(item.Tags)+2)
 	rawKeys := make([]string, 0, len(item.Tags))
 	for key := range item.Tags {
@@ -74,7 +74,7 @@ func (policy TagScrubPolicy) eventTags(item event) map[string]string {
 	slices.Sort(rawKeys)
 	for _, rawKey := range rawKeys {
 		key := limitEventTag(rawKey)
-		value := limitEventTag(policy.scrubTag(rawKey, item.Tags[rawKey]))
+		value := limitEventTag(policy.scrubTagValue(rawKey, item.Tags[rawKey]))
 		if key != "" && value != "" {
 			tags[key] = value
 		}

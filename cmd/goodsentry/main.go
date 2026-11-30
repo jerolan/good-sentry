@@ -116,11 +116,11 @@ func run(ctx context.Context, args []string) error {
 		}
 		loginTransport.ProxyCIDRs = append(loginTransport.ProxyCIDRs, prefix)
 	}
-	tagScrub, err := portal.ParseTagScrubPolicy(os.Getenv("GLITCHTIP_PII_SCRUB_DEFAULT"))
+	scrubPolicy, err := portal.ParseEventScrubPolicy(os.Getenv("GLITCHTIP_PII_SCRUB_DEFAULT"))
 	if err != nil {
-		return errors.New("GLITCHTIP_PII_SCRUB_DEFAULT must contain a valid JSON tag scrubbing policy")
+		return errors.New("GLITCHTIP_PII_SCRUB_DEFAULT must contain a valid JSON scrubbing policy")
 	}
-	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, tagScrub)
+	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,
