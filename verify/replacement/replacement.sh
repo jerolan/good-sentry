@@ -98,6 +98,15 @@ waiting_project = Project.objects.create(
 )
 waiting_team.projects.add(waiting_project)
 
+portal_team_role = Organization.objects.create(name="Portal Team Role", slug="portal-team-role")
+OrganizationUser.objects.create(organization=portal_team_role, user=operator, role=1)
+portal_role_team = Team.objects.create(organization=portal_team_role, slug="portal-role-linked")
+Team.objects.create(organization=portal_team_role, slug="portal-role-available")
+portal_role_project = Project.objects.create(
+    organization=portal_team_role, slug="portal-role-project", name="Portal Role Project",
+)
+portal_role_team.projects.add(portal_role_project)
+
 Release.objects.bulk_create([
     Release(organization=catalog, version=f"tied-catalog@{index:03d}") for index in range(205)
 ])

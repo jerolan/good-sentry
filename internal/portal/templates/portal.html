@@ -168,7 +168,10 @@
               </div>
             </div>
             <nav class="project-settings" aria-label="Project settings">
-              {{if .CanEditProject}}<a href="/projects/{{.Project.ID}}/settings">General settings</a>{{end}}
+              {{if .CanEditProject}}
+                <a href="/projects/{{.Project.ID}}/settings">General settings</a>
+                <a href="/projects/{{.Project.ID}}/teams">Teams</a>
+              {{end}}
               <a href="/projects/{{.Project.ID}}/environments">Environments</a>
               <a href="/projects/{{.Project.ID}}/releases">Releases</a>
               <a href="/projects/{{.Project.ID}}/repositories">Repositories</a>
@@ -361,6 +364,69 @@
                   <a href="/projects/{{.Project.ID}}">Cancel</a>
                 </div>
               </form>
+            </section>
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
+{{end}}
+{{define "projectTeams"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Project teams · {{.Project.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <div class="layout">
+        <aside class="sidebar">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <div class="sidebar-label">WORKSPACE</div>
+          <nav aria-label="Main navigation">
+            <a class="nav-link active" href="/">▦ <span>Projects</span></a>
+          </nav>
+        </aside>
+        <div class="workspace">
+          <header class="topbar">
+            <span><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a></span>
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <div>
+                <h1>Project teams</h1>
+                <p class="subtitle">{{.Project.Organization}}</p>
+              </div>
+            </div>
+            <section class="card detail-card" aria-labelledby="linked-teams-heading">
+              <h2 id="linked-teams-heading">Linked teams</h2>
+              {{if .Linked}}
+                <ul>
+                  {{range .Linked}}<li>{{.Slug}}</li>{{end}}
+                </ul>
+              {{else}}
+                <p class="muted">No teams are linked to this project.</p>
+              {{end}}
+              {{if .CanLink}}
+                {{if .Available}}
+                  <form action="/projects/{{.Project.ID}}/teams" method="post" class="create-form">
+                    <label for="project-team-choice">Team</label>
+                    <div class="form-row">
+                      <select id="project-team-choice" name="team_id" required>
+                        <option value="" disabled selected>Choose a team</option>
+                        {{range .Available}}<option value="{{.ID}}">{{.Slug}}</option>{{end}}
+                      </select>
+                      <button type="submit">Link team</button>
+                    </div>
+                  </form>
+                {{else}}
+                  <p class="muted">All teams in this organization are linked.</p>
+                {{end}}
+              {{else}}
+                <p class="muted">Managers and owners can link a team.</p>
+              {{end}}
             </section>
           </main>
         </div>

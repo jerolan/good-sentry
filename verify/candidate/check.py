@@ -162,6 +162,37 @@ def verify_native_project_settings(state):
     print("Native project settings preserved the original DSN and both SDK occurrences.")
 
 
+def observe_native_project_team_link():
+    project = create_project("Native Portal Teams", platform="go")
+    dsn = project_dsn(project)
+    installed = {**os.environ, "SENTRY_DSN": dsn}
+    original = subprocess.check_output([fixture], text=True, timeout=30, env=installed).strip()
+    path = project + "/teams"
+    assert f'href="{path}"' in get(project)
+    page = get(path)
+    assert "<h1>Project teams</h1>" in page and ">default<" in page and "portal-foreign" not in page
+    team = re.search(r'<option value="([0-9]+)">portal-attach</option>', page).group(1)
+    form = urlencode({"team_id": team}).encode()
+    for _ in range(2):
+        status, headers, _ = request(path, form)
+        assert status == 303 and headers["Location"] == path
+    new = subprocess.check_output([fixture], text=True, timeout=30, env=installed).strip()
+    result = {"project": project, "dsn": dsn, "events": [original, new]}
+    verify_native_project_team_link(result)
+    return result
+
+
+def verify_native_project_team_link(state):
+    project = state["project"]
+    page = get(project + "/teams")
+    assert page.count(">portal-attach<") == 1 and ">default<" in page
+    assert "All teams in this organization are linked." in page and "portal-foreign" not in page
+    assert "default, portal-attach" in get(project)
+    assert project_dsn(project) == state["dsn"]
+    assert set(inspect(project)) == set(state["events"])
+    print("Native portal team attachment preserved exactly one link, the original DSN and both occurrences.")
+
+
 def rotate_native_key():
     project = create_project("native key rotation")
     original = project_dsn(project)
@@ -937,6 +968,7 @@ except HTTPError as error:
 if phase == "create":
     verify_operator_session()
     metadata = observe_native_project_settings()
+    team_link = observe_native_project_team_link()
     projects, ids = [], []
     for name in ("smoke one", "smoke two"):
         location = create_project(name)
@@ -1025,7 +1057,7 @@ if phase == "create":
     edit_native_release(manual, commits)
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"metadata": metadata, "environment": environment, "issue_filter": issue_filter, "triage": triage, "named_resolution": named_resolution, "next_resolution": next_resolution, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"metadata": metadata, "team_link": team_link, "environment": environment, "issue_filter": issue_filter, "triage": triage, "named_resolution": named_resolution, "next_resolution": next_resolution, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids, "frame_ids": frame_ids, "frame_search_ids": frame_search_ids, "wire_ids": wire_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -1048,6 +1080,7 @@ elif phase == "verify":
     verify_native_reports(state["stackless_project"], state["report_ids"])
     verify_native_rotation(state["rotation"])
     verify_native_project_settings(state["metadata"])
+    verify_native_project_team_link(state["team_link"])
     verify_native_environment(state["environment"])
     verify_native_issue_filter(state["issue_filter"])
     verify_native_status_filter(state["issue_filter"], "unresolved")

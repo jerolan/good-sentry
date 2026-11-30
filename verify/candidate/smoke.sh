@@ -69,6 +69,13 @@ check_image() {
 compose up -d --wait --wait-timeout 90 postgres
 compose run --rm --no-deps app migrate
 compose run --rm --no-deps app migrate
+compose exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q <<'SQL'
+INSERT INTO teams (organization_id, slug)
+SELECT id, 'portal-attach' FROM organizations WHERE slug = 'workspace';
+INSERT INTO organizations (name, slug) VALUES ('Other Workspace', 'other-workspace');
+INSERT INTO teams (organization_id, slug)
+SELECT id, 'portal-foreign' FROM organizations WHERE slug = 'other-workspace';
+SQL
 compose up -d --no-deps app receiver
 check_image
 python3 -B "$here/check.py" create "$run/env" "$fixture" "$run/state.json"
