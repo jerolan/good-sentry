@@ -532,3 +532,75 @@ dd {
   flex-wrap:wrap;
   gap:1rem
 }
+
+.account-token-primary-link {
+  border-radius:5px;
+  background:#078875;
+  color:#fff;
+  font-weight:700;
+  padding:.55rem .8rem
+}
+.account-token-primary-link:hover {
+  background:#006e60;
+  text-decoration:none
+}
+.account-token-form {
+  max-width:48rem
+}
+.account-token-form>label {
+  display:block;
+  font-weight:700;
+  margin-bottom:.35rem
+}
+.account-token-form>input {
+  width:min(100%, 30rem)
+}
+.account-token-form fieldset {
+  border:1px solid #dfe5ec;
+  border-radius:5px;
+  min-width:0;
+  margin:1rem 0;
+  padding:.8rem
+}
+.account-token-form legend {
+  font-weight:700;
+  padding:0 .25rem
+}
+.account-token-scope-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap:.4rem 1rem
+}
+.account-token-scope {
+  display:flex;
+  align-items:center;
+  gap:.4rem;
+  min-height:2rem;
+  margin:0
+}
+.account-token-scope input {
+  flex:none;
+  margin:0;
+  padding:0;
+  inline-size:1rem;
+  block-size:1rem
+}
+.account-token-scope code {
+  overflow-wrap:anywhere
+}
+.account-token-scope[hidden] {
+  display:none
+}
+.account-token-full-access {
+  font-weight:700;
+  margin-bottom:.35rem
+}
+.account-token-form-error {
+  color:#9a2030
+}
+.account-token-form-actions {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:1rem
+}

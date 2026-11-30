@@ -1250,9 +1250,9 @@
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
-      <title>{{if .Selected}}{{template "account-token-label" .Selected}}{{else}}API tokens{{end}} · GoodSentry</title>
+      <title>{{if .Form}}New token{{else if .Selected}}{{template "account-token-label" .Selected}}{{else}}API tokens{{end}} · GoodSentry</title>
       <link rel="stylesheet" href="/app.css">
-      {{if .Selected}}<script src="/account-token-copy.js" integrity="{{.Integrity}}" defer></script>{{end}}
+      {{if .Integrity}}<script src="/account-token-actions.js" integrity="{{.Integrity}}" defer></script>{{end}}
     </head>
     <body>
       <div class="layout">
@@ -1261,21 +1261,48 @@
           <div class="sidebar-label">WORKSPACE</div>
           <nav aria-label="Main navigation">
             <a class="nav-link" href="/">▦ <span>Projects</span></a>
-            <a class="nav-link active" {{if not .Selected}}aria-current="page"{{end}} href="/profile/auth-tokens">API tokens</a>
+            <a class="nav-link active" {{if not (or .Selected .Form)}}aria-current="page"{{end}} href="/profile/auth-tokens">API tokens</a>
           </nav>
         </aside>
         <div class="workspace">
           <header class="topbar">
-            <span>{{if .Selected}}<a href="/profile/auth-tokens">API tokens</a> / Token{{else}}<strong>Account</strong> / API tokens{{end}}</span>
+            <span>{{if or .Selected .Form}}<a href="/profile/auth-tokens">API tokens</a> / {{if .Form}}New token{{else}}Token{{end}}{{else}}<strong>Account</strong> / API tokens{{end}}</span>
             <form class="sign-out" action="/logout" method="post">
               <button type="submit">Sign out</button>
             </form>
           </header>
           <main class="content">
             <div class="page-heading">
-              <h1>{{if .Selected}}{{template "account-token-label" .Selected}}{{else}}API tokens{{end}}</h1>
+              <h1>{{if .Form}}New token{{else if .Selected}}{{template "account-token-label" .Selected}}{{else}}API tokens{{end}}</h1>
+              {{if not (or .Selected .Form)}}
+                <a class="account-token-primary-link" href="/profile/auth-tokens/new">New token</a>
+              {{end}}
             </div>
-            {{if .Selected}}
+            {{if .Form}}
+              <section class="card create-card">
+                <form class="account-token-form" action="/profile/auth-tokens/new" method="post">
+                  <label for="token-label">Label</label>
+                  <input id="token-label" type="text" name="label" value="{{.Form.Label}}" required maxlength="255"{{if .Form.LabelError}} aria-invalid="true" aria-describedby="token-label-error" autofocus{{end}}>
+                  {{if .Form.LabelError}}<p class="account-token-form-error" id="token-label-error" role="alert">{{.Form.LabelError}}</p>{{end}}
+                  <fieldset {{if .Form.ScopesError}}aria-describedby="token-scopes-error"{{end}}>
+                    <legend>Scopes</legend>
+                    <label class="account-token-scope account-token-full-access" hidden>
+                      <input type="checkbox" id="token-full-access">Full access
+                    </label>
+                    {{if .Form.ScopesError}}<p class="account-token-form-error" id="token-scopes-error" role="alert">{{.Form.ScopesError}}</p>{{end}}
+                    <div class="account-token-scope-grid">
+                      {{range $index, $scope := .Form.Scopes}}
+                        <label class="account-token-scope"><input type="checkbox" name="scope" value="{{$scope.Name}}"{{if $scope.Selected}} checked{{end}}{{if and (eq $index 0) $.Form.ScopesError (not $.Form.LabelError)}} autofocus{{end}}> <code>{{$scope.Name}}</code></label>
+                      {{end}}
+                    </div>
+                  </fieldset>
+                  <div class="account-token-form-actions">
+                    <button type="submit">Create token</button>
+                    <a href="/profile/auth-tokens">Cancel</a>
+                  </div>
+                </form>
+              </section>
+            {{else if .Selected}}
               <section class="card detail-card">
                 <label for="token-value">Token value</label>
                 <div class="account-token-controls">

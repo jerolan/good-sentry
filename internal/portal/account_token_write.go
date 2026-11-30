@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -60,14 +61,14 @@ func (p *portal) createAccountToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var record accountTokenDocument
+	var label string
 	fields := readGlitchTipAPIFields(w, r, 16<<10)
 	if fields == nil {
 		writeAccountTokenValidation(w, "msg", "Expected a JSON object.")
 		return
 	}
-	if value, ok := fields["label"]; ok && (json.Unmarshal(value, &record.Label) != nil ||
-		!validGlitchTipAPIText(record.Label, 255)) {
+	if value, ok := fields["label"]; ok && (json.Unmarshal(value, &label) != nil ||
+		!validGlitchTipAPIText(label, 255)) {
 		writeAccountTokenValidation(w, "msg", "Label must contain at most 255 valid characters.")
 		return
 	}
@@ -77,17 +78,7 @@ func (p *portal) createAccountToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var secret [32]byte
-	rand.Read(secret[:])
-	record.Token = hex.EncodeToString(secret[:])
-	record.Scopes = make([]string, 0)
-	for index, name := range glitchTipAccountTokenScopes {
-		if mask&(1<<index) != 0 {
-			record.Scopes = append(record.Scopes, name)
-		}
-	}
-	err = p.db.QueryRow(r.Context(), accountTokenCreateSQL, session.accountID,
-		session.passwordVersion[:], record.Token, record.Label, mask).Scan(&record.ID, &record.Created)
+	record, err := p.issueAccountToken(r.Context(), session, label, mask)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
@@ -99,6 +90,21 @@ func (p *portal) createAccountToken(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(record)
+}
+
+func (p *portal) issueAccountToken(ctx context.Context, session browserSession, label string, mask int64) (accountTokenDocument, error) {
+	var secret [32]byte
+	rand.Read(secret[:])
+	record := accountTokenDocument{Label: label, Token: hex.EncodeToString(secret[:])}
+	record.Scopes = make([]string, 0)
+	for index, name := range glitchTipAccountTokenScopes {
+		if mask&(1<<index) != 0 {
+			record.Scopes = append(record.Scopes, name)
+		}
+	}
+	err := p.db.QueryRow(ctx, accountTokenCreateSQL, session.accountID,
+		session.passwordVersion[:], record.Token, record.Label, mask).Scan(&record.ID, &record.Created)
+	return record, err
 }
 
 func (p *portal) revokeAccountToken(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +150,10 @@ func readAccountTokenScopes(raw json.RawMessage) (int64, bool) {
 	if json.Unmarshal(raw, &scopes) != nil {
 		return 0, false
 	}
+	return accountTokenScopeMask(scopes)
+}
+
+func accountTokenScopeMask(scopes []string) (int64, bool) {
 	var mask int64
 	for _, scope := range scopes {
 		index := slices.Index(glitchTipAccountTokenScopes, scope)

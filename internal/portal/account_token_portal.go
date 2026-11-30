@@ -12,13 +12,15 @@ import (
 )
 
 const accountTokenPortalPath = "/profile/auth-tokens"
+const accountTokenPortalFormPath = accountTokenPortalPath + "/new"
 
-//go:embed templates/account-token-copy.js
-var accountTokenCopyScript []byte
+//go:embed templates/account-token-actions.js
+var accountTokenActionsScript []byte
 
 type accountTokenPortalPage struct {
 	Tokens    []accountTokenDocument
 	Selected  *accountTokenDocument
+	Form      *accountTokenForm
 	Previous  string
 	Next      string
 	Integrity string
@@ -76,9 +78,7 @@ func (p *portal) accountTokenValuePage(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "read selected account token", err)
 		return
 	}
-	digest := sha256.Sum256(accountTokenCopyScript)
-	integrity := "sha256-" + base64.StdEncoding.EncodeToString(digest[:])
-	w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy+"; script-src '"+integrity+"'")
+	integrity := setAccountTokenScriptPolicy(w)
 	render(w, "account-tokens", accountTokenPortalPage{Selected: &token, Integrity: integrity})
 }
 
@@ -93,8 +93,15 @@ func accountTokenPortalLink(cursor *catalogCursor[time.Time], limit int) string 
 	return accountTokenPortalPath + "?" + query.Encode()
 }
 
-func serveAccountTokenCopyScript(w http.ResponseWriter, _ *http.Request) {
+func setAccountTokenScriptPolicy(w http.ResponseWriter) string {
+	digest := sha256.Sum256(accountTokenActionsScript)
+	integrity := "sha256-" + base64.StdEncoding.EncodeToString(digest[:])
+	w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy+"; script-src '"+integrity+"'")
+	return integrity
+}
+
+func serveAccountTokenActionsScript(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/javascript")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(accountTokenCopyScript)
+	_, _ = w.Write(accountTokenActionsScript)
 }

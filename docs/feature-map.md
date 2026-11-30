@@ -29,11 +29,12 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Primer acceso y configuración pública | Completar configuración inicial, seleccionar organización y consultar configuración pública. [Inicio] · [rutas web] · [rutas HTTP] | Configuración pública observada. [Corrida][prueba 7] | Pendiente |
 | Alta y recuperación de cuenta | Registrarse cuando está permitido, confirmar correo, recuperar contraseña y aceptar una invitación. [Instalación] · [rutas web] · [rutas HTTP] | Registro de una cuenta local observado. [Corrida][prueba sesión] | Pendiente |
 | Perfil y MFA | Editar perfil y correos, cambiar contraseña, activar MFA, gestionar códigos de recuperación y preferencias de notificación. [rutas web] · [cuentas] | Pendiente | Pendiente |
-| Tokens y permisos de API | Crear, listar y revocar tokens con scopes. Ejecutar lecturas autorizadas y comprobar límites de acceso con cuentas y proyectos de prueba. [tokens] · [API] | Creación y scope de lectura de eventos observados. [Corrida][prueba 7] | Parcial. Ciclo REST propio y consulta y copia en el portal verificadas abajo. Quedan alta y revocación en el portal. |
+| Tokens y permisos de API | Crear, listar y revocar tokens con scopes. Ejecutar lecturas autorizadas y comprobar límites de acceso con cuentas y proyectos de prueba. [tokens] · [API] | Creación y scope de lectura de eventos observados. [Corrida][prueba 7] | Parcial. Ciclo REST propio y consulta, copia y alta en el portal verificadas abajo. Queda revocación en el portal. |
 | Listar tokens API de la cuenta por REST | Consultar los tokens de la sesión con sus fechas y scopes paginados. [tokens] | Dos cuentas aislaron sus tokens, una tercera devolvió lista vacía y sin sesión se obtuvo 401. [Corrida][prueba catálogo tokens de cuenta] | Se conservaron fechas, scopes, digests y cursores en la misma base en ambos sentidos. Se verificaron aislamiento, cierre de sesión y no-store. [Corrida][prueba catálogo tokens de cuenta] · [#101] |
 | Crear tokens API de la cuenta por REST | La sesión de cuenta emite un token con scopes y etiqueta. [tokens] | GlitchTip devolvió 201 y el token leyó solo su proyecto. Los scopes inválidos y las etiquetas largas devolvieron 422. [Corrida][prueba alta tokens de cuenta] | Ambos servicios emitieron tokens visibles solo para su titular en la misma base. Se verificaron digests, límites de lectura y denegación sin sesión de cuenta. [Corrida][prueba alta tokens de cuenta] · [#102] |
 | Revocar tokens API de la cuenta por REST | La sesión titular revoca un token por ID y deja de aceptarlo para acceso REST. [tokens] | GlitchTip devolvió 204 al titular, ocultó el token y devolvió 401 ante su uso posterior. Una sesión ajena obtuvo 404. [Corrida][prueba revocación tokens de cuenta] | Ambas revocaciones sobrevivieron el reemplazo en ambos sentidos. Dos solicitudes concurrentes dieron un 204 y un 404. El token de control conservó el mismo acceso. [Corrida][prueba revocación tokens de cuenta] · [#103] |
 | Consultar y copiar tokens propios en el portal | Encontrar los tokens de la cuenta, revisar scopes y copiar un valor. [tokens] · [rutas web] | Chromium abrió el catálogo y copió el valor con el teclado. Otra cuenta vio el estado vacío. [Corrida][prueba portal tokens de cuenta] | Se verificaron navegación, paginación, copia por digest, aislamiento y cierre de sesión sobre la misma base. GoodSentry muestra el valor al elegir la fila. [Corrida][prueba portal tokens de cuenta] · [#104] |
+| Crear un token propio en el portal | Introducir una etiqueta y seleccionar scopes, cancelar o crear y usar el token. [tokens] · [rutas web] | Chromium comprobó la selección total, la validación, la cancelación y el uso del token nuevo. [Corrida][prueba alta tokens portal] | Ambos navegadores emitieron un token de lectura sobre la misma base. Se verificaron teclado, aislamiento, digests y uso en el proyecto en ambos sentidos. [Corrida][prueba alta tokens portal] · [#105] |
 | Inicio de sesión con proveedor | Configurar un proveedor OAuth/OIDC de instancia o de organización, iniciar sesión y respetar la política de alta. [Instalación] · [notas] · [organizaciones] | Pendiente | Pendiente |
 | Organizaciones | Crear, seleccionar, editar y administrar una organización. Consultar recursos bajo el alcance de la organización. [Inicio] · [organizaciones] | Creación observada. [Corrida][prueba 7] | Pendiente |
 | Miembros y roles | Invitar, aceptar, listar y retirar miembros, modificar permisos y transferir la propiedad. [notas] · [organizaciones] | Pendiente | Pendiente |
@@ -291,11 +292,13 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba alta tokens de cuenta]: ../verify/replacement/account-token-create-evidence.md
 [prueba revocación tokens de cuenta]: ../verify/replacement/account-token-revoke-evidence.md
 [prueba portal tokens de cuenta]: ../verify/replacement/account-token-portal-evidence.md
+[prueba alta tokens portal]: ../verify/replacement/account-token-portal-create-evidence.md
 [#100]: https://github.com/jerolan/good-sentry/issues/100
 [#101]: https://github.com/jerolan/good-sentry/issues/101
 [#102]: https://github.com/jerolan/good-sentry/issues/102
 [#103]: https://github.com/jerolan/good-sentry/issues/103
 [#104]: https://github.com/jerolan/good-sentry/issues/104
+[#105]: https://github.com/jerolan/good-sentry/issues/105
 [#99]: https://github.com/jerolan/good-sentry/issues/99
 [#98]: https://github.com/jerolan/good-sentry/issues/98
 [#97]: https://github.com/jerolan/good-sentry/issues/97

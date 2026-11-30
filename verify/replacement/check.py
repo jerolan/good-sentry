@@ -5377,6 +5377,64 @@ def verify_account_token_portal(state):
     print("Account token portal rendered only the signed-in account's list and opened the selected token.")
 
 
+
+def seed_account_token_portal_creation():
+    client, credentials = session_check.reference_signup(base, "token-portal-create-owner@example.com")
+    org = client.document("/api/0/organizations/", 201, method="POST",
+                          payload={"name": "Account Token Portal Creation"})["slug"]
+    client.document(f"/api/0/organizations/{org}/teams/", 201, method="POST",
+                    payload={"slug": "portal-create-team"})
+    project = client.document(f"/api/0/teams/{org}/portal-create-team/projects/", 201, method="POST",
+                              payload={"name": "Account Token Portal Creation", "platform": "go"})
+    return {"owner": {"credentials": credentials}, "project": project, "org": org}
+
+
+def verify_account_token_portal_creation(state, phase):
+    tokens = "/api/0/api-tokens/"
+    root = "/profile/auth-tokens"
+    form = root + "/new"
+    if phase == "reference":
+        state["account_token_portal_creation"] = seed_account_token_portal_creation()
+    fixture = state["account_token_portal_creation"]
+    owner = sign_in_for_account_token_catalog(fixture["owner"], phase)
+    observer = sign_in_for_account_token_catalog(state["account_token_catalog"]["empty"], phase)
+    public = session_check.Browser(base)
+    project = fixture["project"]
+    project_path = f"/api/0/projects/{fixture['org']}/{project['slug']}/"
+    if phase != "return":
+        expect_account_token_page(owner, tokens, [], 0, phase)
+    expect_account_token_page(observer, tokens, [], 0, phase)
+    if phase == "candidate":
+        label = "Portal project reader"
+        _, markup = owner.request(form)
+        assert "Create token" in markup and f'href="{root}"' in markup
+        for field in ('name="label"', 'name="scope"', 'value="project:read"'):
+            assert field in markup
+        _, listing = owner.request(root)
+        assert label not in listing and f'href="{form}"' in listing
+        public.request(form, 401)
+        public.request(form, 401, method="POST", form={"label": label, "scope": "project:read"})
+        public.request(form, 401, method="POST", form={"label": label, "scope": "project:read"},
+                       headers=candidate_authorization())
+        owner.request(form, 403, method="POST", form={"label": label, "scope": "project:read"},
+                      headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+        for data in ({"label": ""}, {"label": label}, {"label": label, "scope": "no-such-scope"}):
+            owner.request(form, 422, method="POST", form=data)
+        expect_account_token_page(owner, tokens, [], 0, phase)
+        _, listing = owner.request(form, method="POST", form={"label": label, "scope": "project:read"})
+        assert label in listing
+        result = owner.document(tokens)
+        assert len(result) == 1
+        assert result[0]["label"] == label and result[0]["scopes"] == ["project:read"]
+        fixture["issued"] = account_token_metadata(result[0])
+    if phase != "reference":
+        rows, _ = expect_account_token_page(owner, tokens, [fixture["issued"]], 1, phase)
+        observed = public.document(project_path, headers=release_bearer(rows[0]["token"]))
+        assert str(observed["id"]) == str(project["id"])
+        expect_account_token_page(observer, tokens, [], 0, phase)
+    print(f"Account token portal creation in {phase} preserved session ownership and the scoped project.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5494,6 +5552,7 @@ if phase == "reference":
     verify_account_token_catalog(state, "reference")
     verify_account_token_creation(state, "reference")
     verify_account_token_revocation(state, "reference")
+    verify_account_token_portal_creation(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5593,6 +5652,7 @@ elif phase == "candidate":
     verify_account_token_creation(state, "candidate")
     verify_account_token_revocation(state, "candidate")
     verify_account_token_portal(state)
+    verify_account_token_portal_creation(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5682,6 +5742,7 @@ elif phase == "return":
     verify_account_token_catalog(state, "return")
     verify_account_token_creation(state, "return")
     verify_account_token_revocation(state, "return")
+    verify_account_token_portal_creation(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
