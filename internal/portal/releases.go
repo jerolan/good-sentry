@@ -119,8 +119,16 @@ func (p *portal) showReleases(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	var deploys []releaseDeployment
+	if version != "" {
+		deploys, err = p.releaseDeployments(r.Context(), projectID, version)
+		if err != nil {
+			readError(w, r, "list deployments", err)
+			return
+		}
+	}
 	var canRegister bool
-	if p.projectEditor != nil && version == "" && currentAccountID(r.Context()) == 0 {
+	if p.projectEditor != nil && currentAccountID(r.Context()) == 0 {
 		canRegister, err = p.projectEditor.hasProjectOperatorMembership(r.Context(), projectID)
 		if err != nil {
 			readError(w, r, "check release permissions", err)
@@ -132,7 +140,8 @@ func (p *portal) showReleases(w http.ResponseWriter, r *http.Request) {
 		Items       []projectRelease
 		Version     string
 		CanRegister bool
-	}{selected, items, version, canRegister})
+		Deploys     []releaseDeployment
+	}{selected, items, version, canRegister, deploys})
 }
 
 func (s *nativeStore) createRelease(ctx context.Context, projectID int64, release releaseRegistration) error {
@@ -171,9 +180,13 @@ func (p *portal) createRelease(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "register project release", err)
 		return
 	}
-	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10)+"/releases?"+url.Values{"version": {version}}.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, releaseDetailPath(projectID, version), http.StatusSeeOther)
 }
 
 func validReleaseMetadata(value string) bool {
 	return utf8.ValidString(value) && utf8.RuneCountInString(value) <= 255 && !strings.ContainsRune(value, 0)
+}
+
+func releaseDetailPath(projectID int64, version string) string {
+	return "/projects/" + strconv.FormatInt(projectID, 10) + "/releases?" + url.Values{"version": {version}}.Encode()
 }

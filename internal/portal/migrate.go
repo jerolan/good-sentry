@@ -134,6 +134,18 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 				ALTER TABLE releases ADD COLUMN ref text NOT NULL DEFAULT '',
 					ADD COLUMN released_at timestamptz;
 			`},
+			{12, `
+				CREATE TABLE release_deploys (
+					id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					release_id bigint NOT NULL REFERENCES releases (id),
+					environment text NOT NULL,
+					url text NOT NULL DEFAULT '',
+					started_at timestamptz,
+					finished_at timestamptz,
+					created_at timestamptz NOT NULL DEFAULT now()
+				);
+				CREATE INDEX release_deploys_release ON release_deploys (release_id, created_at DESC, id DESC);
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -157,5 +169,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 11").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 12").Scan(&version)
 }

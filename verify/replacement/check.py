@@ -1044,6 +1044,88 @@ def verify_manual_release_on_return(state):
     print(f"GlitchTip read manually registered {sample['version']} and linked event {sample['event']}")
 
 
+
+def deployment_api(state, version):
+    return f"/api/0/organizations/{state['org']}/releases/{quote(version, safe='')}/"
+
+
+def seed_release_deployment(state):
+    group = state["manual_release"]
+    version = group["reference"]["version"]
+    payload = {
+        "environment": "blue-stage", "url": "https://deploy.example.test/reference",
+        "dateStarted": "2026-11-30T03:00:00Z", "dateFinished": "2026-11-30T03:02:30Z",
+    }
+    endpoint = deployment_api(state, version)
+    record = json.loads(request(endpoint + "deploys/", 201, payload=payload))
+    assert all(record[field] == value for field, value in payload.items())
+    headers = {"Authorization": "Bearer " + state["token"]}
+    results = json.loads(request(endpoint + "deploys/", headers=headers))
+    assert len(results) == 1 and results[0]["id"] == record["id"]
+    assert json.loads(request(endpoint, headers=headers))["deployCount"] == 1
+    state["deployment"] = {"reference": record}
+    print(f"GlitchTip recorded deployment {record['id']} for {version}")
+
+
+def candidate_deployments(page):
+    records = {}
+    for record_id, row in re.findall(r'<tr data-deploy-id="([0-9]+)">(.*?)</tr>', page, re.S):
+        cells = re.findall(r"<td>(.*?)</td>", row, re.S)
+        assert len(cells) == 4
+        environment = cells[0].strip()
+        url = re.search(r'href="([^"]+)"', cells[1])
+        dates = [re.search(r'datetime="([^"]+)"', cell) for cell in cells[2:]]
+        records[environment] = {
+            "id": str(record_id), "environment": environment, "url": url.group(1) if url else "",
+            "dateStarted": dates[0].group(1) if dates[0] else None,
+            "dateFinished": dates[1].group(1) if dates[1] else None,
+        }
+    return records
+
+
+def verify_candidate_release_deployment(state):
+    group = state["manual_release"]
+    version = group["reference"]["version"]
+    path = f"/projects/{group['id']}/releases"
+    detail = path + "?" + urlencode({"version": version})
+    headers = candidate_authorization()
+    page = html.unescape(request(detail, headers=headers))
+    assert 'id="deploy-environment"' in page, "GoodSentry had no deployment form"
+    observed = candidate_deployments(page)
+    reference = state["deployment"]["reference"]
+    assert observed["blue-stage"] == {field: str(reference[field]) if field == "id" else reference[field]
+                                       for field in observed["blue-stage"]}
+    data = urlencode({
+        "version": version, "environment": "green-stage", "url": "https://deploy.example.test/candidate",
+        "date_started": "2026-11-30T03:10:00", "date_finished": "2026-11-30T03:15:00",
+    }).encode()
+    with http.open(Request(base + path + "/deploys", data=data, headers=headers), timeout=5) as reply:
+        assert reply.status == 200
+        records = candidate_deployments(html.unescape(reply.read().decode()))
+    assert len(records) == 2 and records["blue-stage"] == observed["blue-stage"]
+    record = records["green-stage"]
+    assert record["url"] == "https://deploy.example.test/candidate"
+    assert record["dateStarted"] == "2026-11-30T03:10:00Z" and record["dateFinished"] == "2026-11-30T03:15:00Z"
+    assert record["id"] != str(reference["id"])
+    state["deployment"]["candidate"] = record
+    control = f"/projects/{state['projects']['control']}/releases?" + urlencode({"version": version})
+    request(control, 404, headers=headers)
+
+
+def verify_release_deployment_on_return(state):
+    version = state["manual_release"]["reference"]["version"]
+    endpoint = deployment_api(state, version)
+    headers = {"Authorization": "Bearer " + state["token"]}
+    records = json.loads(request(endpoint + "deploys/", headers=headers))
+    assert len(records) == 2
+    candidate = state["deployment"]["candidate"]
+    record = next(item for item in records if str(item["id"]) == candidate["id"])
+    assert all(record[key] == candidate[key] for key in ("environment", "url", "dateStarted", "dateFinished"))
+    assert state["deployment"]["reference"] in records
+    assert json.loads(request(endpoint, headers=headers))["deployCount"] == 2
+    print(f"GlitchTip returned deployment {record['id']} and count 2 for {version}")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -1059,6 +1141,7 @@ if phase == "reference":
     seed_issue_status(state)
     seed_sdk_release(state)
     seed_manual_release(state)
+    seed_release_deployment(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
@@ -1081,6 +1164,7 @@ elif phase == "candidate":
     verify_candidate_issue_status(state)
     verify_candidate_sdk_release(state)
     verify_candidate_manual_release(state)
+    verify_candidate_release_deployment(state)
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
@@ -1127,6 +1211,7 @@ elif phase == "return":
     verify_issue_status_on_return(state)
     verify_sdk_release_on_return(state)
     verify_manual_release_on_return(state)
+    verify_release_deployment_on_return(state)
     session_check.verify_reference_return(base, state["session_fixture"])
 else:
     raise SystemExit("Unknown replacement phase")

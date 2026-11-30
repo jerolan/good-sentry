@@ -306,6 +306,25 @@ def verify_native_manual_release(state):
     assert f">{version}</a>" in event
     print(f"Manual native release {version} retained its metadata and linked occurrence.")
 
+def observe_native_deployment(release):
+    path = release["project"] + "/releases"
+    data = urlencode({
+        "version": release["version"], "environment": "native-stage",
+        "url": "https://deploy.example.test/native", "date_finished": "2026-11-30T04:16",
+    }).encode()
+    status, headers, _ = request(path + "/deploys", data)
+    assert status == 303
+    detail = headers["Location"]
+    verify_native_deployment(detail)
+    return detail
+
+def verify_native_deployment(detail):
+    page = get(detail)
+    row = re.search(r'<tr data-deploy-id="[0-9]+">(.*?)</tr>', page, re.S).group(1)
+    assert "<td>native-stage</td>" in row and 'href="https://deploy.example.test/native"' in row
+    assert 'datetime="2026-11-30T04:16:00Z"' in row and row.count('datetime=') == 1
+    print("Native release deployment retained its environment, link and optional timestamps.")
+
 def send_stackless_occurrence(project):
     dsn = urlsplit(project_dsn(project))
     event_id = uuid4().hex
@@ -500,9 +519,10 @@ if phase == "create":
     triage = observe_native_issue_status()
     release = observe_native_release(projects[1])
     manual = observe_native_manual_release()
+    deployment = observe_native_deployment(manual)
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "manual_release": manual, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "manual_release": manual, "deployment": deployment, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -526,5 +546,6 @@ elif phase == "verify":
     verify_native_issue_status(state["triage"])
     verify_native_release(state["release"])
     verify_native_manual_release(state["manual_release"])
+    verify_native_deployment(state["deployment"])
 else:
     raise SystemExit("Unknown phase")

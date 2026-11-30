@@ -378,7 +378,7 @@
               <h1>{{if .Version}}{{.Version}}{{else}}Releases{{end}}</h1>
               {{if .Version}}<a href="/projects/{{.Project.ID}}/releases">All releases</a>{{end}}
             </div>
-            {{if .CanRegister}}
+            {{if and .CanRegister (not .Version)}}
             <section class="card create-card" aria-labelledby="register-release-heading">
               <h2 id="register-release-heading">Register a release</h2>
               <form action="/projects/{{.Project.ID}}/releases" method="post" class="create-form project-create-form">
@@ -419,6 +419,49 @@
                 <p class="muted">No releases recorded for this project.</p>
               {{end}}
             </section>
+            {{if .Version}}
+            <section class="card" aria-labelledby="deployments-heading">
+              <h2 id="deployments-heading">Deployments</h2>
+              {{if .Deploys}}
+              <div class="table-wrap">
+                <table aria-labelledby="deployments-heading">
+                  <thead>
+                    <tr><th scope="col">Environment</th><th scope="col">Link</th><th scope="col">Started</th><th scope="col">Finished</th></tr>
+                  </thead>
+                  <tbody>
+                  {{range .Deploys}}
+                    <tr data-deploy-id="{{.ID}}">
+                      <td>{{.Environment}}</td>
+                      <td>{{with .Link}}<a class="table-link" href="{{.}}">Deployment</a>{{else}}{{.URL}}{{end}}</td>
+                      <td>{{with .StartedAt}}<time datetime="{{.Format "2006-01-02T15:04:05.999999999Z07:00"}}">{{.Format "Jan 2, 2006 15:04 MST"}}</time>{{end}}</td>
+                      <td>{{with .FinishedAt}}<time datetime="{{.Format "2006-01-02T15:04:05.999999999Z07:00"}}">{{.Format "Jan 2, 2006 15:04 MST"}}</time>{{end}}</td>
+                    </tr>
+                  {{end}}
+                  </tbody>
+                </table>
+              </div>
+              {{else}}
+              <p class="muted">No deployments recorded for this release.</p>
+              {{end}}
+            </section>
+            {{if .CanRegister}}
+            <section class="card create-card" aria-labelledby="register-deploy-heading">
+              <h2 id="register-deploy-heading">Record a deployment</h2>
+              <form action="/projects/{{.Project.ID}}/releases/deploys" method="post" class="create-form project-create-form">
+                <input type="hidden" name="version" value="{{.Version}}">
+                <label for="deploy-environment">Environment</label>
+                <input id="deploy-environment" name="environment" type="text" maxlength="64" required>
+                <label for="deploy-url">Deployment URL</label>
+                <input id="deploy-url" name="url" type="url" maxlength="200">
+                <label for="deploy-started">Started in UTC</label>
+                <input id="deploy-started" name="date_started" type="datetime-local" step="1">
+                <label for="deploy-finished">Finished in UTC</label>
+                <input id="deploy-finished" name="date_finished" type="datetime-local" step="1">
+                <button type="submit">Record deployment</button>
+              </form>
+            </section>
+            {{end}}
+            {{end}}
           </main>
         </div>
       </div>
