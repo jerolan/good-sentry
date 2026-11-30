@@ -109,6 +109,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("GET "+accountTokenPortalPath, p.accountTokensPage)
 		operator.HandleFunc("GET "+accountTokenPortalPath+"/{token}", p.accountTokenValuePage)
 		operator.HandleFunc("GET "+accountTokenPortalFormPath, p.accountTokenCreateForm)
+		operator.HandleFunc("GET "+accountTokenPortalRevokePath, p.accountTokenRevokePage)
+		mux.Handle("POST "+accountTokenPortalRevokePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountTokenRevokePage), true)))
 		mux.Handle("POST "+accountTokenPortalFormPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountTokenCreateForm), true)))
 		mux.HandleFunc("GET /account-token-actions.js", serveAccountTokenActionsScript)
 		mux.Handle("POST /api/0/api-tokens/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.createAccountToken), true)))

@@ -604,3 +604,28 @@ dd {
   align-items:center;
   gap:1rem
 }
+
+.account-token-list-item {
+  display:flex;
+  align-items:stretch
+}
+.account-token-list-item .account-token-link {
+  flex:1;
+  min-width:0
+}
+.account-token-revoke-link {
+  color:#9a2030;
+  text-decoration:underline
+}
+.account-token-list-item .account-token-revoke-link {
+  display:flex;
+  align-items:center;
+  padding:0 1rem
+}
+.account-token-revoke-button {
+  border-color:#9a2030;
+  background:#9a2030
+}
+.account-token-revoke-button:hover {
+  background:#7c1826
+}

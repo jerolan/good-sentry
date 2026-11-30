@@ -5271,14 +5271,13 @@ def verify_account_token_creation(state, phase):
 
 
 
-def seed_account_token_revocation():
-    owner, credentials = session_check.reference_signup(base, "token-revoke-owner@example.com")
-    org = owner.document("/api/0/organizations/", 201, method="POST",
-                         payload={"name": "Account Token Revocation"})["slug"]
+def seed_account_token_revocation(email="token-revoke-owner@example.com", name="Account Token Revocation"):
+    owner, credentials = session_check.reference_signup(base, email)
+    org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": name})["slug"]
     owner.document(f"/api/0/organizations/{org}/teams/", 201, method="POST",
                    payload={"slug": "token-revoke-team"})
     project = owner.document(f"/api/0/teams/{org}/token-revoke-team/projects/", 201, method="POST",
-                             payload={"name": "Account Token Revocation", "platform": "go"})
+                             payload={"name": name, "platform": "go"})
     tokens = {}
     for target in ("reference", "candidate", "control"):
         token = owner.document("/api/0/api-tokens/", 201, method="POST",
@@ -5435,6 +5434,61 @@ def verify_account_token_portal_creation(state, phase):
     print(f"Account token portal creation in {phase} preserved session ownership and the scoped project.")
 
 
+
+def verify_account_token_portal_revocation(state, phase):
+    tokens = "/api/0/api-tokens/"
+    root = "/profile/auth-tokens"
+    if phase == "reference":
+        state["account_token_portal_revocation"] = seed_account_token_revocation(
+            "token-portal-revoke-owner@example.com", "Account Token Portal Revocation")
+    fixture = state["account_token_portal_revocation"]
+    owner = sign_in_for_account_token_catalog(fixture["owner"], phase)
+    observer = sign_in_for_account_token_catalog(state["account_token_catalog"]["empty"], phase)
+    public = session_check.Browser(base)
+    project = fixture["project"]
+    project_path = f"/api/0/projects/{fixture['org']}/{project['slug']}/"
+    target = fixture["tokens"]["candidate"]["metadata"]
+    destination = f'{root}/{target["id"]}/revoke'
+
+    def verify(retired):
+        rows, _, hits = read_catalog_page_with(owner.opener, tokens, {}, no_store=(phase == "candidate"))
+        expected = {entry["metadata"]["id"]: entry["metadata"]
+                    for name, entry in fixture["tokens"].items() if not retired or name != "candidate"}
+        assert hits == len(expected) and {row["id"]: account_token_metadata(row) for row in rows} == expected
+        for name, entry in fixture["tokens"].items():
+            headers = release_bearer(entry["value"])
+            if retired and name == "candidate":
+                public.request(project_path, 401, headers=headers)
+            else:
+                assert str(public.document(project_path, headers=headers)["id"]) == str(project["id"])
+        expect_account_token_page(observer, tokens, [], 0, phase)
+
+    verify(phase == "return")
+    if phase == "candidate":
+        _, confirmation = owner.request(destination)
+        _, listing = owner.request(root)
+        assert f'href="{destination}"' in listing
+        assert target["label"] in confirmation and "Revoke token" in confirmation
+        assert f'href="{root}"' in confirmation and "token-value" not in confirmation
+        foreign_headers = release_bearer(fixture["tokens"]["candidate"]["value"])
+        public.request(destination, 401)
+        public.request(destination, 401, method="POST", form={})
+        public.request(destination, 401, method="POST", form={}, headers=candidate_authorization())
+        public.request(destination, 401, method="POST", form={}, headers=foreign_headers)
+        observer.request(destination, 404)
+        observer.request(destination, 404, method="POST", form={})
+        owner.request(destination, 403, method="POST", form={},
+                      headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+        owner.request(root)
+        verify(False)
+        _, listing = owner.request(destination, method="POST", form={})
+        assert target["label"] not in listing and f'href="{destination}"' not in listing
+        owner.request(destination, 404)
+        owner.request(destination, 404, method="POST", form={})
+        verify(True)
+    print(f"Account token portal revocation in {phase} preserved the control token and isolated the owner.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5553,6 +5607,7 @@ if phase == "reference":
     verify_account_token_creation(state, "reference")
     verify_account_token_revocation(state, "reference")
     verify_account_token_portal_creation(state, "reference")
+    verify_account_token_portal_revocation(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5653,6 +5708,7 @@ elif phase == "candidate":
     verify_account_token_revocation(state, "candidate")
     verify_account_token_portal(state)
     verify_account_token_portal_creation(state, "candidate")
+    verify_account_token_portal_revocation(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5743,6 +5799,7 @@ elif phase == "return":
     verify_account_token_creation(state, "return")
     verify_account_token_revocation(state, "return")
     verify_account_token_portal_creation(state, "return")
+    verify_account_token_portal_revocation(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

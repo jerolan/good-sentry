@@ -1250,7 +1250,7 @@
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
-      <title>{{if .Form}}New token{{else if .Selected}}{{template "account-token-label" .Selected}}{{else}}API tokens{{end}} · GoodSentry</title>
+      <title>{{if .Revocation}}Revoke token{{else if .Form}}New token{{else if .Selected}}{{template "account-token-label" .Selected}}{{else}}API tokens{{end}} · GoodSentry</title>
       <link rel="stylesheet" href="/app.css">
       {{if .Integrity}}<script src="/account-token-actions.js" integrity="{{.Integrity}}" defer></script>{{end}}
     </head>
@@ -1261,24 +1261,32 @@
           <div class="sidebar-label">WORKSPACE</div>
           <nav aria-label="Main navigation">
             <a class="nav-link" href="/">▦ <span>Projects</span></a>
-            <a class="nav-link active" {{if not (or .Selected .Form)}}aria-current="page"{{end}} href="/profile/auth-tokens">API tokens</a>
+            <a class="nav-link active" {{if not (or .Selected .Form .Revocation)}}aria-current="page"{{end}} href="/profile/auth-tokens">API tokens</a>
           </nav>
         </aside>
         <div class="workspace">
           <header class="topbar">
-            <span>{{if or .Selected .Form}}<a href="/profile/auth-tokens">API tokens</a> / {{if .Form}}New token{{else}}Token{{end}}{{else}}<strong>Account</strong> / API tokens{{end}}</span>
+            <span>{{if or .Selected .Form .Revocation}}<a href="/profile/auth-tokens">API tokens</a> / {{if .Revocation}}Revoke token{{else if .Form}}New token{{else}}Token{{end}}{{else}}<strong>Account</strong> / API tokens{{end}}</span>
             <form class="sign-out" action="/logout" method="post">
               <button type="submit">Sign out</button>
             </form>
           </header>
           <main class="content">
             <div class="page-heading">
-              <h1>{{if .Form}}New token{{else if .Selected}}{{template "account-token-label" .Selected}}{{else}}API tokens{{end}}</h1>
-              {{if not (or .Selected .Form)}}
+              <h1>{{if .Revocation}}Revoke token{{else if .Form}}New token{{else if .Selected}}{{template "account-token-label" .Selected}}{{else}}API tokens{{end}}</h1>
+              {{if not (or .Selected .Form .Revocation)}}
                 <a class="account-token-primary-link" href="/profile/auth-tokens/new">New token</a>
               {{end}}
             </div>
-            {{if .Form}}
+            {{if .Revocation}}
+              <section class="card detail-card">
+                <p>Revoke <strong>{{template "account-token-label" .Revocation}}</strong>? Applications using this token will lose API access immediately.</p>
+                <form class="account-token-form-actions" action="/profile/auth-tokens/{{.Revocation.ID}}/revoke" method="post">
+                  <button class="account-token-revoke-button" type="submit">Revoke token</button>
+                  <a href="/profile/auth-tokens">Cancel</a>
+                </form>
+              </section>
+            {{else if .Form}}
               <section class="card create-card">
                 <form class="account-token-form" action="/profile/auth-tokens/new" method="post">
                   <label for="token-label">Label</label>
@@ -1310,13 +1318,14 @@
                   <button type="button" id="copy-token" hidden>Copy token</button>
                 </div>
                 <p id="copy-token-status" class="account-token-copy-status" role="status"></p>
+                <a class="account-token-revoke-link" href="/profile/auth-tokens/{{.Selected.ID}}/revoke">Review revocation</a>
               </section>
             {{else}}
               <section class="card" aria-label="Your API tokens">
                 {{if .Tokens}}
                   <ul class="item-list">
                     {{range .Tokens}}
-                      <li>
+                      <li class="account-token-list-item">
                         <a class="item-link account-token-link" href="/profile/auth-tokens/{{.ID}}">
                           <span>
                             <strong>{{template "account-token-label" .}}</strong>
@@ -1324,6 +1333,7 @@
                           </span>
                           <span class="arrow" aria-hidden="true">→</span>
                         </a>
+                        <a class="account-token-revoke-link" href="/profile/auth-tokens/{{.ID}}/revoke" aria-label="Review revocation for {{template "account-token-label" .}}">Revoke</a>
                       </li>
                     {{end}}
                   </ul>

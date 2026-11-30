@@ -119,9 +119,7 @@ func (p *portal) revokeAccountToken(w http.ResponseWriter, r *http.Request) {
 		writeAccountTokenValidation(w, "msg", "Expected an integer token ID.")
 		return
 	}
-	var authenticated, removed bool
-	err = p.db.QueryRow(r.Context(), accountTokenRevokeSQL, session.accountID,
-		session.passwordVersion[:], tokenID).Scan(&authenticated, &removed)
+	authenticated, removed, err := p.removeAccountToken(r.Context(), session, tokenID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "account token revocation failed")
 		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
@@ -135,6 +133,12 @@ func (p *portal) revokeAccountToken(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+func (p *portal) removeAccountToken(ctx context.Context, session browserSession, tokenID int64) (authenticated, removed bool, err error) {
+	err = p.db.QueryRow(ctx, accountTokenRevokeSQL, session.accountID,
+		session.passwordVersion[:], tokenID).Scan(&authenticated, &removed)
+	return authenticated, removed, err
 }
 
 func readAccountTokenScopes(raw json.RawMessage) (int64, bool) {

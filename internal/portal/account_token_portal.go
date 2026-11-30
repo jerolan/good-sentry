@@ -13,17 +13,19 @@ import (
 
 const accountTokenPortalPath = "/profile/auth-tokens"
 const accountTokenPortalFormPath = accountTokenPortalPath + "/new"
+const accountTokenPortalRevokePath = accountTokenPortalPath + "/{token}/revoke"
 
 //go:embed templates/account-token-actions.js
 var accountTokenActionsScript []byte
 
 type accountTokenPortalPage struct {
-	Tokens    []accountTokenDocument
-	Selected  *accountTokenDocument
-	Form      *accountTokenForm
-	Previous  string
-	Next      string
-	Integrity string
+	Tokens     []accountTokenDocument
+	Selected   *accountTokenDocument
+	Revocation *accountTokenDocument
+	Form       *accountTokenForm
+	Previous   string
+	Next       string
+	Integrity  string
 }
 
 func (p *portal) accountTokensPage(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +82,43 @@ func (p *portal) accountTokenValuePage(w http.ResponseWriter, r *http.Request) {
 	}
 	integrity := setAccountTokenScriptPolicy(w)
 	render(w, "account-tokens", accountTokenPortalPage{Selected: &token, Integrity: integrity})
+}
+
+func (p *portal) accountTokenRevokePage(w http.ResponseWriter, r *http.Request) {
+	session, _ := currentBrowserSession(r.Context())
+	if session.accountID <= 0 {
+		http.Error(w, "Account sign-in required", http.StatusUnauthorized)
+		return
+	}
+	id := positiveID(r.PathValue("token"))
+	if id == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodPost {
+		active, removed, err := p.removeAccountToken(r.Context(), session, id)
+		switch {
+		case err != nil:
+			readError(w, r, "revoke account token", err)
+		case !active:
+			http.Error(w, "Account sign-in required", http.StatusUnauthorized)
+		case !removed:
+			http.NotFound(w, r)
+		default:
+			http.Redirect(w, r, accountTokenPortalPath, http.StatusSeeOther)
+		}
+		return
+	}
+	token := accountTokenDocument{ID: id}
+	err := p.db.QueryRow(r.Context(), `
+		SELECT label FROM api_tokens_apitoken WHERE user_id = $1 AND id = $2`,
+		session.accountID, id,
+	).Scan(&token.Label)
+	if err != nil {
+		readError(w, r, "read account token for revocation", err)
+		return
+	}
+	render(w, "account-tokens", accountTokenPortalPage{Revocation: &token})
 }
 
 func accountTokenPortalLink(cursor *catalogCursor[time.Time], limit int) string {
