@@ -25,7 +25,7 @@ type eventStore interface {
 	issueOrganizations(context.Context) ([]issueOrganization, error)
 	lookupIssue(context.Context, string, string, int64) (issueLocation, error)
 	authenticateProject(context.Context, int64, string) (project, error)
-	issues(context.Context, int64, string, *issueStatus) ([]issue, error)
+	issues(context.Context, int64, string, *issueStatus, issueSort) ([]issue, error)
 	issue(context.Context, int64, int64) (issue, error)
 	issueAssignment(context.Context, int64, int64, bool) (issueAssignment, error)
 	issueComments(context.Context, int64, int64, bool) ([]issueComment, error)
@@ -136,7 +136,7 @@ func (s *nativeStore) setWebhook(ctx context.Context, projectID int64, webhookUR
 	return s.db.QueryRow(ctx, "UPDATE projects SET webhook_url = $2 WHERE id = $1 RETURNING id", projectID, webhookURL).Scan(&id)
 }
 
-func (s *nativeStore) issues(ctx context.Context, projectID int64, environment string, status *issueStatus) ([]issue, error) {
+func (s *nativeStore) issues(ctx context.Context, projectID int64, environment string, status *issueStatus, sort issueSort) ([]issue, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT i.id, i.title, count(*), i.status
 		FROM issues i JOIN events e ON (i.project_id, i.id) = (e.project_id, e.issue_id)
@@ -146,7 +146,7 @@ func (s *nativeStore) issues(ctx context.Context, projectID int64, environment s
 				AND candidate.issue_id = i.id AND candidate.environment = $2
 		))
 		GROUP BY i.id, i.title
-		ORDER BY max(e.received_at) DESC, i.id DESC`, projectID, environment, status)
+		ORDER BY `+sort.nativeOrder+`, i.id DESC`, projectID, environment, status)
 	if err != nil {
 		return nil, err
 	}

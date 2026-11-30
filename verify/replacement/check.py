@@ -2779,6 +2779,46 @@ def verify_status_filters_on_return(state):
     print("GlitchTip retained status and environment filtering over GoodSentry's new occurrence.")
 
 
+def verify_issue_order(state, candidate=False, recurred=False):
+    group = state["environment_filter"]
+    primary = (group["ordinary"], 3 if recurred else 2)
+    secondary = (group["different"], 1)
+    primary_first = [primary, secondary]
+    secondary_first = [secondary, primary]
+    by_sort = {
+        "-last_seen": primary_first if recurred else secondary_first,
+        "first_seen": primary_first,
+        "-count": primary_first,
+        "count": secondary_first,
+        "-priority": primary_first,
+        "priority": secondary_first,
+    }
+    prefix = f"/projects/{group['id']}"
+    for sort, expected in by_sort.items():
+        if candidate:
+            query = urlencode({"sort": sort, "environment": "filter-production"})
+            page = html.unescape(request(prefix + "?" + query, headers=candidate_authorization()))
+            assert 'id="issue-sort"' in page, "GoodSentry did not offer issue ordering"
+            assert f'value="{sort}" selected' in page
+            assert 'value="filter-production" selected' in page
+            rows = re.findall(
+                r'<a class="table-link" href="' + re.escape(prefix) + r'/issues/([0-9]+)">.*?</td>\s*<td>([0-9]+)</td>',
+                page, re.S,
+            )
+            actual = [(issue_id, int(count)) for issue_id, count in rows]
+        else:
+            query = urlencode({"project": group["id"], "sort": sort, "environment": "filter-production"})
+            headers = {"Authorization": "Bearer " + state["token"]}
+            path = f"/api/0/organizations/{state['org']}/issues/?" + query
+            actual = [(str(issue["id"]), int(issue["count"])) for issue in json.loads(request(path, headers=headers))]
+        assert actual == expected, (sort, actual, expected)
+    if candidate:
+        request(prefix + "?sort=unsupported", 400, headers=candidate_authorization())
+    service = "GoodSentry" if candidate else "GlitchTip"
+    phase = "after recurrence" if recurred else "before recurrence"
+    print(f"{service} verified all six issue orders {phase}, with the same IDs and totals.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -2792,6 +2832,7 @@ if phase == "reference":
     seed_short_id(state)
     seed_environment_filter(state)
     seed_issue_status_filter(state)
+    verify_issue_order(state)
     seed_issue_status(state)
     seed_sdk_release(state)
     seed_manual_release(state)
@@ -2837,8 +2878,10 @@ elif phase == "candidate":
     verify_candidate_grouping(state)
     verify_candidate_short_id(state)
     verify_candidate_status_filters_before_event(state)
+    verify_issue_order(state, candidate=True)
     verify_candidate_environment_filter(state)
     verify_candidate_status_filters_after_event(state)
+    verify_issue_order(state, candidate=True, recurred=True)
     verify_candidate_issue_status(state)
     verify_candidate_sdk_release(state)
     verify_candidate_manual_release(state)
@@ -2910,6 +2953,7 @@ elif phase == "return":
     verify_short_ids_on_return(state)
     verify_environment_filter_on_return(state)
     verify_status_filters_on_return(state)
+    verify_issue_order(state, recurred=True)
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

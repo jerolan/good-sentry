@@ -55,6 +55,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Consulta por ID corto | Resolver un ID corto de issue en la organización elegida y abrir su detalle. [ID corto] | API autenticada observada con mayúsculas, minúsculas y una organización de control. [Corrida][prueba ID corto] | Lookup en portal y conservación del ID corto verificados en ambos sentidos sobre la misma base. [Corrida][prueba ID corto] · [#40] |
 | Issues por entorno | Filtrar los issues de un proyecto por el entorno de sus ocurrencias y conservar el recuento total del issue. [filtros de issues] | Filtro y resumen de tags de entorno observados. [Corrida][prueba filtro entorno] | Portal nativo y compartido verificados. GlitchTip incluyó el evento escrito por GoodSentry en su filtro y resumen. [Corrida][prueba filtro entorno] · [#41] |
 | Issues por estado y entorno | Filtrar por estado y combinarlo con entorno conservando el recuento total del issue. [filtros de issues] | Intersección y recuentos observados en GlitchTip. [Corrida][prueba filtro estado] | Portal nativo y compartido verificados. Una recurrencia del SDK reabrió el mismo issue y GlitchTip leyó el estado nuevo y las ocurrencias anteriores. [Corrida][prueba filtro estado] · [#63] |
+| Orden de issues por proyecto | Ordenar por último o primer avistamiento, mayor o menor frecuencia, y mayor o menor prioridad. [filtros de issues] | Los seis órdenes observados antes y después de una ocurrencia. [Corrida][prueba orden de issues] | Portal nativo y compartido verificados. Una recurrencia cambió el orden por último avistamiento y preservó el primer avistamiento, el ID y el recuento. [Corrida][prueba orden de issues] · [#64] |
 | Búsqueda, filtros y tendencias | Buscar por texto, filtrar por proyecto, otros tags y tiempo, y consultar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Pendiente · [#15] |
 | Estado y reapertura de issues | Cambiar entre abierto, resuelto e ignorado. Una ocurrencia nueva reabre un issue resuelto manualmente, y un reintento conserva su estado. [estado de issues] | Cambio de estado y reapertura por recurrencia observados. [Corrida][prueba estado] | Estado y ocurrencias verificados en modo nativo y durante el reemplazo bidireccional. [Corrida][prueba estado] · [#43] |
 | Asignación de issues a equipos | Asignar y quitar equipos de la organización sin cambiar estados ni ocurrencias. [Errores] · [eventos] | Asignación y eliminación observadas, incluso con equipos sin vínculo directo al proyecto. [Corrida][prueba asignación] | Verificado en portal nativo y base compartida. La referencia leyó cambios y retiros. [Corrida][prueba asignación] · [#57] |
@@ -132,6 +133,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba asignación personal]: ../verify/replacement/issue-person-assignment-evidence.md
 [#62]: https://github.com/jerolan/good-sentry/issues/62
 [#63]: https://github.com/jerolan/good-sentry/issues/63
+[#64]: https://github.com/jerolan/good-sentry/issues/64
 [prueba siguiente release]: ../verify/replacement/issue-next-release-resolution-evidence.md
 [#61]: https://github.com/jerolan/good-sentry/issues/61
 [prueba moderación]: ../verify/replacement/issue-comment-moderation-evidence.md
@@ -177,6 +179,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#42]: https://github.com/jerolan/good-sentry/issues/42
 [prueba filtro entorno]: ../verify/replacement/environment-filter-evidence.md
 [prueba filtro estado]: ../verify/replacement/issue-status-filter-evidence.md
+[prueba orden de issues]: ../verify/replacement/issue-order-evidence.md
 [filtros de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/services.py
 [#41]: https://github.com/jerolan/good-sentry/issues/41
 [prueba ID corto]: ../verify/replacement/short-id-evidence.md

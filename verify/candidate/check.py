@@ -226,12 +226,40 @@ def verify_native_issue_filter(state):
     assert "No issues in unknown-environment" in page
     print("Native issue environment filter preserved totals and excluded the unrelated issue.")
 
+
+def verify_native_issue_order(state):
+    project = state["project"]
+    primary_first = [state["group"], state["unrelated"]]
+    secondary_first = [state["unrelated"], state["group"]]
+    for sort, expected in {
+        "-last_seen": secondary_first,
+        "first_seen": primary_first,
+        "-count": primary_first,
+        "count": secondary_first,
+        "-priority": primary_first,
+        "priority": secondary_first,
+    }.items():
+        query = urlencode({"sort": sort, "environment": "native-filter-production"})
+        page = html.unescape(get(project + "?" + query))
+        assert 'id="issue-sort"' in page
+        assert f'value="{sort}" selected' in page
+        assert 'value="native-filter-production" selected' in page
+        assert re.findall(r'<a class="table-link" href="(' + re.escape(project) + r'/issues/[0-9]+)">', page) == expected
+    query = urlencode({"sort": "count", "status": "unresolved", "environment": "native-filter-production"})
+    filtered = get(project + "?" + query)
+    assert state["group"] + '"' in filtered and state["unrelated"] + '"' not in filtered
+    assert 'value="count" selected' in filtered and 'value="unresolved" selected' in filtered
+    get(project + "?sort=unsupported", expected=400)
+    print("Native issue list preserved all six orders and combined filters.")
+
+
 def set_native_project_filter_states(state):
     for key, status in (("group", "resolved"), ("unrelated", "ignored")):
         assert request(state[key] + "/status", urlencode({"status": status}).encode())[0] == 303
     verify_native_status_filter(state, "resolved")
     assert request(state["group"] + "/status", b"status=unresolved")[0] == 303
     verify_native_status_filter(state, "unresolved")
+    verify_native_issue_order(state)
     get(state["project"] + "?status=not-a-status", expected=400)
 
 
@@ -824,6 +852,7 @@ elif phase == "verify":
     verify_native_environment(state["environment"])
     verify_native_issue_filter(state["issue_filter"])
     verify_native_status_filter(state["issue_filter"], "unresolved")
+    verify_native_issue_order(state["issue_filter"])
     verify_native_issue_status(state["triage"])
     verify_native_issue_team(state["triage"])
     verify_native_issue_comment(state["triage"])

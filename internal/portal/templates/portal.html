@@ -245,7 +245,15 @@
                   </select>
                 </label>
                 {{end}}
-                <button type="submit">Filter issues</button>
+                <label for="issue-sort">
+                  Sort by
+                  <select id="issue-sort" name="sort">
+                    {{range .SortOptions}}
+                    <option value="{{.Code}}"{{if eq $.Sort .Code}} selected{{end}}>{{.Label}}</option>
+                    {{end}}
+                  </select>
+                </label>
+                <button type="submit">Apply</button>
               </form>
               {{if .Issues}}
                 <div class="table-wrap">

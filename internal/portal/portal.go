@@ -352,7 +352,12 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		}
 		selectedStatus = &value
 	}
-	issues, err := p.issues(r.Context(), projectID, environment, selectedStatus)
+	sort, valid := parseIssueSort(r.URL.Query().Get("sort"))
+	if !valid {
+		http.Error(w, "Invalid issue sort", http.StatusBadRequest)
+		return
+	}
+	issues, err := p.issues(r.Context(), projectID, environment, selectedStatus, sort)
 	if err != nil {
 		readError(w, r, "list issues", err)
 		return
@@ -400,7 +405,9 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		OtherEnvironment string
 		Status           string
 		StatusOptions    []issueStatus
-	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:]})
+		Sort             string
+		SortOptions      []issueSort
+	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:]})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
