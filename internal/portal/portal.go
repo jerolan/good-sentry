@@ -52,6 +52,7 @@ type projectEditor interface {
 	setEnvironmentHidden(context.Context, int64, int64, bool) error
 	hasProjectOperatorMembership(context.Context, int64) (bool, error)
 	createRelease(context.Context, int64, releaseRegistration) error
+	editRelease(context.Context, int64, string, string, *time.Time) error
 	createDeployment(context.Context, int64, string, releaseDeployment) error
 	setReleaseCommits(context.Context, int64, string, releaseCommitList) error
 	canRegisterRepository(context.Context, int64) (bool, error)
@@ -109,6 +110,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/status", p.setIssueStatus)
 		operator.HandleFunc("POST /projects/{project}/releases", p.createRelease)
+		operator.HandleFunc("POST /projects/{project}/releases/metadata", p.editRelease)
 		operator.HandleFunc("POST /projects/{project}/releases/deploys", p.createDeployment)
 		operator.HandleFunc("POST /projects/{project}/releases/commits", p.setReleaseCommits)
 		operator.HandleFunc("POST /projects/{project}/repositories", p.createRepository)

@@ -464,6 +464,16 @@
                   <div><dt>Release date</dt><dd><time datetime="{{.Format "2006-01-02T15:04:05.999999999Z07:00"}}">{{.Format "Jan 2, 2006 15:04 MST"}}</time></dd></div>
                   {{end}}
                 </dl>
+                {{if $.CanRegister}}
+                <form action="/projects/{{$.Project.ID}}/releases/metadata" method="post" class="create-form project-create-form">
+                  <input type="hidden" name="version" value="{{.Version}}">
+                  <label for="edit-release-ref">Source reference</label>
+                  <input id="edit-release-ref" name="ref" type="text" maxlength="255" value="{{.Ref}}">
+                  <label for="edit-release-date">Release date (ISO 8601)</label>
+                  <input id="edit-release-date" name="date_released" type="text" value="{{with .ReleasedAt}}{{.UTC.Format "2006-01-02T15:04:05.999999999Z07:00"}}{{end}}" placeholder="2026-11-30T07:15:00Z">
+                  <button type="submit">Save metadata</button>
+                </form>
+                {{end}}
                 {{if $.CanAssignRepository}}
                 {{$selected := .RepositoryID}}
                 <form action="/projects/{{$.Project.ID}}/releases/repository" method="post" class="create-form project-create-form">

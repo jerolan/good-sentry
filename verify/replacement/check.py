@@ -1307,6 +1307,80 @@ def verify_release_repository_on_return(state):
     print(f"GlitchTip read replacement repository {candidate['id']} alongside its existing catalog and association")
 
 
+def verify_reference_metadata(state, fixture, expected):
+    version = fixture["version"]
+    headers = {"Authorization": "Bearer " + state["token"]}
+    route = deployment_api(state, version)
+    project_route = manual_release_endpoint(state, fixture) + quote(version, safe="") + "/"
+    for path in (route, project_route):
+        item = json.loads(request(path, headers=headers))
+        assert item["version"] == version and item["ref"] == expected["ref"]
+        expect_same_release_date(datetime.fromisoformat(item["dateReleased"]), datetime.fromisoformat(expected["dateReleased"]))
+        assert {project["slug"] for project in item["projects"]} == {fixture["slug"], "control"}
+        assert item["commitCount"] == 1 and item["deployCount"] == 1
+    commits = json.loads(request(route + "commits/", headers=headers))
+    deploys = json.loads(request(route + "deploys/", headers=headers))
+    assert [record["id"] for record in commits] == [fixture["commit"]]
+    assert [str(record["id"]) for record in deploys] == [fixture["deploy"]]
+    reference_event_release(state, fixture, fixture["event"], version)
+
+
+def seed_release_metadata(state):
+    project = state["manual_release"]
+    version = "edit@2.0"
+    route = deployment_api(state, version)
+    project_route = manual_release_endpoint(state, project) + quote(version, safe="") + "/"
+    request(f"/api/0/organizations/{state['org']}/releases/", 201, payload={
+        "version": version, "projects": [project["slug"], "control"], "ref": "registered-ref",
+    })
+    commit = "e" * 40
+    request(route + "commits/", payload=[{"id": commit, "message": "Metadata fixture"}])
+    deploy = json.loads(request(route + "deploys/", 201, payload={"environment": "metadata-stage"}))
+    event = send_exception(project, release=version)
+    issue = grouping_reference_event(state, project, event)
+    request(project_route, payload={"ref": "project-edited", "dateReleased": "2026-11-30T06:00:00Z"}, method="PUT")
+    expected = {"ref": "refs/tags/edited-2.0", "dateReleased": "2026-11-30T06:30:00.456Z"}
+    request(route, payload=expected, method="PUT")
+    fixture = {
+        "id": project["id"], "slug": project["slug"], "version": version, "issue": issue, "event": event,
+        "commit": commit, "deploy": str(deploy["id"]), "reference": expected,
+    }
+    verify_reference_metadata(state, fixture, expected)
+    state["release_metadata"] = fixture
+    print(f"GlitchTip edited {version} through the project and organization routes")
+
+
+def verify_candidate_release_metadata(state):
+    fixture = state["release_metadata"]
+    version = fixture["version"]
+    path = f"/projects/{fixture['id']}/releases"
+    query = "?" + urlencode({"version": version})
+    headers = candidate_authorization()
+    before = html.unescape(request(path + query, headers=headers))
+    assert f'<form action="{path}/metadata"' in before, "GoodSentry did not offer a release metadata editor"
+    expected = fixture["reference"]
+    assert f"<dd>{expected['ref']}</dd>" in before and expected["dateReleased"] in before
+    action = base + path + "/metadata"
+    payload = {"ref": "refs/heads/goodsentry-edit", "dateReleased": "2026-11-30T07:15:00.125Z"}
+    form = urlencode({"version": version, "ref": payload["ref"], "date_released": payload["dateReleased"]}).encode()
+    with http.open(Request(action, data=form, headers=headers), timeout=5) as reply:
+        assert reply.status == 200
+        updated = html.unescape(reply.read().decode())
+    control_view = f"/projects/{state['projects']['control']}/releases" + query
+    for page in (updated, html.unescape(request(control_view, headers=headers))):
+        assert f"<dd>{payload['ref']}</dd>" in page and payload["dateReleased"] in page
+        assert f'data-commit-id="{fixture["commit"]}"' in page
+        assert f'data-deploy-id="{fixture["deploy"]}"' in page
+    candidate_event_release(fixture, fixture, project_name="Manual Release")
+    fixture["candidate"] = payload
+
+
+def verify_release_metadata_on_return(state):
+    fixture = state["release_metadata"]
+    verify_reference_metadata(state, fixture, fixture["candidate"])
+    print(f"GlitchTip read edited metadata for {fixture['version']} across both scopes with its original records")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -1325,6 +1399,7 @@ if phase == "reference":
     seed_release_deployment(state)
     seed_release_commits(state)
     seed_release_repository(state)
+    seed_release_metadata(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
@@ -1350,6 +1425,7 @@ elif phase == "candidate":
     verify_candidate_release_deployment(state)
     verify_candidate_release_commits(state)
     verify_candidate_release_repository(state)
+    verify_candidate_release_metadata(state)
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
@@ -1396,6 +1472,7 @@ elif phase == "return":
     verify_issue_status_on_return(state)
     verify_sdk_release_on_return(state)
     verify_release_repository_on_return(state)
+    verify_release_metadata_on_return(state)
     verify_manual_release_on_return(state)
     verify_release_deployment_on_return(state)
     verify_release_commits_on_return(state)

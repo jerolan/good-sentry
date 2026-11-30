@@ -379,6 +379,29 @@ def verify_native_repository(state):
     print("Native repository association retained the release commit and deployment.")
 
 
+def edit_native_release(release, detail):
+    path = release["project"] + "/releases/metadata"
+    ref = "refs/heads/native-edited"
+    canonical_date = "2026-11-30T07:22:00.125Z"
+    fields = {"version": release["version"], "ref": ref}
+    assert request(path, urlencode(fields).encode())[0] == 400
+    assert request(path, urlencode({**fields, "date_released": "2026-11-30T07:22:00"}).encode())[0] == 400
+    verify_native_manual_release(release)
+
+    blank = {"version": release["version"], "ref": "", "date_released": ""}
+    assert request(path, urlencode(blank).encode())[0] == 303
+    page = get(detail)
+    assert "<dt>Release date</dt>" not in page and "<dt>Source reference</dt>" not in page
+    assert 'data-commit-id="native-final"' in page and "<td>native-stage</td>" in page
+
+    changed = {**fields, "date_released": "2026-11-30T01:22:00.125-06:00"}
+    status, headers, _ = request(path, urlencode(changed).encode())
+    assert status == 303 and headers["Location"] == detail
+    release.update({"ref": ref, "date": canonical_date})
+    verify_native_manual_release(release)
+    print("Native release metadata accepted an offset, preserved milliseconds, and kept its release link.")
+
+
 def send_stackless_occurrence(project):
     dsn = urlsplit(project_dsn(project))
     event_id = uuid4().hex
@@ -576,6 +599,7 @@ if phase == "create":
     deployment = observe_native_deployment(manual)
     commits = observe_native_release_commits(manual)
     repository = observe_native_repository(manual)
+    edit_native_release(manual, commits)
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
     state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,

@@ -141,6 +141,9 @@ def verify_candidate(base, state):
     browser.request(project + "/keys", 403, method="POST", form={"name": "Local scope check"})
     browser.request(issue_path + "/status", 403, method="POST", form={"status": "resolved"})
     browser.request(project + "/releases", 403, method="POST", form={"version": "local-only"})
+    browser.request(project + "/releases/metadata", 403, method="POST", form={
+        "version": "local-only", "ref": "", "date_released": "",
+    })
     browser.request(project + "/releases/deploys", 403, method="POST", form={"version": "local-only"})
     browser.request(project + "/releases/commits", 403, method="POST", form={"version": "local-only", "commits": "[]"})
     catalog = browser.request(project + "/repositories")[1]

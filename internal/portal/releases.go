@@ -207,6 +207,55 @@ func (p *portal) createRelease(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, releaseDetailPath(projectID, version), http.StatusSeeOther)
 }
 
+func (s *nativeStore) editRelease(ctx context.Context, projectID int64, version, ref string, date *time.Time) error {
+	var id int64
+	return s.db.QueryRow(ctx, `
+		UPDATE releases r SET ref = $3, released_at = $4
+		FROM release_projects rp JOIN projects p ON p.id = rp.project_id
+		WHERE rp.release_id = r.id AND p.id = $1 AND p.organization_id = r.organization_id AND r.version = $2
+		RETURNING r.id`, projectID, version, ref, date).Scan(&id)
+}
+
+func (s *glitchTipV7Store) editRelease(ctx context.Context, projectID int64, version, ref string, date *time.Time) error {
+	var id int64
+	return s.db.QueryRow(ctx, `
+		UPDATE releases_release r SET ref = NULLIF($4, ''), released = $5
+		FROM releases_release_projects rp
+		WHERE rp.release_id = r.id AND rp.project_id = $1 AND r.version = $3
+			AND EXISTS (SELECT 1 `+glitchTipProjectMemberScope+` AND p.organization_id = r.organization_id)
+		RETURNING r.id`, projectID, s.operatorEmail, version, ref, date).Scan(&id)
+}
+
+func (p *portal) editRelease(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid release form", http.StatusBadRequest)
+		return
+	}
+	version, ref := r.PostForm.Get("version"), r.PostForm.Get("ref")
+	if strings.TrimSpace(version) == "" || !validReleaseMetadata(version) || !validReleaseMetadata(ref) ||
+		len(r.PostForm["ref"]) != 1 || len(r.PostForm["date_released"]) != 1 {
+		http.Error(w, "Enter a release version and an optional source reference of up to 255 characters", http.StatusBadRequest)
+		return
+	}
+	var released *time.Time
+	if date := strings.TrimSpace(r.PostForm.Get("date_released")); date != "" {
+		value, err := time.Parse(time.RFC3339Nano, date)
+		utc := value.UTC()
+		if err != nil || utc.Year() < 1 || utc.Year() > 9999 {
+			http.Error(w, "Enter an ISO 8601 release date with an explicit time zone", http.StatusBadRequest)
+			return
+		}
+		released = &utc
+	}
+	projectID := positiveID(r.PathValue("project"))
+	if err := p.projectEditor.editRelease(r.Context(), projectID, version, ref, released); err != nil {
+		readError(w, r, "edit release metadata", err)
+		return
+	}
+	http.Redirect(w, r, releaseDetailPath(projectID, version), http.StatusSeeOther)
+}
+
 func validReleaseMetadata(value string) bool {
 	return utf8.ValidString(value) && utf8.RuneCountInString(value) <= 255 && !strings.ContainsRune(value, 0)
 }
