@@ -134,44 +134,143 @@ type sentryException struct {
 	} `json:"stacktrace"`
 }
 
+type eventDetails struct {
+	Contexts    map[string]json.RawMessage `json:"contexts,omitempty"`
+	Breadcrumbs *eventBreadcrumbs          `json:"breadcrumbs,omitempty"`
+}
+
+func decodeEventDetails(contexts, breadcrumbs []byte) *eventDetails {
+	var details eventDetails
+	if json.Unmarshal(contexts, &details.Contexts) != nil {
+		details.Contexts = nil
+	}
+	if json.Unmarshal(breadcrumbs, &details.Breadcrumbs) != nil {
+		details.Breadcrumbs = nil
+	}
+	if len(details.Contexts) == 0 && (details.Breadcrumbs == nil || len(details.Breadcrumbs.Values) == 0) {
+		return nil
+	}
+	return &details
+}
+
+type eventBreadcrumbs struct {
+	Values []eventBreadcrumb `json:"values"`
+}
+
+type eventBreadcrumb struct {
+	Category  string          `json:"category,omitempty"`
+	Message   string          `json:"message,omitempty"`
+	Level     string          `json:"level,omitempty"`
+	Type      string          `json:"type,omitempty"`
+	Timestamp json.RawMessage `json:"timestamp,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
+}
+
+func (b *eventBreadcrumbs) UnmarshalJSON(raw []byte) error {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) > 0 && raw[0] == '[' {
+		return json.Unmarshal(raw, &b.Values)
+	}
+	var wrapper struct {
+		Values []eventBreadcrumb `json:"values"`
+	}
+	if err := json.Unmarshal(raw, &wrapper); err != nil {
+		return err
+	}
+	b.Values = wrapper.Values
+	return nil
+}
+
+type sentryMessage struct {
+	Formatted string `json:"formatted"`
+	Message   string `json:"message"`
+}
+
+func (m sentryMessage) text() string {
+	if m.Formatted != "" {
+		return m.Formatted
+	}
+	return m.Message
+}
+
+func decodeSentryExceptions(raw []byte) ([]sentryException, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if raw[0] == '[' {
+		// sentry-go sends the values as an array.
+		var values []sentryException
+		err := json.Unmarshal(raw, &values)
+		return values, err
+	}
+	var wrapper struct {
+		Values []sentryException `json:"values"`
+	}
+	err := json.Unmarshal(raw, &wrapper)
+	return wrapper.Values, err
+}
+
+func sentryMessageText(raw []byte) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text, nil
+	}
+	var formatted sentryMessage
+	err := json.Unmarshal(raw, &formatted)
+	return formatted.text(), err
+}
+
 func parseEvent(content []byte) (event, error) {
 	var body struct {
-		ID        string          `json:"event_id"`
-		Exception json.RawMessage `json:"exception"`
+		ID          string          `json:"event_id"`
+		Exception   json.RawMessage `json:"exception"`
+		Message     json.RawMessage `json:"message"`
+		Logentry    json.RawMessage `json:"logentry"`
+		Level       json.RawMessage `json:"level"`
+		Contexts    json.RawMessage `json:"contexts"`
+		Breadcrumbs json.RawMessage `json:"breadcrumbs"`
 	}
 	if json.Unmarshal(content, &body) != nil || !validEventID(body.ID) {
 		return event{}, errInvalidEnvelope
 	}
 
-	var exceptions []sentryException
-	raw := bytes.TrimSpace(body.Exception)
-	if len(raw) > 0 && raw[0] == '[' {
-		// sentry-go sends the values as an array.
-		if err := json.Unmarshal(raw, &exceptions); err != nil {
-			return event{}, errInvalidEnvelope
-		}
-	} else {
-		var wrapper struct {
-			Values []sentryException `json:"values"`
-		}
-		if err := json.Unmarshal(raw, &wrapper); err != nil {
-			return event{}, errInvalidEnvelope
-		}
-		exceptions = wrapper.Values
+	var level string
+	_ = json.Unmarshal(body.Level, &level)
+	message, _ := sentryMessageText(body.Message)
+	if message == "" {
+		message, _ = sentryMessageText(body.Logentry)
 	}
-	if len(exceptions) == 0 {
+	captured := event{
+		ID: strings.ToLower(body.ID), Level: level, LogMessage: message,
+		Details: decodeEventDetails(body.Contexts, body.Breadcrumbs),
+	}
+
+	exceptions, err := decodeSentryExceptions(body.Exception)
+	if err != nil {
 		return event{}, errInvalidEnvelope
 	}
-	exception := exceptions[len(exceptions)-1]
-	if exception.Value == "" {
+	if len(exceptions) > 0 {
+		exception := exceptions[len(exceptions)-1]
+		if exception.Value == "" {
+			return event{}, errInvalidEnvelope
+		}
+		captured.Type = exception.Type
+		captured.Message = exception.Value
+		captured.Frames = exception.Stacktrace.Frames
+		return captured, nil
+	}
+
+	if message == "" {
 		return event{}, errInvalidEnvelope
 	}
-	return event{
-		ID:      strings.ToLower(body.ID),
-		Type:    exception.Type,
-		Message: exception.Value,
-		Frames:  exception.Stacktrace.Frames,
-	}, nil
+	captured.Type = "message"
+	captured.Message = message
+	captured.MessageOnly = true
+	return captured, nil
 }
 
 func validEventID(id string) bool {

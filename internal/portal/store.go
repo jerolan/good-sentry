@@ -43,12 +43,16 @@ type issue struct {
 }
 
 type event struct {
-	ID         string
-	Type       string
-	Message    string
-	ReceivedAt time.Time
-	Frames     []frame
-	CSP        *cspReport
+	ID          string
+	Type        string
+	Message     string
+	ReceivedAt  time.Time
+	Frames      []frame
+	CSP         *cspReport
+	Details     *eventDetails
+	MessageOnly bool
+	LogMessage  string
+	Level       string
 }
 
 type frame struct {
@@ -142,9 +146,9 @@ func (s *nativeStore) events(ctx context.Context, projectID, issueID int64) ([]e
 func (s *nativeStore) event(ctx context.Context, projectID, issueID int64, id string) (event, error) {
 	result := event{ID: id}
 	err := s.db.QueryRow(ctx, `
-		SELECT message, exception_type, frames, received_at, csp_report FROM events
+		SELECT message, exception_type, frames, received_at, csp_report, event_details FROM events
 		WHERE project_id = $1 AND issue_id = $2 AND id = $3`, projectID, issueID, id).
-		Scan(&result.Message, &result.Type, &result.Frames, &result.ReceivedAt, &result.CSP)
+		Scan(&result.Message, &result.Type, &result.Frames, &result.ReceivedAt, &result.CSP, &result.Details)
 	return result, err
 }
 
@@ -168,9 +172,9 @@ func (s *nativeStore) saveEvent(ctx context.Context, projectID int64, item event
 			return err
 		}
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO events (project_id, issue_id, id, message, exception_type, frames, csp_report)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
-			ON CONFLICT (project_id, id) DO NOTHING`, projectID, issueID, item.ID, item.Message, item.Type, item.Frames, item.CSP)
+			INSERT INTO events (project_id, issue_id, id, message, exception_type, frames, csp_report, event_details)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (project_id, id) DO NOTHING`, projectID, issueID, item.ID, item.Message, item.Type, item.Frames, item.CSP, item.Details)
 		if err != nil {
 			return err
 		}

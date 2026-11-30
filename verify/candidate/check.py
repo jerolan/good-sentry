@@ -138,6 +138,19 @@ def verify_csp_occurrence(project):
     raise AssertionError("CSP report is missing from the project")
 
 
+def verify_browser_occurrences(project, ids):
+    events = inspect(project)
+    for kind, event_id in ids.items():
+        assert event_id in events, f"Browser SDK {kind} missing from {project}"
+        detail = html.unescape(get(events[event_id]))
+        assert f"goodsentry browser {kind} native" in detail
+        assert "parity_fixture" in detail and "browser capture" in detail
+        assert "before browser capture" in detail
+        if kind == "exception":
+            assert "captureBrowserFixtureException" in detail
+        print(f"Native browser SDK {kind}: {event_id}")
+
+
 def receiver_attempts():
     with opener.open("http://127.0.0.1:" + env["RECEIVER_PORT"] + "/inspect", timeout=3) as response:
         return json.load(response) or []
@@ -219,8 +232,15 @@ if phase == "create":
     subprocess.run(["python3", legacy_fixture.with_name("csp_report.py"), "native"],
                    env={**os.environ, "CSP_REPORT_URL": reporting_url.group(0)}, check=True, timeout=15)
     csp_id = verify_csp_occurrence(stackless_project)
+    browser_ids = json.loads(subprocess.check_output(
+        ["python3", legacy_fixture.with_name("browser_sdk.py"), "native"],
+        text=True,
+        env={**os.environ, "SENTRY_DSN": project_dsn(stackless_project)},
+        timeout=65,
+    ))
+    verify_browser_occurrences(stackless_project, browser_ids)
     state = {"projects": projects, "ids": ids, "stackless_project": stackless_project,
-             "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id}
+             "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
     verify_legacy_occurrence(stackless_project, legacy_id)
@@ -233,5 +253,6 @@ elif phase == "verify":
     verify_stackless_occurrence(state["stackless_project"], state["stackless_id"])
     verify_legacy_occurrence(state["stackless_project"], state["legacy_id"])
     assert verify_csp_occurrence(state["stackless_project"]) == state["csp_id"]
+    verify_browser_occurrences(state["stackless_project"], state["browser_ids"])
 else:
     raise SystemExit("Unknown phase")

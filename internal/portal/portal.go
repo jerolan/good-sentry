@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"log"
@@ -27,7 +28,15 @@ var templateFiles embed.FS
 //go:embed templates/app.css
 var stylesheet []byte
 
-var views = template.Must(template.ParseFS(templateFiles, "templates/portal.html"))
+var views = template.Must(template.New("portal").Funcs(template.FuncMap{
+	"prettyJSON": func(data json.RawMessage) string {
+		var out bytes.Buffer
+		if json.Indent(&out, data, "", "  ") == nil {
+			return out.String()
+		}
+		return string(data)
+	},
+}).ParseFS(templateFiles, "templates/portal.html"))
 
 // StorageMode identifies the schema that holds projects and events.
 type StorageMode string
@@ -75,7 +84,15 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		http.ServeContent(w, r, "app.css", time.Time{}, bytes.NewReader(stylesheet))
 	})
 	mux.HandleFunc("POST /api/{project}/envelope/{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Expose-Headers", "Retry-After, X-Sentry-Rate-Limits")
 		p.ingest(w, r, envelopeTransport)
+	})
+	mux.HandleFunc("OPTIONS /api/{project}/envelope/{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Sentry-Auth, Sentry-Trace, Baggage")
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /api/{project}/store/{$}", func(w http.ResponseWriter, r *http.Request) {
 		p.ingest(w, r, legacyStoreTransport)

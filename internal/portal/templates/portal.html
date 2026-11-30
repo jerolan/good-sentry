@@ -319,6 +319,33 @@
                 </div>
               </dl>
             </section>
+            {{with .Event.Details}}
+              {{with .Contexts}}
+              <section class="card detail-card" aria-labelledby="context-heading">
+                <h2 id="context-heading">Context</h2>
+                <dl class="details">
+                  {{range $name, $value := .}}
+                  <div class="full"><dt>{{$name}}</dt><dd class="break"><code>{{prettyJSON $value}}</code></dd></div>
+                  {{end}}
+                </dl>
+              </section>
+              {{end}}
+              {{with .Breadcrumbs}}
+                {{with .Values}}
+                <section class="card detail-card" aria-labelledby="breadcrumbs-heading">
+                  <h2 id="breadcrumbs-heading">Breadcrumbs</h2>
+                  <ol class="frames">
+                    {{range .}}
+                    <li>
+                      <strong>{{.Category}}</strong> {{.Message}}
+                      {{with .Data}}<code class="break">{{prettyJSON .}}</code>{{end}}
+                    </li>
+                    {{end}}
+                  </ol>
+                </section>
+                {{end}}
+              {{end}}
+            {{end}}
             {{with .Event.CSP}}
             <section class="card detail-card" aria-labelledby="csp-heading">
               <h2 id="csp-heading">Content Security Policy report</h2>

@@ -117,6 +117,41 @@ def read_glitchtip(state, event_id):
     )
 
 
+def send_browser_events(state, marker):
+    return json.loads(subprocess.check_output([
+        "python3", repo / "verify/fixtures/browser_sdk.py", marker,
+    ], text=True, env={**os.environ, "SENTRY_DSN": state["dsn"]}, timeout=65))
+
+
+def read_browser_reference(state, ids, marker):
+    org = state["org"]
+    headers = {"Authorization": "Bearer " + state["token"]}
+    for kind, event_id in ids.items():
+        path = f"/api/0/projects/{org}/{project_slug}/events/{event_id}/"
+        for _ in range(30):
+            status, body = response(path, headers=headers)
+            if status == 200:
+                break
+            assert status == 404, f"Browser event read returned {status}"
+            time.sleep(1)
+        assert status == 200, f"Missing browser SDK {kind} {event_id}"
+        detail = json.loads(body)
+        assert detail["eventID"] == event_id
+        entries = {entry["type"]: entry["data"] for entry in detail["entries"]}
+        if kind == "exception":
+            exceptions = entries["exception"]["values"]
+            value = next(item for item in exceptions if item["value"] == f"goodsentry browser exception {marker}")
+            assert any("captureBrowserFixtureException" in (frame.get("function") or "")
+                       for frame in value["stacktrace"]["frames"])
+        else:
+            assert entries["message"]["formatted"] == f"goodsentry browser message {marker}"
+        assert detail["contexts"]["parity_fixture"]["step"] == "browser capture"
+        crumb = next(item for item in entries["breadcrumbs"]["values"] if item["category"] == "parity")
+        assert crumb["message"] == "before browser capture" and crumb["data"]["step"] == 1
+        request(f"/api/0/projects/{org}/control/events/{event_id}/", 404, headers=headers)
+        print(f"GlitchTip browser SDK {marker} {kind}: {event_id}")
+
+
 def send_csp_report(state, marker):
     subprocess.run(
         ["python3", repo / "verify/fixtures/csp_report.py", marker],
@@ -164,7 +199,7 @@ def candidate_authorization():
     return {"Authorization": "Basic " + base64.b64encode(f"replacement:{password}".encode()).decode()}
 
 
-def read_candidate(state, event_id=None, csp_marker=None):
+def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, browser_marker=None):
     headers = candidate_authorization()
     project = f"/projects/{state['projects'][project_slug]}"
     home = request("/", headers=headers)
@@ -189,12 +224,20 @@ def read_candidate(state, event_id=None, csp_marker=None):
             assert f"https://app.example.test/csp/{csp_marker}" in event_page
             assert f"https://{csp_marker}.assets.example.test/theme.css" in event_page
             assert "style-src-elem" in event_page and "report" in event_page
+        elif browser_kind:
+            assert f"goodsentry browser {browser_kind} {browser_marker}" in event_page
+            assert "parity_fixture" in event_page and "browser capture" in event_page
+            assert "before browser capture" in event_page
+            if browser_kind == "exception":
+                assert "captureBrowserFixtureException" in event_page
         else:
             assert expected_message in event_page and expected_frame in event_page
         control = project.replace(str(state["projects"][project_slug]), str(state["projects"]["control"]))
         request(event_path.replace(project, control, 1), 404, headers=headers)
         if csp_marker:
             print(f"GoodSentry CSP {csp_marker}: event {event_id}")
+        elif browser_kind:
+            print(f"GoodSentry browser SDK {browser_marker} {browser_kind}: {event_id}")
         else:
             print(f"GoodSentry preserved project {project_slug}, event {event_id}, exception and named frame.")
         return event_id
@@ -210,6 +253,8 @@ if phase == "reference":
     read_glitchtip(state, state["legacy_before"])
     send_csp_report(state, "reference")
     state["csp_before"] = read_glitchtip_csp(state, "reference")
+    state["browser_before"] = send_browser_events(state, "reference")
+    read_browser_reference(state, state["browser_before"], "reference")
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -225,6 +270,10 @@ elif phase == "candidate":
     project = f"/projects/{state['projects'][project_slug]}"
     assert state["security_url"] in html.unescape(request(project, headers=candidate_authorization()))
     state["csp_after"] = read_candidate(state, csp_marker="candidate")
+    state["browser_after"] = send_browser_events(state, "candidate")
+    for label, events in (("reference", state["browser_before"]), ("candidate", state["browser_after"])):
+        for kind, event_id in events.items():
+            read_candidate(state, event_id, browser_kind=kind, browser_marker=label)
     state_path.write_text(json.dumps(state))
 elif phase == "return":
     state = json.loads(state_path.read_text())
@@ -235,5 +284,7 @@ elif phase == "return":
     read_glitchtip(state, state["legacy_after"])
     assert read_glitchtip_csp(state, "reference") == state["csp_before"]
     assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
+    read_browser_reference(state, state["browser_before"], "reference")
+    read_browser_reference(state, state["browser_after"], "candidate")
 else:
     raise SystemExit("Unknown replacement phase")

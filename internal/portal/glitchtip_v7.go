@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -17,8 +18,9 @@ type glitchTipV7Store struct {
 }
 
 const (
-	glitchTipV7Error = 1
-	glitchTipV7CSP   = 2
+	glitchTipV7Message = 0
+	glitchTipV7Error   = 1
+	glitchTipV7CSP     = 2
 )
 
 // CheckGlitchTipV7Schema verifies the pinned persistence contract without mutating it.
@@ -111,6 +113,9 @@ const glitchTipV7EventQuery = `
 	WHERE p.id = $1 AND i.id = $2 AND NOT p.is_deleted AND NOT i.is_deleted`
 
 type glitchTipV7Data struct {
+	eventDetails
+	Message   string                 `json:"message,omitempty"`
+	Logentry  *sentryMessage         `json:"logentry,omitempty"`
 	Exception *glitchTipV7Exceptions `json:"exception,omitempty"`
 	CSP       *cspReport             `json:"csp,omitempty"`
 }
@@ -121,22 +126,40 @@ type glitchTipV7Exceptions struct {
 
 func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 	var item event
-	var data glitchTipV7Data
-	err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &data)
-	if err != nil {
+	var raw json.RawMessage
+	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw); err != nil {
 		return event{}, err
 	}
-	if data.CSP != nil {
-		item.CSP = data.CSP
-		item.Type = "csp"
+
+	// Existing events may contain older representations of optional fields.
+	// A field that cannot be decoded should leave the rest of the event readable.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return item, nil
 	}
-	if data.Exception != nil && len(data.Exception.Values) > 0 {
-		exception := data.Exception.Values[len(data.Exception.Values)-1]
+	item.Details = decodeEventDetails(fields["contexts"], fields["breadcrumbs"])
+	var report *cspReport
+	if json.Unmarshal(fields["csp"], &report) == nil && report != nil {
+		item.CSP = report
+		item.Type = "csp"
+		return item, nil
+	}
+	if exceptions, err := decodeSentryExceptions(fields["exception"]); err == nil && len(exceptions) > 0 {
+		exception := exceptions[len(exceptions)-1]
 		item.Type = exception.Type
 		item.Message = exception.Value
 		item.Frames = exception.Stacktrace.Frames
+		return item, nil
 	}
-	return item, err
+	message, _ := sentryMessageText(fields["message"])
+	if message == "" {
+		message, _ = sentryMessageText(fields["logentry"])
+	}
+	if message != "" {
+		item.Type = "message"
+		item.Message = message
+	}
+	return item, nil
 }
 
 func (s *glitchTipV7Store) events(ctx context.Context, projectID, issueID int64) ([]event, error) {
@@ -157,13 +180,24 @@ func (s *glitchTipV7Store) event(ctx context.Context, projectID, issueID int64, 
 
 func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
 	data := glitchTipV7Data{CSP: item.CSP}
+	if item.Details != nil {
+		data.eventDetails = *item.Details
+	}
+	if item.LogMessage != "" {
+		data.Message = item.LogMessage
+		data.Logentry = &sentryMessage{Formatted: item.LogMessage}
+	}
+	level := glitchTipV7Level(item.Level)
 	issueAttributes := glitchTipV7IssueAttributes{
 		kind: glitchTipV7Error, title: item.Message, metadata: map[string]string{},
 	}
-	if item.CSP != nil {
+	switch {
+	case item.CSP != nil:
 		issueAttributes.kind = glitchTipV7CSP
 		issueAttributes.transaction = item.CSP.EffectiveDirective
-	} else {
+	case item.MessageOnly:
+		issueAttributes.kind = glitchTipV7Message
+	default:
 		exception := sentryException{Type: item.Type, Value: item.Message}
 		exception.Stacktrace.Frames = item.Frames
 		if exception.Stacktrace.Frames == nil {
@@ -209,20 +243,20 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		}
 		_, err = tx.Exec(ctx, `
 			INSERT INTO issue_events_issueevent (id, event_id, timestamp, issue_id, organization_id,
-				type, title, transaction, data, tags, hashes)
-			VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, '{}'::jsonb, ARRAY[$10]::text[])`,
-			occurrenceID(now), item.ID, now, issueID, orgID, issueAttributes.kind, issueAttributes.title, issueAttributes.transaction, data, hash)
+				type, level, title, transaction, data, tags, hashes)
+			VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $10, '{}'::jsonb, ARRAY[$11]::text[])`,
+			occurrenceID(now), item.ID, now, issueID, orgID, issueAttributes.kind, level, issueAttributes.title, issueAttributes.transaction, data, hash)
 		if err != nil {
 			return err
 		}
 		searchText := strings.Join([]string{issueAttributes.title, item.ID}, " ")
 		_, err = tx.Exec(ctx, `
-			INSERT INTO issue_events_issueindex (issue_id, organization_id, last_seen, fts_document)
-			VALUES ($1, $2, $3, to_tsvector('english', $4))
+			INSERT INTO issue_events_issueindex (issue_id, organization_id, last_seen, fts_document, level)
+			VALUES ($1, $2, $3, to_tsvector('english', $4), $5)
 			ON CONFLICT (issue_id, organization_id) DO UPDATE
 			SET count = issue_events_issueindex.count + 1,
 				last_seen = GREATEST(issue_events_issueindex.last_seen, EXCLUDED.last_seen)`,
-			issueID, orgID, now, searchText)
+			issueID, orgID, now, searchText, level)
 		if err != nil {
 			return err
 		}
@@ -280,4 +314,21 @@ func occurrenceID(receivedAt time.Time) string {
 	id[6] = (id[6] & 0x0f) | 0x70
 	id[8] = (id[8] & 0x3f) | 0x80
 	return hex.EncodeToString(id)
+}
+
+func glitchTipV7Level(level string) int16 {
+	switch level {
+	case "sample":
+		return 0
+	case "debug":
+		return 1
+	case "info", "log":
+		return 2
+	case "warning":
+		return 3
+	case "fatal":
+		return 5
+	default:
+		return 4
+	}
 }
