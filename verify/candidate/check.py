@@ -269,6 +269,30 @@ def verify_native_issue_search(state, control):
     print("Native issue search matched words and title wildcards within project and selected filters.")
 
 
+
+def verify_native_issue_tags(state):
+    project = state["project"]
+    body = get(state["group"])
+    match = re.search(r'<section[^>]+aria-labelledby="issue-tags-heading"[^>]*>(.*?)</section>', body, re.S)
+    assert match, "Native issue detail did not show tag counts"
+    for key, expected in {
+        "environment": {"native-filter-preprod": (1, 50), "native-filter-production": (1, 50)},
+        "release": {"goodsentry-reference-fixture@1": (2, 100)},
+    }.items():
+        table = re.search(r"<h3>" + key + r"</h3>.*?<tbody>(.*?)</tbody>", match[1], re.S)
+        assert table
+        rows = re.findall(r"<tr>\s*<th[^>]*>(.*?)</th>\s*<td>([0-9]+)</td>\s*<td>([0-9]+)%</td>", table[1], re.S)
+        actual = {html.unescape(re.sub(r"<[^>]+>", "", text)).strip(): (int(count), int(share))
+                  for text, count, share in rows}
+        assert actual == expected
+    href = project + "?environment=native-filter-preprod"
+    assert f'href="{href}"' in match[1]
+    page = get(href)
+    assert 'value="native-filter-preprod" selected' in page and state["group"] + '"' in page
+    assert state["unrelated"] + '"' not in page
+    print("Native issue detail displayed tag counts and shares and linked its project environment.")
+
+
 def set_native_project_filter_states(state):
     for key, status in (("group", "resolved"), ("unrelated", "ignored")):
         assert request(state[key] + "/status", urlencode({"status": status}).encode())[0] == 303
@@ -832,6 +856,7 @@ if phase == "create":
     environment = observe_native_environment(stackless_project, projects[1])
     issue_filter = observe_native_issue_filter()
     set_native_project_filter_states(issue_filter)
+    verify_native_issue_tags(issue_filter)
     verify_native_issue_search(issue_filter, projects[1])
     triage = observe_native_issue_status()
     assign_native_issue_team(triage)
@@ -870,6 +895,7 @@ elif phase == "verify":
     verify_native_issue_filter(state["issue_filter"])
     verify_native_status_filter(state["issue_filter"], "unresolved")
     verify_native_issue_order(state["issue_filter"])
+    verify_native_issue_tags(state["issue_filter"])
     verify_native_issue_search(state["issue_filter"], state["projects"][1])
     verify_native_issue_status(state["triage"])
     verify_native_issue_team(state["triage"])

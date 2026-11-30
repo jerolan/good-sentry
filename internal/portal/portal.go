@@ -449,6 +449,11 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	tags, err := p.issueTags(r.Context(), projectID, issueID)
+	if err != nil {
+		readError(w, r, "read issue tags", err)
+		return
+	}
 	comments, err := p.issueComments(r.Context(), projectID, issueID, editable)
 	if err != nil {
 		readError(w, r, "read issue comments", err)
@@ -477,7 +482,8 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		Assignment         issueAssignment
 		ResolutionReleases []projectRelease
 		Comments           []issueComment
-	}{selectedProject, selectedIssue, events, reports, editable, assignment, resolutionReleases, comments})
+		Tags               []issueTagGroup
+	}{selectedProject, selectedIssue, events, reports, editable, assignment, resolutionReleases, comments, tags})
 }
 
 func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {

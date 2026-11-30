@@ -66,6 +66,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Resolución hasta la próxima release | Resolver con la última release registrada en el proyecto, o sin una versión si el catálogo está vacío. [eventos] | Se observó el anclaje por fecha de registro y el caso sin releases. [Corrida][prueba siguiente release] | Portal nativo y reemplazo compartido verificados. GlitchTip reabrió los mismos issues al recibir otra release. [Corrida][prueba siguiente release] · [#61] |
 | Asignación de issues a personas | Elegir una cuenta de la organización y sustituir una asignación a otra persona o a un equipo. [eventos] | Asignación a un miembro y rechazo de una cuenta ajena observados. [Corrida][prueba asignación personal] | Portal compartido verificado sobre la misma base. GlitchTip leyó los mismos IDs de usuario e issue. [Corrida][prueba asignación personal] · [#62] |
 | Resumen de tags de issues por REST | Leer todos los tags de un issue o filtrar una clave por la ruta de su organización. [eventos] | Forma, totales, filtro y alcance observados. [Corrida][prueba REST tags de issues] | API Bearer compartida verificada. GlitchTip volvió a leer todos los valores y recuentos después de una nueva ocurrencia y su reintento. [Corrida][prueba REST tags de issues] · [#66] |
+| Tags y navegación por entorno desde el detalle | Consultar valores, recuentos y porcentajes y abrir el listado filtrado por un entorno. [Errores] · [eventos] | Recuentos por tag observados por REST; panel y navegación identificados en el cliente fijado. [Corrida][prueba portal tags] | Portal nativo y compartido verificados. Los cambios por una nueva ocurrencia aparecen en el detalle y el enlace conserva el proyecto. [Corrida][prueba portal tags] · [#67] |
 | Triaje de issues | Usar rutas REST de comentarios y cambios de estado, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente · [#15] |
 | Comentarios y detalle | Añadir, editar y borrar comentarios. Navegar ocurrencias, examinar tags, contexto y stack, y consultar el JSON de un evento. [rutas web] · [eventos] | Detalle de una ocurrencia observado por API. [Corrida][prueba 7] | Pendiente |
 | Feedback | Enviar `user_report` o `feedback` y consultar el reporte asociado a una ocurrencia reciente. [ingesta] · [eventos] | Ambos formatos y asociación observados por API. [Corrida][prueba feedback] | Ambos formatos y el SDK moderno verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba feedback] |
@@ -138,6 +139,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#64]: https://github.com/jerolan/good-sentry/issues/64
 [#65]: https://github.com/jerolan/good-sentry/issues/65
 [#66]: https://github.com/jerolan/good-sentry/issues/66
+[#67]: https://github.com/jerolan/good-sentry/issues/67
 [prueba siguiente release]: ../verify/replacement/issue-next-release-resolution-evidence.md
 [#61]: https://github.com/jerolan/good-sentry/issues/61
 [prueba moderación]: ../verify/replacement/issue-comment-moderation-evidence.md
@@ -186,6 +188,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba orden de issues]: ../verify/replacement/issue-order-evidence.md
 [prueba búsqueda de issues]: ../verify/replacement/issue-text-search-evidence.md
 [prueba REST tags de issues]: ../verify/replacement/issue-tags-api-evidence.md
+[prueba portal tags]: ../verify/replacement/issue-portal-tags-evidence.md
 [filtros de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/services.py
 [#41]: https://github.com/jerolan/good-sentry/issues/41
 [prueba ID corto]: ../verify/replacement/short-id-evidence.md

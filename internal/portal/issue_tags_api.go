@@ -67,17 +67,11 @@ const glitchTipIssueTagsAPIRead = glitchTipAPICredential + `
 			JOIN organizations_ext_organizationuser m ON m.user_id = c.user_id
 			WHERE c.allowed AND m.organization_id = o.id AND m.role IN (0, 1, 2, 3)
 		)
-), value_counts AS (
-	SELECT k.key, v.value, sum(t.count) AS count
-	FROM visible_issue i
-	JOIN issue_events_issuetag t ON t.issue_id = i.id AND t.organization_id = i.organization_id
-	JOIN issue_events_tagkey k ON k.id = t.tag_key_id
-	JOIN issue_events_tagvalue v ON v.id = t.tag_value_id
+), tag_values AS (` + glitchTipIssueTagValues + `
 	WHERE $7::boolean AND ($6 = '' OR k.key = $6)
-	GROUP BY k.key, v.value
-	ORDER BY count DESC, k.key, v.value
-	LIMIT 100000
-), key_totals AS (
+)
+` + issueTagCounts + `
+, key_totals AS (
 	SELECT key, count(*) AS unique_values, sum(count) AS total_values,
 		jsonb_agg(jsonb_build_object('key', key, 'name', value, 'value', value, 'count', count)
 			ORDER BY count DESC, value) AS top_values

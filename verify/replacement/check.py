@@ -2964,6 +2964,34 @@ def seed_issue_tag_api(state):
     verify_issue_tag_api(state)
 
 
+def verify_portal_issue_tags(state, recurred=False):
+    group = state["environment_filter"]
+    issue_id = group["ordinary"]
+    project = f"/projects/{group['id']}"
+    headers = candidate_authorization()
+    body = request(project + f"/issues/{issue_id}", headers=headers)
+    panel = re.search(r'<section[^>]+aria-labelledby="issue-tags-heading"[^>]*>(.*?)</section>', body, re.S)
+    assert panel, "GoodSentry issue detail did not offer tag counts"
+    source = state["issue_tag_api"]["new_snapshot" if recurred else "original_snapshot"]
+    for key, expected in source.items():
+        table = re.search(r"<h3>" + re.escape(html.escape(key)) + r"</h3>.*?<tbody>(.*?)</tbody>", panel[1], re.S)
+        assert table, f"Issue detail omitted tag {key}"
+        rows = re.findall(r"<tr>\s*<th[^>]*>(.*?)</th>\s*<td>([0-9]+)</td>\s*<td>([0-9]+)%</td>", table[1], re.S)
+        expected_rows = {item["value"]: item["count"] for item in expected["topValues"]}
+        actual_rows = {html.unescape(re.sub(r"<[^>]+>", "", text)).strip(): int(count) for text, count, _ in rows}
+        assert actual_rows == expected_rows
+        for _, count, percent in rows:
+            assert int(percent) == (200 * int(count) + expected["totalValues"]) // (2 * expected["totalValues"])
+    target = "filter-candidate" if recurred else "filter-preprod"
+    href = project + "?" + urlencode({"environment": target})
+    assert f'href="{href}"' in panel[1]
+    filtered = request(href, headers=headers)
+    assert f'value="{target}" selected' in filtered
+    assert f'{project}/issues/{issue_id}"' in filtered
+    assert f'{project}/issues/{group["different"]}"' not in filtered
+    print(f"GoodSentry displayed reference tag counts and linked the {target} environment in the same project.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -3028,8 +3056,10 @@ elif phase == "candidate":
     verify_issue_order(state, candidate=True)
     verify_candidate_issue_search(state)
     verify_issue_tag_api(state, candidate=True)
+    verify_portal_issue_tags(state)
     verify_candidate_environment_filter(state)
     verify_issue_tag_api(state, candidate=True, recurred=True)
+    verify_portal_issue_tags(state, recurred=True)
     verify_candidate_status_filters_after_event(state)
     verify_issue_order(state, candidate=True, recurred=True)
     verify_candidate_issue_status(state)

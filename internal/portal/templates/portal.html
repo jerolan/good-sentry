@@ -750,6 +750,42 @@
               </div>
             {{end}}
           </section>
+          {{if .Tags}}
+          <section class="card detail-card" aria-labelledby="issue-tags-heading">
+            <h2 id="issue-tags-heading">Tags</h2>
+            {{range .Tags}}
+              <h3>{{.Key}}</h3>
+              {{$key := .Key}}
+              <div class="table-wrap">
+                <table aria-label="{{.Key}} tag values">
+                  <thead>
+                    <tr>
+                      <th scope="col">Value</th>
+                      <th scope="col">Occurrences</th>
+                      <th scope="col">Share</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {{range .Values}}
+                    <tr>
+                      <th scope="row">{{if eq $key "environment"}}<a class="table-link" href="/projects/{{$.Project.ID}}?environment={{urlquery .Value}}">{{.Value}}</a>{{else}}{{.Value}}{{end}}</th>
+                      <td>{{.Count}}</td>
+                      <td>{{.Percent}}%</td>
+                    </tr>
+                    {{end}}
+                    {{if .OtherCount}}
+                    <tr>
+                      <th scope="row">Other values</th>
+                      <td>{{.OtherCount}}</td>
+                      <td>{{.OtherPercent}}%</td>
+                    </tr>
+                    {{end}}
+                  </tbody>
+                </table>
+              </div>
+            {{end}}
+          </section>
+          {{end}}
           <section class="card detail-card" aria-labelledby="issue-comments-heading">
             <h2 id="issue-comments-heading">Comments</h2>
             {{if .CanTriage}}
