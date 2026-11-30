@@ -1381,6 +1381,84 @@ def verify_release_metadata_on_return(state):
     print(f"GlitchTip read edited metadata for {fixture['version']} across both scopes with its original records")
 
 
+def release_detail_paths(state):
+    fixture = state["release_metadata"]
+    version = quote(fixture["version"], safe="")
+    org = state["release_api"]["org_id"]
+    return (
+        deployment_api(state, fixture["version"]),
+        f"/api/0/organizations/{org}/releases/{version}/",
+        f"/api/0/projects/{state['org']}/{fixture['slug']}/releases/{version}/",
+        f"/api/0/projects/{org}/control/releases/{version}/",
+    )
+
+
+def release_bearer(token):
+    return {"Authorization": "Bearer " + token} if token else {}
+
+
+def verify_release_api_guards(state):
+    fixture = state["release_api"]
+    client = session_check.Browser(base)
+    good = release_bearer(state["token"])
+    short_path = release_detail_paths(state)[0]
+    version = quote(state["release_metadata"]["version"], safe="")
+    for headers, status in (({}, 401), (release_bearer(fixture["revoked"]), 401),
+                            (release_bearer(fixture["insufficient"]), 403),
+                            (release_bearer(fixture["outsider"]), 404)):
+        client.request(short_path, status, headers=headers)
+    client.request(f"/api/0/projects/{state['org']}/synthetic-backend/releases/{version}/", 404, headers=good)
+    client.request(f"/api/0/organizations/0{fixture['org_id']}/releases/{version}/", 404, headers=good)
+
+
+def seed_release_api(state):
+    info = json.loads(request(f"/api/0/organizations/{state['org']}/"))
+    insufficient = json.loads(request("/api/0/api-tokens/", 201, payload={
+        "scopes": ["project:read"], "label": "release scope fixture",
+    }))
+    revoked = json.loads(request("/api/0/api-tokens/", 201, payload={
+        "scopes": ["project:releases"], "label": "revoked release token fixture",
+    }))
+    request(f"/api/0/api-tokens/{revoked['id']}/", 204, method="DELETE", payload={})
+    outsider = session_check.Browser(base)
+    outsider.request(session_check.SESSION_API, 401)
+    outsider.request(session_check.ACCOUNT_API + "/login", method="POST",
+                     payload=state["session_fixture"]["account"]["credentials"])
+    foreign = outsider.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "scopes": ["project:releases"], "label": "separate organization verifier",
+    })
+    state["release_api"] = {
+        "org_id": str(info["id"]), "insufficient": insufficient["token"], "revoked": revoked["token"],
+        "outsider": foreign["token"],
+    }
+    client = session_check.Browser(base)
+    auth = release_bearer(state["token"])
+    sample = client.document(release_detail_paths(state)[0], headers=auth)
+    assert sample["version"] == sample["shortVersion"] == state["release_metadata"]["version"]
+    assert sample["commitCount"] == sample["deployCount"] == 1
+    state["release_api"]["document"] = sample
+    verify_release_api_document(state, state["release_metadata"]["reference"])
+    print("GlitchTip returned one release through organization and project routes with the existing token.")
+
+
+def verify_release_api_document(state, metadata):
+    client = session_check.Browser(base)
+    headers = release_bearer(state["token"])
+    expected = state["release_api"]["document"]
+    for path in release_detail_paths(state):
+        actual = client.document(path, headers=headers)
+        assert actual.keys() == expected.keys(), f"Unexpected release fields at {path}: {sorted(actual)}"
+        for field in ("version", "shortVersion", "data", "url", "commitCount", "deployCount", "repository"):
+            assert actual[field] == expected[field], f"Release response changed {field} at {path}"
+        assert actual["ref"] == metadata["ref"]
+        assert sorted(actual["projects"], key=lambda project: project["slug"]) == sorted(
+            expected["projects"], key=lambda project: project["slug"]
+        )
+        for field, precise in (("dateCreated", expected["dateCreated"]), ("dateReleased", metadata["dateReleased"])):
+            expect_same_release_date(datetime.fromisoformat(actual[field]), datetime.fromisoformat(precise))
+    verify_release_api_guards(state)
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -1401,6 +1479,7 @@ if phase == "reference":
     seed_release_repository(state)
     seed_release_metadata(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
+    seed_release_api(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -1426,6 +1505,8 @@ elif phase == "candidate":
     verify_candidate_release_commits(state)
     verify_candidate_release_repository(state)
     verify_candidate_release_metadata(state)
+    verify_release_api_document(state, state["release_metadata"]["candidate"])
+    session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
@@ -1473,6 +1554,7 @@ elif phase == "return":
     verify_sdk_release_on_return(state)
     verify_release_repository_on_return(state)
     verify_release_metadata_on_return(state)
+    verify_release_api_document(state, state["release_metadata"]["candidate"])
     verify_manual_release_on_return(state)
     verify_release_deployment_on_return(state)
     verify_release_commits_on_return(state)

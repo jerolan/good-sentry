@@ -85,10 +85,13 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		password:       sha256.Sum256([]byte(password)),
 	}
 	operator := http.NewServeMux()
+	mux := http.NewServeMux()
 	if storage == StorageGlitchTipV7 {
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail)}
 		p.eventStore = shared
 		p.sharedAccounts = shared
+		mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{version}/{$}", shared.releaseDetailAPI)
+		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.releaseDetailAPI)
 		if shared.operatorEmail != "" {
 			p.projectManager = shared
 			p.projectEditor = shared
@@ -124,7 +127,6 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)
 
-	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", p.health)
 	mux.HandleFunc("GET /app.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")

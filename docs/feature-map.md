@@ -67,7 +67,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Commits de una release | Asociar, consultar y reemplazar una lista ordenada de commits con mensaje y autor opcional. Conservar el resto de la release. [releases] | Lista y contador observados. [Corrida][prueba commits] | Portal nativo y compartido verificados. GlitchTip leyó el reemplazo y conservó los dos deploys. [Corrida][prueba commits] · [#47] |
 | Repositorios de una organización | Registrar y listar repositorios con URL y metadatos de proveedor. Mostrar la asociación de una release. [repositorios] · [releases] | Catálogo REST, duplicado HTTP 409 y asociación mediante el administrador observados. [Corrida][prueba repositorios] | Catálogo compartido en ambas direcciones y lectura de la asociación verificados. Asignación nativa verificada. [Corrida][prueba repositorios] · [#48] |
 | Edición de releases | Cambiar la referencia de origen y la fecha de lanzamiento de una release vinculada a uno o más proyectos. [releases] | Actualización por las rutas REST de proyecto y organización observada. [Corrida][prueba edición de release] | Portal nativo y reemplazo compartido verificados. Se conservaron las asociaciones, el evento, el commit y el deploy. [Corrida][prueba edición de release] · [#49] |
-| Administración de releases | Consultar el catálogo de organización, eliminar releases y asociar repositorios en almacenamiento compartido. [CLI] · [releases] · [repositorios] | El detalle REST de una release vinculada devolvió HTTP 500 en la referencia. [Corrida][prueba repositorios] | Pendientes catálogo, eliminación y escritura de asociación compartida que conserve las lecturas públicas. [#18] |
+| Detalle REST de una release | Consultar una versión por proyecto u organización con un token existente. [releases] | GET autenticado en ambos ámbitos y casos de rechazo observados. [Corrida][prueba REST release] | Rutas y token v7 verificados en almacenamiento compartido. GoodSentry omite proyectos eliminados. [Corrida][prueba REST release] · [#50] |
+| Administración de releases | Consultar catálogos y mutar releases por REST. Asociar repositorios en almacenamiento compartido. [CLI] · [releases] · [repositorios] | El detalle REST de una release vinculada devolvió HTTP 500 en la referencia. [Corrida][prueba repositorios] | Pendientes listados, escrituras REST y asociación compartida que conserve las lecturas públicas. [#18] |
 
 ## Rendimiento, logs y disponibilidad
 
@@ -115,6 +116,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba REST release]: ../verify/replacement/release-detail-api-evidence.md
+[#50]: https://github.com/jerolan/good-sentry/issues/50
 [prueba edición de release]: ../verify/replacement/release-metadata-evidence.md
 [#49]: https://github.com/jerolan/good-sentry/issues/49
 [prueba repositorios]: ../verify/replacement/release-repository-evidence.md
