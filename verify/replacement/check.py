@@ -104,12 +104,12 @@ def seed_state():
     }
 
 
-def send_exception(state, environment="reference-test", *, alternate=False, retry="", explicit_default=False, release=""):
+def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release=""):
     return subprocess.check_output([scratch / "fixture"], text=True, env={
         **os.environ,
         "SENTRY_DSN": state["dsn"],
         "SENTRY_ENVIRONMENT": environment,
-        "GOODSENTRY_FIXTURE_VARIANT": "alternate" if alternate else "",
+        "GOODSENTRY_FIXTURE_VARIANT": variant,
         "GOODSENTRY_FIXTURE_EVENT_ID": retry,
         "GOODSENTRY_FIXTURE_DEFAULT_FINGERPRINT": "1" if explicit_default else "",
         "GOODSENTRY_FIXTURE_RELEASE": release or "",
@@ -580,7 +580,7 @@ def seed_grouping(state):
         state["grouping"][side] = {"id": project["id"], "slug": slug, "dsn": keys[0]["dsn"]["public"]}
     group = state["grouping"]["reference"]
     group["matching"] = [send_exception(group), send_exception(group, explicit_default=True)]
-    group["distinct"] = send_exception(group, alternate=True)
+    group["distinct"] = send_exception(group, variant="alternate")
     group["issue_id"] = grouping_reference_event(state, group, group["matching"][0])
     assert grouping_reference_event(state, group, group["matching"][1]) == group["issue_id"]
     group["distinct_issue_id"] = grouping_reference_event(state, group, group["distinct"])
@@ -605,7 +605,7 @@ def verify_candidate_grouping(state):
 
     group = state["grouping"]["candidate"]
     group["matching"] = [send_exception(group), send_exception(group)]
-    group["distinct"] = send_exception(group, alternate=True)
+    group["distinct"] = send_exception(group, variant="alternate")
     issues = grouping_candidate_issues(group)
     assert len(issues) == 2
     group["issue_id"] = next(issue_id for issue_id, ids in issues.items() if ids == set(group["matching"]))
@@ -725,7 +725,7 @@ def seed_environment_filter(state):
     group = {"id": project["id"], "slug": project["slug"], "dsn": keys[0]["dsn"]["public"]}
     a = send_exception(group, "filter-preprod")
     b = send_exception(group, "filter-production")
-    c = send_exception(group, "filter-production", alternate=True)
+    c = send_exception(group, "filter-production", variant="alternate")
     group["ordinary"] = grouping_reference_event(state, group, a)
     assert grouping_reference_event(state, group, b) == group["ordinary"]
     group["different"] = grouping_reference_event(state, group, c)
@@ -925,7 +925,7 @@ def verify_candidate_sdk_release(state):
     group["candidate"] = {"version": version, "event": event_id}
     candidate_event_release(group, group["candidate"])
     candidate_status_page(group, "unresolved", 4)
-    separate = send_exception(group, alternate=True, release=version)
+    separate = send_exception(group, variant="alternate", release=version)
     issues = grouping_candidate_issues(group)
     separate_issue = next(issue_id for issue_id, events in issues.items() if separate in events)
     assert separate_issue != group["issue"]
@@ -2132,8 +2132,8 @@ def seed_team_assignment(state):
         teams[label] = team
     fixture["teams"] = teams
     fixture["issues"] = []
-    for alternate, status in ((False, "resolved"), (True, "ignored")):
-        event = send_exception(fixture, alternate=alternate)
+    for variant, status in (("", "resolved"), ("alternate", "ignored")):
+        event = send_exception(fixture, variant=variant)
         issue = grouping_reference_event(state, fixture, event)
         reference_status(state, issue, status)
         assert update_reference_assignment(state, issue, None)["assignedTo"] is None
@@ -2819,6 +2819,72 @@ def verify_issue_order(state, candidate=False, recurred=False):
     print(f"{service} verified all six issue orders {phase}, with the same IDs and totals.")
 
 
+def search_reference_issues(state, project_id, query, environment=""):
+    filters = {"project": project_id, "query": query}
+    if environment:
+        filters["environment"] = environment
+    params = urlencode(filters)
+    headers = {"Authorization": "Bearer " + state["token"]}
+    path = f"/api/0/organizations/{state['org']}/issues/?{params}"
+    return {str(row["id"]): int(row["count"]) for row in json.loads(request(path, headers=headers))}
+
+
+def search_candidate_issues(project_id, query, **filters):
+    prefix = f"/projects/{project_id}"
+    params = urlencode({"query": query, **filters})
+    page = html.unescape(request(prefix + "?" + params, headers=candidate_authorization()))
+    assert 'id="issue-search"' in page, "GoodSentry did not offer issue text search"
+    assert f'value="{query}"' in page
+    rows = re.findall(
+        r'<a class="table-link" href="' + re.escape(prefix) + r'/issues/([0-9]+)">.*?</td>\s*<td>([0-9]+)</td>',
+        page, re.S,
+    )
+    if not rows:
+        assert "No issues match these filters" in page
+    return {issue_id: int(count) for issue_id, count in rows}
+
+
+def verify_reference_issue_search(state):
+    group = state["environment_filter"]
+    expected = {group["different"]: 1}
+    for query in ("distinct synthetic", "distin*"):
+        assert search_reference_issues(state, group["id"], "is:ignored " + query, "filter-production") == expected
+    assert search_reference_issues(state, group["id"], "distin") == {}
+    assert search_reference_issues(state, group["id"], "is:resolved distinct") == {}
+    assert search_reference_issues(state, state["projects"]["control"], "distinct") == {}
+    print("GlitchTip found title words and wildcards within project, status, and environment.")
+
+
+def verify_candidate_issue_search(state):
+    group = state["environment_filter"]
+    expected = {group["different"]: 1}
+    for query in ("distinct synthetic", "distin*"):
+        assert search_candidate_issues(group["id"], query, status="ignored", environment="filter-production",
+                                       sort="-count") == expected
+    assert search_candidate_issues(group["id"], "distin") == {}
+    assert search_candidate_issues(group["id"], "distinct", status="resolved") == {}
+    assert search_candidate_issues(state["projects"]["control"], "distinct") == {}
+    event_id = send_exception(group, "search-only", variant="search")
+    issue_id = next(issue_id for issue_id, events in grouping_candidate_issues(group).items() if event_id in events)
+    expected = {issue_id: 1}
+    assert search_candidate_issues(group["id"], "blackcurrant checksum", environment="search-only") == expected
+    assert search_candidate_issues(group["id"], "blackc*") == expected
+    assert search_candidate_issues(state["projects"]["control"], "blackcurrant") == {}
+    state["search_occurrence"] = {"event_id": event_id, "issue_id": issue_id}
+    print("GoodSentry searched reference issues and its own SDK exception within the chosen project.")
+
+
+def verify_issue_search_on_return(state):
+    group = state["environment_filter"]
+    occurrence = state["search_occurrence"]
+    assert grouping_reference_event(state, group, occurrence["event_id"]) == occurrence["issue_id"]
+    expected = {occurrence["issue_id"]: 1}
+    assert search_reference_issues(state, group["id"], "blackcurrant checksum", "search-only") == expected
+    assert search_reference_issues(state, group["id"], "blackc*") == expected
+    assert search_reference_issues(state, state["projects"]["control"], "blackcurrant") == {}
+    print("GlitchTip found the exception indexed by GoodSentry through word and wildcard searches.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -2833,6 +2899,7 @@ if phase == "reference":
     seed_environment_filter(state)
     seed_issue_status_filter(state)
     verify_issue_order(state)
+    verify_reference_issue_search(state)
     seed_issue_status(state)
     seed_sdk_release(state)
     seed_manual_release(state)
@@ -2879,6 +2946,7 @@ elif phase == "candidate":
     verify_candidate_short_id(state)
     verify_candidate_status_filters_before_event(state)
     verify_issue_order(state, candidate=True)
+    verify_candidate_issue_search(state)
     verify_candidate_environment_filter(state)
     verify_candidate_status_filters_after_event(state)
     verify_issue_order(state, candidate=True, recurred=True)
@@ -2954,6 +3022,7 @@ elif phase == "return":
     verify_environment_filter_on_return(state)
     verify_status_filters_on_return(state)
     verify_issue_order(state, recurred=True)
+    verify_issue_search_on_return(state)
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

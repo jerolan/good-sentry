@@ -357,7 +357,14 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid issue sort", http.StatusBadRequest)
 		return
 	}
-	issues, err := p.issues(r.Context(), projectID, environment, selectedStatus, sort)
+	query := strings.TrimSpace(r.URL.Query().Get("query"))
+	if !utf8.ValidString(query) || utf8.RuneCountInString(query) > 1000 || strings.ContainsRune(query, 0) {
+		http.Error(w, "Invalid issue search", http.StatusBadRequest)
+		return
+	}
+	issues, err := p.issues(r.Context(), projectID, issueListOptions{
+		environment: environment, status: selectedStatus, sort: sort, query: query,
+	})
 	if err != nil {
 		readError(w, r, "list issues", err)
 		return
@@ -407,7 +414,8 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		StatusOptions    []issueStatus
 		Sort             string
 		SortOptions      []issueSort
-	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:]})
+		Query            string
+	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

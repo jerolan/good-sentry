@@ -73,8 +73,11 @@ func run(dsn string) error {
 	}
 
 	message := "goodsentry reference: synthetic backend exception"
-	if os.Getenv("GOODSENTRY_FIXTURE_VARIANT") == "alternate" {
+	switch os.Getenv("GOODSENTRY_FIXTURE_VARIANT") {
+	case "alternate":
 		message = "goodsentry reference: distinct synthetic backend exception"
+	case "search":
+		message = "goodsentry reference: blackcurrant checksum mismatch"
 	}
 	id := captureSyntheticException(message)
 	if id == nil {

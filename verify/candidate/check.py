@@ -253,6 +253,22 @@ def verify_native_issue_order(state):
     print("Native issue list preserved all six orders and combined filters.")
 
 
+
+def verify_native_issue_search(state, control):
+    project = state["project"]
+    for query in ("distinct synthetic", "distin*"):
+        params = urlencode({"query": query, "status": "ignored", "environment": "native-filter-production"})
+        page = html.unescape(get(project + "?" + params))
+        assert 'id="issue-search"' in page and f'value="{query}"' in page
+        assert 'value="ignored" selected' in page and 'value="native-filter-production" selected' in page
+        assert state["unrelated"] + '"' in page and state["group"] + '"' not in page
+    assert "No issues match these filters" in get(project + "?query=distin")
+    assert "No issues match these filters" in get(project + "?query=distinct&status=unresolved")
+    assert "No issues match these filters" in get(control + "?query=distinct")
+    get(project + "?query=%00", expected=400)
+    print("Native issue search matched words and title wildcards within project and selected filters.")
+
+
 def set_native_project_filter_states(state):
     for key, status in (("group", "resolved"), ("unrelated", "ignored")):
         assert request(state[key] + "/status", urlencode({"status": status}).encode())[0] == 303
@@ -816,6 +832,7 @@ if phase == "create":
     environment = observe_native_environment(stackless_project, projects[1])
     issue_filter = observe_native_issue_filter()
     set_native_project_filter_states(issue_filter)
+    verify_native_issue_search(issue_filter, projects[1])
     triage = observe_native_issue_status()
     assign_native_issue_team(triage)
     write_native_issue_comment(triage)
@@ -853,6 +870,7 @@ elif phase == "verify":
     verify_native_issue_filter(state["issue_filter"])
     verify_native_status_filter(state["issue_filter"], "unresolved")
     verify_native_issue_order(state["issue_filter"])
+    verify_native_issue_search(state["issue_filter"], state["projects"][1])
     verify_native_issue_status(state["triage"])
     verify_native_issue_team(state["triage"])
     verify_native_issue_comment(state["triage"])
