@@ -73,6 +73,8 @@ from apps.organizations_ext.models import Organization, OrganizationUser
 from apps.releases.models import Release
 from apps.files.models import File
 from apps.sourcecode.models import DebugSymbolBundle
+from apps.projects.models import Project
+from apps.teams.models import Team
 
 # Historical fixture rows with an equal creation timestamp, only on the disposable reference.
 operator = get_user_model().objects.get(email="reference@example.com")
@@ -87,6 +89,14 @@ for slug, role in (("comment-member", 0), ("comment-manager", 2)):
 team_link_org = Organization.objects.create(name="Team Link Role", slug="team-link-role")
 OrganizationUser.objects.create(organization=team_link_org, user=operator, role=3)
 OrganizationUser.objects.create(organization=team_link_org, user=release_member, role=1)
+
+# A deleted project whose background cleanup has not yet removed the team link.
+waiting_team = Team.objects.create(organization=team_link_org, slug="catalog-awaits-cleanup")
+waiting_team.members.add(OrganizationUser.objects.get(organization=team_link_org, user=operator))
+waiting_project = Project.objects.create(
+    organization=team_link_org, slug="catalog-awaits-cleanup", name="Catalog Awaits Cleanup", is_deleted=True,
+)
+waiting_team.projects.add(waiting_project)
 
 Release.objects.bulk_create([
     Release(organization=catalog, version=f"tied-catalog@{index:03d}") for index in range(205)

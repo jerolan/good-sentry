@@ -1,0 +1,9 @@
+# List project teams through REST
+
+GlitchTip v7.0.0 returns team ID, slug, creation time, actor membership and member count from `GET /api/0/projects/{organization}/{project}/teams/`. Teams are newest first. A token needs a team or organization scope that its organization role also grants. A project-only token received 403. The collection returned an empty list and zero hits for a missing project or organization, a caller outside the organization, and a role lacking the token's relevant scope. [Pinned route](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/teams/api.py) · [Pinned roles](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/organizations_ext/constants.py)
+
+On November 30, 2026, the two services returned the same documents for three teams on a disposable project. An organization member saw accurate membership for their single team, and each team showed the same member count to both actors. The replay checked slug and numeric organization routes, both pagination directions, preservation of query parameters, exact `X-Hits` and `X-Max-Hits`, and the empty list after removal of the final team. Each service followed the other's cursor when team creation timestamps differed. Cursor exchange within large equal-timestamp groups remains unmeasured.
+
+The pinned reference also listed a still-linked team on an authorized catalogue after the project's detail returned 404. The replay seeded this state on the disposable database and confirmed the same behavior on both services. A token exceeding its organization's role still received an empty catalogue there.
+
+The full replay used the same PostgreSQL 18.7 container, public URL and SDK DSN, with one writer at a time. The candidate image digest was `sha256:203ca196660f08fda5ddfdfc383abc76cf6382eeec4f808d6b66683896400b67`. Native public smoke passed.

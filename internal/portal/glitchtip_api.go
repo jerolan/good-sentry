@@ -24,15 +24,17 @@ const glitchTipProjectAdminScope = 1 << 2
 const glitchTipProjectWriteScopes = 1<<1 | glitchTipProjectAdminScope
 const glitchTipProjectReadScopes = 1<<0 | glitchTipProjectWriteScopes
 const glitchTipOrganizationWriteScope = 1 << 11
+const glitchTipTeamCatalogReadScopes = (7 << 4) | (7 << 10)
 
-const glitchTipProjectAccessSQL = glitchTipAPICredential + `,
+const glitchTipOrganizationAccessSQL = glitchTipAPICredential + `,
 membership AS (
 	SELECT o.id AS organization_id,
 		(c.scopes & $2::bigint & CASE m.role
-			WHEN 0 THEN 1
-			WHEN 1 THEN 7
-			WHEN 2 THEN 7 | (1 << 11)
-			WHEN 3 THEN 7 | (1 << 11)
+			-- v7 project, team, and organization bits start at 0, 4, and 10.
+			WHEN 0 THEN 1 | (1 << 4) | (1 << 10)
+			WHEN 1 THEN 7 | (7 << 4) | (1 << 10)
+			WHEN 2 THEN 7 | (7 << 4) | (3 << 10)
+			WHEN 3 THEN 7 | (7 << 4) | (7 << 10)
 			ELSE 0
 		END) <> 0 AS permitted
 	FROM credential c
@@ -40,7 +42,10 @@ membership AS (
 	JOIN organizations_ext_organization o ON o.id = m.organization_id
 	WHERE NOT o.is_deleted
 		AND (($3 <> 0 AND o.id = $3) OR ($3 = 0 AND $4 <> '' AND o.slug = $4))
-),
+)
+`
+
+const glitchTipProjectAccessSQL = glitchTipOrganizationAccessSQL + `,
 reachable_project AS (
 	SELECT p.id
 	FROM projects_project p

@@ -4288,6 +4288,93 @@ def verify_project_team_detach(state, phase):
     print(f"REST project team removal in {phase} preserved the DSN and events with updated membership.")
 
 
+def seed_project_team_catalog(state):
+    attach = state["project_team_attach_api"]
+    org = attach["org"]
+    teams = [attach[field] for field in ("candidate_team", "initial", "reference_team")]
+    fixture = ingest_fixture_project(org, teams[-1]["slug"], "rest-team-catalog")
+    path = f"/api/0/projects/{org}/{fixture['slug']}/"
+    root = path + "teams/"
+    client = session_check.Browser(base)
+    for team in teams[:-1]:
+        client.request(root + team["slug"] + "/", 201, method="POST", headers=release_bearer(attach["writer"]))
+
+    tokens = {}
+    for key, scope in (("team", "team:read"), ("org", "org:read"), ("admin", "org:admin")):
+        tokens[key] = json.loads(request("/api/0/api-tokens/", 201, payload={
+            "scopes": [scope], "label": f"project team catalog {scope}",
+        }))["token"]
+    member = login_comment_author()
+    tokens["member"] = member.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "scopes": ["team:read", "org:write"], "label": "project team catalog member",
+    })["token"]
+    numeric_id = project_rest_document(path, state["token"])["organization"]["id"]
+    documents, _, count = read_catalog_page(root, tokens["team"])
+    assert count == len(documents) == 3
+    for document, expected in zip(documents, teams):
+        assert team_identity(document) == expected
+        assert set(document) == {"id", "slug", "dateCreated", "isMember", "memberCount"}
+        assert document["isMember"] is True
+        assert document["memberCount"] == (2 if expected == teams[-1] else 1)
+    waiting = "/api/0/projects/team-link-role/catalog-awaits-cleanup/"
+    request(waiting, 404, headers=release_bearer(state["token"]))
+    waiting_docs, _, waiting_hits = read_catalog_page(waiting + "teams/", tokens["team"])
+    assert waiting_hits == 1 and len(waiting_docs) == 1
+    assert waiting_docs[0]["slug"] == "catalog-awaits-cleanup"
+    return {"root": root, "numeric_root": root.replace(f"/{org}/", f"/{numeric_id}/"),
+            "documents": documents, "tokens": tokens, "cursors": {}, "waiting": waiting,
+            "waiting_documents": waiting_docs}
+
+
+def expect_project_team_catalog(path, token, documents, count):
+    page, links, hits = read_catalog_page(path, token)
+    assert hits == count and len(page) == len(documents)
+    for observed, expected in zip(page, documents):
+        assert set(observed) == set(expected)
+        assert datetime.fromisoformat(observed["dateCreated"].replace("Z", "+00:00")) == (
+            datetime.fromisoformat(expected["dateCreated"].replace("Z", "+00:00"))
+        )
+        assert {**observed, "dateCreated": expected["dateCreated"]} == expected
+    return links
+
+
+def verify_project_team_catalog(state, phase):
+    if phase == "reference":
+        state["project_team_catalog_api"] = seed_project_team_catalog(state)
+    fixture = state["project_team_catalog_api"]
+    attach = state["project_team_attach_api"]
+    detach = state["project_team_detach_api"]
+    root, tokens, docs = (fixture[field] for field in ("root", "tokens", "documents"))
+    if phase != "reference":
+        producer = "reference" if phase == "candidate" else "candidate"
+        links = expect_project_team_catalog(fixture["cursors"][producer], tokens["org"], docs[2:], 3)
+        expect_project_team_catalog(links["previous"], tokens["team"], docs[:2], 3)
+    for scope in ("team", "org", "admin"):
+        expect_project_team_catalog(fixture["numeric_root"], tokens[scope], docs, 3)
+    request(fixture["waiting"], 404, headers=release_bearer(state["token"]))
+    expect_project_team_catalog(fixture["waiting"] + "teams/", tokens["team"], fixture["waiting_documents"], 1)
+    expect_project_team_catalog(fixture["waiting"] + "teams/", attach["denied_actor"], [], 0)
+    first = expect_project_team_catalog(root + "?limit=2&origin=fixture", tokens["team"], docs[:2], 3)
+    assert first["previous"] is None and first["next"]
+    assert parse_qs(urlsplit(first["next"]).query)["origin"] == ["fixture"]
+    second = expect_project_team_catalog(first["next"], tokens["org"], docs[2:], 3)
+    assert second["next"] is None
+    expect_project_team_catalog(second["previous"], tokens["team"], docs[:2], 3)
+    fixture["cursors"][phase] = first["next"]
+
+    member_view = [{**doc, "isMember": doc["slug"] == attach["reference_team"]["slug"]} for doc in docs]
+    expect_project_team_catalog(root, tokens["member"], member_view, 3)
+    expect_project_team_catalog(root, attach["denied_actor"], [], 0)
+    expect_project_team_catalog(attach["role_root"], attach["denied_actor"], [], 0)
+    read_catalog_page(root, state["key_detail_api"]["member_read"], 403)
+    expect_project_team_catalog(root.replace("/rest-team-catalog/", "/missing-catalog-project/"), tokens["team"], [], 0)
+    foreign = f"/api/0/projects/{state['org']}/control/teams/"
+    expect_project_team_catalog(foreign, tokens["member"], [], 0)
+    if phase != "reference":
+        expect_project_team_catalog(detach["path"] + "teams/", tokens["team"], [], 0)
+    print(f"REST project team catalog in {phase} preserved documents, scope, totals and both cursor directions.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -4392,6 +4479,7 @@ if phase == "reference":
     verify_project_metadata_update(state, "reference")
     verify_project_team_attach(state, "reference")
     verify_project_team_detach(state, "reference")
+    verify_project_team_catalog(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4477,6 +4565,7 @@ elif phase == "candidate":
     verify_project_metadata_update(state, "candidate")
     verify_project_team_attach(state, "candidate")
     verify_project_team_detach(state, "candidate")
+    verify_project_team_catalog(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4553,6 +4642,7 @@ elif phase == "return":
     verify_project_metadata_update(state, "return")
     verify_project_team_attach(state, "return")
     verify_project_team_detach(state, "return")
+    verify_project_team_catalog(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

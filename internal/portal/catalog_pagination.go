@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"time"
@@ -163,4 +164,14 @@ func catalogLink(publicURL url.URL, relation string, cursor *catalogCursor) stri
 	query.Set("cursor", value)
 	publicURL.RawQuery = query.Encode()
 	return fmt.Sprintf(`<%s>; rel="%s"; results="true"; cursor="%s"`, publicURL.String(), relation, value)
+}
+
+func writeCatalogHeaders(w http.ResponseWriter, r *http.Request, publicURL url.URL, hits int, previous, next *catalogCursor) {
+	publicURL.Path, publicURL.RawPath = r.URL.Path, r.URL.RawPath
+	query := r.URL.Query()
+	query.Del("cursor")
+	publicURL.RawQuery = query.Encode()
+	w.Header().Set("Link", catalogLink(publicURL, "previous", previous)+", "+catalogLink(publicURL, "next", next))
+	w.Header().Set("X-Max-Hits", strconv.Itoa(catalogMaxHits))
+	w.Header().Set("X-Hits", strconv.Itoa(hits))
 }

@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -82,11 +81,6 @@ SELECT EXISTS (SELECT 1 FROM credential),
 
 	page := items[:min(len(items), limit)]
 	previous, next := catalogLinks(page, items[len(page):], cursor)
-	publicURL := p.publicURL
-	publicURL.Path, publicURL.RawPath = r.URL.Path, r.URL.RawPath
-	linkQuery := r.URL.Query()
-	linkQuery.Del("cursor")
-	publicURL.RawQuery = linkQuery.Encode()
 	if cursor.Reverse {
 		slices.Reverse(page)
 	}
@@ -100,8 +94,6 @@ SELECT EXISTS (SELECT 1 FROM credential),
 		}
 		result = append(result, p.projectKeyDocument(record, item.Created))
 	}
-	w.Header().Set("Link", catalogLink(publicURL, "previous", previous)+", "+catalogLink(publicURL, "next", next))
-	w.Header().Set("X-Max-Hits", strconv.Itoa(catalogMaxHits))
-	w.Header().Set("X-Hits", strconv.Itoa(hits))
+	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next)
 	_ = json.NewEncoder(w).Encode(result)
 }
