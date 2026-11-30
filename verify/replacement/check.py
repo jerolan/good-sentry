@@ -95,11 +95,14 @@ def seed_state():
     }
 
 
-def send_exception(state, environment="reference-test"):
+def send_exception(state, environment="reference-test", *, alternate=False, retry="", explicit_default=False):
     return subprocess.check_output([scratch / "fixture"], text=True, env={
         **os.environ,
         "SENTRY_DSN": state["dsn"],
         "SENTRY_ENVIRONMENT": environment,
+        "GOODSENTRY_FIXTURE_VARIANT": "alternate" if alternate else "",
+        "GOODSENTRY_FIXTURE_EVENT_ID": retry,
+        "GOODSENTRY_FIXTURE_DEFAULT_FINGERPRINT": "1" if explicit_default else "",
     }).strip()
 
 
@@ -517,6 +520,100 @@ def verify_environments_on_return(state):
     print(f"GlitchTip found hidden environment {candidate} for event {state['environment_after']}")
 
 
+
+def grouping_reference_event(state, group, event_id):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    path = f"/api/0/projects/{state['org']}/{group['slug']}/events/{event_id}/"
+    for _ in range(30):
+        code, body = response(path, headers=headers)
+        if code == 200:
+            doc = json.loads(body)
+            assert doc["eventID"] == event_id
+            return str(doc["groupID"])
+        assert code == 404, f"Grouping event read returned {code}"
+        time.sleep(1)
+    raise AssertionError(f"Grouping occurrence {event_id} did not become visible")
+
+
+def assert_reference_issue_count(state, issue_id, count):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    path = f"/api/0/issues/{issue_id}/"
+    data = json.loads(request(path, headers=headers))
+    assert int(data["count"]) == count, f"GlitchTip issue {issue_id} count should be {count}"
+
+
+def grouping_candidate_issues(group):
+    headers = candidate_authorization()
+    project_path = f"/projects/{group['id']}"
+    body = request(project_path, headers=headers)
+    paths = set(re.findall(r'href="(' + re.escape(project_path) + r'/issues/[0-9]+)"', body))
+    issues = {}
+    for path in paths:
+        issue = request(path, headers=headers)
+        issues[path.rsplit("/", 1)[1]] = set(re.findall(
+            r'href="' + re.escape(path) + r'/events/([0-9a-f]{32})"', issue
+        ))
+    return issues
+
+
+def seed_grouping(state):
+    state["grouping"] = {}
+    for side in ("reference", "candidate"):
+        slug = side + "-first"
+        project = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+            "name": f"{side.title()} First", "slug": slug, "platform": "go",
+        }))
+        keys = json.loads(request(f"/api/0/projects/{state['org']}/{slug}/keys/"))
+        state["grouping"][side] = {"id": project["id"], "slug": slug, "dsn": keys[0]["dsn"]["public"]}
+    group = state["grouping"]["reference"]
+    group["matching"] = [send_exception(group), send_exception(group, explicit_default=True)]
+    group["distinct"] = send_exception(group, alternate=True)
+    group["issue_id"] = grouping_reference_event(state, group, group["matching"][0])
+    assert grouping_reference_event(state, group, group["matching"][1]) == group["issue_id"]
+    group["distinct_issue_id"] = grouping_reference_event(state, group, group["distinct"])
+    assert group["distinct_issue_id"] != group["issue_id"]
+    assert_reference_issue_count(state, group["issue_id"], 2)
+    assert_reference_issue_count(state, group["distinct_issue_id"], 1)
+    print(f"Reference grouped fixture occurrences in issue {group['issue_id']}: {', '.join(group['matching'])}")
+
+
+def verify_candidate_grouping(state):
+    group = state["grouping"]["reference"]
+    assert grouping_candidate_issues(group) == {
+        group["issue_id"]: set(group["matching"]), group["distinct_issue_id"]: {group["distinct"]},
+    }
+    repeated = send_exception(group, explicit_default=True)
+    group["matching"].append(repeated)
+    assert grouping_candidate_issues(group) == {
+        group["issue_id"]: set(group["matching"]), group["distinct_issue_id"]: {group["distinct"]},
+    }, "Reference-first recurrence did not remain in the reference issue"
+    assert send_exception(group, retry=repeated) == repeated
+    assert grouping_candidate_issues(group)[group["issue_id"]] == set(group["matching"])
+
+    group = state["grouping"]["candidate"]
+    group["matching"] = [send_exception(group), send_exception(group)]
+    group["distinct"] = send_exception(group, alternate=True)
+    issues = grouping_candidate_issues(group)
+    assert len(issues) == 2
+    group["issue_id"] = next(issue_id for issue_id, ids in issues.items() if ids == set(group["matching"]))
+    group["distinct_issue_id"] = next(issue_id for issue_id, ids in issues.items() if ids == {group["distinct"]})
+    print(f"Candidate grouped fixture occurrences in issue {group['issue_id']}: {', '.join(group['matching'])}")
+
+
+def verify_grouping_on_return(state):
+    for side, group in state["grouping"].items():
+        for event_id in group["matching"]:
+            assert grouping_reference_event(state, group, event_id) == group["issue_id"]
+        assert grouping_reference_event(state, group, group["distinct"]) == group["distinct_issue_id"]
+        last = send_exception(group)
+        assert grouping_reference_event(state, group, last) == group["issue_id"], (
+            f"{side}-first recurrence changed issue on return to GlitchTip"
+        )
+        assert_reference_issue_count(state, group["issue_id"], len(group["matching"]) + 1)
+        assert_reference_issue_count(state, group["distinct_issue_id"], 1)
+        print(f"{side}-first issue {group['issue_id']} kept its identity and count; final SDK event {last}")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -526,6 +623,7 @@ if phase == "reference":
     }))["token"]
     seed_rotation(state)
     seed_environment(state)
+    seed_grouping(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -541,6 +639,7 @@ elif phase == "candidate":
     state = json.loads(state_path.read_text())
     wait_for("/healthz", 204)
     verify_candidate_environments(state)
+    verify_candidate_grouping(state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)
@@ -580,5 +679,6 @@ elif phase == "return":
     read_onboarded_reference(state)
     verify_rotation_on_return(state)
     verify_environments_on_return(state)
+    verify_grouping_on_return(state)
 else:
     raise SystemExit("Unknown replacement phase")

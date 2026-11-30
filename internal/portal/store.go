@@ -60,12 +60,15 @@ type event struct {
 	LogMessage  string
 	Level       string
 	Environment string
+	GoGrouping  goGroupingHints
 }
 
 type frame struct {
 	Function string `json:"function"`
 	Filename string `json:"filename"`
 	Line     int    `json:"lineno"`
+	Module   string `json:"module,omitempty"`
+	InApp    bool   `json:"in_app,omitempty"`
 }
 
 func randomBytes(size int) []byte {

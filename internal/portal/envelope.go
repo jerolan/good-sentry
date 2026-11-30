@@ -249,13 +249,27 @@ func parseEvent(content []byte) (event, error) {
 		Contexts    json.RawMessage `json:"contexts"`
 		Breadcrumbs json.RawMessage `json:"breadcrumbs"`
 		Environment json.RawMessage `json:"environment"`
+		Platform    json.RawMessage `json:"platform"`
+		Transaction json.RawMessage `json:"transaction"`
+		Culprit     json.RawMessage `json:"culprit"`
+		Fingerprint json.RawMessage `json:"fingerprint"`
 	}
 	if json.Unmarshal(content, &body) != nil || !validEventID(body.ID) {
 		return event{}, errInvalidEnvelope
 	}
 
-	var level string
+	var level, platform, location string
 	_ = json.Unmarshal(body.Level, &level)
+	_ = json.Unmarshal(body.Platform, &platform)
+	if len(body.Transaction) != 0 {
+		_ = json.Unmarshal(body.Transaction, &location)
+	} else {
+		_ = json.Unmarshal(body.Culprit, &location)
+	}
+	var customFingerprint []string
+	_ = json.Unmarshal(body.Fingerprint, &customFingerprint)
+	usesDefault := len(customFingerprint) == 0 ||
+		(len(customFingerprint) == 1 && customFingerprint[0] == "{{ default }}")
 	message, _ := sentryMessageText(body.Message)
 	if message == "" {
 		message, _ = sentryMessageText(body.Logentry)
@@ -264,6 +278,10 @@ func parseEvent(content []byte) (event, error) {
 		ID: strings.ToLower(body.ID), Level: level, LogMessage: message,
 		Details:     decodeEventDetails(body.Contexts, body.Breadcrumbs),
 		Environment: eventEnvironment(body.Environment),
+		GoGrouping: goGroupingHints{
+			Default:  platform == "go" && usesDefault,
+			Location: location,
+		},
 	}
 
 	exceptions, err := decodeSentryExceptions(body.Exception)
@@ -278,6 +296,14 @@ func parseEvent(content []byte) (event, error) {
 		captured.Type = exception.Type
 		captured.Message = exception.Value
 		captured.Frames = exception.Stacktrace.Frames
+		if captured.GoGrouping.Default {
+			for index := len(exceptions) - 1; index >= 0; index-- {
+				if frames := exceptions[index].Stacktrace.Frames; len(frames) != 0 {
+					captured.GoGrouping.Frames = frames
+					break
+				}
+			}
+		}
 		return captured, nil
 	}
 

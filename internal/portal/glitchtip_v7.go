@@ -230,6 +230,9 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 	}
 	fingerprint := eventFingerprint(item)
 	hash := hex.EncodeToString(fingerprint[:16])
+	if item.GoGrouping.Default && issueAttributes.kind == glitchTipV7Error && item.Type != "" {
+		issueAttributes.title, issueAttributes.transaction, hash = glitchTipGoGrouping(item)
+	}
 	var issueID int64
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// Serialize GoodSentry writes in this project before checking for an SDK retry.

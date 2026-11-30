@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -38,17 +39,36 @@ func run(dsn string) error {
 	if environment == "" {
 		environment = "reference-test"
 	}
+	retryID := os.Getenv("GOODSENTRY_FIXTURE_EVENT_ID")
+	if retryID != "" {
+		if _, err := hex.DecodeString(retryID); err != nil || len(retryID) != 32 {
+			return errors.New("GOODSENTRY_FIXTURE_EVENT_ID must be a 32-character hex event ID")
+		}
+	}
 	if err := sentry.Init(sentry.ClientOptions{
 		Dsn:         dsn,
 		Environment: environment,
 		Release:     "goodsentry-reference-fixture@1",
 		ServerName:  "synthetic-backend",
 		HTTPClient:  client,
+		BeforeSend: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+			if os.Getenv("GOODSENTRY_FIXTURE_DEFAULT_FINGERPRINT") == "1" {
+				event.Fingerprint = []string{"{{ default }}"}
+			}
+			if retryID != "" {
+				event.EventID = sentry.EventID(retryID)
+			}
+			return event
+		},
 	}); err != nil {
 		return errors.New("could not initialize Sentry SDK with the test DSN")
 	}
 
-	id := captureSyntheticException()
+	message := "goodsentry reference: synthetic backend exception"
+	if os.Getenv("GOODSENTRY_FIXTURE_VARIANT") == "alternate" {
+		message = "goodsentry reference: distinct synthetic backend exception"
+	}
+	id := captureSyntheticException(message)
 	if id == nil {
 		return errors.New("the SDK did not capture an event")
 	}
@@ -59,6 +79,6 @@ func run(dsn string) error {
 	return nil
 }
 
-func captureSyntheticException() *sentry.EventID {
-	return sentry.CaptureException(errors.New("goodsentry reference: synthetic backend exception"))
+func captureSyntheticException(message string) *sentry.EventID {
+	return sentry.CaptureException(errors.New(message))
 }
