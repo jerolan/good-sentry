@@ -63,6 +63,7 @@ func run(dsn string) error {
 		customTags["parity_feature"] = feature
 	}
 	frameProbe := os.Getenv("GOODSENTRY_FIXTURE_FRAME_PROBE")
+	searchFile := os.Getenv("GOODSENTRY_FIXTURE_SEARCH_FILE")
 	if err := sentry.Init(sentry.ClientOptions{
 		Dsn:         dsn,
 		Environment: environment,
@@ -79,6 +80,12 @@ func run(dsn string) error {
 					last.Module = "fixture/module/" + frameProbe
 					last.Lineno = 731
 					last.InApp = true
+				}
+			}
+			if searchFile != "" && len(event.Exception) > 0 {
+				trace := event.Exception[len(event.Exception)-1].Stacktrace
+				if trace != nil && len(trace.Frames) > 1 {
+					trace.Frames[len(trace.Frames)-2].Filename = searchFile
 				}
 			}
 			if len(customTags) > 0 {
@@ -111,6 +118,9 @@ func run(dsn string) error {
 	}
 	if frameProbe != "" {
 		message = "fixture stack redaction"
+	}
+	if searchFile != "" {
+		message = "fixture search by stack file"
 	}
 	id := captureSyntheticException(message)
 	if id == nil {

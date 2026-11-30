@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,6 +34,7 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 			SELECT 1 FROM django_migrations WHERE app = 'projects' AND name = '0023_project_scrub_config'
 		) AND to_regclass('issue_events_issueevent') IS NOT NULL
 		  AND to_regclass('issue_events_issueindex') IS NOT NULL
+		  AND to_regprocedure('append_and_limit_tsvector(tsvector,text,integer,regconfig)') IS NOT NULL
 		  AND to_regclass('issue_events_issuehash') IS NOT NULL
 		  AND to_regclass('issue_events_userreport') IS NOT NULL
 		  AND to_regclass('issue_events_comment') IS NOT NULL
@@ -353,15 +353,16 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		if err := indexGlitchTipTags(ctx, tx, orgID, issueID, tags, now); err != nil {
 			return err
 		}
-		searchText := strings.Join([]string{issueAttributes.title, item.ID}, " ")
+		searchText := eventFrameSearchText(issueAttributes.title, item.Frames)
 		_, err = tx.Exec(ctx, `
 			WITH refreshed AS (
 				INSERT INTO issue_events_issueindex (issue_id, organization_id, last_seen, fts_document, level, last_release_id)
-				VALUES ($1, $2, $3, to_tsvector('english', $4), $5, NULLIF($8::bigint, 0))
+				VALUES ($1, $2, $3, to_tsvector('english', $4 || ' ' || $9::text), $5, NULLIF($8::bigint, 0))
 				ON CONFLICT (issue_id, organization_id) DO UPDATE
 				SET count = issue_events_issueindex.count + 1,
 					last_seen = GREATEST(issue_events_issueindex.last_seen, EXCLUDED.last_seen),
 					last_release_id = COALESCE(EXCLUDED.last_release_id, issue_events_issueindex.last_release_id),
+					fts_document = append_and_limit_tsvector(issue_events_issueindex.fts_document, $4, 3800, 'english'::regconfig),
 					status = CASE WHEN issue_events_issueindex.status = $6 AND EXISTS (
 						SELECT 1 FROM issue_events_issue WHERE id = $1 AND (
 							resolved_in_release_id IS NULL OR ($8 <> 0 AND resolved_in_release_id <> $8)
@@ -371,7 +372,7 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 			)
 			UPDATE issue_events_issue i SET resolved_in_release_id = NULL
 			FROM refreshed WHERE i.id = $1 AND i.resolved_in_release_id IS NOT NULL AND refreshed.status = $7`,
-			issueID, orgID, now, searchText, level, issueResolved, issueUnresolved, releaseID)
+			issueID, orgID, now, searchText, level, issueResolved, issueUnresolved, releaseID, item.ID)
 		if err != nil {
 			return err
 		}

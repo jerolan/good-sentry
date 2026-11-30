@@ -161,6 +161,7 @@ func (s *nativeStore) issues(ctx context.Context, projectID int64, options issue
 				AND candidate.issue_id = i.id AND candidate.environment = $2
 		))
 		AND ($4 = '' OR to_tsvector('english', i.title) @@ plainto_tsquery('english', $4)
+			OR (`+nativeIssueFrameSearch+`)
 			OR (`+issueTitleWildcard+`))
 		AND ($5 = '' OR EXISTS (
 			SELECT 1 FROM events tagged LEFT JOIN releases r ON r.id = tagged.release_id

@@ -104,7 +104,7 @@ def seed_state():
     }
 
 
-def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release="", feature_tag="", tags=None, verify_receipt=False, text_probe="", frame_probe=""):
+def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release="", feature_tag="", tags=None, verify_receipt=False, text_probe="", frame_probe="", search_file=""):
     return subprocess.check_output([scratch / "fixture"], text=True, env={
         **os.environ,
         "SENTRY_DSN": state["dsn"],
@@ -118,6 +118,7 @@ def send_exception(state, environment="reference-test", *, variant="", retry="",
         "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1" if verify_receipt else "",
         "GOODSENTRY_FIXTURE_TEXT_PROBE": text_probe,
         "GOODSENTRY_FIXTURE_FRAME_PROBE": frame_probe,
+        "GOODSENTRY_FIXTURE_SEARCH_FILE": search_file,
         "GOODSENTRY_FIXTURE_NO_RELEASE": "1" if release is None else "",
 
     }).strip()
@@ -3393,6 +3394,48 @@ def verify_frame_policy_roundtrip(state, phase):
     print(f"SDK frame scrubbing preserved visible fields, original line and issue location in {phase}.")
 
 
+def verify_frame_search(state, phase):
+    target = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-default")
+    filtered = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-override")
+    first = "firsthaystack.go"
+    second = "secondhaystack.go"
+    control = state["projects"]["control"]
+
+    if phase == "reference":
+        event_id = send_exception(target, "frame-search", search_file="privatefolder/" + first, verify_receipt=True)
+        target["frame_search_before"] = event_id
+        target["frame_search_issue"] = grouping_reference_event(state, target, event_id)
+        expected = {target["frame_search_issue"]: 1}
+        assert search_reference_issues(state, target["id"], first, "frame-search") == expected
+        assert search_reference_issues(state, target["id"], "privatefolder") == {}
+        assert search_reference_issues(state, control, first) == {}
+    elif phase == "candidate":
+        issue_id = target["frame_search_issue"]
+        assert search_candidate_issues(target["id"], first, environment="frame-search") == {issue_id: 1}
+        event_id = send_exception(target, "frame-search", search_file="privatefolder/" + second, verify_receipt=True)
+        target["frame_search_after"] = event_id
+        assert event_id in grouping_candidate_issues(target)[issue_id]
+        for name in (first, second):
+            assert search_candidate_issues(target["id"], name, environment="frame-search") == {issue_id: 2}
+            assert search_candidate_issues(control, name) == {}
+        assert search_candidate_issues(target["id"], "privatefolder") == {}
+        filtered["frame_search_event"] = send_exception(
+            filtered, "frame-search", search_file="privatefolder/shieldedhaystack.go", verify_receipt=True,
+        )
+        assert search_candidate_issues(filtered["id"], "shieldedhaystack.go") == {}
+    else:
+        issue_id = target["frame_search_issue"]
+        for event_id in (target["frame_search_before"], target["frame_search_after"]):
+            assert grouping_reference_event(state, target, event_id) == issue_id
+        for name in (first, second):
+            assert search_reference_issues(state, target["id"], name, "frame-search") == {issue_id: 2}
+            assert search_reference_issues(state, control, name) == {}
+        assert search_reference_issues(state, target["id"], "privatefolder") == {}
+        assert grouping_reference_event(state, filtered, filtered["frame_search_event"])
+        assert search_reference_issues(state, filtered["id"], "shieldedhaystack.go") == {}
+    print(f"Stack basename search verified over the public issue list during {phase}.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -3423,6 +3466,7 @@ if phase == "reference":
     seed_sdk_text_scrub(state)
     verify_csp_policy_roundtrip(state, "reference")
     verify_frame_policy_roundtrip(state, "reference")
+    verify_frame_search(state, "reference")
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3475,6 +3519,7 @@ elif phase == "candidate":
     verify_candidate_sdk_text_scrub(state)
     verify_csp_policy_roundtrip(state, "candidate")
     verify_frame_policy_roundtrip(state, "candidate")
+    verify_frame_search(state, "candidate")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
     by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
@@ -3568,6 +3613,7 @@ elif phase == "return":
     verify_sdk_text_scrub_on_return(state)
     verify_csp_policy_roundtrip(state, "return")
     verify_frame_policy_roundtrip(state, "return")
+    verify_frame_search(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

@@ -62,6 +62,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Issues por estado y entorno | Filtrar por estado y combinarlo con entorno conservando el recuento total del issue. [filtros de issues] | Intersección y recuentos observados en GlitchTip. [Corrida][prueba filtro estado] | Portal nativo y compartido verificados. Una recurrencia del SDK reabrió el mismo issue y GlitchTip leyó el estado nuevo y las ocurrencias anteriores. [Corrida][prueba filtro estado] · [#63] |
 | Orden de issues por proyecto | Ordenar por último o primer avistamiento, mayor o menor frecuencia, y mayor o menor prioridad. [filtros de issues] | Los seis órdenes observados antes y después de una ocurrencia. [Corrida][prueba orden de issues] | Portal nativo y compartido verificados. Una recurrencia cambió el orden por último avistamiento y preservó el primer avistamiento, el ID y el recuento. [Corrida][prueba orden de issues] · [#64] |
 | Búsqueda por palabras y comodines de título | Buscar por palabras completas y comodines de título con alcance de proyecto, estado y entorno. [filtros de issues] | Palabras, comodines y aislamiento observados. [Corrida][prueba búsqueda de issues] | Portal nativo y compartido verificados. GlitchTip encontró la excepción escrita por GoodSentry con el mismo ID y el mismo DSN. [Corrida][prueba búsqueda de issues] · [#65] |
+| Búsqueda por nombre de archivo del stack | Encontrar el issue por el basename de un frame guardado. [filtros de issues] | Búsqueda por dos basenames y exclusión del directorio observadas por REST. [Corrida][prueba búsqueda frames] | Portal nativo y compartido verificados. La referencia volvió a encontrar el mismo issue por el archivo nuevo y el anterior. [Corrida][prueba búsqueda frames] · [#74] |
 | Búsqueda, filtros y tendencias | Buscar en los demás campos del índice de SDK, usar la sintaxis de consulta estructurada y los filtros por proyecto y tiempo, e inspeccionar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Pendiente · [#15] |
 | Estado y reapertura de issues | Cambiar entre abierto, resuelto e ignorado. Una ocurrencia nueva reabre un issue resuelto manualmente, y un reintento conserva su estado. [estado de issues] | Cambio de estado y reapertura por recurrencia observados. [Corrida][prueba estado] | Estado y ocurrencias verificados en modo nativo y durante el reemplazo bidireccional. [Corrida][prueba estado] · [#43] |
 | Asignación de issues a equipos | Asignar y quitar equipos de la organización sin cambiar estados ni ocurrencias. [Errores] · [eventos] | Asignación y eliminación observadas, incluso con equipos sin vínculo directo al proyecto. [Corrida][prueba asignación] | Verificado en portal nativo y base compartida. La referencia leyó cambios y retiros. [Corrida][prueba asignación] · [#57] |
@@ -152,6 +153,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#71]: https://github.com/jerolan/good-sentry/issues/71
 [#72]: https://github.com/jerolan/good-sentry/issues/72
 [#73]: https://github.com/jerolan/good-sentry/issues/73
+[#74]: https://github.com/jerolan/good-sentry/issues/74
 [prueba siguiente release]: ../verify/replacement/issue-next-release-resolution-evidence.md
 [#61]: https://github.com/jerolan/good-sentry/issues/61
 [prueba moderación]: ../verify/replacement/issue-comment-moderation-evidence.md
@@ -207,6 +209,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba depuración texto]: ../verify/replacement/sdk-message-scrub-evidence.md
 [prueba depuración CSP]: ../verify/replacement/csp-policy-scrub-evidence.md
 [prueba depuración frames]: ../verify/replacement/sdk-frame-scrub-evidence.md
+[prueba búsqueda frames]: ../verify/replacement/issue-frame-search-evidence.md
 [filtros de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/services.py
 [#41]: https://github.com/jerolan/good-sentry/issues/41
 [prueba ID corto]: ../verify/replacement/short-id-evidence.md
