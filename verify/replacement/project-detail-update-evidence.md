@@ -1,0 +1,11 @@
+# Update project metadata through REST
+
+The pinned GlitchTip v7.0.0 accepts a project update with a project write or admin token whose role grants that scope. It requires `name`. Omitted slug, platform, and rate fields preserve the stored values. An explicit null platform clears it. A supplied empty or null slug generates a slug from the name, and a generated `New` becomes `new-1`. The scoped update keeps the project's numeric ID. [Reference route](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/api.py) · [Reference slug generation](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/models.py)
+
+On November 30, 2026, both services updated a disposable project with the original key. GlitchTip changed the name, slug, platform and rate, and an SDK-shaped envelope then returned 429 with `Retry-After: 600`. GoodSentry read that state, rejected an envelope during the pause, then restored intake at rate zero. The replay checked mixed-case explicit slugs, accented generated slugs, the generated reserved name, an explicit null platform, numeric rate strings and the two supported field aliases. A name-only update preserved the other values. Both services kept the existing project ID, DSN and first event.
+
+Read-only tokens and regular members' write tokens received 403, including a token with both read and write scope. An unknown project returned 404, and a missing name returned 422. The reference probe stored a space-containing slug, then returned 404 on its detail route. GoodSentry rejects such an update with 422 and preserves the previous project address.
+
+GlitchTip read GoodSentry's final settings and all prior captures after switching back. Its cached pause could return 429 until the 30-second entry expired. The focused replay observed this delay and verified intake after expiry with the original DSN. The full replacement used one unchanged PostgreSQL 18.7 container, public URL, and SDK DSN. Native public smoke passed. [Reference pause cache](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/event_ingest/authentication.py)
+
+The full replacement candidate image digest was `sha256:ca143aa21b42fee3595776af57165cbf8f0352d086870727a3a1d817fe2eeda4`.

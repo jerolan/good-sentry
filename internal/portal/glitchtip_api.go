@@ -4,9 +4,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const glitchTipAPICredential = `
@@ -86,4 +88,16 @@ func readGlitchTipAPIFields(w http.ResponseWriter, r *http.Request, limit int64)
 		return nil
 	}
 	return fields
+}
+
+func validGlitchTipAPIText(name string, limit int) bool {
+	return !strings.ContainsRune(name, 0) && utf8.RuneCountInString(name) <= limit
+}
+
+func glitchTipAPINonnegativeInt16(number json.Number) (int16, bool) {
+	value, err := number.Float64()
+	if err != nil || value < 0 || value > math.MaxInt16 || math.Trunc(value) != value {
+		return 0, false
+	}
+	return int16(value), true
 }

@@ -3,11 +3,9 @@ package portal
 import (
 	"encoding/json"
 	"log/slog"
-	"math"
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -155,7 +153,7 @@ type projectKeyCreation struct {
 
 func readProjectKeyCreation(fields map[string]json.RawMessage) (projectKeyCreation, bool) {
 	var name *string
-	if json.Unmarshal(fields["name"], &name) != nil || name == nil || !validProjectKeyName(*name) {
+	if json.Unmarshal(fields["name"], &name) != nil || name == nil || !validGlitchTipAPIText(*name, 64) {
 		return projectKeyCreation{}, false
 	}
 	result := projectKeyCreation{name: *name}
@@ -173,23 +171,11 @@ func readProjectKeyCreation(fields map[string]json.RawMessage) (projectKeyCreati
 	if quota == nil {
 		return result, true
 	}
-	count, validCount := projectKeyQuotaInteger(quota.Count)
-	window, validWindow := projectKeyQuotaInteger(quota.Window)
+	count, validCount := glitchTipAPINonnegativeInt16(quota.Count)
+	window, validWindow := glitchTipAPINonnegativeInt16(quota.Window)
 	if !validCount || !validWindow {
 		return projectKeyCreation{}, false
 	}
 	result.count, result.window = &count, &window
 	return result, true
-}
-
-func validProjectKeyName(name string) bool {
-	return !strings.ContainsRune(name, 0) && utf8.RuneCountInString(name) <= 64
-}
-
-func projectKeyQuotaInteger(number json.Number) (int16, bool) {
-	value, err := number.Float64()
-	if err != nil || value < 0 || value > math.MaxInt16 || math.Trunc(value) != value {
-		return 0, false
-	}
-	return int16(value), true
 }

@@ -4030,6 +4030,112 @@ def verify_project_detail_read(state, phase):
     print(f"Project REST detail in {phase} preserved settings, first event, and actor team membership.")
 
 
+def record_project_metadata_event(state, fixture, phase, marker):
+    event_id, status, _, _ = send_ingest(fixture, "envelope", marker)
+    if phase == "return" and status == 429:
+        print("Waiting for GlitchTip's 30-second cached pause to expire.")
+        time.sleep(31)
+        event_id, status, _, _ = send_ingest(fixture, "envelope", marker)
+    assert status == 200, (phase, status)
+    if phase == "candidate":
+        observed = read_wire_capture_candidate(fixture, "envelope", event_id, marker)
+    else:
+        observed = read_wire_capture_reference(state, fixture, "envelope", event_id, marker)
+    assert observed == event_id
+    fixture["events"].append(["envelope", event_id, marker])
+
+
+def verify_project_metadata_update(state, phase):
+    token = state["token"]
+    tokens = state["deploy_api"]["tokens"]
+    if phase == "reference":
+        fixture = ingest_fixture_project("tied-catalog", "key-detail", "rest-metadata")
+        fixture["events"] = []
+        state["project_metadata_api"] = fixture
+        record_project_metadata_event({**state, "org": fixture["org"]}, fixture, phase, "project-metadata-first")
+    fixture = state["project_metadata_api"]
+    scoped = {**state, "org": fixture["org"]}
+    root = f"/api/0/projects/{fixture['org']}/"
+    path = root + fixture["slug"] + "/"
+    current = project_rest_document(path, token)
+    assert int(current["id"]) == int(fixture["id"]) and current["firstEvent"] is not None
+    if phase != "reference":
+        assert_project_rest_document(current, fixture["expected"])
+    if phase == "return":
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_reference(scoped, fixture, transport, event_id, marker) == event_id
+        final_keys = json.loads(request(path + "keys/", headers=release_bearer(token)))
+        assert [item["dsn"]["public"] for item in final_keys] == [fixture["dsn"]]
+        record_project_metadata_event(scoped, fixture, phase, "project-metadata-returned")
+        verify_wire_capture_totals(scoped, fixture, phase)
+        print("GlitchTip reused the original DSN and read all metadata-update captures after switching back.")
+        return
+
+    client = session_check.Browser(base)
+    denied_payload = {"name": "Unexpected fixture name", "slug": "unexpected-metadata-slug"}
+    for denied in (token, tokens["member-project:write"], state["key_create_api"]["member_combined"]):
+        client.request(path, 403, method="PUT", headers=release_bearer(denied), payload=denied_payload)
+    permitted = release_bearer(tokens["project:write" if phase == "reference" else "project:admin"])
+    client.request(root + "missing-metadata-project/", 404, method="PUT", headers=permitted, payload=denied_payload)
+    client.request(path, 422, method="PUT", headers=permitted, payload={"slug": "missing-name"})
+    if phase == "candidate":
+        client.request(path, 422, method="PUT", headers=permitted, payload={
+            "name": "Still reachable", "slug": "slug with spaces",
+        })
+    assert_project_rest_document(project_rest_document(path, token), current)
+    if phase == "candidate":
+        _, status, headers, _ = send_ingest(fixture, "envelope", "project-metadata-still-paused")
+        assert status == 429 and headers.get("Retry-After") == "600"
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_candidate(fixture, transport, event_id, marker) == event_id
+
+    slug = "rest-metadata-reference" if phase == "reference" else "Rest_Metadata_Candidate"
+    name = f"REST project updated by {phase}"
+    platform = "python" if phase == "reference" else None
+    rate = 100 if phase == "reference" else 0
+    rate_field = {"eventThrottleRate": "100"} if phase == "reference" else {"event_throttle_rate": 0}
+    result = client.document(path, 200, method="PUT", headers=permitted, payload={
+        "name": name, "slug": slug, "platform": platform, **rate_field,
+    })
+    expected = {**current, "name": name, "slug": slug, "platform": platform, "eventThrottleRate": rate}
+    assert_project_rest_document(result, expected)
+    request(path, 404, headers=release_bearer(token))
+    fixture["slug"] = slug
+    path = root + slug + "/"
+    assert_project_rest_document(project_rest_document(path, token), expected)
+    name = f"REST project name-only update {phase}"
+    result = client.document(path, 200, method="PUT", headers=permitted, payload={"name": name})
+    expected["name"] = name
+    assert_project_rest_document(result, expected)
+
+    reserved = client.document(path, 200, method="PUT", headers=permitted, payload={"name": "New", "slug": None})
+    expected.update(name="New", slug="new-1")
+    assert_project_rest_document(reserved, expected)
+    request(path, 404, headers=release_bearer(token))
+    path = root + "new-1/"
+
+    generated_name = f"REST métadata final {phase}"
+    generated_slug = f"rest-metadata-final-{phase}"
+    result = client.document(path, 200, method="PUT", headers=permitted, payload={
+        "name": generated_name, "slug": "" if phase == "reference" else None,
+    })
+    expected.update(name=generated_name, slug=generated_slug)
+    assert_project_rest_document(result, expected)
+    request(path, 404, headers=release_bearer(token))
+    fixture["slug"] = generated_slug
+    final_path = root + generated_slug + "/"
+    keys = json.loads(request(final_path + "keys/", headers=release_bearer(token)))
+    assert [item["dsn"]["public"] for item in keys] == [fixture["dsn"]]
+    if phase == "reference":
+        _, status, headers, _ = send_ingest(fixture, "envelope", "project-metadata-paused")
+        assert status == 429 and headers.get("Retry-After") == "600"
+    else:
+        record_project_metadata_event(scoped, fixture, phase, "project-metadata-resumed")
+    fixture["expected"] = expected
+    verify_wire_capture_totals(scoped, fixture, phase)
+    print(f"REST project metadata in {phase} preserved the project ID, original DSN and prior capture.")
+
+
 def verify_compressed_roundtrip(state, phase):
     for codec, formats in COMPRESSION_FORMATS.items():
         verify_compressed_codec(state, phase, codec, formats)
@@ -4127,6 +4233,7 @@ if phase == "reference":
     verify_project_key_catalog(state, "reference")
     verify_project_key_revoke(state, "reference")
     verify_project_detail_read(state, "reference")
+    verify_project_metadata_update(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4209,6 +4316,7 @@ elif phase == "candidate":
     verify_project_key_catalog(state, "candidate")
     verify_project_key_revoke(state, "candidate")
     verify_project_detail_read(state, "candidate")
+    verify_project_metadata_update(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4282,6 +4390,7 @@ elif phase == "return":
     verify_project_key_catalog(state, "return")
     verify_project_key_revoke(state, "return")
     verify_project_detail_read(state, "return")
+    verify_project_metadata_update(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
