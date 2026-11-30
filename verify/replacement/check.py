@@ -25,6 +25,8 @@ assert urlsplit(base).hostname == "127.0.0.1"
 run = Path(run)
 scratch = Path(scratch)
 repo = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(repo / "verify/fixtures"))
+from ingest_wire import send_ingest
 cookies = CookieJar()
 http = build_opener(ProxyHandler({}), HTTPCookieProcessor(cookies))
 project_name = "Synthetic Backend"
@@ -252,12 +254,12 @@ def csp_title(marker):
     return f"Blocked 'style-elem' from '{marker}.assets.example.test'"
 
 
-def read_glitchtip_csp(state, marker):
+def read_glitchtip_csp(state, marker, slug=project_slug):
     org = state["org"]
     headers = {"Authorization": "Bearer " + state["token"]}
     prefix = f"/api/0/projects/{org}"
     for _ in range(30):
-        issues = json.loads(request(f"{prefix}/{project_slug}/issues/", headers=headers))
+        issues = json.loads(request(f"{prefix}/{slug}/issues/", headers=headers))
         issue = next((item for item in issues if item["title"] == csp_title(marker)), None)
         if issue:
             break
@@ -3469,40 +3471,11 @@ def configure_hard_pause_organization(organization_id, mode):
 
 
 def try_paused_ingest(fixture, transport, phase):
-    dsn = urlsplit(fixture["dsn"])
-    assert dsn.scheme == "http" and dsn.hostname == "127.0.0.1" and dsn.port and dsn.username
-    event_id = uuid4().hex
-    event = json.dumps({"event_id": event_id, "platform": "go", "message": "local hard pause " + phase}).encode()
-    destination = dsn._replace(netloc=f"127.0.0.1:{dsn.port}", path=f"/api{dsn.path}/{transport}/").geturl()
-    headers = {"X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={dsn.username}"}
-    if transport == "envelope":
-        headers["Content-Type"] = "application/x-sentry-envelope"
-        payload = (json.dumps({"event_id": event_id}) + "\n" +
-                   json.dumps({"type": "event", "length": len(event)}) + "\n").encode() + event + b"\n"
-    elif transport == "store":
-        headers["Content-Type"] = "application/json"
-        payload = event
-    else:
-        destination = fixture["security_url"]
-        target = urlsplit(destination)
-        assert target.scheme == "http" and target.hostname == "127.0.0.1" and target.port == dsn.port
-        assert target.path == f"/api{dsn.path}/security/"
-        headers = {"Content-Type": "application/csp-report"}
-        payload = json.dumps({"csp-report": {
-            "blocked-uri": "https://local-pause-fixture.example.test/a.css",
-            "document-uri": "https://local-pause-fixture.example.test/",
-            "effective-directive": "style-src-elem", "disposition": "report",
-        }}).encode()
-    client = build_opener(ProxyHandler({}))
-    try:
-        with client.open(Request(destination, data=payload, headers=headers), timeout=5) as response:
-            raise AssertionError(f"{fixture['mode']} {transport} returned HTTP {response.status}, expected 429")
-    except HTTPError as blocked:
-        assert blocked.code == 429 and blocked.headers.get("Retry-After") == "600", (
-            fixture["mode"], transport, blocked.code, blocked.headers.get("Retry-After"),
-        )
-        return event_id, blocked.headers.get_content_type(), blocked.read().decode().strip()
-
+    event_id, status, headers, body = send_ingest(fixture, transport, "pause-" + phase)
+    assert status == 429 and headers.get("Retry-After") == "600", (
+        fixture["mode"], transport, status, headers.get("Retry-After"),
+    )
+    return event_id, headers.get_content_type(), body
 
 def verify_hard_pause(state, phase):
     if phase == "reference":
@@ -3558,6 +3531,82 @@ def verify_hard_pause(state, phase):
     print(f"Hard pause preserved prior records and allowed the active control project in {phase}.")
 
 
+def read_deflate_reference(state, fixture, transport, event_id, marker):
+    if transport == "security":
+        return read_glitchtip_csp(state, marker, fixture["slug"])
+    grouping_reference_event(state, fixture, event_id)
+    headers = release_bearer(state["token"])
+    path = f"/api/0/projects/{state['org']}/{fixture['slug']}/events/{event_id}/"
+    event = json.loads(request(path, headers=headers))
+    assert event["eventID"] == event_id and event["title"] == "local wire " + marker
+    return event_id
+
+
+def read_deflate_candidate(fixture, transport, event_id, marker):
+    root = f"/projects/{fixture['id']}"
+    title = csp_title(marker) if transport == "security" else "local wire " + marker
+    headers = candidate_authorization()
+    project = html.unescape(request(root, headers=headers))
+    pattern = r'<a class="table-link" href="(' + re.escape(root) + r'/issues/[0-9]+)">' + re.escape(title) + r'</a>'
+    issue = re.search(pattern, project)
+    assert issue, (transport, marker, "missing issue")
+    detail = request(issue[1], headers=headers)
+    ids = re.findall(r'href="' + re.escape(issue[1]) + r'/events/([0-9a-f]{32})"', detail)
+    assert len(ids) == 1 and (transport == "security" or ids[0] == event_id)
+    event = html.unescape(request(issue[1] + "/events/" + ids[0], headers=headers))
+    if transport == "security":
+        assert "Content Security Policy report" in event
+        assert f"https://{marker}.assets.example.test/theme.css" in event
+    else:
+        assert title in event
+    return ids[0]
+
+
+def verify_deflate_roundtrip(state, phase):
+    if phase == "reference":
+        state["deflate"] = hard_pause_fixture_project(state["org"], "backend", "deflate-wire")
+        state["deflate"]["formats"] = {}
+        state["deflate"]["events"] = []
+    fixture = state["deflate"]
+
+    if phase == "return":
+        for transport, event_id, marker in fixture["events"]:
+            assert read_deflate_reference(state, fixture, transport, event_id, marker) == event_id
+        print("GlitchTip read both generations of deflate captures after switching back.")
+        return
+
+    if phase == "candidate":
+        for transport, event_id, marker in fixture["events"]:
+            assert read_deflate_candidate(fixture, transport, event_id, marker) == event_id
+    statuses = {}
+    for transport in ("envelope", "store", "security"):
+        for encoding in ("zlib", "raw", "invalid"):
+            # CSP titles expose marker hostnames and the shared fixture accepts alphabetic markers.
+            marker = "deflate" + phase + transport + encoding
+            event_id, status, _, _ = send_ingest(fixture, transport, marker, encoding)
+            statuses[f"{transport}/{encoding}"] = status
+            if phase == "reference":
+                print(f"Pinned deflate {transport}/{encoding}: HTTP {status}")
+            if phase == "candidate":
+                assert status == fixture["formats"][f"{transport}/{encoding}"], (transport, encoding, status)
+            if 200 <= status < 300:
+                assert encoding != "invalid"
+                if phase == "reference":
+                    observed = read_deflate_reference(state, fixture, transport, event_id, marker)
+                else:
+                    observed = read_deflate_candidate(fixture, transport, event_id, marker)
+                fixture["events"].append([transport, observed, marker])
+            else:
+                assert encoding != "zlib" and status in (400, 415, 422), (transport, encoding, status)
+                if phase == "candidate":
+                    page = html.unescape(request(f"/projects/{fixture['id']}", headers=candidate_authorization()))
+                    title = csp_title(marker) if transport == "security" else "local wire " + marker
+                    assert title not in page
+    if phase == "reference":
+        fixture["formats"] = statuses
+    print(f"Deflate wire outcomes in {phase}: {statuses}")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -3590,6 +3639,7 @@ if phase == "reference":
     verify_frame_policy_roundtrip(state, "reference")
     verify_frame_search(state, "reference")
     verify_hard_pause(state, "reference")
+    verify_deflate_roundtrip(state, "reference")
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3644,6 +3694,7 @@ elif phase == "candidate":
     verify_frame_policy_roundtrip(state, "candidate")
     verify_frame_search(state, "candidate")
     verify_hard_pause(state, "candidate")
+    verify_deflate_roundtrip(state, "candidate")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
     by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
@@ -3739,6 +3790,7 @@ elif phase == "return":
     verify_frame_policy_roundtrip(state, "return")
     verify_frame_search(state, "return")
     verify_hard_pause(state, "return")
+    verify_deflate_roundtrip(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

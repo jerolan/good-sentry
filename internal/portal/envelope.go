@@ -2,7 +2,9 @@ package portal
 
 import (
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,6 +22,7 @@ const (
 var (
 	errInvalidEnvelope = errors.New("invalid envelope")
 	errEnvelopeTooBig  = errors.New("envelope is too large")
+	errDeflateBody     = errors.New("invalid deflate body")
 	errContentEncoding = errors.New("unsupported content encoding")
 )
 
@@ -44,18 +47,55 @@ func readIngestPayload(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))) {
 	case "", "identity":
 	case "gzip":
-		reader, err := gzip.NewReader(body)
+		decoded, err := gzip.NewReader(body)
 		if err != nil {
 			return nil, envelopeReadError(err)
 		}
-		defer reader.Close()
-		body = reader
+		defer decoded.Close()
+		body = decoded
+	case "deflate":
+		return readDeflatePayload(body)
 	default:
 		return nil, errContentEncoding
 	}
-	payload, err := io.ReadAll(io.LimitReader(body, maxEnvelopeBytes+1))
+	payload, err := readBoundedPayload(body)
 	if err != nil {
 		return nil, envelopeReadError(err)
+	}
+	return payload, nil
+}
+
+func readDeflatePayload(body io.Reader) ([]byte, error) {
+	// The compressed reader already enforces the request limit. Keep its bytes
+	// to try both wire formats with the same decompressed limit on each attempt.
+	wire, err := io.ReadAll(body)
+	if err != nil {
+		return nil, envelopeReadError(err)
+	}
+	wrapped, err := zlib.NewReader(bytes.NewReader(wire))
+	if err == nil {
+		payload, err := readBoundedPayload(wrapped)
+		wrapped.Close()
+		if err == nil || errors.Is(err, errEnvelopeTooBig) {
+			return payload, err
+		}
+	}
+	raw := flate.NewReader(bytes.NewReader(wire))
+	defer raw.Close()
+	payload, err := readBoundedPayload(raw)
+	if errors.Is(err, errEnvelopeTooBig) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, errDeflateBody
+	}
+	return payload, nil
+}
+
+func readBoundedPayload(body io.Reader) ([]byte, error) {
+	payload, err := io.ReadAll(io.LimitReader(body, maxEnvelopeBytes+1))
+	if err != nil {
+		return nil, err
 	}
 	if len(payload) > maxEnvelopeBytes {
 		return nil, errEnvelopeTooBig
@@ -65,7 +105,7 @@ func readIngestPayload(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 
 func envelopeReadError(err error) error {
 	var limit *http.MaxBytesError
-	if errors.As(err, &limit) {
+	if errors.Is(err, errEnvelopeTooBig) || errors.As(err, &limit) {
 		return errEnvelopeTooBig
 	}
 	return errInvalidEnvelope
