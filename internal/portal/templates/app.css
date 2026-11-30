@@ -504,3 +504,31 @@ dd {
   font-family:monospace;
   resize:vertical;
 }
+
+.account-token-link {
+  justify-content:space-between;
+  overflow-wrap:anywhere
+}
+.account-token-controls {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:.75rem;
+  margin:.5rem 0
+}
+.account-token-value {
+  flex:1 1 28rem;
+  min-width:0;
+  max-width:100%;
+  font-family:ui-monospace,monospace
+}
+.account-token-copy-status {
+  color:#435970;
+  min-height:1.25em;
+  margin:0
+}
+.account-token-pagination {
+  display:flex;
+  flex-wrap:wrap;
+  gap:1rem
+}

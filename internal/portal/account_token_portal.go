@@ -1,0 +1,100 @@
+package portal
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+)
+
+const accountTokenPortalPath = "/profile/auth-tokens"
+
+//go:embed templates/account-token-copy.js
+var accountTokenCopyScript []byte
+
+type accountTokenPortalPage struct {
+	Tokens    []accountTokenDocument
+	Selected  *accountTokenDocument
+	Previous  string
+	Next      string
+	Integrity string
+}
+
+func (p *portal) accountTokensPage(w http.ResponseWriter, r *http.Request) {
+	accountID := currentAccountID(r.Context())
+	if accountID <= 0 {
+		http.Error(w, "Account sign-in required", http.StatusUnauthorized)
+		return
+	}
+	limit, cursor, valid := catalogQuery(r.URL.Query())
+	if !valid || limit == 0 {
+		http.Error(w, "Invalid token list pagination", http.StatusUnprocessableEntity)
+		return
+	}
+	items, previous, next, _, err := p.readAccountTokenPage(r.Context(), accountID, limit, cursor, false)
+	if err != nil {
+		readError(w, r, "list account tokens", err)
+		return
+	}
+	page := accountTokenPortalPage{
+		Tokens:   make([]accountTokenDocument, 0, len(items)),
+		Previous: accountTokenPortalLink(previous, limit),
+		Next:     accountTokenPortalLink(next, limit),
+	}
+	for _, item := range items {
+		var token accountTokenDocument
+		if err := json.Unmarshal(item.Document, &token); err != nil {
+			readError(w, r, "read token metadata", err)
+			return
+		}
+		page.Tokens = append(page.Tokens, token)
+	}
+	render(w, "account-tokens", page)
+}
+
+func (p *portal) accountTokenValuePage(w http.ResponseWriter, r *http.Request) {
+	accountID := currentAccountID(r.Context())
+	if accountID <= 0 {
+		http.Error(w, "Account sign-in required", http.StatusUnauthorized)
+		return
+	}
+	id := positiveID(r.PathValue("token"))
+	if id == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	token := accountTokenDocument{ID: id}
+	err := p.db.QueryRow(r.Context(), `
+		SELECT label, token FROM api_tokens_apitoken WHERE user_id = $1 AND id = $2`,
+		accountID, id,
+	).Scan(&token.Label, &token.Token)
+	if err != nil {
+		readError(w, r, "read selected account token", err)
+		return
+	}
+	digest := sha256.Sum256(accountTokenCopyScript)
+	integrity := "sha256-" + base64.StdEncoding.EncodeToString(digest[:])
+	w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy+"; script-src '"+integrity+"'")
+	render(w, "account-tokens", accountTokenPortalPage{Selected: &token, Integrity: integrity})
+}
+
+func accountTokenPortalLink(cursor *catalogCursor[time.Time], limit int) string {
+	if cursor == nil {
+		return ""
+	}
+	query := url.Values{
+		"cursor": {catalogCursorValue(cursor, formatCatalogTime)},
+		"limit":  {strconv.Itoa(limit)},
+	}
+	return accountTokenPortalPath + "?" + query.Encode()
+}
+
+func serveAccountTokenCopyScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(accountTokenCopyScript)
+}

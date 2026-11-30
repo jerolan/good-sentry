@@ -166,6 +166,14 @@ func catalogLink[T catalogValue](publicURL url.URL, relation string, cursor *cat
 	if cursor == nil {
 		return fmt.Sprintf(`<%s>; rel="%s"; results="false"`, publicURL.String(), relation)
 	}
+	value := catalogCursorValue(cursor, format)
+	query := publicURL.Query()
+	query.Set("cursor", value)
+	publicURL.RawQuery = query.Encode()
+	return fmt.Sprintf(`<%s>; rel="%s"; results="true"; cursor="%s"`, publicURL.String(), relation, value)
+}
+
+func catalogCursorValue[T catalogValue](cursor *catalogCursor[T], format func(T) string) string {
 	fields := url.Values{}
 	if cursor.Position != nil {
 		fields.Set("p", format(*cursor.Position))
@@ -180,11 +188,7 @@ func catalogLink[T catalogValue](publicURL url.URL, relation string, cursor *cat
 		fields.Set("t", format(*cursor.Keyset.Position))
 		fields.Set("i", strconv.FormatInt(cursor.Keyset.ID, 10))
 	}
-	value := base64.StdEncoding.EncodeToString([]byte(fields.Encode()))
-	query := publicURL.Query()
-	query.Set("cursor", value)
-	publicURL.RawQuery = query.Encode()
-	return fmt.Sprintf(`<%s>; rel="%s"; results="true"; cursor="%s"`, publicURL.String(), relation, value)
+	return base64.StdEncoding.EncodeToString([]byte(fields.Encode()))
 }
 
 func writeCatalogHeaders[T catalogValue](w http.ResponseWriter, r *http.Request, publicURL url.URL, hits int, previous, next *catalogCursor[T], format func(T) string) {

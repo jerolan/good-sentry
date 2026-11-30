@@ -1,11 +1,13 @@
 package portal
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
+	"time"
 )
 
 var glitchTipAccountTokenScopes = []string{
@@ -35,6 +37,23 @@ func (p *portal) accountTokenCatalog(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 		return
 	}
+	page, previous, next, hits, err := p.readAccountTokenPage(r.Context(), accountID, limit, cursor, true)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "account token catalog database read failed")
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		return
+	}
+	documents := make([]json.RawMessage, 0, len(page))
+	for _, item := range page {
+		documents = append(documents, item.Document)
+	}
+	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next, formatCatalogTime)
+	_ = json.NewEncoder(w).Encode(documents)
+}
+
+func (p *portal) readAccountTokenPage(ctx context.Context, accountID int64, limit int,
+	cursor catalogCursor[time.Time], includeTokenValues bool,
+) ([]datedCatalogItem, *catalogCursor[time.Time], *catalogCursor[time.Time], int, error) {
 	order, seek := "DESC", "<"
 	if cursor.Reverse {
 		order, seek = "ASC", ">"
@@ -67,30 +86,22 @@ SELECT (SELECT count(*) FROM (SELECT 1 FROM owned_tokens LIMIT %d) AS counted),
 					WHERE t.scopes & (1::bigint << (bit - 1)::integer) <> 0
 					ORDER BY bit
 				),
-				'token', t.token
+				'token', CASE WHEN $8::boolean THEN t.token END
 			)
 		) ORDER BY t.created %s, t.id %s)
 		FROM page t
 	), '[]'::jsonb)`, seek, seek, order, order, catalogMaxHits, order, order)
 	var hits int
 	var items []datedCatalogItem
-	err := p.db.QueryRow(r.Context(), query, accountID, cursor.Position, offset, limit+1,
-		cursor.Keyset.Position, cursor.Keyset.ID, glitchTipAccountTokenScopes).Scan(&hits, &items)
+	err := p.db.QueryRow(ctx, query, accountID, cursor.Position, offset, limit+1,
+		cursor.Keyset.Position, cursor.Keyset.ID, glitchTipAccountTokenScopes, includeTokenValues).Scan(&hits, &items)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "account token catalog database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
-		return
+		return nil, nil, nil, 0, err
 	}
-
 	page := items[:min(len(items), limit)]
 	previous, next := catalogLinks(page, items[len(page):], cursor)
 	if cursor.Reverse {
 		slices.Reverse(page)
 	}
-	documents := make([]json.RawMessage, 0, len(page))
-	for _, item := range page {
-		documents = append(documents, item.Document)
-	}
-	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next, formatCatalogTime)
-	_ = json.NewEncoder(w).Encode(documents)
+	return page, previous, next, hits, nil
 }

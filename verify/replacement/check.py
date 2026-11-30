@@ -5341,6 +5341,42 @@ def verify_account_token_revocation(state, phase):
     print(f"Account token revocation in {phase} rejected both retired and unauthorized credentials as applicable.")
 
 
+
+def verify_account_token_portal(state):
+    fixture = state["account_token_catalog"]
+    owner = sign_in_for_account_token_catalog(fixture["first"], "candidate")
+    other = sign_in_for_account_token_catalog(fixture["empty"], "candidate")
+    root = "/profile/auth-tokens"
+    _, projects = owner.request("/")
+    assert f'href="{root}"' in projects
+    _, listing = owner.request(root)
+    assert "API tokens" in listing
+    for record in fixture["first"]["tokens"]:
+        label = html.escape(record["label"])
+        assert label in listing and f'href="{root}/{record["id"]}"' in listing
+        assert all(html.escape(scope) in listing for scope in record["scopes"])
+    assert "token-value" not in listing
+
+    record = fixture["first"]["tokens"][0]
+    path = f'{root}/{record["id"]}'
+    with owner.opener.open(base + path, timeout=5) as reply:
+        assert reply.status == 200 and "no-store" in reply.headers.get("Cache-Control", "")
+        page = reply.read().decode()
+    field = re.search(r'<input[^>]+id="token-value"[^>]+value="([0-9a-f]{64})"', page)
+    assert field is not None, "The chosen token must have a read-only value control"
+    assert sha256(field[1].encode()).hexdigest() == record["digest"], "The chosen token digest changed"
+    assert "Copy token" in page
+
+    _, empty = other.request(root)
+    assert "No API tokens" in empty and record["label"] not in empty
+    other.request(path, 404)
+    stranger = session_check.Browser(base)
+    stranger.request(root, 401)
+    stranger.request(path, 401)
+    stranger.request(root, 401, headers=candidate_authorization())
+    print("Account token portal rendered only the signed-in account's list and opened the selected token.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5556,6 +5592,7 @@ elif phase == "candidate":
     verify_account_token_catalog(state, "candidate")
     verify_account_token_creation(state, "candidate")
     verify_account_token_revocation(state, "candidate")
+    verify_account_token_portal(state)
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)

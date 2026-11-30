@@ -42,6 +42,9 @@
           <nav aria-label="Main navigation">
             <a class="nav-link active" aria-current="page" href="/">▦ <span>Projects</span>
             </a>
+            {{if .AccountTokens}}
+              <a class="nav-link" href="/profile/auth-tokens">API tokens</a>
+            {{end}}
           </nav>
         </aside>
         <div class="workspace">
@@ -1231,6 +1234,82 @@
                 </div>
               {{end}}
             </section>
+            {{end}}
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
+{{end}}
+
+{{define "account-token-label"}}{{if .Label}}{{.Label}}{{else}}Unnamed token{{end}}{{end}}
+
+{{define "account-tokens"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>{{if .Selected}}{{template "account-token-label" .Selected}}{{else}}API tokens{{end}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+      {{if .Selected}}<script src="/account-token-copy.js" integrity="{{.Integrity}}" defer></script>{{end}}
+    </head>
+    <body>
+      <div class="layout">
+        <aside class="sidebar">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <div class="sidebar-label">WORKSPACE</div>
+          <nav aria-label="Main navigation">
+            <a class="nav-link" href="/">▦ <span>Projects</span></a>
+            <a class="nav-link active" {{if not .Selected}}aria-current="page"{{end}} href="/profile/auth-tokens">API tokens</a>
+          </nav>
+        </aside>
+        <div class="workspace">
+          <header class="topbar">
+            <span>{{if .Selected}}<a href="/profile/auth-tokens">API tokens</a> / Token{{else}}<strong>Account</strong> / API tokens{{end}}</span>
+            <form class="sign-out" action="/logout" method="post">
+              <button type="submit">Sign out</button>
+            </form>
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <h1>{{if .Selected}}{{template "account-token-label" .Selected}}{{else}}API tokens{{end}}</h1>
+            </div>
+            {{if .Selected}}
+              <section class="card detail-card">
+                <label for="token-value">Token value</label>
+                <div class="account-token-controls">
+                  <input id="token-value" class="account-token-value" type="text" value="{{.Selected.Token}}" readonly spellcheck="false" autocomplete="off">
+                  <button type="button" id="copy-token" hidden>Copy token</button>
+                </div>
+                <p id="copy-token-status" class="account-token-copy-status" role="status"></p>
+              </section>
+            {{else}}
+              <section class="card" aria-label="Your API tokens">
+                {{if .Tokens}}
+                  <ul class="item-list">
+                    {{range .Tokens}}
+                      <li>
+                        <a class="item-link account-token-link" href="/profile/auth-tokens/{{.ID}}">
+                          <span>
+                            <strong>{{template "account-token-label" .}}</strong>
+                            <small class="muted">{{if .Scopes}}{{range $index, $scope := .Scopes}}{{if $index}} · {{end}}{{$scope}}{{end}}{{else}}No scopes{{end}}</small>
+                          </span>
+                          <span class="arrow" aria-hidden="true">→</span>
+                        </a>
+                      </li>
+                    {{end}}
+                  </ul>
+                {{else}}
+                  <p class="empty">No API tokens</p>
+                {{end}}
+              </section>
+              {{if or .Previous .Next}}
+                <nav class="account-token-pagination" aria-label="API token pages">
+                  {{if .Previous}}<a href="{{.Previous}}" rel="prev">Previous</a>{{end}}
+                  {{if .Next}}<a href="{{.Next}}" rel="next">Next</a>{{end}}
+                </nav>
+              {{end}}
             {{end}}
           </main>
         </div>

@@ -23,6 +23,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const portalContentSecurityPolicy = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
 //go:embed templates/portal.html
 var templateFiles embed.FS
 
@@ -104,6 +106,9 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.eventStore = shared
 		p.sharedAccounts = shared
 		operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
+		operator.HandleFunc("GET "+accountTokenPortalPath, p.accountTokensPage)
+		operator.HandleFunc("GET "+accountTokenPortalPath+"/{token}", p.accountTokenValuePage)
+		mux.HandleFunc("GET /account-token-copy.js", serveAccountTokenCopyScript)
 		mux.Handle("POST /api/0/api-tokens/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.createAccountToken), true)))
 		mux.Handle("DELETE /api/0/api-tokens/{token}/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.revokeAccountToken), true)))
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
@@ -223,7 +228,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy)
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -295,7 +300,8 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 		Teams         []projectTeam
 		Organizations []issueOrganization
 		SignedIn      bool
-	}{projects, teams, organizations, signedIn})
+		AccountTokens bool
+	}{projects, teams, organizations, signedIn, currentAccountID(r.Context()) > 0})
 }
 
 func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
