@@ -201,6 +201,7 @@ def observe_native_issue_filter():
         event_id = subprocess.check_output([fixture], text=True, timeout=30, env={
             **os.environ, "SENTRY_DSN": dsn, "SENTRY_ENVIRONMENT": environment,
             "GOODSENTRY_FIXTURE_VARIANT": variant,
+            "GOODSENTRY_FIXTURE_RELEASE": "filter-secondary@1" if variant == "alternate" else "",
         }).strip()
         events.append(event_id)
     paths = inspect(project)
@@ -291,6 +292,21 @@ def verify_native_issue_tags(state):
     assert 'value="native-filter-preprod" selected' in page and state["group"] + '"' in page
     assert state["unrelated"] + '"' not in page
     print("Native issue detail displayed tag counts and shares and linked its project environment.")
+
+
+
+def verify_native_issue_tag_filter(state, control):
+    project = state["project"]
+    detail = html.unescape(get(state["unrelated"]))
+    tag = {"tag_key": "release", "tag_value": "filter-secondary@1"}
+    query = urlencode(tag)
+    assert f'href="{project}?{query}"' in detail
+    filtered = get(project + "?" + query)
+    assert state["unrelated"] + '"' in filtered and state["group"] + '"' not in filtered
+    assert "No issues match these filters" in get(control + "?" + query)
+    assert "No issues match these filters" in get(project + "?" + query + "&status=unresolved")
+    get(project + "?tag_key=release", expected=400)
+    print("Native issue detail filtered exact release tags in the correct project.")
 
 
 def set_native_project_filter_states(state):
@@ -857,6 +873,7 @@ if phase == "create":
     issue_filter = observe_native_issue_filter()
     set_native_project_filter_states(issue_filter)
     verify_native_issue_tags(issue_filter)
+    verify_native_issue_tag_filter(issue_filter, projects[1])
     verify_native_issue_search(issue_filter, projects[1])
     triage = observe_native_issue_status()
     assign_native_issue_team(triage)
@@ -896,6 +913,7 @@ elif phase == "verify":
     verify_native_status_filter(state["issue_filter"], "unresolved")
     verify_native_issue_order(state["issue_filter"])
     verify_native_issue_tags(state["issue_filter"])
+    verify_native_issue_tag_filter(state["issue_filter"], state["projects"][1])
     verify_native_issue_search(state["issue_filter"], state["projects"][1])
     verify_native_issue_status(state["triage"])
     verify_native_issue_team(state["triage"])

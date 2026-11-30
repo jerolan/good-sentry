@@ -56,6 +56,8 @@ type issueListOptions struct {
 	status      *issueStatus
 	sort        issueSort
 	query       string
+	tagKey      string
+	tagValue    string
 }
 
 const issueTitleWildcard = `strpos($4, '*') > 0 AND i.title ILIKE '%' || replace($4, '*', '%') || '%'`
@@ -157,8 +159,14 @@ func (s *nativeStore) issues(ctx context.Context, projectID int64, options issue
 		))
 		AND ($4 = '' OR to_tsvector('english', i.title) @@ plainto_tsquery('english', $4)
 			OR (`+issueTitleWildcard+`))
+		AND ($5 = '' OR EXISTS (
+			SELECT 1 FROM events tagged LEFT JOIN releases r ON r.id = tagged.release_id
+			WHERE tagged.project_id = i.project_id AND tagged.issue_id = i.id
+				AND (($5 = 'environment' AND tagged.environment <> '' AND tagged.environment = $6)
+					OR ($5 = 'release' AND r.version = $6))
+		))
 		GROUP BY i.id, i.title
-		ORDER BY `+options.sort.nativeOrder+`, i.id DESC`, projectID, options.environment, options.status, options.query)
+		ORDER BY `+options.sort.nativeOrder+`, i.id DESC`, projectID, options.environment, options.status, options.query, options.tagKey, options.tagValue)
 	if err != nil {
 		return nil, err
 	}

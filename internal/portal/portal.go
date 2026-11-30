@@ -338,12 +338,13 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "read project", err)
 		return
 	}
-	environment := r.URL.Query().Get("environment")
+	filters := r.URL.Query()
+	environment := filters.Get("environment")
 	if utf8.RuneCountInString(environment) > 255 || strings.ContainsRune(environment, 0) {
 		http.Error(w, "Invalid environment name", http.StatusBadRequest)
 		return
 	}
-	statusCode := r.URL.Query().Get("status")
+	statusCode := filters.Get("status")
 	var selectedStatus *issueStatus
 	if statusCode != "" {
 		value, valid := parseIssueStatus(statusCode)
@@ -353,18 +354,24 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		}
 		selectedStatus = &value
 	}
-	sort, valid := parseIssueSort(r.URL.Query().Get("sort"))
+	sort, valid := parseIssueSort(filters.Get("sort"))
 	if !valid {
 		http.Error(w, "Invalid issue sort", http.StatusBadRequest)
 		return
 	}
-	query := strings.TrimSpace(r.URL.Query().Get("query"))
+	query := strings.TrimSpace(filters.Get("query"))
 	if !utf8.ValidString(query) || utf8.RuneCountInString(query) > 1000 || strings.ContainsRune(query, 0) {
 		http.Error(w, "Invalid issue search", http.StatusBadRequest)
 		return
 	}
+	tag, valid := parseIssueTagFilter(r.URL.Path, filters)
+	if !valid {
+		http.Error(w, "Invalid issue tag filter", http.StatusBadRequest)
+		return
+	}
 	issues, err := p.issues(r.Context(), projectID, issueListOptions{
 		environment: environment, status: selectedStatus, sort: sort, query: query,
+		tagKey: tag.Key, tagValue: tag.Value,
 	})
 	if err != nil {
 		readError(w, r, "list issues", err)
@@ -416,7 +423,8 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		Sort             string
 		SortOptions      []issueSort
 		Query            string
-	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query})
+		Tag              issueTagFilter
+	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

@@ -104,7 +104,7 @@ def seed_state():
     }
 
 
-def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release=""):
+def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release="", feature_tag=""):
     return subprocess.check_output([scratch / "fixture"], text=True, env={
         **os.environ,
         "SENTRY_DSN": state["dsn"],
@@ -113,6 +113,7 @@ def send_exception(state, environment="reference-test", *, variant="", retry="",
         "GOODSENTRY_FIXTURE_EVENT_ID": retry,
         "GOODSENTRY_FIXTURE_DEFAULT_FINGERPRINT": "1" if explicit_default else "",
         "GOODSENTRY_FIXTURE_RELEASE": release or "",
+        "GOODSENTRY_FIXTURE_FEATURE_TAG": feature_tag,
         "GOODSENTRY_FIXTURE_NO_RELEASE": "1" if release is None else "",
 
     }).strip()
@@ -725,7 +726,8 @@ def seed_environment_filter(state):
     group = {"id": project["id"], "slug": project["slug"], "dsn": keys[0]["dsn"]["public"]}
     a = send_exception(group, "filter-preprod")
     b = send_exception(group, "filter-production")
-    c = send_exception(group, "filter-production", variant="alternate")
+    c = send_exception(group, "filter-production", variant="alternate", release="filter-secondary@1",
+                       feature_tag="indexed & blue")
     group["ordinary"] = grouping_reference_event(state, group, a)
     assert grouping_reference_event(state, group, b) == group["ordinary"]
     group["different"] = grouping_reference_event(state, group, c)
@@ -2992,6 +2994,56 @@ def verify_portal_issue_tags(state, recurred=False):
     print(f"GoodSentry displayed reference tag counts and linked the {target} environment in the same project.")
 
 
+def verify_reference_tag_filters(state, recurred=False):
+    group = state["environment_filter"]
+    issue_id = group["different"]
+    query = 'is:ignored "parity_feature":"indexed & blue" distinct'
+    assert search_reference_issues(state, group["id"], query, "filter-production") == {issue_id: 1}
+    assert search_reference_issues(state, state["projects"]["control"], query) == {}
+    assert search_reference_issues(state, group["id"], 'release:"filter-secondary@1"') == {issue_id: 1}
+    if recurred:
+        query = 'release:"goodsentry-reference-fixture@1"'
+        assert search_reference_issues(state, group["id"], query, "filter-candidate") == {group["ordinary"]: 3}
+    print("GlitchTip filtered exact release and custom tag values while preserving issue totals.")
+
+
+def verify_candidate_tag_filters(state, recurred=False):
+    group = state["environment_filter"]
+    project = f"/projects/{group['id']}"
+    issue_id = group["different"]
+    detail = html.unescape(request(project + f"/issues/{issue_id}", headers=candidate_authorization()))
+    tag = {"tag_key": "parity_feature", "tag_value": "indexed & blue"}
+    tag_link = project + "?" + urlencode(tag)
+    assert f'href="{tag_link}"' in detail, "GoodSentry did not link the existing custom tag value"
+    primary_filters = {
+        "status": "ignored", "environment": "filter-production", "sort": "-count", "query": "distinct",
+    }
+    query = urlencode({**tag, **primary_filters})
+    filtered = html.unescape(request(project + "?" + query, headers=candidate_authorization()))
+    assert f'{project}/issues/{issue_id}"' in filtered
+    assert f'{project}/issues/{group["ordinary"]}"' not in filtered
+    assert 'name="tag_key" value="parity_feature"' in filtered
+    assert 'name="tag_value" value="indexed & blue"' in filtered
+    clear = re.search(r'href="([^"]+)">Clear tag</a>', filtered)
+    assert clear and urlsplit(clear[1]).path == project
+    assert parse_qs(urlsplit(clear[1]).query) == {key: [val] for key, val in primary_filters.items()}
+    no_matches = [
+        (project, {**tag, "tag_value": "indexed"}),
+        (project, {**tag, "status": "resolved"}),
+        (f"/projects/{state['projects']['control']}", tag),
+    ]
+    for prefix, params in no_matches:
+        page = request(prefix + "?" + urlencode(params), headers=candidate_authorization())
+        assert "No issues match these filters" in page
+    release = {"tag_key": "release", "tag_value": "filter-secondary@1"}
+    assert f'href="{project}?' + urlencode(release) + '"' in detail
+    assert search_candidate_issues(group["id"], "distinct", **release) == {issue_id: 1}
+    if recurred:
+        release["tag_value"] = "goodsentry-reference-fixture@1"
+        assert search_candidate_issues(group["id"], "synthetic", environment="filter-candidate", **release) == {group["ordinary"]: 3}
+    print("GoodSentry opened exact custom and release tags in the project and preserved other filters on clear.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -3007,6 +3059,7 @@ if phase == "reference":
     seed_issue_status_filter(state)
     verify_issue_order(state)
     verify_reference_issue_search(state)
+    verify_reference_tag_filters(state)
     seed_issue_status(state)
     seed_sdk_release(state)
     seed_manual_release(state)
@@ -3057,9 +3110,11 @@ elif phase == "candidate":
     verify_candidate_issue_search(state)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
+    verify_candidate_tag_filters(state)
     verify_candidate_environment_filter(state)
     verify_issue_tag_api(state, candidate=True, recurred=True)
     verify_portal_issue_tags(state, recurred=True)
+    verify_candidate_tag_filters(state, recurred=True)
     verify_candidate_status_filters_after_event(state)
     verify_issue_order(state, candidate=True, recurred=True)
     verify_candidate_issue_status(state)
@@ -3136,6 +3191,7 @@ elif phase == "return":
     verify_status_filters_on_return(state)
     verify_issue_order(state, recurred=True)
     verify_issue_search_on_return(state)
+    verify_reference_tag_filters(state, recurred=True)
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

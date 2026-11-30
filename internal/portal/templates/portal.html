@@ -224,6 +224,10 @@
                 </div>
               </div>
               <form action="/projects/{{.Project.ID}}" method="get" class="issue-environment-filter">
+                {{if .Tag.Key}}
+                <input type="hidden" name="tag_key" value="{{.Tag.Key}}">
+                <input type="hidden" name="tag_value" value="{{.Tag.Value}}">
+                {{end}}
                 <label for="issue-search">
                   Search issues
                   <input id="issue-search" name="query" type="search" maxlength="1000" value="{{.Query}}" placeholder="Words or prefix*">
@@ -259,6 +263,9 @@
                 </label>
                 <button type="submit">Apply</button>
               </form>
+              {{if .Tag.Key}}
+              <p class="muted">Tag <strong>{{.Tag.Key}}: {{.Tag.Value}}</strong> · <a href="{{.Tag.ClearURL}}">Clear tag</a></p>
+              {{end}}
               {{if .Issues}}
                 <div class="table-wrap">
                   <table>
@@ -286,7 +293,7 @@
               </div>
             {{else}}
               <div class="empty">
-                {{if or .Status .Query}}
+                {{if or .Status .Query .Tag.Key}}
                 <strong>No issues match these filters</strong>
                 {{else if .Environment}}
                 <strong>No issues in {{.Environment}}</strong>
@@ -768,7 +775,7 @@
                   <tbody>
                     {{range .Values}}
                     <tr>
-                      <th scope="row">{{if eq $key "environment"}}<a class="table-link" href="/projects/{{$.Project.ID}}?environment={{urlquery .Value}}">{{.Value}}</a>{{else}}{{.Value}}{{end}}</th>
+                      <th scope="row">{{if eq $key "environment"}}<a class="table-link" href="/projects/{{$.Project.ID}}?environment={{urlquery .Value}}">{{.Value}}</a>{{else}}<a class="table-link" href="/projects/{{$.Project.ID}}?tag_key={{urlquery $key}}&amp;tag_value={{urlquery .Value}}">{{.Value}}</a>{{end}}</th>
                       <td>{{.Count}}</td>
                       <td>{{.Percent}}%</td>
                     </tr>

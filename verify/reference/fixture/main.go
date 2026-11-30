@@ -57,6 +57,9 @@ func run(dsn string) error {
 		ServerName:  "synthetic-backend",
 		HTTPClient:  client,
 		BeforeSend: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+			if feature := os.Getenv("GOODSENTRY_FIXTURE_FEATURE_TAG"); feature != "" {
+				event.Tags = map[string]string{"parity_feature": feature}
+			}
 			if omitRelease {
 				event.Release = ""
 			}

@@ -132,7 +132,14 @@ func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64, options 
 		))
 		AND ($4 = '' OR x.fts_document @@ plainto_tsquery('english', $4)
 			OR (`+issueTitleWildcard+`))
-		ORDER BY `+options.sort.sharedOrder+`, i.id DESC`, projectID, options.environment, options.status, options.query)
+		AND ($5 = '' OR EXISTS (
+			SELECT 1 FROM issue_events_issuetag t
+			JOIN issue_events_tagkey k ON k.id = t.tag_key_id
+			JOIN issue_events_tagvalue v ON v.id = t.tag_value_id
+			WHERE t.issue_id = i.id AND t.organization_id = p.organization_id
+				AND k.key = $5 AND v.value = $6
+		))
+		ORDER BY `+options.sort.sharedOrder+`, i.id DESC`, projectID, options.environment, options.status, options.query, options.tagKey, options.tagValue)
 	if err != nil {
 		return nil, err
 	}
