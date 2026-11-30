@@ -25,11 +25,10 @@ class Browser:
     def request(self, path, expected=200, *, method="GET", payload=None, form=None, headers=None):
         headers = dict(headers or {})
         data = None
-        if path.startswith("/_allauth/") or path.startswith("/api/0/"):
-            if method != "GET":
-                headers.update({"Referer": self.base + "/login", "X-CSRFToken": next(
-                    cookie.value for cookie in self.cookies if cookie.name == "csrftoken"
-                )})
+        if method != "GET" and path.startswith(("/_allauth/", "/api/0/")):
+            token = next((cookie.value for cookie in self.cookies if cookie.name == "csrftoken"), None)
+            if token:
+                headers.update({"Referer": self.base + "/login", "X-CSRFToken": token})
         if payload is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(payload).encode()

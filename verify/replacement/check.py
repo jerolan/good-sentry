@@ -1,6 +1,6 @@
 """Observe each service through its authenticated public interface."""
 import base64
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import html
 from http.cookiejar import CookieJar
 import json
@@ -1454,9 +1454,71 @@ def verify_release_api_document(state, metadata):
         assert sorted(actual["projects"], key=lambda project: project["slug"]) == sorted(
             expected["projects"], key=lambda project: project["slug"]
         )
-        for field, precise in (("dateCreated", expected["dateCreated"]), ("dateReleased", metadata["dateReleased"])):
-            expect_same_release_date(datetime.fromisoformat(actual[field]), datetime.fromisoformat(precise))
+        expect_same_release_date(datetime.fromisoformat(actual["dateCreated"]), datetime.fromisoformat(expected["dateCreated"]))
+        if metadata["dateReleased"] is None:
+            assert actual["dateReleased"] is None
+        else:
+            expect_same_release_date(datetime.fromisoformat(actual["dateReleased"]), datetime.fromisoformat(metadata["dateReleased"]))
     verify_release_api_guards(state)
+
+
+def exercise_release_metadata_api(state, latest, final, *, reference=False):
+    paths = release_detail_paths(state)
+    primary, numeric, project, _ = paths
+    client = session_check.Browser(base)
+    good = release_bearer(state["token"])
+    sample = state["release_api"]
+    existing = state["release_metadata"]
+    no_bearer = (401, 403) if reference else 401
+    controls = (
+        (primary, {}, no_bearer),
+        (primary, release_bearer(sample["revoked"]), no_bearer),
+        (project, release_bearer(sample["insufficient"]), 403),
+        (project, release_bearer(sample["outsider"]), 404),
+        (f"/api/0/projects/{state['org']}/synthetic-backend/releases/{quote(existing['version'], safe='')}/", good, 404),
+    )
+    initial = {"ref": "must-not-save", "dateReleased": "2026-11-30T06:25:00Z"}
+    guarded = [client.request(path, status, method="PUT", payload=initial, headers=auth)[0]
+               for path, auth, status in controls]
+    if reference:
+        print(f"GlitchTip release PUT returned {guarded[0]} without a token and {guarded[1]} for a revoked token.")
+    client.request(primary, 422, method="PUT",
+                   payload={"ref": "invalid-date-must-not-save", "dateReleased": "invalid"}, headers=good)
+    verify_release_api_document(state, latest)
+
+    explicit = {"ref": "refs/heads/api-explicit", "dateReleased": "2026-11-30T01:15:30.123-06:00"}
+    reply = client.document(project, method="PUT", payload=explicit, headers=good)
+    assert reply["ref"] == explicit["ref"] and reply["commitCount"] == reply["deployCount"] == 1
+    verify_release_api_document(state, explicit)
+
+    date_forms = (
+        (1735689600, "2025-01-01T00:00:00Z"),
+        (1735689600123, "2025-01-01T00:00:00.123Z"),
+        ("2025-02-03", "2025-02-03T00:00:00Z"),
+        ("2025-02-03 12:34:56.125", "2025-02-03T12:34:56.125Z"),
+    )
+    for supplied, canonical in date_forms:
+        reply = client.document(project, method="PUT", payload={"dateReleased": supplied}, headers=good)
+        assert reply["ref"] is None
+        expect_same_release_date(datetime.fromisoformat(reply["dateReleased"]), datetime.fromisoformat(canonical))
+    if reference:
+        print("GlitchTip release PUT also accepted date-only, local datetime, and Unix seconds or milliseconds.")
+
+    unset = {"ref": None, "dateReleased": None}
+    reply = client.document(numeric, method="PUT", payload=unset, headers=good)
+    assert reply["ref"] is None and reply["dateReleased"] is None
+    verify_release_api_document(state, unset)
+
+    before = datetime.now(timezone.utc)
+    reply = client.document(primary, method="PUT", payload={}, headers=good)
+    after = datetime.now(timezone.utc)
+    date = datetime.fromisoformat(reply["dateReleased"])
+    assert before - timedelta(milliseconds=1) <= date <= after
+    assert reply["ref"] is None
+
+    reply = client.document(primary, method="PUT", payload=final, headers=good)
+    assert reply["ref"] == final["ref"] and reply["commitCount"] == reply["deployCount"] == 1
+    verify_release_api_document(state, final)
 
 
 state_path = scratch / "state.json"
@@ -1480,6 +1542,9 @@ if phase == "reference":
     seed_release_metadata(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     seed_release_api(state)
+    latest = state["release_metadata"]["reference"]
+    exercise_release_metadata_api(state, latest, latest, reference=True)
+    print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -1505,7 +1570,12 @@ elif phase == "candidate":
     verify_candidate_release_commits(state)
     verify_candidate_release_repository(state)
     verify_candidate_release_metadata(state)
-    verify_release_api_document(state, state["release_metadata"]["candidate"])
+    metadata = state["release_metadata"]
+    verify_release_api_document(state, metadata["candidate"])
+    final = {"ref": "refs/tags/candidate-rest-update", "dateReleased": "2026-11-30T07:58:21.321Z"}
+    exercise_release_metadata_api(state, metadata["candidate"], final)
+    metadata["candidate"] = final
+    print(f"GoodSentry updated {metadata['version']} using the existing release token.")
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
