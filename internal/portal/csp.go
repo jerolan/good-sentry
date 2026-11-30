@@ -92,26 +92,25 @@ func parseCSPReport(payload []byte) (event, error) {
 		return event{}, errors.New("Invalid CSP report")
 	}
 
-	origin := ""
-	blockedURL, err := url.Parse(*report.BlockedURI)
-	if err == nil {
-		origin = blockedURL.Host
+	capture := &cspReport{
+		BlockedURI:         *report.BlockedURI,
+		DocumentURI:        *report.DocumentURI,
+		EffectiveDirective: report.EffectiveDirective,
+		Disposition:        report.Disposition,
+		OriginalPolicy:     report.OriginalPolicy,
+		ScriptSample:       report.ScriptSample,
+		StatusCode:         report.StatusCode,
+		LineNumber:         report.LineNumber,
+		ColumnNumber:       report.ColumnNumber,
 	}
-	directive := strings.Replace(report.EffectiveDirective, "-src", "", 1)
-	return event{
-		ID:      randomEventID(),
-		Type:    "csp",
-		Message: fmt.Sprintf("Blocked '%s' from '%s'", directive, origin),
-		CSP: &cspReport{
-			BlockedURI:         *report.BlockedURI,
-			DocumentURI:        *report.DocumentURI,
-			EffectiveDirective: report.EffectiveDirective,
-			Disposition:        report.Disposition,
-			OriginalPolicy:     report.OriginalPolicy,
-			ScriptSample:       report.ScriptSample,
-			StatusCode:         report.StatusCode,
-			LineNumber:         report.LineNumber,
-			ColumnNumber:       report.ColumnNumber,
-		},
-	}, nil
+	return event{ID: randomEventID(), Type: "csp", Message: capture.title(), CSP: capture}, nil
+}
+
+func (report *cspReport) title() string {
+	origin := ""
+	if blocked, err := url.Parse(report.BlockedURI); err == nil {
+		origin = blocked.Host
+	}
+	directive := strings.ReplaceAll(report.EffectiveDirective, "-src", "")
+	return fmt.Sprintf("Blocked '%s' from '%s'", directive, origin)
 }

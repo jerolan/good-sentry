@@ -735,6 +735,8 @@ def verify_csp_occurrence(project):
         assert "Content Security Policy report" in detail and "style-src-elem" in detail
         assert "https://app.example.test/csp/native" in detail
         assert "report" in detail and "200" in detail
+        assert "fixture sample [Filtered]" in detail and "contact=[Filtered]" in detail
+        assert "fixturecsp@example.test" not in detail
         print(f"Native CSP occurrence {event_id}: {event_url}")
         return event_id
     raise AssertionError("CSP report is missing from the project")
@@ -857,7 +859,8 @@ if phase == "create":
     )
     assert reporting_url, "Project page did not display a CSP reporting URL"
     subprocess.run(["python3", legacy_fixture.with_name("csp_report.py"), "native"],
-                   env={**os.environ, "CSP_REPORT_URL": reporting_url.group(0)}, check=True, timeout=15)
+                   env={**os.environ, "CSP_REPORT_URL": reporting_url.group(0),
+                        "GOODSENTRY_CSP_POLICY_FIXTURE": "1"}, check=True, timeout=15)
     csp_id = verify_csp_occurrence(stackless_project)
     browser_ids = json.loads(subprocess.check_output(
         ["python3", "-B", legacy_fixture.with_name("browser_sdk.py"), "native"],

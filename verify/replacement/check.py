@@ -237,10 +237,12 @@ def read_reference_reports(state, events, marker):
         print(f"GlitchTip feedback {marker} {mode}: {event_id}")
 
 
-def send_csp_report(state, marker):
+def send_csp_report(state, marker, directive=""):
     subprocess.run(
         ["python3", repo / "verify/fixtures/csp_report.py", marker],
-        check=True, env={**os.environ, "CSP_REPORT_URL": state["security_url"]},
+        check=True, env={**os.environ, "CSP_REPORT_URL": state["security_url"],
+                         "GOODSENTRY_CSP_POLICY_FIXTURE": "1" if directive else "",
+                         "GOODSENTRY_CSP_POLICY_DIRECTIVE": directive},
     )
 
 
@@ -3126,7 +3128,7 @@ def seed_sdk_tag_roundtrip(state):
                                "billing_marker": "[Filtered]", "pem_marker": "[Filtered]"}),
         ("tag-opt-out", {"enabled": False}, {}),
         ("tag-empty-policy", {}, {}),
-        ("tag-override", {"enabled": True, "scrub_defaults": False, "sensitive_keys": ["tenant_code", "type"],
+        ("tag-override", {"enabled": True, "scrub_defaults": False, "sensitive_keys": ["tenant_code", "type", "blocked_uri", "script_sample"],
                           "safe_keys": ["authToken"], "placeholder": "[Hidden]"},
          {"tenant_code": "[Hidden]", "billing_marker": "[Hidden]", "pem_marker": "[Hidden]"}),
     )
@@ -3140,7 +3142,7 @@ def seed_sdk_tag_roundtrip(state):
         keys = json.loads(request(f"/api/0/projects/{state['org']}/{slug}/keys/"))
         assert keys and keys[0]["dsn"].get("public"), "Reference fixture requires an SDK key"
         fixture = {"id": project["id"], "slug": slug, "dsn": keys[0]["dsn"]["public"],
-                   "tags": {**custom_sdk_tags, **differences}}
+                   "security_url": keys[0]["dsn"]["security"], "tags": {**custom_sdk_tags, **differences}}
         fixture["reference_event"] = send_exception(fixture, "sdk-tags", tags=custom_sdk_tags, verify_receipt=True)
         fixture["issue"] = check_reference_sdk_event_tags(state, fixture, fixture["reference_event"], 1)
         state["sdk_tag_roundtrip"].append(fixture)
@@ -3237,6 +3239,108 @@ def verify_sdk_text_scrub_on_return(state):
     print("GlitchTip read the new exception with redacted text under the original issue ID.")
 
 
+def csp_policy_expectation(fixture, marker, directive):
+    email = "[Filtered]" if fixture["slug"] == "tag-default" else "fixturecsp@example.test"
+    blocked = f"https://{marker}.assets.example.test/theme.css?contact={email}"
+    sample = f"fixture sample {email}"
+    document = f"https://app.example.test/csp/{marker}?contact={email}"
+    original = "style-src 'self'"
+    if fixture["slug"] == "tag-override":
+        blocked = sample = "[Hidden]"
+    elif fixture["slug"] == "csp-fallback-policy":
+        blocked = sample = document = original = directive = "[Filtered]"
+    title = f"Blocked '{directive.replace('-src', '')}' from '{urlsplit(blocked).netloc}'"
+    return title, {
+        "blocked_uri": blocked,
+        "document_uri": document,
+        "script_sample": sample,
+        "original_policy": original,
+        "effective_directive": directive,
+        "disposition": "report",
+        "status_code": 200,
+    }
+
+
+def read_reference_csp_policy(state, fixture, marker, directive):
+    title, fields = csp_policy_expectation(fixture, marker, directive)
+    org = state["org"]
+    headers = release_bearer(state["token"])
+    path = f"/api/0/projects/{org}/{fixture['slug']}/issues/"
+    for _ in range(25):
+        issues = json.loads(request(path, headers=headers))
+        matching = [issue for issue in issues if issue["type"] == "csp" and issue["title"] == title]
+        if matching:
+            break
+        time.sleep(1)
+    assert len(matching) == 1, (fixture["slug"], title)
+    issue_id = matching[0]["id"]
+    details = json.loads(request(f"/api/0/organizations/{org}/issues/{issue_id}/events/latest/", headers=headers))
+    report = next(entry["data"] for entry in details["entries"] if entry["type"] == "csp")
+    assert {key: report[key] for key in fields} == fields, (fixture["slug"], marker, report)
+    return details["eventID"]
+
+
+def read_candidate_csp_policy(fixture, marker, directive):
+    title, fields = csp_policy_expectation(fixture, marker, directive)
+    project = f"/projects/{fixture['id']}"
+    headers = candidate_authorization()
+    page = html.unescape(request(project, headers=headers))
+    issue = re.search(r'<a class="table-link" href="(' + re.escape(project) +
+                      r'/issues/[0-9]+)">' + re.escape(title) + r'</a>', page)
+    assert issue, (fixture["slug"], title, "CSP issue title")
+    detail = request(issue[1], headers=headers)
+    events = re.findall(r'href="(' + re.escape(issue[1]) + r'/events/[0-9a-f]{32})"', detail)
+    assert len(events) == 1
+    occurrence = html.unescape(request(events[0], headers=headers))
+    assert "Content Security Policy report" in occurrence
+    for key, label in {
+        "blocked_uri": "Blocked URI", "document_uri": "Document URI", "script_sample": "Script sample",
+        "effective_directive": "Effective directive", "disposition": "Disposition",
+        "status_code": "HTTP status", "original_policy": "Policy",
+    }.items():
+        pattern = r"<dt>" + label + r"</dt>\s*<dd[^>]*>(.*?)</dd>"
+        observed = re.search(pattern, occurrence, re.S)
+        actual = re.sub(r"<[^>]+>", "", observed[1]).strip() if observed else None
+        assert actual == str(fields[key]), (fixture["slug"], marker, label, actual)
+    return events[0].rsplit("/", 1)[1]
+
+
+def seed_csp_fallback_fixture(state):
+    slug = "csp-fallback-policy"
+    project = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+        "name": slug, "slug": slug, "platform": "go",
+    }))
+    configure_reference_tag_policy(project["id"], {"enabled": "invalid"})
+    keys = json.loads(request(f"/api/0/projects/{state['org']}/{slug}/keys/"))
+    state["csp_fallback"] = {"id": project["id"], "slug": slug, "security_url": keys[0]["dsn"]["security"]}
+
+
+def verify_csp_policy_roundtrip(state, phase):
+    fixtures = [item for item in state["sdk_tag_roundtrip"] if item["slug"] != "tag-empty-policy"]
+    before, after = ("policybefore", "style-src-elem"), ("policyafter", "script-src-elem")
+    for fixture in fixtures:
+        if phase == "reference":
+            send_csp_report(fixture, *before)
+            fixture["csp_before"] = read_reference_csp_policy(state, fixture, *before)
+        elif phase == "candidate":
+            assert read_candidate_csp_policy(fixture, *before) == fixture["csp_before"]
+            send_csp_report(fixture, *after)
+            fixture["csp_after"] = read_candidate_csp_policy(fixture, *after)
+        else:
+            assert read_reference_csp_policy(state, fixture, *before) == fixture["csp_before"]
+            assert read_reference_csp_policy(state, fixture, *after) == fixture["csp_after"]
+    if phase == "reference":
+        seed_csp_fallback_fixture(state)
+    elif phase == "candidate":
+        fixture = state["csp_fallback"]
+        send_csp_report(fixture, "fallback", "style-src-elem")
+        fixture["event"] = read_candidate_csp_policy(fixture, "fallback", "style-src-elem")
+    else:
+        fixture = state["csp_fallback"]
+        assert read_reference_csp_policy(state, fixture, "fallback", "style-src-elem") == fixture["event"]
+    print(f"CSP policies preserved exact report fields, issue titles and event IDs in {phase}.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -3265,6 +3369,7 @@ if phase == "reference":
     seed_issue_tag_api(state)
     seed_sdk_tag_roundtrip(state)
     seed_sdk_text_scrub(state)
+    verify_csp_policy_roundtrip(state, "reference")
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3315,6 +3420,7 @@ elif phase == "candidate":
     verify_candidate_tag_filters(state, recurred=True)
     verify_candidate_sdk_tag_roundtrip(state)
     verify_candidate_sdk_text_scrub(state)
+    verify_csp_policy_roundtrip(state, "candidate")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
     by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
@@ -3406,6 +3512,7 @@ elif phase == "return":
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
+    verify_csp_policy_roundtrip(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

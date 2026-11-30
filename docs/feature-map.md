@@ -50,6 +50,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Tags explícitos del SDK | Conservar tags de la ocurrencia y depurarlos con la política efectiva antes de indexarlos. [ingesta] · [configuración de instancia] | Valores de ocurrencia y agregados observados con política global, desactivación y sustitución por proyecto. [Corrida][prueba tags SDK] | Ingesta, detalle, índice, filtro, reintento y vuelta a GlitchTip verificados. La migración nativa conserva los registros anteriores. [Corrida][prueba tags SDK] · [#69] |
 | Depuración de contextos y breadcrumbs | Aplicar la política efectiva a los contextos y breadcrumbs del SDK y mantener legible su estructura. [Errores] · [configuración de instancia] | Campos anidados, pares y claves permitidas observados con políticas de instancia y proyecto. [Corrida][prueba depuración contexto] | Navegador, reinicio nativo y reemplazo bidireccional verificados. Cada política produjo los mismos valores al consultar las ocurrencias. [Corrida][prueba depuración contexto] · [#70] |
 | Depuración de mensajes y excepciones del SDK | Aplicar la política al texto de mensajes, tipos y valores de excepción antes de guardar, agrupar e indexar. [Errores] · [configuración de instancia] | Ocurrencias, títulos y agrupación observados con la política efectiva. [Corrida][prueba depuración texto] | Navegador, reinicio nativo y reemplazo verificados. La referencia leyó una tercera ocurrencia bajo el mismo ID de issue y buscó el texto depurado. [Corrida][prueba depuración texto] · [#71] |
+| Depuración de reportes CSP | Aplicar la política al texto del reporte y generar el título de los datos depurados. [Errores] · [configuración de instancia] | URLs, muestra, título y campos estructurales observados con política global y overrides. [Corrida][prueba depuración CSP] | Recepción, lectura, reinicio nativo y reemplazo verificados. GlitchTip leyó informes nuevos, incluido el resultado ante una política malformada. [Corrida][prueba depuración CSP] · [#72] |
 | Ingesta legacy por store | Recibir excepciones JSON planas y gzip por `store`, devolver el ID y rechazar un reintento duplicado. [ingesta] | JSON y gzip observados con el mismo proyecto y DSN. [Corrida][prueba store] | Ambas variantes verificadas en el reemplazo y JSON plano en base propia. [Corrida][prueba store] |
 | Límites y claves de ingesta | Aplicar límites de clave, proyecto y cuerpo, incluidas las codificaciones deflate, br y zstd que admite la referencia. [ingesta] · [proyectos] | Pendiente | Pendiente |
 | Anonimización y depuración de datos | Aplicar reglas de instancia y proyecto a las demás secciones de la telemetría y consultar el resultado depurado en interfaces autenticadas. [configuración de instancia] · [administración de proyectos] | Pendiente | Pendiente · [#34] |
@@ -148,6 +149,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#69]: https://github.com/jerolan/good-sentry/issues/69
 [#70]: https://github.com/jerolan/good-sentry/issues/70
 [#71]: https://github.com/jerolan/good-sentry/issues/71
+[#72]: https://github.com/jerolan/good-sentry/issues/72
 [prueba siguiente release]: ../verify/replacement/issue-next-release-resolution-evidence.md
 [#61]: https://github.com/jerolan/good-sentry/issues/61
 [prueba moderación]: ../verify/replacement/issue-comment-moderation-evidence.md
@@ -201,6 +203,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba tags SDK]: ../verify/replacement/sdk-custom-tags-evidence.md
 [prueba depuración contexto]: ../verify/replacement/sdk-context-scrub-evidence.md
 [prueba depuración texto]: ../verify/replacement/sdk-message-scrub-evidence.md
+[prueba depuración CSP]: ../verify/replacement/csp-policy-scrub-evidence.md
 [filtros de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/services.py
 [#41]: https://github.com/jerolan/good-sentry/issues/41
 [prueba ID corto]: ../verify/replacement/short-id-evidence.md
