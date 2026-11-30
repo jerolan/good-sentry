@@ -10,10 +10,16 @@ On a host with exhausted Docker address pools, pass one unused private CIDR as t
 
 GoodSentry selects the pinned schema with `GOODSENTRY_STORAGE=glitchtip-v7`. In this mode `goodsentry migrate` checks the existing GlitchTip migrations and relations. Run the pinned GlitchTip release's migrations before switching. Configure `DATABASE_URL` and `PUBLIC_URL` with the same database and public origin and set the GoodSentry operator credentials. Stop the active service before starting the other. Allow GlitchTip to finish ingesting queued events before stopping it.
 
-Set `GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL` to enable project creation in shared mode. The configured address must belong to an active GlitchTip account. Organization owners and managers can choose their organization’s teams. Organization admins can choose teams they belong to. The portal rechecks the selected team when it creates the project and its first DSN. The portal uses the configured GoodSentry operator credentials for sign-in.
+Set `GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL` to enable project creation in shared mode. The configured address must belong to an active GlitchTip account. Organization owners and managers can choose their organization’s teams. Organization admins can choose teams they belong to. The portal rechecks the selected team when it creates the project and its first DSN. Shared operator write routes use the configured GoodSentry Basic credentials.
 
 The runner covers project onboarding and error inspection, ingestion and rollback within the existing event partition window. The GoodSentry operator can see projects across the shared database. GlitchTip provisions the event partitions used by this slice. Use the [feature map](../../docs/feature-map.md) for coverage of account permissions, partition maintenance, grouping, archived data and other workflows.
 
 The shared operator can create and revoke DSNs in organizations where the configured GlitchTip account is an admin, manager or owner. An active DSN remains valid while a replacement is active. Revocation removes the key and leaves existing events available.
 
 The native v6 server accepts one DSN per project. For a rollout from v6 to v7, start using additional keys once all serving instances run v7. A rollback to v6 accepts the one active native key selected as the fallback. Use v7 for projects whose clients depend on multiple concurrent keys.
+
+## Browser sign-in
+
+Open `/login`. Native mode accepts the existing `PORTAL_USER` and `PORTAL_PASSWORD`. Shared mode accepts active GlitchTip accounts using the pinned release's default PBKDF2-SHA256 password format and limits the view to organizations where the account is a member. Shared account sessions provide read access. A password change or an enabled second factor invalidates the session. Sessions expire after eight hours or when the serving process restarts.
+
+For a self-hosted TLS proxy, set `GOODSENTRY_SIGNIN_PROXY_CIDRS` to the immediate proxy's network prefixes. Forward the public host and HTTPS scheme from that proxy and restrict direct access to the application port. Railway deployments use the Railway HTTPS edge when no public TCP proxy is configured. The local Docker checks publish the port to loopback and trust their private test bridges. [Railway networking requirements](https://docs.railway.com/networking/public-networking/specs-and-limits)

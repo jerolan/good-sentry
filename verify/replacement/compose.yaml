@@ -10,4 +10,5 @@ services:
       PORT: "8000"
       PORTAL_USER: replacement
       PORTAL_PASSWORD: ${REFERENCE_SECRET_KEY:?Use replacement.sh}
+      GOODSENTRY_SIGNIN_PROXY_CIDRS: "172.16.0.0/12,10.147.0.0/16"
       PUBLIC_URL: http://127.0.0.1:${REFERENCE_PORT:?Use replacement.sh}

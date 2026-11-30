@@ -2,6 +2,7 @@
 """Exercise public HTTP pages and the unchanged Sentry SDK fixture."""
 import base64
 import html
+from http.cookiejar import CookieJar
 import json
 import os
 import re
@@ -12,7 +13,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urljoin, urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
 class NoRedirect(HTTPRedirectHandler):
@@ -44,6 +45,24 @@ def request(path, data=None, *, headers=None):
             return response.status, response.headers, response.read().decode()
     except HTTPError as error:
         return error.code, error.headers, error.read().decode()
+
+def verify_operator_session():
+    cookies = CookieJar()
+    browser = build_opener(ProxyHandler({}), HTTPCookieProcessor(cookies))
+    with browser.open(base + "/login", timeout=3) as reply:
+        assert 'name="identity"' in reply.read().decode()
+    data = urlencode({"identity": "smoke", "password": env["SMOKE_PASSWORD"]}).encode()
+    with browser.open(Request(base + "/login", data=data), timeout=3) as reply:
+        assert reply.geturl() == base + "/"
+        assert 'action="/logout"' in reply.read().decode()
+    cookie = next(cookie for cookie in cookies if cookie.name == "goodsentry_session")
+    assert cookie.path == "/" and not cookie.domain_specified
+    assert cookie.has_nonstandard_attr("HttpOnly") and cookie.get_nonstandard_attr("SameSite") == "Lax"
+    with browser.open(Request(base + "/logout", data=b""), timeout=3) as reply:
+        assert reply.geturl() == base + "/login"
+    assert request("/", headers={"Cookie": f"{cookie.name}={cookie.value}"})[0] == 401
+    assert request("/")[0] == 200
+    print("Native operator session signed in and out while Basic access remained available.")
 
 def ready():
     for _ in range(90):
@@ -343,6 +362,7 @@ try:
 except HTTPError as error:
     assert error.code == 401, f"Unauthenticated portal returned {error.code}, expected 401"
 if phase == "create":
+    verify_operator_session()
     projects, ids = [], []
     for name in ("smoke one", "smoke two"):
         location = create_project(name)

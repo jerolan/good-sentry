@@ -43,7 +43,12 @@ func (s *nativeStore) issueOrganizations(ctx context.Context) ([]issueOrganizati
 }
 
 func (s *glitchTipV7Store) issueOrganizations(ctx context.Context) ([]issueOrganization, error) {
-	rows, err := s.db.Query(ctx, "SELECT slug, name FROM organizations_ext_organization WHERE NOT is_deleted ORDER BY name, slug")
+	rows, err := s.db.Query(ctx, `
+		SELECT o.slug, o.name FROM organizations_ext_organization o
+		WHERE NOT o.is_deleted AND ($1::bigint = 0 OR EXISTS (
+			SELECT 1 FROM organizations_ext_organizationuser m
+			WHERE m.organization_id = o.id AND m.user_id = $1
+		)) ORDER BY o.name, o.slug`, currentAccountID(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -69,8 +74,10 @@ func (s *glitchTipV7Store) lookupIssue(ctx context.Context, organization, slug s
 		JOIN projects_project p ON p.id = i.project_id
 		JOIN organizations_ext_organization o ON o.id = p.organization_id
 		WHERE o.slug = $1 AND p.slug = $2 AND i.short_id = $3::bigint
-		  AND NOT o.is_deleted AND NOT p.is_deleted AND NOT i.is_deleted`,
-		organization, slug, number).Scan(&location.ProjectID, &location.IssueID)
+		  AND NOT o.is_deleted AND NOT p.is_deleted AND NOT i.is_deleted AND ($4::bigint = 0 OR EXISTS (
+			SELECT 1 FROM organizations_ext_organizationuser m
+			WHERE m.organization_id = o.id AND m.user_id = $4
+		))`, organization, slug, number, currentAccountID(ctx)).Scan(&location.ProjectID, &location.IssueID)
 	return location, err
 }
 

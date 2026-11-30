@@ -1,0 +1,160 @@
+"""Verify isolated browser accounts on the same disposable database."""
+from http.cookiejar import CookieJar
+import json
+import os
+import re
+from secrets import token_urlsafe
+import subprocess
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+
+
+ACCOUNT_API = "/_allauth/browser/v1/auth"
+SESSION_API = ACCOUNT_API + "/session"
+ORGANIZATIONS = "/api/0/organizations/"
+
+
+class Browser:
+    def __init__(self, base):
+        self.base = base
+        self.cookies = CookieJar()
+        self.opener = build_opener(ProxyHandler({}), HTTPCookieProcessor(self.cookies))
+
+    def request(self, path, expected=200, *, method="GET", payload=None, form=None, headers=None):
+        headers = dict(headers or {})
+        data = None
+        if path.startswith("/_allauth/") or path.startswith("/api/0/"):
+            if method != "GET":
+                headers.update({"Referer": self.base + "/login", "X-CSRFToken": next(
+                    cookie.value for cookie in self.cookies if cookie.name == "csrftoken"
+                )})
+        if payload is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(payload).encode()
+        if form is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            data = urlencode(form).encode()
+        try:
+            with self.opener.open(Request(self.base + path, data=data, headers=headers, method=method), timeout=5) as reply:
+                status, body = reply.status, reply.read().decode()
+        except HTTPError as reply:
+            status, body = reply.code, reply.read().decode()
+        statuses = expected if isinstance(expected, tuple) else (expected,)
+        assert status in statuses, f"{method} {path} returned {status}, expected {statuses}"
+        return status, body
+
+    def document(self, path, expected=200, **kwargs):
+        return json.loads(self.request(path, expected, **kwargs)[1])
+
+
+def reference_signup(base, email):
+    browser = Browser(base)
+    browser.request(SESSION_API, 401)
+    credentials = {"email": email, "password": token_urlsafe(24)}
+    browser.request(ACCOUNT_API + "/signup", method="POST", payload=credentials)
+    return browser, credentials
+
+
+def reference_logout(browser):
+    browser.request(SESSION_API, 401, method="DELETE")
+    browser.request(SESSION_API, 401)
+
+
+def seed_reference(base, state, sdk, mfa_password):
+    browser, credentials = reference_signup(base, "scoped-login@example.com")
+    reference_logout(browser)
+    browser.request(ACCOUNT_API + "/login", (400, 401), method="POST", payload={
+        **credentials, "password": credentials["password"] + "x",
+    })
+    browser.request(ACCOUNT_API + "/login", method="POST", payload=credentials)
+    organization = browser.document(ORGANIZATIONS, 201, method="POST", payload={"name": "Login Scope"})
+    org = organization["slug"]
+    assert {item["slug"] for item in browser.document(ORGANIZATIONS)} == {org}
+    browser.document(f"{ORGANIZATIONS}{org}/teams/", 201, method="POST", payload={"slug": "account-team"})
+    project = browser.document(f"/api/0/teams/{org}/account-team/projects/", 201, method="POST", payload={
+        "name": "Account Portal", "slug": "account-portal", "platform": "go",
+    })
+    dsns = browser.document(f"/api/0/projects/{org}/{project['slug']}/keys/")
+    assert dsns
+    event_id = subprocess.check_output([sdk], text=True, timeout=20, env={
+        **os.environ, "SENTRY_DSN": dsns[0]["dsn"]["public"],
+    }).strip()
+    account = {"credentials": credentials, "org": org, "project": project, "event_id": event_id}
+    observe_reference_event(browser, account)
+    status, body = browser.request(f"{ORGANIZATIONS}{state['org']}/projects/", (200, 404))
+    assert status == 404 or json.loads(body) == []
+    reference_logout(browser)
+
+    mfa_browser = Browser(base)
+    mfa_browser.request(SESSION_API, 401)
+    mfa_credentials = {"email": "scoped-mfa@example.com", "password": mfa_password}
+    limited = mfa_browser.document(ACCOUNT_API + "/login", 401, method="POST", payload=mfa_credentials)
+    assert any(flow["id"] == "mfa_authenticate" for flow in limited["data"]["flows"])
+    print("GlitchTip verified signed-in organization scope and required the enrolled second factor.")
+    return {"account": account, "mfa": mfa_credentials}
+
+
+def observe_reference_event(browser, state):
+    event = state["event_id"]
+    path = f"/api/0/projects/{state['org']}/{state['project']['slug']}/events/{event}/"
+    for _ in range(25):
+        status, body = browser.request(path, (200, 404))
+        if status == 200:
+            assert json.loads(body)["eventID"] == event
+            return
+        time.sleep(.2)
+    raise AssertionError(f"Scoped reference event {event} did not become visible")
+
+
+def verify_candidate(base, state):
+    account = state["session_fixture"]["account"]
+    browser = Browser(base)
+    _, page = browser.request("/login")
+    assert 'name="identity"' in page and 'name="password"' in page
+    creds = account["credentials"]
+    browser.request("/login", 401, method="POST", form={
+        "identity": creds["email"], "password": creds["password"] + "x",
+    })
+    browser.request("/login", method="POST", form={"identity": creds["email"], "password": creds["password"]})
+    session = next(cookie for cookie in browser.cookies if cookie.name == "goodsentry_session")
+    _, page = browser.request("/")
+    assert "Account Portal" in page and "Synthetic Backend" not in page and "Lookup Control" not in page
+    assert 'action="/logout"' in page and 'action="/projects" method="post"' not in page
+    project = f"/projects/{account['project']['id']}"
+    _, project_page = browser.request(project)
+    assert "Account Portal" in project_page
+    assert "Revoke key" not in project_page and "Create key" not in project_page
+    event_id = account["event_id"]
+    issue_path = re.search(r'href="(' + re.escape(project) + r'/issues/[0-9]+)"', browser.request(project)[1]).group(1)
+    assert event_id in browser.request(issue_path)[1]
+    assert "captureSyntheticException" in browser.request(issue_path + "/events/" + event_id)[1]
+
+    control = f"/projects/{state['projects']['synthetic-backend']}"
+    for path in (control, control + "/environments"):
+        browser.request(path, 404)
+    other = state["grouping"]["reference"]
+    browser.request(f"/projects/{other['id']}/issues/{other['issue_id']}", 404)
+    query = urlencode({"organization": state["org"], "short_id": other["short_id"]})
+    browser.request("/issues/lookup?" + query, 404)
+    browser.request(project + "/keys", 403, method="POST", form={"name": "Local scope check"})
+    browser.request("/logout", method="POST", form={})
+    browser.request("/", 401)
+    Browser(base).request("/", 401, headers={"Cookie": f"{session.name}={session.value}"})
+
+    mfa = state["session_fixture"]["mfa"]
+    Browser(base).request("/login", 401, method="POST",
+                          form={"identity": mfa["email"], "password": mfa["password"]})
+    print(f"GoodSentry verified scoped sign-in and logout for existing event {event_id}.")
+
+
+def verify_reference_return(base, fixture):
+    browser = Browser(base)
+    browser.request(SESSION_API, 401)
+    account = fixture["account"]
+    browser.request(ACCOUNT_API + "/login", method="POST", payload=account["credentials"])
+    assert {item["slug"] for item in browser.document(ORGANIZATIONS)} == {account["org"]}
+    observe_reference_event(browser, account)
+    reference_logout(browser)
+    print("GlitchTip accepted the same scoped account after returning on the same database.")

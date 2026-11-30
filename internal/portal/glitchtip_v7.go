@@ -42,7 +42,8 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 		  AND to_regclass('environments_environmentproject') IS NOT NULL
 		  AND to_regclass('issue_events_tagkey') IS NOT NULL
 		  AND to_regclass('issue_events_tagvalue') IS NOT NULL
-		  AND to_regclass('issue_events_issuetag') IS NOT NULL`).Scan(&ready)
+		  AND to_regclass('issue_events_issuetag') IS NOT NULL
+		  AND to_regclass('mfa_authenticator') IS NOT NULL`).Scan(&ready)
 	if err != nil {
 		return err
 	}
@@ -54,7 +55,12 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 
 func (s *glitchTipV7Store) projects(ctx context.Context) ([]project, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id, name FROM projects_project WHERE NOT is_deleted ORDER BY id`)
+		SELECT p.id, p.name FROM projects_project p
+		JOIN organizations_ext_organization o ON o.id = p.organization_id
+		WHERE NOT p.is_deleted AND NOT o.is_deleted AND ($1::bigint = 0 OR EXISTS (
+			SELECT 1 FROM organizations_ext_organizationuser m
+			WHERE m.organization_id = o.id AND m.user_id = $1
+		)) ORDER BY p.id`, currentAccountID(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +80,10 @@ func (s *glitchTipV7Store) project(ctx context.Context, projectID int64) (projec
 		), '')
 		FROM projects_project p
 		JOIN organizations_ext_organization o ON o.id = p.organization_id
-		WHERE p.id = $1 AND NOT p.is_deleted AND NOT o.is_deleted`, projectID).
+		WHERE p.id = $1 AND NOT p.is_deleted AND NOT o.is_deleted AND ($2::bigint = 0 OR EXISTS (
+			SELECT 1 FROM organizations_ext_organizationuser m
+			WHERE m.organization_id = o.id AND m.user_id = $2
+		))`, projectID, currentAccountID(ctx)).
 		Scan(&item.Name, &item.Organization, &item.Slug, &item.Platform, &item.TeamNames)
 	return item, err
 }

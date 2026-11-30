@@ -29,7 +29,7 @@ services:
       GLITCHTIP_DOMAIN: http://127.0.0.1:${REFERENCE_PORT:?Use reference.sh}
       SERVER_ROLE: all_in_one
       VALKEY_URL: ""
-      ENABLE_USER_REGISTRATION: "False"
+      ENABLE_USER_REGISTRATION: "${REFERENCE_ENABLE_SIGNUP:-False}"
       ENABLE_ORGANIZATION_CREATION: "True"
       ALLOWED_HOSTS: 127.0.0.1
     volumes:

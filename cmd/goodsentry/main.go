@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -101,9 +102,24 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("PostgreSQL schema is unavailable; check DATABASE_URL and run goodsentry migrate")
 	}
 
+	loginTransport := portal.LoginTransport{
+		RailwayEdge: os.Getenv("RAILWAY_REPLICA_ID") != "" && os.Getenv("RAILWAY_TCP_PROXY_PORT") == "",
+	}
+	for _, value := range strings.Split(os.Getenv("GOODSENTRY_SIGNIN_PROXY_CIDRS"), ",") {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			return errors.New("GOODSENTRY_SIGNIN_PROXY_CIDRS must contain comma-separated network prefixes")
+		}
+		loginTransport.ProxyCIDRs = append(loginTransport.ProxyCIDRs, prefix)
+	}
+	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
-		Handler:           portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL")),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      20 * time.Second,

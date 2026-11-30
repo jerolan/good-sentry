@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -59,23 +58,29 @@ type portal struct {
 	projectManager  projectManager
 	projectEditor   projectEditor
 	db              *pgxpool.Pool
+	sessions        *sessionRegistry
+	sharedAccounts  *glitchTipV7Store
+	loginTransport  LoginTransport
 	publicURL       url.URL
 	operator        [32]byte
 	password        [32]byte
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport) http.Handler {
 	p := &portal{
-		db:        db,
-		publicURL: publicURL,
-		operator:  sha256.Sum256([]byte(user)),
-		password:  sha256.Sum256([]byte(password)),
+		db:             db,
+		sessions:       newSessionRegistry(),
+		loginTransport: loginTransport,
+		publicURL:      publicURL,
+		operator:       sha256.Sum256([]byte(user)),
+		password:       sha256.Sum256([]byte(password)),
 	}
 	operator := http.NewServeMux()
 	if storage == StorageGlitchTipV7 {
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail)}
 		p.eventStore = shared
+		p.sharedAccounts = shared
 		if shared.operatorEmail != "" {
 			p.projectManager = shared
 			p.projectEditor = shared
@@ -125,7 +130,11 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	mux.HandleFunc("POST /api/{project}/security/{$}", p.captureCSP)
 	mux.HandleFunc("GET "+feedbackWidgetPath+"{$}", p.embedFeedback)
 	mux.HandleFunc("POST "+feedbackWidgetPath+"{$}", p.embedFeedback)
-	mux.Handle("/", http.NewCrossOriginProtection().Handler(p.authenticate(operator)))
+	mux.HandleFunc("GET /login", p.showLogin)
+	crossOrigin := http.NewCrossOriginProtection()
+	mux.Handle("POST /login", crossOrigin.Handler(http.HandlerFunc(p.signIn)))
+	mux.Handle("POST /logout", crossOrigin.Handler(http.HandlerFunc(p.signOut)))
+	mux.Handle("/", crossOrigin.Handler(p.authenticate(operator)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -137,17 +146,32 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 func (p *portal) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		user, password, provided := r.BasicAuth()
-		userHash := sha256.Sum256([]byte(user))
-		passwordHash := sha256.Sum256([]byte(password))
-		valid := subtle.ConstantTimeCompare(userHash[:], p.operator[:]) &
-			subtle.ConstantTimeCompare(passwordHash[:], p.password[:])
-		if !provided || valid != 1 {
+		token := sessionToken(r)
+		session, present := p.sessions.get(token, time.Now())
+		if present && session.accountID != 0 {
+			active, err := p.sharedAccounts.browserAccountCurrent(r.Context(), session.browserIdentity)
+			if err != nil {
+				readError(w, r, "read account", err)
+				return
+			}
+			if !active {
+				p.sessions.remove(token)
+				present = false
+			} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.Error(w, "This account has read access", http.StatusForbidden)
+				return
+			}
+		}
+		if !present {
+			if user, password, provided := r.BasicAuth(); provided && p.operatorCredentials(user, password) {
+				next.ServeHTTP(w, r)
+				return
+			}
 			w.Header().Set("WWW-Authenticate", `Basic realm="GoodSentry", charset="UTF-8"`)
 			http.Error(w, "Authentication required", http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), browserSessionKey{}, session)))
 	})
 }
 
@@ -168,7 +192,7 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var teams []projectTeam
-	if p.projectManager != nil {
+	if p.projectManager != nil && currentAccountID(r.Context()) == 0 {
 		teams, err = p.projectManager.projectTeams(r.Context())
 		if err != nil {
 			readError(w, r, "list teams", err)
@@ -180,11 +204,13 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list issue organizations", err)
 		return
 	}
+	_, signedIn := currentBrowserSession(r.Context())
 	render(w, "projects", struct {
 		Projects      []project
 		Teams         []projectTeam
 		Organizations []issueOrganization
-	}{projects, teams, organizations})
+		SignedIn      bool
+	}{projects, teams, organizations, signedIn})
 }
 
 func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
@@ -295,7 +321,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var canManageKeys bool
-	if p.projectEditor != nil {
+	if p.projectEditor != nil && currentAccountID(r.Context()) == 0 {
 		canManageKeys, err = p.projectEditor.canEditProject(r.Context(), projectID)
 		if err != nil {
 			readError(w, r, "check project key permissions", err)
@@ -316,14 +342,14 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 	projectID, issueID := positiveID(r.PathValue("project")), positiveID(r.PathValue("issue"))
-	selectedIssue, err := p.issue(r.Context(), projectID, issueID)
-	if err != nil {
-		readError(w, r, "read issue", err)
-		return
-	}
 	selectedProject, err := p.project(r.Context(), projectID)
 	if err != nil {
 		readError(w, r, "read project", err)
+		return
+	}
+	selectedIssue, err := p.issue(r.Context(), projectID, issueID)
+	if err != nil {
+		readError(w, r, "read issue", err)
 		return
 	}
 	events, err := p.events(r.Context(), projectID, issueID)
@@ -352,6 +378,11 @@ func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	selectedProject, err := p.project(r.Context(), projectID)
+	if err != nil {
+		readError(w, r, "read project", err)
+		return
+	}
 	selectedEvent, err := p.event(r.Context(), projectID, issueID, strings.ToLower(id))
 	if err != nil {
 		readError(w, r, "read occurrence", err)
@@ -360,11 +391,6 @@ func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {
 	selectedIssue, err := p.issue(r.Context(), projectID, issueID)
 	if err != nil {
 		readError(w, r, "read issue", err)
-		return
-	}
-	selectedProject, err := p.project(r.Context(), projectID)
-	if err != nil {
-		readError(w, r, "read project", err)
 		return
 	}
 	render(w, "event", struct {

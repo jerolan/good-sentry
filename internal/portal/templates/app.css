@@ -407,3 +407,29 @@ dd {
     align-self:flex-start
   }
 }
+
+.signin-page {
+  display:grid;
+  align-content:start;
+  justify-items:center;
+  min-height:100vh;
+  padding:clamp(1rem, 12vh, 8rem) 1rem 2rem;
+}
+.signin-card {
+  width:min(100%, 28rem);
+  padding:2rem;
+}
+.signin-card h1 {
+  margin:1.4rem 0;
+}
+.signin-form {
+  display:grid;
+  gap:.6rem;
+}
+.signin-form button {
+  justify-self:start;
+  margin-top:.7rem;
+}
+.sign-out {
+  margin-left:auto;
+}

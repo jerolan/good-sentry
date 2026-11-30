@@ -25,8 +25,9 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 
 | Flujo | Comportamiento y fuente | Referencia | GoodSentry |
 | --- | --- | --- | --- |
-| Primer acceso e inicio de sesión | Completar configuración inicial, iniciar y cerrar sesión, seleccionar organización y consultar configuración pública. [Inicio] · [rutas web] · [rutas HTTP] | Inicio de sesión y configuración pública observados. [Corrida][prueba 7] | Pendiente |
-| Alta y recuperación de cuenta | Registrarse cuando está permitido, confirmar correo, recuperar contraseña y aceptar una invitación. [Instalación] · [rutas web] · [rutas HTTP] | Pendiente | Pendiente |
+| Inicio y cierre de sesión con contraseña | Abrir una sesión con credenciales existentes, consultar los proyectos e issues de las organizaciones de la cuenta y cerrar la sesión. [Inicio] · [rutas web] · [rutas HTTP] | Inicio, cierre, alcance por organización y requisito de segundo factor observados. [Corrida][prueba sesión] | Operador nativo y cuenta compartida de lectura verificados. Las cuentas con MFA conservan su requisito de segundo factor. [Corrida][prueba sesión] · [#42] |
+| Primer acceso y configuración pública | Completar configuración inicial, seleccionar organización y consultar configuración pública. [Inicio] · [rutas web] · [rutas HTTP] | Configuración pública observada. [Corrida][prueba 7] | Pendiente |
+| Alta y recuperación de cuenta | Registrarse cuando está permitido, confirmar correo, recuperar contraseña y aceptar una invitación. [Instalación] · [rutas web] · [rutas HTTP] | Registro de una cuenta local observado. [Corrida][prueba sesión] | Pendiente |
 | Perfil y MFA | Editar perfil y correos, cambiar contraseña, activar MFA, gestionar códigos de recuperación y preferencias de notificación. [rutas web] · [cuentas] | Pendiente | Pendiente |
 | Tokens y permisos de API | Crear, listar y revocar tokens con scopes. Ejecutar lecturas autorizadas y comprobar límites de acceso con cuentas y proyectos de prueba. [tokens] · [API] | Creación y scope de lectura de eventos observados. [Corrida][prueba 7] | Pendiente |
 | Inicio de sesión con proveedor | Configurar un proveedor OAuth/OIDC de instancia o de organización, iniciar sesión y respetar la política de alta. [Instalación] · [notas] · [organizaciones] | Pendiente | Pendiente |
@@ -107,6 +108,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba sesión]: ../verify/replacement/session-evidence.md
+[#42]: https://github.com/jerolan/good-sentry/issues/42
 [prueba filtro entorno]: ../verify/replacement/environment-filter-evidence.md
 [filtros de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/services.py
 [#41]: https://github.com/jerolan/good-sentry/issues/41

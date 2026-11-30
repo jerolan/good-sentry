@@ -8,6 +8,7 @@ reference="$root/verify/reference/reference.sh"
 
 scratch="$(mktemp -d /tmp/goodsentry-replacement.XXXXXXXXXXXX)"
 run=""
+export REFERENCE_ENABLE_SIGNUP=True
 export CANDIDATE_IMAGE="goodsentry-replacement:${scratch##*.}"
 compose() {
   local project="goodsentry-ref-${run##*.}"
@@ -28,7 +29,7 @@ cleanup() {
     bash "$reference" stop "$run" || { (( status != 0 )) || status=1; }
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/start.log" "$scratch/fixture" "$scratch/state.json"
+  rm -f -- "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password"
   rmdir -- "$scratch"
   exit "$status"
 }
@@ -48,8 +49,22 @@ docker image inspect "$CANDIDATE_IMAGE" --format 'GoodSentry candidate {{.Id}}'
 db_container="$(compose ps -q postgres)"
 [[ -n "$db_container" ]]
 
+openssl rand -hex 24 > "$scratch/mfa-password"
+python3 - "$scratch/mfa-password" <<'PYSETUP' | compose exec -T web ./manage.py shell >/dev/null
+from pathlib import Path
+import sys
+
+password = Path(sys.argv[1]).read_text().strip()
+print("from django.contrib.auth import get_user_model")
+print("from allauth.mfa.models import Authenticator")
+print("from base64 import b32encode")
+print("from secrets import token_bytes")
+print("user = get_user_model().objects.create_user('scoped-mfa@example.com', " + repr(password) + ")")
+print("Authenticator.objects.create(user=user, type='totp', data={'secret': b32encode(token_bytes(20)).decode()})")
+PYSETUP
+
 check() {
-  python3 "$here/check.py" "$1" "$url" "$run" "$scratch"
+  python3 -B "$here/check.py" "$1" "$url" "$run" "$scratch"
 }
 
 check reference

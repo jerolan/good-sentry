@@ -1,3 +1,29 @@
+{{define "signin"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Sign in · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="signin-page">
+        <section class="card signin-card" aria-labelledby="signin-heading">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <h1 id="signin-heading">Sign in</h1>
+          <form action="/login" method="post" class="signin-form">
+            <label for="identity">Email or operator name</label>
+            <input id="identity" name="identity" type="text" autocomplete="username" required maxlength="254">
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required>
+            <button type="submit">Sign in</button>
+          </form>
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
 {{define "projects"}}
   <!doctype html>
   <html lang="en">
@@ -22,6 +48,13 @@
           <header class="topbar">
             <span>
               <strong>Workspace</strong> / Projects</span>
+            {{if .SignedIn}}
+            <form class="sign-out" action="/logout" method="post">
+              <button type="submit">Sign out</button>
+            </form>
+            {{else}}
+            <a href="/login">Sign in</a>
+            {{end}}
           </header>
           <main class="content">
             <div class="page-heading">

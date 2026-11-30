@@ -132,7 +132,7 @@ func (p *portal) showEnvironments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var editable bool
-	if p.projectEditor != nil {
+	if p.projectEditor != nil && currentAccountID(r.Context()) == 0 {
 		editable, err = p.projectEditor.canEditProject(r.Context(), projectID)
 		if err != nil {
 			readError(w, r, "check project permissions", err)

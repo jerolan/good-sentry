@@ -1,0 +1,11 @@
+# Sign in with an existing account
+
+GlitchTip v7.0.0 accepts the password of an active account and scopes organization reads to its memberships. Accounts with an enrolled second factor require that factor. [Password and account policy](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/users/auth_backends.py) · [Organization scope](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/api/permissions.py)
+
+On 2026-11-30 UTC, the [replacement runner](replacement.sh) created a disposable account through the reference's registration endpoint, signed it in and out, and verified that its authenticated requests saw only its own organization. A separate enrolled fixture required the second factor after password entry. The previous GoodSentry build returned its Basic challenge for `GET /login`.
+
+GoodSentry image `sha256:e6ff40a00a46580e6b01b2806ac2caa624de04ae11ce8134f3f25852f0e7ee9b` authenticated the same GlitchTip account. It showed the authorized project and Go SDK event `5af93a847a2e4f3e937d2b75485b5fa0`. Another organization was absent from the portal and the short-ID selector, and reads of its projects and issues returned 404. Project key mutation returned 403 for the scoped read session. An incorrect password and password-only sign-in for the MFA fixture both returned 401. Signing out invalidated the session previously accepted by the portal. After switching back, GlitchTip accepted the same account and returned the same event through its authenticated API. Only one service wrote to the database at a time.
+
+The native smoke signed in with the existing operator credentials, checked the host-only, HttpOnly, SameSite cookie and signed out. The existing Basic endpoint continued to respond with the operator credentials. The transport tests exercised local, trusted-proxy, and Railway HTTPS edge requests. Go 1.27.4 was used for the build, and the defensive dependency scan found no reachable advisories with that toolchain. [Go patch history](https://go.dev/doc/devel/release#go1.27.4)
+
+This proof covers the default reference password format and scoped reads. GoodSentry sessions are held in the serving process. Issuing a second-factor challenge, account recovery and token flows remain part of [#14](https://github.com/jerolan/good-sentry/issues/14).

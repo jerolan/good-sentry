@@ -14,6 +14,8 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
+import session_check
+
 
 phase, base, run, scratch = sys.argv[1:]
 assert urlsplit(base).hostname == "127.0.0.1"
@@ -771,6 +773,7 @@ if phase == "reference":
     seed_grouping(state)
     seed_short_id(state)
     seed_environment_filter(state)
+    state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -789,6 +792,7 @@ elif phase == "candidate":
     verify_candidate_grouping(state)
     verify_candidate_short_id(state)
     verify_candidate_environment_filter(state)
+    session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)
@@ -831,5 +835,6 @@ elif phase == "return":
     verify_grouping_on_return(state)
     verify_short_ids_on_return(state)
     verify_environment_filter_on_return(state)
+    session_check.verify_reference_return(base, state["session_fixture"])
 else:
     raise SystemExit("Unknown replacement phase")
