@@ -46,7 +46,7 @@ func (p *portal) deleteProjectAPI(w http.ResponseWriter, r *http.Request) {
 
 // The pinned v7 PostgreSQL worker consumes the cleanup task on a switch back.
 // Commit the logical deletion and its cleanup request together.
-const glitchTipProjectDeleteSQL = glitchTipProjectAccessSQL + `,
+const glitchTipProjectDeletionSQL = `,
 deleted_project AS (
 	UPDATE projects_project p
 	SET is_deleted = true
@@ -75,6 +75,9 @@ queued AS (
 	FROM deleted_project
 	RETURNING id
 )
+`
+
+const glitchTipProjectDeleteSQL = glitchTipProjectAccessSQL + glitchTipProjectDeletionSQL + `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM membership),

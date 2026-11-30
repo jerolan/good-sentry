@@ -10,33 +10,42 @@ import (
 
 type projectSettingsView struct {
 	Project       project
+	CanDelete     bool
 	Name          string
 	Platform      string
 	NameError     string
 	PlatformError string
 }
 
-func (p *portal) projectSettings(w http.ResponseWriter, r *http.Request) {
+func (p *portal) loadEditableProject(w http.ResponseWriter, r *http.Request) (project, bool) {
 	if currentAccountID(r.Context()) != 0 {
 		http.Error(w, "This account has read access", http.StatusForbidden)
-		return
+		return project{}, false
 	}
 	id := positiveID(r.PathValue("project"))
 	selected, err := p.project(r.Context(), id)
 	if err != nil {
 		readError(w, r, "read project settings", err)
-		return
+		return project{}, false
 	}
 	allowed, err := p.projectEditor.canEditProject(r.Context(), id)
 	if err != nil {
 		readError(w, r, "check project edit permissions", err)
-		return
+		return project{}, false
 	}
 	if !allowed {
 		http.Error(w, "You do not have permission to edit this project", http.StatusForbidden)
+		return project{}, false
+	}
+	return selected, true
+}
+
+func (p *portal) projectSettings(w http.ResponseWriter, r *http.Request) {
+	selected, ok := p.loadEditableProject(w, r)
+	if !ok {
 		return
 	}
-	view := projectSettingsView{Project: selected, Name: selected.Name, Platform: selected.Platform}
+	view := projectSettingsView{Project: selected, CanDelete: p.sharedAccounts != nil, Name: selected.Name, Platform: selected.Platform}
 	if r.Method != http.MethodPost {
 		render(w, "projectSettings", view)
 		return
@@ -59,11 +68,11 @@ func (p *portal) projectSettings(w http.ResponseWriter, r *http.Request) {
 		renderStatus(w, http.StatusUnprocessableEntity, "projectSettings", view)
 		return
 	}
-	if err := p.projectEditor.editProjectMetadata(r.Context(), id, view.Name, view.Platform); err != nil {
+	if err := p.projectEditor.editProjectMetadata(r.Context(), selected.ID, view.Name, view.Platform); err != nil {
 		readError(w, r, "save project settings", err)
 		return
 	}
-	http.Redirect(w, r, "/projects/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+	http.Redirect(w, r, "/projects/"+strconv.FormatInt(selected.ID, 10), http.StatusSeeOther)
 }
 
 func (s *nativeStore) editProjectMetadata(ctx context.Context, projectID int64, name, platform string) error {

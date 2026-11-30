@@ -159,6 +159,17 @@ h2 {
 .project-settings-actions {
   align-items:baseline;
 }
+.project-delete-link {
+  color:#9a2030;
+  font-weight:700;
+}
+.project-delete-button {
+  border-color:#9a2030;
+  background:#9a2030;
+}
+.project-delete-button:hover {
+  background:#7c1826;
+}
 .project-team-row {
   display:flex;
   align-items:center;

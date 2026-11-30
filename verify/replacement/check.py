@@ -4691,17 +4691,22 @@ def verify_team_project_create(state, phase):
     print(f"REST project create in {phase} generated slugs, roles, a team link and one working initial DSN.")
 
 
-def seed_project_delete(state):
+def seed_project_delete_targets(state, prefix):
     attached = state["project_team_attach_api"]
     org, team = attached["org"], attached["initial"]["slug"]
     root = f"/api/0/teams/{org}/{team}/projects/"
     writer = state["deploy_api"]["tokens"]["project:write"]
     projects = {}
     for kind in ("reference", "candidate", "control"):
-        slug = f"delete-fixture-{kind}"
+        slug = f"{prefix}-{kind}"
         fixture = scoped_created_project(state, root, org, team, {"name": slug}, writer, slug, True, 0)
-        record_project_api_event({**state, "org": org}, fixture, "reference", f"delete-before-{kind}")
+        record_project_api_event({**state, "org": org}, fixture, "reference", f"{prefix}-before-{kind}")
         projects[kind] = fixture
+    return projects
+
+
+def seed_project_delete(state):
+    projects = seed_project_delete_targets(state, "delete-fixture")
     member = login_comment_author()
     projects["member_admin"] = member.document("/api/0/api-tokens/", 201, method="POST", payload={
         "scopes": ["project:admin"], "label": "project delete role ceiling",
@@ -4709,7 +4714,7 @@ def seed_project_delete(state):
     return projects
 
 
-def verify_project_delete_visibility(state, fixture, phase, *, cleaned):
+def verify_project_delete_visibility(state, fixture, phase, *, cleaned, pending=False):
     token = state["token"]
     request(fixture["detail"], 404, headers=release_bearer(token))
     keys, _, count = read_catalog_page(fixture["detail"] + "keys/", token)
@@ -4733,7 +4738,7 @@ def verify_project_delete_visibility(state, fixture, phase, *, cleaned):
         request(fixture["detail"] + f"events/{event_id}/", 404, headers=release_bearer(token))
     else:
         teams, _, count = read_catalog_page(fixture["detail"] + "teams/", token)
-        if fixture["slug"] == "delete-fixture-candidate":
+        if pending:
             assert count == 1 and [team["slug"] for team in teams] == [fixture["team"]]
         else:
             assert teams == [] and count == 0
@@ -4776,7 +4781,7 @@ def verify_project_delete(state, phase):
     else:
         client.request(path, 204, method="DELETE", headers=admin)
     client.request(path, 404, method="DELETE", headers=admin)
-    verify_project_delete_visibility(state, fixture, phase, cleaned=(phase == "reference"))
+    verify_project_delete_visibility(state, fixture, phase, cleaned=(phase == "reference"), pending=(phase == "candidate"))
     verify_wire_capture_totals(scoped, control, phase)
     print(f"REST project delete in {phase} hid only the target and kept the control DSN and historical capture.")
 
@@ -5041,6 +5046,74 @@ def verify_project_portal_team_unlink(state, phase):
     print(f"Portal team unlink in {phase} preserved the project, original DSN and captures as team membership changed.")
 
 
+def apply_reference_portal_project_delete(state, fixture):
+    admin = release_bearer(state["deploy_api"]["tokens"]["project:admin"])
+    session_check.Browser(base).request(fixture["detail"], 204, method="DELETE", headers=admin)
+
+
+def apply_candidate_portal_project_delete(state, fixture):
+    root = f"/projects/{fixture['id']}"
+    settings = root + "/settings"
+    action = root + "/delete"
+    headers = candidate_authorization()
+    client = session_check.Browser(base)
+    _, page = client.request(settings, headers=headers)
+    assert f'href="{action}"' in page
+    _, confirmation = client.request(action, headers=headers)
+    assert re.search(r'<h1(?:\s[^>]*)?>Delete project</h1>', confirmation)
+    assert fixture["document"]["name"] in confirmation and f'href="{settings}">Cancel</a>' in confirmation
+    _, after_cancel = client.request(settings, headers=headers)
+    assert f'href="{action}"' in after_cancel
+    _, project_page = client.request(root, headers=headers)
+    assert fixture["dsn"] in html.unescape(project_page)
+
+    role_doc = project_rest_document("/api/0/projects/portal-delete-role/portal-delete-role-project/", state["token"])
+    denied = f"/projects/{role_doc['id']}/delete"
+    client.request(denied, 403, headers=headers)
+    client.request(denied, 403, method="POST", headers=headers, form={})
+    viewer = session_check.Browser(base)
+    viewer.request("/login", method="POST", form={
+        "identity": "deployment-member@example.com",
+        "password": (scratch / "deploy-member-password").read_text().strip(),
+    })
+    viewer.request(action, 403)
+    viewer.request(action, 403, method="POST", form={})
+
+    _, projects = client.request(action, method="POST", headers=headers, form={})
+    assert f'href="{root}"' not in projects
+    control_id = state["project_portal_delete"]["control"]["id"]
+    assert f'href="/projects/{control_id}"' in projects
+    client.request(action, 404, method="POST", headers=headers, form={})
+    assert project_rest_document("/api/0/projects/portal-delete-role/portal-delete-role-project/", state["token"]) == role_doc
+
+
+def verify_project_portal_delete(state, phase):
+    if phase == "reference":
+        state["project_portal_delete"] = seed_project_delete_targets(state, "portal-delete-fixture")
+    fixtures = state["project_portal_delete"]
+    control = fixtures["control"]
+    verify_scoped_created_project(state, control, phase)
+    scoped = {**state, "org": control["org"]}
+    if phase == "return":
+        for target in ("reference", "candidate"):
+            verify_project_delete_visibility(state, fixtures[target], phase, cleaned=True)
+        record_project_api_event(scoped, control, phase, "portal-delete-control-return")
+    else:
+        fixture = fixtures[phase]
+        verify_scoped_created_project(state, fixture, phase)
+        if phase == "reference":
+            apply_reference_portal_project_delete(state, fixture)
+        else:
+            verify_project_delete_visibility(state, fixtures["reference"], phase, cleaned=False)
+            apply_candidate_portal_project_delete(state, fixture)
+            record_project_api_event(scoped, control, phase, "portal-delete-control-candidate")
+        verify_project_delete_visibility(state, fixture, phase, cleaned=(phase == "reference"),
+                                         pending=(phase == "candidate"))
+    verify_scoped_created_project(state, control, phase)
+    verify_wire_capture_totals(scoped, control, phase)
+    print(f"Project removal from the portal in {phase} preserved the control DSN, captures and scope.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5154,6 +5227,7 @@ if phase == "reference":
     verify_project_portal_metadata(state, "reference")
     verify_project_portal_team_link(state, "reference")
     verify_project_portal_team_unlink(state, "reference")
+    verify_project_portal_delete(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5248,6 +5322,7 @@ elif phase == "candidate":
     verify_project_portal_metadata(state, "candidate")
     verify_project_portal_team_link(state, "candidate")
     verify_project_portal_team_unlink(state, "candidate")
+    verify_project_portal_delete(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5333,6 +5408,7 @@ elif phase == "return":
     verify_project_portal_metadata(state, "return")
     verify_project_portal_team_link(state, "return")
     verify_project_portal_team_unlink(state, "return")
+    verify_project_portal_delete(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

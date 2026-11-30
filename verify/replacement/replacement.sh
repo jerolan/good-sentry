@@ -107,6 +107,14 @@ portal_role_project = Project.objects.create(
 )
 portal_role_team.projects.add(portal_role_project)
 
+portal_delete_role = Organization.objects.create(name="Portal Delete Role", slug="portal-delete-role")
+OrganizationUser.objects.create(organization=portal_delete_role, user=operator, role=0)
+portal_delete_team = Team.objects.create(organization=portal_delete_role, slug="portal-delete-role-team")
+portal_delete_project = Project.objects.create(
+    organization=portal_delete_role, slug="portal-delete-role-project", name="Portal Delete Role Project",
+)
+portal_delete_team.projects.add(portal_delete_project)
+
 Release.objects.bulk_create([
     Release(organization=catalog, version=f"tied-catalog@{index:03d}") for index in range(205)
 ])

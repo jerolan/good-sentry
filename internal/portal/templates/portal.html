@@ -365,6 +365,56 @@
                 </div>
               </form>
             </section>
+            {{if .CanDelete}}
+              <section class="card detail-card" aria-labelledby="project-delete-heading">
+                <h2 id="project-delete-heading">Delete project</h2>
+                <a class="project-delete-link" href="/projects/{{.Project.ID}}/delete">Review deletion</a>
+              </section>
+            {{end}}
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
+{{end}}
+{{define "deleteProject"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Delete project · {{.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <div class="layout">
+        <aside class="sidebar">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <div class="sidebar-label">WORKSPACE</div>
+          <nav aria-label="Main navigation">
+            <a class="nav-link active" href="/">▦ <span>Projects</span></a>
+          </nav>
+        </aside>
+        <div class="workspace">
+          <header class="topbar">
+            <span><a href="/">Projects</a> / <a href="/projects/{{.ID}}">{{.Name}}</a> / <a href="/projects/{{.ID}}/settings">Settings</a></span>
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <div>
+                <h1 id="project-deletion-heading">Delete project</h1>
+                <p class="subtitle">{{.Organization}} / {{.Name}}</p>
+              </div>
+            </div>
+            <section class="card detail-card">
+              <p id="project-deletion-effect">Deletion stops new events and queues the permanent removal of this project's stored data.</p>
+              <form action="/projects/{{.ID}}/delete" method="post" aria-labelledby="project-deletion-heading" aria-describedby="project-deletion-effect">
+                <div class="form-row project-settings-actions">
+                  <button type="submit" class="project-delete-button">Delete project</button>
+                  <a href="/projects/{{.ID}}/settings">Cancel</a>
+                </div>
+              </form>
+            </section>
           </main>
         </div>
       </div>

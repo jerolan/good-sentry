@@ -143,6 +143,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		if shared.operatorEmail != "" {
 			p.projectManager = shared
 			p.projectEditor = shared
+			operator.HandleFunc("GET /projects/{project}/delete", p.projectDeletePage)
+			operator.HandleFunc("POST /projects/{project}/delete", p.projectDeletePage)
 			operator.HandleFunc("POST /projects/{project}/issues/{issue}/assignment/person", shared.assignIssuePerson)
 		}
 	} else {
