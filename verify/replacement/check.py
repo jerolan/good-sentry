@@ -2523,6 +2523,118 @@ def verify_comment_moderation_on_return(state):
     print("GlitchTip read the preserved comment metadata, edits, and deletions after replacement.")
 
 
+def reference_resolve_next(state, fixture, version):
+    result = json.loads(request(issue_detail_path(state, fixture["issue"]), method="PUT", payload={
+        "status": "resolvedInNextRelease",
+    }))
+    assert result["status"] == "resolved"
+    assert result["statusDetails"].get("inRelease") == version
+
+
+def seed_next_release_resolution(state):
+    org = state["org"]
+    fixtures = {}
+    for label in ("known", "empty"):
+        slug = "next-release-" + label
+        project = json.loads(request(f"/api/0/teams/{org}/backend/projects/", 201, payload={
+            "name": slug, "slug": slug, "platform": "go",
+        }))
+        keys = json.loads(request(f"/api/0/projects/{org}/{slug}/keys/"))
+        fixture = {"id": project["id"], "slug": slug, "dsn": keys[0]["dsn"]["public"], "events": []}
+        fixture["events"].append(send_exception(fixture, release=None))
+        fixture["issue"] = grouping_reference_event(state, fixture, fixture["events"][0])
+        actor = update_reference_assignment(state, fixture["issue"], "team:backend")["assignedTo"]
+        fixture["team"] = actor["id"]
+        fixtures[label] = fixture
+
+    known = fixtures["known"]
+    oldest, latest = "next-reference@9", "next-reference@1"
+    for version in (oldest, latest):
+        request(manual_release_endpoint(state, known), 201, payload={"version": version})
+    reference_resolve_next(state, known, latest)
+    for supplied in (latest, None, "next-reference@2"):
+        event = send_exception(known, release=supplied)
+        known["events"].append(event)
+        assert grouping_reference_event(state, known, event) == known["issue"]
+        expected = "unresolved" if supplied == "next-reference@2" else "resolved"
+        assert reference_status(state, known["issue"])["status"] == expected
+    known["reference"] = "next-reference@2"
+    reference_resolve_next(state, known, known["reference"])
+
+    empty = fixtures["empty"]
+    assert project_release_versions(state, empty["slug"]) == {}
+    reference_resolve_next(state, empty, None)
+    event = send_exception(empty, release=None)
+    empty["events"].append(event)
+    assert grouping_reference_event(state, empty, event) == empty["issue"]
+    assert reference_status(state, empty["issue"])["status"] == "unresolved"
+    reference_resolve_next(state, empty, None)
+    state["next_resolution"] = fixtures
+    print("GlitchTip chose the latest registered release, and used ordinary resolution when there were none.")
+
+
+def candidate_next_release_page(fixture, status, version):
+    path = candidate_status_page(fixture, status, len(fixture["events"]))
+    page = html.unescape(request(path, headers=candidate_authorization()))
+    assert f'action="{path}/resolve-in-next-release"' in page, "GoodSentry did not offer next-release resolution"
+    assert f'data-assigned-team-id="{fixture["team"]}"' in page
+    if version is None:
+        assert "data-resolved-release=" not in page
+    else:
+        assert f'data-resolved-release="{version}"' in page
+    assert all(event in page for event in fixture["events"])
+    return path
+
+
+def candidate_resolve_next(path):
+    form = Request(base + path + "/resolve-in-next-release", data=b"", headers=candidate_authorization())
+    with http.open(form, timeout=5) as reply:
+        assert reply.status == 200
+
+
+def verify_candidate_next_resolution(state):
+    fixtures = state["next_resolution"]
+    known, empty = fixtures["known"], fixtures["empty"]
+    path = candidate_next_release_page(known, "resolved", known["reference"])
+    latest = "next-goodsentry@0"
+    register_candidate_release(known, latest, "refs/tags/next-goodsentry-0")
+    candidate_resolve_next(path)
+    candidate_next_release_page(known, "resolved", latest)
+    for supplied in (latest, None, "next-goodsentry@3"):
+        known["events"].append(send_exception(known, release=supplied))
+        if supplied == "next-goodsentry@3":
+            candidate_next_release_page(known, "unresolved", None)
+        else:
+            candidate_next_release_page(known, "resolved", latest)
+    candidate_resolve_next(path)
+    known["candidate"] = "next-goodsentry@3"
+    candidate_next_release_page(known, "resolved", known["candidate"])
+
+    empty_path = candidate_next_release_page(empty, "resolved", None)
+    set_candidate_status(empty_path, "unresolved")
+    candidate_resolve_next(empty_path)
+    candidate_next_release_page(empty, "resolved", None)
+    empty["events"].append(send_exception(empty, release=None))
+    candidate_next_release_page(empty, "unresolved", None)
+    candidate_resolve_next(empty_path)
+    candidate_next_release_page(empty, "resolved", None)
+    print("GoodSentry resolved automatically for both populated and empty release catalogs.")
+
+
+def verify_next_resolution_on_return(state):
+    for label, fixture in state["next_resolution"].items():
+        details = reference_status(state, fixture["issue"])
+        assert details["status"] == "resolved"
+        assert details["statusDetails"].get("inRelease") == fixture.get("candidate")
+        assert details["assignedTo"]["id"] == fixture["team"]
+        for event in fixture["events"]:
+            assert grouping_reference_event(state, fixture, event) == fixture["issue"]
+        next_event = send_exception(fixture, release="next-after-switch@" + label)
+        assert grouping_reference_event(state, fixture, next_event) == fixture["issue"]
+        assert reference_status(state, fixture["issue"])["status"] == "unresolved"
+    print("GlitchTip read both automatic resolutions and reopened the original issues after the next SDK release.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -2560,6 +2672,7 @@ if phase == "reference":
     seed_named_release_resolution(state)
     seed_issue_comments(state)
     seed_comment_moderation(state)
+    seed_next_release_resolution(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -2602,6 +2715,7 @@ elif phase == "candidate":
     verify_candidate_named_resolution(state)
     verify_candidate_issue_comments(state)
     verify_candidate_comment_moderation(state)
+    verify_candidate_next_resolution(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -2651,6 +2765,7 @@ elif phase == "return":
     verify_named_resolution_on_return(state)
     verify_issue_comments_on_return(state)
     verify_comment_moderation_on_return(state)
+    verify_next_resolution_on_return(state)
     verify_sdk_release_on_return(state)
     verify_release_repository_on_return(state)
     verify_release_metadata_on_return(state)

@@ -634,6 +634,11 @@
                 </div>
               </form>
               {{end}}
+              {{if .CanTriage}}
+              <form action="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/resolve-in-next-release" method="post">
+                <button type="submit">Resolve until the next release</button>
+              </form>
+              {{end}}
               {{if .ResolutionReleases}}
               <form action="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/resolve-in-release" method="post">
                 <label for="resolution-release">Resolve in release</label>

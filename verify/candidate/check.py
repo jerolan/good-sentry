@@ -386,6 +386,43 @@ def verify_native_named_issue_resolution(state):
     print("Native issue retained its named resolution and occurrences.")
 
 
+def observe_native_next_issue_resolution():
+    project = create_project("native next release resolution")
+    dsn = project_dsn(project)
+
+    def occurrence(version):
+        return subprocess.check_output([fixture], text=True, timeout=30, env={
+            **os.environ, "SENTRY_DSN": dsn, "GOODSENTRY_FIXTURE_RELEASE": version or "",
+            "GOODSENTRY_FIXTURE_NO_RELEASE": "1" if version is None else "",
+        }).strip()
+
+    events = [occurrence(None)]
+    path = inspect(project)[events[0]].split("/events/", 1)[0]
+    action = path + "/resolve-in-next-release"
+    assert f'action="{action}"' in get(path)
+    assert request(action, b"")[0] == 303
+    page = get(path)
+    assert 'data-issue-status="resolved"' in page and "data-resolved-release=" not in page
+    events.append(occurrence(None))
+    assert 'data-issue-status="unresolved"' in get(path)
+
+    for version in ("native-next@9", "native-next@1"):
+        assert request(project + "/releases", urlencode({"version": version}).encode())[0] == 303
+    assert request(action, b"")[0] == 303
+    for release in ("native-next@1", None):
+        events.append(occurrence(release))
+        page = get(path)
+        assert 'data-issue-status="resolved"' in page and 'data-resolved-release="native-next@1"' in page
+    newer = "native-next@2"
+    events.append(occurrence(newer))
+    assert 'data-issue-status="unresolved"' in get(path)
+    assert request(action, b"")[0] == 303
+    state = {"issue": path, "version": newer, "events": events}
+    verify_native_named_issue_resolution(state)
+    print("Native next-release resolution handled both empty and populated catalogs.")
+    return state
+
+
 def observe_native_release(control):
     project = create_project("native SDK release")
     version = "native-sdk@1.0.0"
@@ -728,6 +765,7 @@ if phase == "create":
     write_native_issue_comment(triage)
     moderate_native_issue_comment(triage)
     named_resolution = observe_native_named_issue_resolution()
+    next_resolution = observe_native_next_issue_resolution()
     release = observe_native_release(projects[1])
     manual = observe_native_manual_release()
     deployment = observe_native_deployment(manual)
@@ -736,7 +774,7 @@ if phase == "create":
     edit_native_release(manual, commits)
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "named_resolution": named_resolution, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "named_resolution": named_resolution, "next_resolution": next_resolution, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -761,6 +799,7 @@ elif phase == "verify":
     verify_native_issue_team(state["triage"])
     verify_native_issue_comment(state["triage"])
     verify_native_named_issue_resolution(state["named_resolution"])
+    verify_native_named_issue_resolution(state["next_resolution"])
     verify_native_release(state["release"])
     verify_native_manual_release(state["manual_release"])
     verify_native_deployment(state["deployment"])

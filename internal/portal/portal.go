@@ -138,6 +138,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/status", p.setIssueStatus)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/resolve-in-release", p.resolveIssueInRelease)
+		operator.HandleFunc("POST /projects/{project}/issues/{issue}/resolve-in-next-release", p.resolveIssueInNextRelease)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/assignment", p.setIssueTeam)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/comments", p.addIssueComment)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/comments/{comment}/edit", p.editIssueComment)
