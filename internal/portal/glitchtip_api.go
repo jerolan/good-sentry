@@ -17,6 +17,29 @@ WITH credential AS (
 )
 `
 
+// The first three v7 API token bits grant project:read, project:write, and project:admin.
+const glitchTipProjectAdminScope = 1 << 2
+const glitchTipProjectWriteScopes = 1<<1 | glitchTipProjectAdminScope
+const glitchTipProjectReadScopes = 1<<0 | glitchTipProjectWriteScopes
+
+const glitchTipProjectAccessSQL = glitchTipAPICredential + `,
+membership AS (
+	SELECT o.id AS organization_id,
+		c.allowed AND (m.role IN (1, 2, 3) OR (m.role = 0 AND (c.scopes & $2::bigint & 1) <> 0)) AS permitted
+	FROM credential c
+	JOIN organizations_ext_organizationuser m ON m.user_id = c.user_id
+	JOIN organizations_ext_organization o ON o.id = m.organization_id
+	WHERE NOT o.is_deleted
+		AND (($3 <> 0 AND o.id = $3) OR ($3 = 0 AND $4 <> '' AND o.slug = $4))
+),
+reachable_project AS (
+	SELECT p.id
+	FROM projects_project p
+	WHERE p.slug = $5 AND NOT p.is_deleted
+		AND EXISTS (SELECT 1 FROM membership m WHERE m.organization_id = p.organization_id AND m.permitted)
+)
+`
+
 func glitchTipAPIOrganization(segment string) (int, string) {
 	if segment == "" || strings.ContainsAny(segment, "/\x00") {
 		return 0, ""

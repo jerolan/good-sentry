@@ -32,7 +32,7 @@ func (p *portal) projectKeyCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	if cursor.Keyset.Created != nil {
 		offset = 0
 	}
-	query := glitchTipProjectKeyAccessSQL + fmt.Sprintf(`,
+	query := glitchTipProjectAccessSQL + fmt.Sprintf(`,
 visible_keys AS NOT MATERIALIZED (
 	SELECT k.id, k.project_id, k.public_key, k.name, k.created, k.rate_limit_count, k.rate_limit_window
 	FROM projects_projectkey k JOIN reachable_project p ON p.id = k.project_id
@@ -60,7 +60,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	var hits int
 	var items []catalogItem
 	err := p.db.QueryRow(r.Context(), query,
-		token, glitchTipProjectKeyReadScopes, orgID, orgSlug, projectSlug,
+		token, glitchTipProjectReadScopes, orgID, orgSlug, projectSlug,
 		cursor.Position, offset, limit+1, cursor.Keyset.Created, cursor.Keyset.ID,
 	).Scan(&authenticated, &scoped, &hits, &items)
 	if err != nil {

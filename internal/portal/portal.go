@@ -98,6 +98,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
 		p.eventStore = shared
 		p.sharedAccounts = shared
+		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/{$}", p.projectDetailAPI)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
 		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{$}", p.projectKeyCatalogAPI)

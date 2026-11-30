@@ -12,11 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// The first three v7 API token bits grant project:read, project:write, and project:admin.
-const glitchTipProjectKeyAdminScope = 1 << 2
-const glitchTipProjectKeyWriteScopes = 1<<1 | glitchTipProjectKeyAdminScope
-const glitchTipProjectKeyReadScopes = 1<<0 | glitchTipProjectKeyWriteScopes
-
 func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	token := glitchTipAPIToken(r)
@@ -32,13 +27,13 @@ func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keyID := r.PathValue("key")
-	query, scopes := glitchTipProjectKeyDetailSQL, glitchTipProjectKeyReadScopes
+	query, scopes := glitchTipProjectKeyDetailSQL, glitchTipProjectReadScopes
 	creating := r.Method == http.MethodPost
 	deleting := r.Method == http.MethodDelete
 	var creation projectKeyCreation
 	valid := true
 	if creating {
-		query, scopes = glitchTipProjectKeyCreateSQL, glitchTipProjectKeyWriteScopes
+		query, scopes = glitchTipProjectKeyCreateSQL, glitchTipProjectWriteScopes
 		creation, valid = readProjectKeyCreation(readGlitchTipAPIFields(w, r, p.ingestLimits.requestBytes))
 		keyID = randomEventID()
 	} else {
@@ -48,7 +43,7 @@ func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if deleting {
-			query, scopes = glitchTipProjectKeyDeleteSQL, glitchTipProjectKeyAdminScope
+			query, scopes = glitchTipProjectKeyDeleteSQL, glitchTipProjectAdminScope
 		}
 	}
 	params := []any{token, scopes, orgID, orgSlug, projectSlug, keyID}
@@ -111,25 +106,7 @@ func (p *portal) projectKeyDocument(record projectKeyAPIRecord, created time.Tim
 	}
 }
 
-const glitchTipProjectKeyAccessSQL = glitchTipAPICredential + `,
-membership AS (
-	SELECT o.id AS organization_id,
-		c.allowed AND (m.role IN (1, 2, 3) OR (m.role = 0 AND (c.scopes & $2::bigint & 1) <> 0)) AS permitted
-	FROM credential c
-	JOIN organizations_ext_organizationuser m ON m.user_id = c.user_id
-	JOIN organizations_ext_organization o ON o.id = m.organization_id
-	WHERE NOT o.is_deleted
-		AND (($3 <> 0 AND o.id = $3) OR ($3 = 0 AND $4 <> '' AND o.slug = $4))
-),
-reachable_project AS (
-	SELECT p.id
-	FROM projects_project p
-	WHERE p.slug = $5 AND NOT p.is_deleted
-		AND EXISTS (SELECT 1 FROM membership m WHERE m.organization_id = p.organization_id AND m.permitted)
-)
-`
-
-const glitchTipProjectKeyDetailSQL = glitchTipProjectKeyAccessSQL + `,
+const glitchTipProjectKeyDetailSQL = glitchTipProjectAccessSQL + `,
 key_result AS (
 	SELECT k.project_id, k.public_key, k.name, k.created, k.rate_limit_count, k.rate_limit_window
 	FROM projects_projectkey k
@@ -138,7 +115,7 @@ key_result AS (
 )
 ` + glitchTipProjectKeyResultSQL
 
-const glitchTipProjectKeyCreateSQL = glitchTipProjectKeyAccessSQL + `,
+const glitchTipProjectKeyCreateSQL = glitchTipProjectAccessSQL + `,
 key_result AS (
 	INSERT INTO projects_projectkey (project_id, public_key, name, created, is_active, rate_limit_count, rate_limit_window)
 	SELECT p.id, $6::text::uuid, $7, CURRENT_TIMESTAMP, true, $8::smallint, $9::smallint
@@ -147,7 +124,7 @@ key_result AS (
 )
 ` + glitchTipProjectKeyResultSQL
 
-const glitchTipProjectKeyDeleteSQL = glitchTipProjectKeyAccessSQL + `,
+const glitchTipProjectKeyDeleteSQL = glitchTipProjectAccessSQL + `,
 key_result AS (
 	DELETE FROM projects_projectkey AS k
 	USING reachable_project p

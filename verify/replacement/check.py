@@ -3944,6 +3944,92 @@ def verify_project_key_revoke(state, phase):
     print(f"REST key revocation in {phase} preserved historical captures and the control key.")
 
 
+def project_rest_document(path, token):
+    return json.loads(request(path, headers=release_bearer(token)))
+
+
+def assert_project_rest_document(observed, expected):
+    def normalized(document):
+        project = dict(document)
+        project["organization"] = dict(project["organization"])
+        for item, fields in ((project, ("dateCreated", "firstEvent")), (project["organization"], ("dateCreated",))):
+            for field in fields:
+                if item[field] is not None:
+                    item[field] = datetime.fromisoformat(item[field].replace("Z", "+00:00"))
+        return project
+
+    actual, original = normalized(observed), normalized(expected)
+    mismatched = sorted(
+        field for field in set(actual) | set(original)
+        if field not in actual or field not in original or actual[field] != original[field]
+    )
+    assert not mismatched, mismatched
+
+
+def seed_project_detail_read(state):
+    token = state["token"]
+    member_read = state["key_detail_api"]["member_read"]
+    org = "tied-catalog"
+    existing = f"/api/0/projects/{org}/client-key-detail/"
+    assert project_rest_document(existing, member_read)["isMember"] is False
+    member = login_comment_author()
+    member.request(f"/api/0/organizations/{org}/members/me/teams/key-detail/", 201, method="POST", payload={})
+    joined = project_rest_document(existing, member_read)
+    assert joined["isMember"] is True and joined["firstEvent"] is not None
+    team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "project-detail-control"}))["slug"]
+    empty = ingest_fixture_project(org, team, "rest-project-without-events")
+    unjoined = f"/api/0/projects/{org}/{empty['slug']}/"
+    unjoined_doc = project_rest_document(unjoined, member_read)
+    assert unjoined_doc["isMember"] is False and unjoined_doc["firstEvent"] is None
+
+    throttled = next(item for item in state["partial_throttle"] if item["mode"] == "both")
+    admin_path = f"/admin/projects/project/{throttled['id']}/change/"
+    fields = AdminForm(request(admin_path), "project_form").fields
+    assert fields.pop("scrub_ip_addresses") == "on"
+    assert "scrub_ip_addresses" not in save_reference_admin_fields(admin_path, "project_form", fields)
+    rate_path = f"/api/0/projects/{throttled['org']}/{throttled['slug']}/"
+    rate = project_rest_document(rate_path, token)
+    assert rate["eventThrottleRate"] == 43 and rate["organization"]["eventThrottleRate"] == 40
+    assert rate["scrubIPAddresses"] is False and rate["platform"] == "go"
+
+    stopped = next(item for item in state["hard_pause"] if item["mode"] == "disabled")
+    stopped_path = f"/api/0/projects/{stopped['org']}/{stopped['slug']}/"
+    disabled = project_rest_document(stopped_path, token)
+    assert disabled["organization"]["isAcceptingEvents"] is False
+    return {
+        "joined": [existing, joined], "unjoined": [unjoined, unjoined_doc],
+        "rates": [rate_path, rate], "disabled": [stopped_path, disabled],
+        "owner": project_rest_document(existing, token),
+        "other_org": f"/api/0/projects/{state['org']}/control/",
+    }
+
+
+def verify_project_detail_read(state, phase):
+    if phase == "reference":
+        state["project_detail_read"] = seed_project_detail_read(state)
+    fixture = state["project_detail_read"]
+    token = state["token"]
+    member_read = state["key_detail_api"]["member_read"]
+    tokens = state["deploy_api"]["tokens"]
+    for case in ("joined", "unjoined"):
+        path, expected = fixture[case]
+        assert_project_rest_document(project_rest_document(path, member_read), expected)
+    for case in ("rates", "disabled"):
+        path, expected = fixture[case]
+        assert_project_rest_document(project_rest_document(path, token), expected)
+    path, expected = fixture["joined"][0], fixture["owner"]
+    for permitted in (token, tokens["project:write"], tokens["project:admin"]):
+        assert_project_rest_document(project_rest_document(path, permitted), expected)
+    org_id = expected["organization"]["id"]
+    numeric = path.replace("/tied-catalog/", f"/{org_id}/")
+    assert_project_rest_document(project_rest_document(numeric, token), expected)
+    for denied in (tokens["member-project:write"], tokens["member-project:releases"]):
+        request(path, 403, headers=release_bearer(denied))
+    request(fixture["other_org"], 404, headers=release_bearer(member_read))
+    request(path.replace("/client-key-detail/", "/missing-rest-project/"), 404, headers=release_bearer(token))
+    print(f"Project REST detail in {phase} preserved settings, first event, and actor team membership.")
+
+
 def verify_compressed_roundtrip(state, phase):
     for codec, formats in COMPRESSION_FORMATS.items():
         verify_compressed_codec(state, phase, codec, formats)
@@ -4040,6 +4126,7 @@ if phase == "reference":
     verify_project_key_create(state, "reference")
     verify_project_key_catalog(state, "reference")
     verify_project_key_revoke(state, "reference")
+    verify_project_detail_read(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4121,6 +4208,7 @@ elif phase == "candidate":
     verify_project_key_create(state, "candidate")
     verify_project_key_catalog(state, "candidate")
     verify_project_key_revoke(state, "candidate")
+    verify_project_detail_read(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4193,6 +4281,7 @@ elif phase == "return":
     verify_project_key_create(state, "return")
     verify_project_key_catalog(state, "return")
     verify_project_key_revoke(state, "return")
+    verify_project_detail_read(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

@@ -36,6 +36,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Equipos | Crear equipos, gestionar pertenencia, asignar proyectos y verificar visibilidad por rol. [rutas web] · [equipos] | Creación observada. [Corrida][prueba 7] | Pendiente |
 | Alta de proyecto | Crear en un equipo existente, elegir nombre, slug y plataforma, consultar su DSN y enviar un primer error. [Inicio] · [proyectos] | Creación y DSN observados. [Corrida][prueba 7] | Alta nativa y en base compartida verificadas. GlitchTip leyó el proyecto, su equipo, el mismo DSN y el primer error. [Corrida][prueba alta] |
 | Administración de proyectos | Listar con el alcance correspondiente, editar metadata y equipos y eliminar proyectos. [proyectos] | Pendiente para el ciclo de administración. | Pendiente · [#37] |
+| Detalle REST del proyecto | Consultar el documento del proyecto y su organización con el alcance de proyecto. [proyectos] | Primera ocurrencia presente o nula, tasas, anonimización IP, pausa y pertenencia efectiva al equipo observadas. [Corrida][prueba detalle proyecto] | Los documentos completos y la separación de organización, proyecto y rol se verificaron al alternar sobre la misma base. [Corrida][prueba detalle proyecto] · [#87] |
 | Claves y DSN | Listar claves, consultar cada DSN, crear una clave adicional y revocar la anterior después de una transición con ambas activas. [proyectos] | Listado, solapamiento y revocación observados. [Corrida][prueba claves] | Rotación verificada en modo nativo y sobre la misma base. GlitchTip leyó las claves activas y las ocurrencias tras el regreso. [Corrida][prueba claves] · [#36] |
 | Detalle REST de clave de proyecto | Consultar el DSN, URL CSP, UUID y rateLimit de una clave existente con un token de proyecto. [proyectos] | Se observaron metadatos guardados, valor nulo y el alcance combinado del token y el rol. [Corrida][prueba detalle clave] | Ambos servicios devolvieron el mismo documento sobre la misma base. Se verificó separación de proyecto y organización y el rechazo por alcance. [Corrida][prueba detalle clave] · [#83] |
 | Alta REST de clave de proyecto | Crear una clave con alcance de escritura y guardar los metadatos opcionales de cuota. Usar su DSN para recibir una ocurrencia. [proyectos] · [ingesta] | Se observó la creación con cuota y con valor nulo. La referencia admitió tres capturas con un recuento guardado de dos. [Corrida][prueba alta clave REST] | Ambos servicios leyeron las claves y capturas sobre la misma base. Se verificaron el recuento exacto y el rechazo de permisos insuficientes. [Corrida][prueba alta clave REST] · [#84] |
@@ -255,6 +256,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba alta clave REST]: ../verify/replacement/project-key-create-evidence.md
 [prueba catálogo de claves]: ../verify/replacement/project-key-catalog-evidence.md
 [prueba revocación REST]: ../verify/replacement/project-key-revoke-evidence.md
+[prueba detalle proyecto]: ../verify/replacement/project-detail-read-evidence.md
+[#87]: https://github.com/jerolan/good-sentry/issues/87
 [#86]: https://github.com/jerolan/good-sentry/issues/86
 [#85]: https://github.com/jerolan/good-sentry/issues/85
 [#84]: https://github.com/jerolan/good-sentry/issues/84

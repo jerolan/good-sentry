@@ -1,0 +1,9 @@
+# Read project detail through REST
+
+The pinned GlitchTip v7.0.0 returns existing project and organization metadata through the project detail route. A token needs a project scope that its organization role grants. The response also reports the requesting user's membership in a team linked to the project. GoodSentry uses the scoped project and the same shared team relationships to calculate those values. [Reference route](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/api.py) · [Project schema](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/schema.py) · [Organization schema](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/organizations_ext/schema.py)
+
+On November 30, 2026, a test member joined one project's team through the reference's self-service route. Both services returned `isMember: true` for that project and `false` for another project in the same organization. The first project already had captures. The second returned a null `firstEvent`. Both services returned identical complete project documents, including the UTC millisecond timestamps and the project and organization intake settings.
+
+The two scoped detail probes included a project with rate 43, organization rate 40 and IP scrubbing disabled, and a project in an organization that was paused. Project read, write, and admin tokens worked for the owner. A regular member read with a read-scoped token. Member write and unrelated token scopes returned 403. A different organization and an unknown project returned 404. The reference and candidate accepted the organization's slug and numeric ID.
+
+The focused and full replacement replays used one unchanged PostgreSQL 18.7 container, public URL, and SDK DSN. The full regression and native public smoke passed. The full replacement candidate image digest was `sha256:1f9df5d47ff980187515b62d62db30033bb29ae53596e07ea7af3a929d18e2a6`.
