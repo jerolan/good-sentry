@@ -1,0 +1,11 @@
+# Capture and scrub explicit SDK tags
+
+GlitchTip v7.0.0 accepts explicit tags in an SDK event. It applies the effective project or instance policy before it persists the tags and updates the issue aggregate. Structural environment and release fields take precedence when present. [Pinned envelope ingest](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/event_ingest/views.py) · [Pinned policy contract](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/event_ingest/pii_scrubber.py)
+
+GoodSentry stores explicit scalar SDK tags from a JSON object or key-value pairs. Occurrence details show the stored values. Issue details, filtering and the shared tag API use the corresponding aggregate. A configured `GLITCHTIP_PII_SCRUB_DEFAULT` provides the instance policy. In shared mode a stored project policy takes precedence. An enabled policy applies key matching and the configured email, card and private-key value filters to these tags before storage. This increment covers explicit tag data. Scrubbing other event fields and synthetic tags derived from SDK contexts remains under [#34](https://github.com/jerolan/good-sentry/issues/34) and [#15](https://github.com/jerolan/good-sentry/issues/15).
+
+The November 30, 2026 replacement checked the global policy, an explicit project opt-out, an empty stored project policy, and a project with its own selected keys and placeholder. The fixtures used synthetic labels, a Unicode email, a test payment number, and a fake PEM-shaped string. The occurrence and issue summary agreed for each case. Both versions read the original and newly captured events, and a repeat of the SDK event ID left one new tag count. The replacement used one PostgreSQL 18.7 container, URL, and SDK DSN.
+
+The native smoke verified SDK pair-format tags across a restart. An independent upgrade exercise started native v17 from `460827a4ba2ae5b488a5d787d621b7e2ad457b2f`, added the native v18 tag column, kept the original DSN and previous records, and verified a new scrubbed SDK occurrence. The prior build then read both generations and accepted another event on that same upgraded database.
+
+The shared replacement candidate image digest was `sha256:5e9b21f8ceec303ce2d37275a6d958784698adca2fd049558213331040d88487`.

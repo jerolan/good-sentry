@@ -32,6 +32,8 @@ body = {
         }],
     },
 }
+if tags := os.environ.get("GOODSENTRY_LEGACY_TAGS"):
+    body["tags"] = json.loads(tags)
 origin = f"http://127.0.0.1:{dsn.port}"
 headers = {
     "Content-Type": "application/json",

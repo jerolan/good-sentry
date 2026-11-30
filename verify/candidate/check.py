@@ -722,6 +722,8 @@ def verify_legacy_occurrence(project, event_id):
     page = html.unescape(get(events[event_id]))
     assert "goodsentry reference: synthetic backend exception" in page
     assert "store_fixture.py" in page and "captureSyntheticException" in page
+    assert 'aria-labelledby="event-tags-heading"' in page
+    assert "<dt>legacy_channel</dt>" in page and "synthetic & gold" in page
     print(f"Legacy store occurrence {event_id}: {events[event_id]}")
 
 
@@ -841,7 +843,8 @@ if phase == "create":
     legacy_fixture = Path(__file__).resolve().parents[1] / "fixtures/legacy_store.py"
     legacy_id = subprocess.check_output(
         ["python3", legacy_fixture],
-        env={**os.environ, "SENTRY_DSN": project_dsn(stackless_project)},
+        env={**os.environ, "SENTRY_DSN": project_dsn(stackless_project),
+             "GOODSENTRY_LEGACY_TAGS": json.dumps([["legacy_channel", "synthetic & gold"]])},
         text=True,
         timeout=15,
     ).strip()

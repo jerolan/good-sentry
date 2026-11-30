@@ -9,6 +9,7 @@ reference="$root/verify/reference/reference.sh"
 scratch="$(mktemp -d /tmp/goodsentry-replacement.XXXXXXXXXXXX)"
 run=""
 export REFERENCE_ENABLE_SIGNUP=True
+export GLITCHTIP_PII_SCRUB_DEFAULT='{"enabled":true,"scrub_emails":true,"safe_keys":["safe_token"]}'
 export CANDIDATE_IMAGE="goodsentry-replacement:${scratch##*.}"
 compose() {
   local project="goodsentry-ref-${run##*.}"

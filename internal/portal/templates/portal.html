@@ -918,6 +918,16 @@
                 </div>
               </dl>
             </section>
+            {{with .Event.Tags}}
+            <section class="card detail-card" aria-labelledby="event-tags-heading">
+              <h2 id="event-tags-heading">Tags</h2>
+              <dl class="details">
+                {{range $key, $value := .}}
+                <div><dt>{{$key}}</dt><dd class="break">{{$value}}</dd></div>
+                {{end}}
+              </dl>
+            </section>
+            {{end}}
             {{with .Event.Details}}
               {{with .Contexts}}
               <section class="card detail-card" aria-labelledby="context-heading">

@@ -79,7 +79,7 @@ type portal struct {
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, tagScrub TagScrubPolicy) http.Handler {
 	p := &portal{
 		db:             db,
 		sessions:       newSessionRegistry(),
@@ -91,7 +91,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	operator := http.NewServeMux()
 	mux := http.NewServeMux()
 	if storage == StorageGlitchTipV7 {
-		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail)}
+		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), tagScrub: tagScrub}
 		p.eventStore = shared
 		p.sharedAccounts = shared
 		mux.HandleFunc("GET /api/0/organizations/{organization}/issues/{issue}/tags/{$}", shared.issueTagsAPI)
@@ -124,7 +124,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 			operator.HandleFunc("POST /projects/{project}/issues/{issue}/assignment/person", shared.assignIssuePerson)
 		}
 	} else {
-		p.managedProjects = &nativeStore{db: db}
+		p.managedProjects = &nativeStore{db: db, tagScrub: tagScrub}
 		p.eventStore = p.managedProjects
 		p.projectManager = p.managedProjects
 		p.projectEditor = p.managedProjects
@@ -515,6 +515,13 @@ func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		readError(w, r, "read issue", err)
 		return
+	}
+	// The request details already show structural release and environment.
+	if selectedEvent.Environment != "" {
+		delete(selectedEvent.Tags, "environment")
+	}
+	if selectedEvent.Release != "" {
+		delete(selectedEvent.Tags, "release")
 	}
 	render(w, "event", struct {
 		Project project

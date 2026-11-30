@@ -14,6 +14,7 @@ import (
 )
 
 type glitchTipV7Store struct {
+	tagScrub      TagScrubPolicy
 	db            *pgxpool.Pool
 	operatorEmail string
 }
@@ -168,7 +169,7 @@ const glitchTipV7EventQuery = `
 	SELECT replace(COALESCE(e.event_id, e.id)::text, '-', ''), e.title, e.timestamp, e.data, COALESCE(e.tags->>'environment', ''),
 		COALESCE(r.version, e.tags->>'release', ''), EXISTS (
 			SELECT 1 FROM releases_release_projects rp WHERE rp.release_id = r.id AND rp.project_id = p.id
-		)
+		), e.tags
 	FROM issue_events_issueevent e
 	JOIN issue_events_issue i ON i.id = e.issue_id
 	JOIN projects_project p ON p.id = i.project_id AND p.organization_id = e.organization_id
@@ -191,10 +192,11 @@ type glitchTipV7Exceptions struct {
 
 func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 	var item event
-	var raw json.RawMessage
-	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw, &item.Environment, &item.Release, &item.ReleaseLink); err != nil {
+	var raw, rawTags json.RawMessage
+	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw, &item.Environment, &item.Release, &item.ReleaseLink, &rawTags); err != nil {
 		return event{}, err
 	}
+	item.Tags = readSDKTags(rawTags)
 
 	// Existing events may contain older representations of optional fields.
 	// A field that cannot be decoded should leave the rest of the event readable.
@@ -248,13 +250,6 @@ func (s *glitchTipV7Store) event(ctx context.Context, projectID, issueID int64, 
 
 func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
 	data := glitchTipV7Data{CSP: item.CSP, Environment: item.Environment, Release: item.Release}
-	tags := map[string]string{}
-	if item.Environment != "" {
-		tags["environment"] = item.Environment
-	}
-	if item.Release != "" {
-		tags["release"] = item.Release
-	}
 	if item.Details != nil {
 		data.eventDetails = *item.Details
 	}
@@ -297,9 +292,10 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// Serialize GoodSentry writes in this project before checking for an SDK retry.
 		var orgID int64
+		var projectScrub json.RawMessage
 		err := tx.QueryRow(ctx, `
-			SELECT organization_id FROM projects_project WHERE id = $1 AND NOT is_deleted FOR UPDATE`,
-			projectID).Scan(&orgID)
+			SELECT organization_id, scrub_config FROM projects_project WHERE id = $1 AND NOT is_deleted FOR UPDATE`,
+			projectID).Scan(&orgID, &projectScrub)
 		if err != nil {
 			return err
 		}
@@ -314,6 +310,15 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 			return err
 		}
 
+		tagScrub := s.tagScrub
+		if len(item.Tags) > 0 && len(projectScrub) > 0 && string(projectScrub) != "null" {
+			tagScrub, err = ParseTagScrubPolicy(string(projectScrub))
+			if err != nil {
+				// Keep the event while withholding explicit tags under an invalid project policy.
+				item.Tags = nil
+			}
+		}
+		tags := tagScrub.eventTags(item)
 		now := time.Now().UTC()
 		if err := registerGlitchTipEnvironment(ctx, tx, orgID, projectID, item.Environment, now); err != nil {
 			return err

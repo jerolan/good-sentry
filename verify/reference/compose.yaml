@@ -22,6 +22,7 @@ services:
     ports:
       - "127.0.0.1:${REFERENCE_PORT:?Use reference.sh}:8000"
     environment:
+      GLITCHTIP_PII_SCRUB_DEFAULT:
       DATABASE_URL: postgres://postgres:${REFERENCE_DATABASE_PASSWORD:?Use reference.sh}@postgres:5432/postgres
       SECRET_KEY: ${REFERENCE_SECRET_KEY:?Use reference.sh}
       EMAIL_URL: consolemail://

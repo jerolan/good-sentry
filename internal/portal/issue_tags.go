@@ -96,7 +96,9 @@ WITH tag_values AS (
 	SELECT tags.key, tags.value, 1 AS count
 	FROM events e
 	LEFT JOIN releases r ON r.id = e.release_id
-	CROSS JOIN LATERAL (VALUES ('environment', e.environment), ('release', r.version)) AS tags(key, value)
+	CROSS JOIN LATERAL jsonb_each_text(e.tags || jsonb_strip_nulls(
+		jsonb_build_object('environment', NULLIF(e.environment, ''), 'release', r.version)
+	)) AS tags(key, value)
 	WHERE e.project_id = $1 AND e.issue_id = $2 AND tags.value <> ''
 )
 ` + issueTagPortalCounts

@@ -47,9 +47,10 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Error de backend con SDK | Enviar una excepción con un DSN. Localizar el issue y leer el ID, mensaje y stack de la ocurrencia en su proyecto. [Errores] · [ingesta] · [eventos] | Sentry Go v0.50.0 y lectura autenticada observados. [Corrida][prueba 7] | Mismo SDK, URL, DSN y base verificados en ambos sentidos. [Reemplazo][reemplazo SDK] · [#6] histórico. |
 | Errores de navegador y mensajes | Capturar errores del navegador y mensajes del SDK, incluidos datos de contexto y breadcrumbs. [Errores] · [ingesta] · [eventos] | Chromium y Sentry Browser 11.7.0 observados. [Corrida][prueba navegador] | Excepción, mensaje, contexto y breadcrumbs verificados en modo nativo y al alternar sobre la misma base. [Corrida][prueba navegador] |
 | Ingesta por envelope | Recibir errores mediante envelope y atribuir al proyecto identificado por el DSN. [ingesta] · [proyectos] | Envelope de excepción Go observado. [Corrida][prueba 7] | Envelope y separación de dos proyectos verificados. [Reemplazo][reemplazo SDK] |
+| Tags explícitos del SDK | Conservar tags de la ocurrencia y depurarlos con la política efectiva antes de indexarlos. [ingesta] · [configuración de instancia] | Valores de ocurrencia y agregados observados con política global, desactivación y sustitución por proyecto. [Corrida][prueba tags SDK] | Ingesta, detalle, índice, filtro, reintento y vuelta a GlitchTip verificados. La migración nativa conserva los registros anteriores. [Corrida][prueba tags SDK] · [#69] |
 | Ingesta legacy por store | Recibir excepciones JSON planas y gzip por `store`, devolver el ID y rechazar un reintento duplicado. [ingesta] | JSON y gzip observados con el mismo proyecto y DSN. [Corrida][prueba store] | Ambas variantes verificadas en el reemplazo y JSON plano en base propia. [Corrida][prueba store] |
 | Límites y claves de ingesta | Aplicar límites de clave, proyecto y cuerpo, incluidas las codificaciones deflate, br y zstd que admite la referencia. [ingesta] · [proyectos] | Pendiente | Pendiente |
-| Anonimización y depuración de datos | Aplicar reglas de instancia y proyecto al recibir telemetría y consultar el resultado depurado en interfaces autenticadas. [configuración de instancia] · [administración de proyectos] | Pendiente | Pendiente · [#34] |
+| Anonimización y depuración de datos | Aplicar reglas de instancia y proyecto a las demás secciones de la telemetría y consultar el resultado depurado en interfaces autenticadas. [configuración de instancia] · [administración de proyectos] | Pendiente | Pendiente · [#34] |
 | CSP y reportes de seguridad del navegador | Configurar la URL del proyecto en `report-uri` y consultar el informe CSP. [CSP] · [ingesta] | Reporte `application/csp-report` y campos observados por API. [Corrida][prueba CSP] | URL, reporte de Chromium y lectura verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba CSP] |
 | Agrupación de errores Go | Mantener el issue al recibir de nuevo la misma excepción con el mismo DSN, separar una excepción distinta e ignorar el reintento del mismo ID. [Errores] · [eventos] | Agrupación predeterminada y excepción distinta observadas. [Corrida][prueba agrupación] | ID y recuento verificados con cada servicio como primer escritor. [Corrida][prueba agrupación] · [#39] |
 | Consulta por ID corto | Resolver un ID corto de issue en la organización elegida y abrir su detalle. [ID corto] | API autenticada observada con mayúsculas, minúsculas y una organización de control. [Corrida][prueba ID corto] | Lookup en portal y conservación del ID corto verificados en ambos sentidos sobre la misma base. [Corrida][prueba ID corto] · [#40] |
@@ -142,6 +143,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#66]: https://github.com/jerolan/good-sentry/issues/66
 [#67]: https://github.com/jerolan/good-sentry/issues/67
 [#68]: https://github.com/jerolan/good-sentry/issues/68
+[#69]: https://github.com/jerolan/good-sentry/issues/69
 [prueba siguiente release]: ../verify/replacement/issue-next-release-resolution-evidence.md
 [#61]: https://github.com/jerolan/good-sentry/issues/61
 [prueba moderación]: ../verify/replacement/issue-comment-moderation-evidence.md
@@ -192,6 +194,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba REST tags de issues]: ../verify/replacement/issue-tags-api-evidence.md
 [prueba portal tags]: ../verify/replacement/issue-portal-tags-evidence.md
 [prueba filtro tags]: ../verify/replacement/issue-tag-filter-evidence.md
+[prueba tags SDK]: ../verify/replacement/sdk-custom-tags-evidence.md
 [filtros de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/services.py
 [#41]: https://github.com/jerolan/good-sentry/issues/41
 [prueba ID corto]: ../verify/replacement/short-id-evidence.md

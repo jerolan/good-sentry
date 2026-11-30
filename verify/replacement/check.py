@@ -104,7 +104,7 @@ def seed_state():
     }
 
 
-def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release="", feature_tag=""):
+def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release="", feature_tag="", tags=None, verify_receipt=False):
     return subprocess.check_output([scratch / "fixture"], text=True, env={
         **os.environ,
         "SENTRY_DSN": state["dsn"],
@@ -114,6 +114,8 @@ def send_exception(state, environment="reference-test", *, variant="", retry="",
         "GOODSENTRY_FIXTURE_DEFAULT_FINGERPRINT": "1" if explicit_default else "",
         "GOODSENTRY_FIXTURE_RELEASE": release or "",
         "GOODSENTRY_FIXTURE_FEATURE_TAG": feature_tag,
+        "GOODSENTRY_FIXTURE_TAGS": json.dumps(tags or {}),
+        "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1" if verify_receipt else "",
         "GOODSENTRY_FIXTURE_NO_RELEASE": "1" if release is None else "",
 
     }).strip()
@@ -3044,6 +3046,113 @@ def verify_candidate_tag_filters(state, recurred=False):
     print("GoodSentry opened exact custom and release tags in the project and preserved other filters on clear.")
 
 
+custom_sdk_tags = {
+    "parity_feature": "sdk capture",
+    "authToken": "sample-sensitive-value",
+    "safe_token": "safe-value",
+    "author": "sample-writer",
+    "label": "sample@example.test",
+    "unicode_label": "é@exemple.test",
+    "tenant_code": "local-fictitious-code",
+    "billing_marker": "4111 1111 1111 1111",
+    "pem_marker": "-----BEGIN PRIVATE KEY-----\nfixture-only-text\n-----END PRIVATE KEY-----",
+}
+
+
+def configure_reference_tag_policy(project_id, policy):
+    path = f"/admin/projects/project/{project_id}/change/"
+    fields = AdminForm(request(path), "project_form").fields
+    assert "scrub_config" in fields
+    assert "first_event_0" in fields and "first_event_1" in fields
+    if not fields["first_event_0"] and not fields["first_event_1"]:
+        # The reference admin requires this split date/time even on a new project.
+        fields.update(first_event_0="2026-11-30", first_event_1="00:00:00")
+    fields.update(scrub_config=json.dumps(policy), _save="Save")
+    payload = urlencode(fields, doseq=True).encode()
+    with http.open(Request(base + path, data=payload, headers={"Referer": base + path}), timeout=5) as reply:
+        assert reply.status == 200
+        if urlsplit(reply.geturl()).path == path:
+            errors = re.findall(r'<ul class="errorlist[^"]*"[^>]*>(.*?)</ul>', reply.read().decode(), re.S)
+            messages = [html.unescape(re.sub(r"<[^>]+>", " ", error)).strip() for error in errors]
+            raise AssertionError("Reference did not save the tag policy: " + "; ".join(messages))
+    saved = AdminForm(request(path), "project_form").fields
+    assert json.loads(saved["scrub_config"]) == policy
+
+
+def check_reference_sdk_event_tags(state, fixture, event_id, count):
+    issue_id = grouping_reference_event(state, fixture, event_id)
+    path = f"/api/0/projects/{state['org']}/{fixture['slug']}/events/{event_id}/"
+    headers = release_bearer(state["token"])
+    event = json.loads(request(path, headers=headers))
+    observed = {tag["key"]: tag["value"] for tag in event["tags"]}
+    client = session_check.Browser(base)
+    summary = issue_tag_document(client, issue_tags_path(state, issue_id), headers)
+    for key, expected in fixture["tags"].items():
+        assert observed.get(key) == expected, (fixture["slug"], key, observed.get(key), expected)
+        assert [(value["value"], value["count"]) for value in summary[key]["topValues"]] == [(expected, count)]
+    return issue_id
+
+
+def seed_sdk_tag_roundtrip(state):
+    cases = (
+        ("tag-default", None, {"authToken": "[Filtered]", "label": "[Filtered]",
+                               "unicode_label": "[Filtered]",
+                               "billing_marker": "[Filtered]", "pem_marker": "[Filtered]"}),
+        ("tag-opt-out", {"enabled": False}, {}),
+        ("tag-empty-policy", {}, {}),
+        ("tag-override", {"enabled": True, "scrub_defaults": False, "sensitive_keys": ["tenant_code"],
+                          "safe_keys": ["authToken"], "placeholder": "[Hidden]"},
+         {"tenant_code": "[Hidden]", "billing_marker": "[Hidden]", "pem_marker": "[Hidden]"}),
+    )
+    state["sdk_tag_roundtrip"] = []
+    for slug, policy, differences in cases:
+        project = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+            "name": slug, "slug": slug, "platform": "go",
+        }))
+        if policy is not None:
+            configure_reference_tag_policy(project["id"], policy)
+        keys = json.loads(request(f"/api/0/projects/{state['org']}/{slug}/keys/"))
+        assert keys and keys[0]["dsn"].get("public"), "Reference fixture requires an SDK key"
+        fixture = {"id": project["id"], "slug": slug, "dsn": keys[0]["dsn"]["public"],
+                   "tags": {**custom_sdk_tags, **differences}}
+        fixture["reference_event"] = send_exception(fixture, "sdk-tags", tags=custom_sdk_tags, verify_receipt=True)
+        fixture["issue"] = check_reference_sdk_event_tags(state, fixture, fixture["reference_event"], 1)
+        state["sdk_tag_roundtrip"].append(fixture)
+    print("GlitchTip stored custom SDK tags under the global policy and explicit project overrides.")
+
+
+def verify_candidate_sdk_tag_roundtrip(state):
+    client = session_check.Browser(base)
+    headers = release_bearer(state["token"])
+    for fixture in state["sdk_tag_roundtrip"]:
+        issue_id = fixture["issue"]
+        path = f"/projects/{fixture['id']}/issues/{issue_id}"
+        event_id = send_exception(fixture, "sdk-tags", tags=custom_sdk_tags, verify_receipt=True)
+        assert send_exception(fixture, "sdk-tags", retry=event_id, tags=custom_sdk_tags) == event_id
+        issue_events = grouping_candidate_issues(fixture)
+        assert event_id in issue_events[issue_id], (fixture["slug"], event_id, issue_id, issue_events)
+        summary = issue_tag_document(client, issue_tags_path(state, issue_id), headers)
+        event = request(path + f"/events/{event_id}", headers=candidate_authorization())
+        panel = re.search(r'<section[^>]+aria-labelledby="event-tags-heading"[^>]*>(.*?)</section>', event, re.S)
+        assert panel, "GoodSentry occurrence did not show the captured SDK tags"
+        for key, expected in fixture["tags"].items():
+            assert [(value["value"], value["count"]) for value in summary[key]["topValues"]] == [(expected, 2)]
+            assert html.escape(expected, quote=False) in panel[1]
+            if expected != custom_sdk_tags[key]:
+                assert html.escape(custom_sdk_tags[key], quote=False) not in panel[1]
+        matches = search_candidate_issues(fixture["id"], "synthetic", tag_key="parity_feature", tag_value="sdk capture")
+        assert matches == {issue_id: 2}
+        fixture["candidate_event"] = event_id
+    print("GoodSentry stored and indexed custom tags under the same policies and counted each retry once.")
+
+
+def verify_sdk_tag_roundtrip_on_return(state):
+    for fixture in state["sdk_tag_roundtrip"]:
+        for origin in ("reference_event", "candidate_event"):
+            assert check_reference_sdk_event_tags(state, fixture, fixture[origin], 2) == fixture["issue"]
+    print("GlitchTip found both origins and the exact scrubbed tag aggregates after switching back.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -3070,6 +3179,7 @@ if phase == "reference":
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     seed_release_api(state)
     seed_issue_tag_api(state)
+    seed_sdk_tag_roundtrip(state)
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3115,6 +3225,7 @@ elif phase == "candidate":
     verify_issue_tag_api(state, candidate=True, recurred=True)
     verify_portal_issue_tags(state, recurred=True)
     verify_candidate_tag_filters(state, recurred=True)
+    verify_candidate_sdk_tag_roundtrip(state)
     verify_candidate_status_filters_after_event(state)
     verify_issue_order(state, candidate=True, recurred=True)
     verify_candidate_issue_status(state)
@@ -3192,6 +3303,7 @@ elif phase == "return":
     verify_issue_order(state, recurred=True)
     verify_issue_search_on_return(state)
     verify_reference_tag_filters(state, recurred=True)
+    verify_sdk_tag_roundtrip_on_return(state)
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

@@ -263,6 +263,7 @@ func parseEvent(content []byte) (event, error) {
 		Transaction json.RawMessage `json:"transaction"`
 		Culprit     json.RawMessage `json:"culprit"`
 		Fingerprint json.RawMessage `json:"fingerprint"`
+		Tags        json.RawMessage `json:"tags"`
 	}
 	if json.Unmarshal(content, &body) != nil || !validEventID(body.ID) {
 		return event{}, errInvalidEnvelope
@@ -289,6 +290,7 @@ func parseEvent(content []byte) (event, error) {
 		Details:     decodeEventDetails(body.Contexts, body.Breadcrumbs),
 		Environment: eventLabel(body.Environment),
 		Release:     eventLabel(body.Release),
+		Tags:        readSDKTags(body.Tags),
 		GoGrouping: goGroupingHints{
 			Default:  platform == "go" && usesDefault,
 			Location: location,

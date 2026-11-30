@@ -12,6 +12,7 @@ services:
   app:
     image: ${SMOKE_IMAGE:?}
     environment:
+      GLITCHTIP_PII_SCRUB_DEFAULT:
       DATABASE_URL: postgres://postgres:${SMOKE_PASSWORD:?}@postgres:5432/postgres
       GOODSENTRY_SIGNIN_PROXY_CIDRS: "172.16.0.0/12,10.147.0.0/16"
       PUBLIC_URL: http://127.0.0.1:${SMOKE_PORT:?}

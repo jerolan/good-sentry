@@ -26,7 +26,7 @@ class AdminForm(HTMLParser):
                 return
             if kind in ("checkbox", "radio") and "checked" not in attrs:
                 return
-            self.fields[name] = attrs.get("value", "")
+            self.fields[name] = attrs.get("value", "on" if kind in ("checkbox", "radio") else "")
         elif tag == "textarea" and name and "disabled" not in attrs:
             self.textarea = name
             self.fields[name] = ""

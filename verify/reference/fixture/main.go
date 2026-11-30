@@ -3,12 +3,14 @@ package main
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -28,9 +30,10 @@ func run(dsn string) error {
 		return errors.New("SENTRY_DSN must be an explicit HTTP 127.0.0.1 test DSN with a port and client key")
 	}
 
+	transport := &receiptTransport{RoundTripper: &http.Transport{}}
 	client := &http.Client{
 		Timeout:   10 * time.Second,
-		Transport: &http.Transport{},
+		Transport: transport,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -50,6 +53,15 @@ func run(dsn string) error {
 			return errors.New("GOODSENTRY_FIXTURE_EVENT_ID must be a 32-character hex event ID")
 		}
 	}
+	customTags := make(map[string]string)
+	if raw := os.Getenv("GOODSENTRY_FIXTURE_TAGS"); raw != "" {
+		if json.Unmarshal([]byte(raw), &customTags) != nil || customTags == nil {
+			return errors.New("GOODSENTRY_FIXTURE_TAGS must be a JSON object of tag strings")
+		}
+	}
+	if feature := os.Getenv("GOODSENTRY_FIXTURE_FEATURE_TAG"); feature != "" {
+		customTags["parity_feature"] = feature
+	}
 	if err := sentry.Init(sentry.ClientOptions{
 		Dsn:         dsn,
 		Environment: environment,
@@ -57,8 +69,8 @@ func run(dsn string) error {
 		ServerName:  "synthetic-backend",
 		HTTPClient:  client,
 		BeforeSend: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
-			if feature := os.Getenv("GOODSENTRY_FIXTURE_FEATURE_TAG"); feature != "" {
-				event.Tags = map[string]string{"parity_feature": feature}
+			if len(customTags) > 0 {
+				event.Tags = customTags
 			}
 			if omitRelease {
 				event.Release = ""
@@ -89,10 +101,29 @@ func run(dsn string) error {
 	if !sentry.Flush(10 * time.Second) {
 		return errors.New("timed out flushing SDK events")
 	}
+	if os.Getenv("GOODSENTRY_FIXTURE_VERIFY_RECEIPT") == "1" {
+		status := transport.status.Load()
+		if status < 200 || status >= 300 {
+			return fmt.Errorf("loopback SDK ingest returned HTTP %d", status)
+		}
+	}
 	fmt.Println(*id)
 	return nil
 }
 
 func captureSyntheticException(message string) *sentry.EventID {
 	return sentry.CaptureException(errors.New(message))
+}
+
+type receiptTransport struct {
+	http.RoundTripper
+	status atomic.Int32
+}
+
+func (transport *receiptTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := transport.RoundTripper.RoundTrip(request)
+	if response != nil {
+		transport.status.Store(int32(response.StatusCode))
+	}
+	return response, err
 }

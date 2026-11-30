@@ -38,7 +38,8 @@ type eventStore interface {
 }
 
 type nativeStore struct {
-	db *pgxpool.Pool
+	db       *pgxpool.Pool
+	tagScrub TagScrubPolicy
 }
 
 type project struct {
@@ -86,6 +87,7 @@ type event struct {
 	Environment string
 	Release     string
 	ReleaseLink bool
+	Tags        map[string]string
 	GoGrouping  goGroupingHints
 }
 
@@ -162,7 +164,8 @@ func (s *nativeStore) issues(ctx context.Context, projectID int64, options issue
 		AND ($5 = '' OR EXISTS (
 			SELECT 1 FROM events tagged LEFT JOIN releases r ON r.id = tagged.release_id
 			WHERE tagged.project_id = i.project_id AND tagged.issue_id = i.id
-				AND (($5 = 'environment' AND tagged.environment <> '' AND tagged.environment = $6)
+				AND (tagged.tags->>$5 = $6
+					OR ($5 = 'environment' AND tagged.environment <> '' AND tagged.environment = $6)
 					OR ($5 = 'release' AND r.version = $6))
 		))
 		GROUP BY i.id, i.title
@@ -209,10 +212,10 @@ func (s *nativeStore) event(ctx context.Context, projectID, issueID int64, id st
 	result := event{ID: id}
 	err := s.db.QueryRow(ctx, `
 		SELECT e.message, e.exception_type, e.frames, e.received_at, e.csp_report, e.event_details,
-			e.environment, COALESCE(r.version, ''), r.id IS NOT NULL
+			e.environment, COALESCE(r.version, ''), r.id IS NOT NULL, e.tags
 		FROM events e LEFT JOIN releases r ON r.id = e.release_id
 		WHERE e.project_id = $1 AND e.issue_id = $2 AND e.id = $3`, projectID, issueID, id).
-		Scan(&result.Message, &result.Type, &result.Frames, &result.ReceivedAt, &result.CSP, &result.Details, &result.Environment, &result.Release, &result.ReleaseLink)
+		Scan(&result.Message, &result.Type, &result.Frames, &result.ReceivedAt, &result.CSP, &result.Details, &result.Environment, &result.Release, &result.ReleaseLink, &result.Tags)
 	return result, err
 }
 
@@ -240,9 +243,9 @@ func (s *nativeStore) saveEvent(ctx context.Context, projectID int64, item event
 			return err
 		}
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO events (project_id, issue_id, id, message, exception_type, frames, csp_report, event_details, environment, release_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10::bigint, 0))
-			ON CONFLICT (project_id, id) DO NOTHING`, projectID, issueID, item.ID, item.Message, item.Type, item.Frames, item.CSP, item.Details, item.Environment, releaseID)
+			INSERT INTO events (project_id, issue_id, id, message, exception_type, frames, csp_report, event_details, environment, release_id, tags)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10::bigint, 0), $11)
+			ON CONFLICT (project_id, id) DO NOTHING`, projectID, issueID, item.ID, item.Message, item.Type, item.Frames, item.CSP, item.Details, item.Environment, releaseID, s.tagScrub.eventTags(item))
 		if err != nil {
 			return err
 		}
