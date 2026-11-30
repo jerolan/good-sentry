@@ -3446,7 +3446,7 @@ def verify_frame_search(state, phase):
     print(f"Stack basename search verified over the public issue list during {phase}.")
 
 
-def hard_pause_fixture_project(org, team, slug):
+def ingest_fixture_project(org, team, slug):
     project = json.loads(request(f"/api/0/teams/{org}/{team}/projects/", 201, payload={
         "name": slug, "slug": slug, "platform": "go",
     }))
@@ -3487,7 +3487,7 @@ def verify_hard_pause(state, phase):
                 org = document["slug"]
                 org_id = json.loads(request(f"/api/0/organizations/{org}/"))["id"]
                 team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "pause-team"}))["slug"]
-            fixture = hard_pause_fixture_project(org, team, "pause-" + mode)
+            fixture = ingest_fixture_project(org, team, "pause-" + mode)
             fixture["mode"] = mode
             fixture["before"] = send_exception(fixture, "pause-before", verify_receipt=True)
             fixture["issue"] = grouping_reference_event({**state, "org": org}, fixture, fixture["before"])
@@ -3497,7 +3497,7 @@ def verify_hard_pause(state, phase):
             else:
                 configure_hard_pause_organization(org_id, mode)
             state["hard_pause"].append(fixture)
-        state["hard_pause_control"] = hard_pause_fixture_project(state["org"], "backend", "pause-control")
+        state["hard_pause_control"] = ingest_fixture_project(state["org"], "backend", "pause-control")
 
     for fixture in state["hard_pause"]:
         responses = {}
@@ -3531,7 +3531,7 @@ def verify_hard_pause(state, phase):
     print(f"Hard pause preserved prior records and allowed the active control project in {phase}.")
 
 
-def read_compressed_reference(state, fixture, transport, event_id, marker):
+def read_wire_capture_reference(state, fixture, transport, event_id, marker):
     if transport == "security":
         return read_glitchtip_csp(state, marker, fixture["slug"])
     grouping_reference_event(state, fixture, event_id)
@@ -3542,7 +3542,7 @@ def read_compressed_reference(state, fixture, transport, event_id, marker):
     return event_id
 
 
-def read_compressed_candidate(fixture, transport, event_id, marker):
+def read_wire_capture_candidate(fixture, transport, event_id, marker):
     root = f"/projects/{fixture['id']}"
     title = csp_title(marker) if transport == "security" else "local wire " + marker
     headers = candidate_authorization()
@@ -3562,7 +3562,7 @@ def read_compressed_candidate(fixture, transport, event_id, marker):
     return ids[0]
 
 
-def verify_compressed_totals(state, fixture, phase):
+def verify_wire_capture_totals(state, fixture, phase):
     expected = {event_id for _, event_id, _ in fixture["events"]}
     if phase == "candidate":
         issues = grouping_candidate_issues(fixture)
@@ -3573,6 +3573,81 @@ def verify_compressed_totals(state, fixture, phase):
     assert len(issues) == len(expected) and all(int(issue["count"]) == 1 for issue in issues)
 
 
+def seed_partial_throttle(state):
+    fixtures = []
+    for mode, org_rate, project_rate, retry in (("project", 0, 43, "115"), ("organization", 40, 0, "97"), ("both", 40, 43, "115")):
+        organization = json.loads(request("/api/0/organizations/", 201, payload={"name": f"Partial Rate {mode}"}))
+        org = organization["slug"]
+        org_id = json.loads(request(f"/api/0/organizations/{org}/"))["id"]
+        team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "rate-team"}))["slug"]
+        fixture = ingest_fixture_project(org, team, "partial-" + mode)
+        fixture.update(mode=mode, events=[], retry_after=retry)
+        marker = "partialbefore-" + mode
+        event_id, status, _, _ = send_ingest(fixture, "envelope", marker)
+        assert status == 200, (mode, status)
+        scoped = {**state, "org": org}
+        assert read_wire_capture_reference(scoped, fixture, "envelope", event_id, marker) == event_id
+        fixture["events"].append(["envelope", event_id, marker])
+        if org_rate:
+            path = f"/admin/organizations_ext/organization/{org_id}/change/"
+            fields = AdminForm(request(path), "organization_form").fields
+            fields["event_throttle_rate"] = str(org_rate)
+            saved = save_reference_admin_fields(path, "organization_form", fields)
+            assert saved["event_throttle_rate"] == str(org_rate)
+        if project_rate:
+            saved = configure_reference_project(fixture["id"], {"event_throttle_rate": str(project_rate)})
+            assert saved["event_throttle_rate"] == str(project_rate)
+        fixtures.append(fixture)
+    return fixtures
+
+
+def verify_partial_throttle(state, phase):
+    if phase == "reference":
+        state["partial_throttle"] = seed_partial_throttle(state)
+    transports = ("envelope", "store", "security")
+    rejected_transports = set()
+    for fixture in state["partial_throttle"]:
+        scoped = {**state, "org": fixture["org"]}
+        mode = fixture["mode"]
+        if phase == "return":
+            for transport, event_id, marker in fixture["events"]:
+                assert read_wire_capture_reference(scoped, fixture, transport, event_id, marker) == event_id
+            verify_wire_capture_totals(scoped, fixture, phase)
+            continue
+        if phase == "candidate":
+            for transport, event_id, marker in fixture["events"]:
+                assert read_wire_capture_candidate(fixture, transport, event_id, marker) == event_id
+        accepted = 0
+        rejected = {}
+        for i in range(30):
+            transport = transports[i % len(transports)]
+            marker = f"partial{phase}-{mode}-{transport}-{i}"
+            event_id, status, headers, body = send_ingest(fixture, transport, marker)
+            if status == 429:
+                assert headers.get("Retry-After") == fixture["retry_after"], (mode, transport, headers.get("Retry-After"))
+                response = (headers.get_content_type(), body)
+                expected = (("text/html", "Too Many Requests") if transport == "envelope" else
+                            ("application/json", '{"message": "Please retry later"}'))
+                assert response == expected, (mode, transport, response)
+                rejected[transport] = rejected.get(transport, 0) + 1
+                continue
+            assert status == (201 if transport == "security" else 200), (mode, transport, status)
+            if phase == "candidate":
+                observed = read_wire_capture_candidate(fixture, transport, event_id, marker)
+            else:
+                observed = read_wire_capture_reference(scoped, fixture, transport, event_id, marker)
+            fixture["events"].append([transport, observed, marker])
+            accepted += 1
+        print(f"Partial throttle in {phase}, {mode}: accepted {accepted}/30; rejected {rejected}; Retry-After {fixture['retry_after']}")
+        assert accepted and rejected, (phase, mode, accepted, rejected)
+        rejected_transports.update(rejected)
+        verify_wire_capture_totals(scoped, fixture, phase)
+    if phase == "return":
+        print("GlitchTip read the exact partial-throttle captures written by both services.")
+    else:
+        assert rejected_transports == set(transports), (phase, rejected_transports)
+
+
 def verify_compressed_roundtrip(state, phase):
     for codec, formats in COMPRESSION_FORMATS.items():
         verify_compressed_codec(state, phase, codec, formats)
@@ -3580,21 +3655,21 @@ def verify_compressed_roundtrip(state, phase):
 
 def verify_compressed_codec(state, phase, codec, formats):
     if phase == "reference":
-        state[codec] = hard_pause_fixture_project(state["org"], "backend", codec + "-wire")
+        state[codec] = ingest_fixture_project(state["org"], "backend", codec + "-wire")
         state[codec]["statuses"] = {}
         state[codec]["events"] = []
     fixture = state[codec]
 
     if phase == "return":
         for transport, event_id, marker in fixture["events"]:
-            assert read_compressed_reference(state, fixture, transport, event_id, marker) == event_id
-        verify_compressed_totals(state, fixture, phase)
+            assert read_wire_capture_reference(state, fixture, transport, event_id, marker) == event_id
+        verify_wire_capture_totals(state, fixture, phase)
         print(f"GlitchTip read both generations of {codec} captures after switching back.")
         return
 
     if phase == "candidate":
         for transport, event_id, marker in fixture["events"]:
-            assert read_compressed_candidate(fixture, transport, event_id, marker) == event_id
+            assert read_wire_capture_candidate(fixture, transport, event_id, marker) == event_id
     statuses = {}
     for transport in ("envelope", "store", "security"):
         for encoding in (*formats, "invalid-" + codec):
@@ -3608,15 +3683,15 @@ def verify_compressed_codec(state, phase, codec, formats):
             if encoding in formats:
                 assert status == (201 if transport == "security" else 200), (transport, encoding, status)
                 if phase == "reference":
-                    observed = read_compressed_reference(state, fixture, transport, event_id, marker)
+                    observed = read_wire_capture_reference(state, fixture, transport, event_id, marker)
                 else:
-                    observed = read_compressed_candidate(fixture, transport, event_id, marker)
+                    observed = read_wire_capture_candidate(fixture, transport, event_id, marker)
                 fixture["events"].append([transport, observed, marker])
             else:
                 assert status == 400, (transport, encoding, status)
     if phase == "reference":
         fixture["statuses"] = statuses
-    verify_compressed_totals(state, fixture, phase)
+    verify_wire_capture_totals(state, fixture, phase)
     print(f"{codec} wire outcomes in {phase}: {statuses}")
 
 
@@ -3653,6 +3728,7 @@ if phase == "reference":
     verify_frame_search(state, "reference")
     verify_hard_pause(state, "reference")
     verify_compressed_roundtrip(state, "reference")
+    verify_partial_throttle(state, "reference")
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3708,6 +3784,7 @@ elif phase == "candidate":
     verify_frame_search(state, "candidate")
     verify_hard_pause(state, "candidate")
     verify_compressed_roundtrip(state, "candidate")
+    verify_partial_throttle(state, "candidate")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
     by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
@@ -3804,6 +3881,7 @@ elif phase == "return":
     verify_frame_search(state, "return")
     verify_hard_pause(state, "return")
     verify_compressed_roundtrip(state, "return")
+    verify_partial_throttle(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

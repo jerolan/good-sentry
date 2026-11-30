@@ -9,6 +9,8 @@ import (
 	"errors"
 	"html/template"
 	"log"
+	"math"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -538,13 +540,28 @@ const (
 	cspReportTransport
 )
 
-func writeIngestPause(w http.ResponseWriter, transport ingestTransport) {
+func (p project) intakeRetrySeconds() int {
+	rate := max(p.OrganizationDropRate, p.IngestDropRate)
+	if p.OrganizationIngestPaused || rate >= 100 {
+		return 600
+	}
+	if dropAtRate(p.OrganizationDropRate) || dropAtRate(p.IngestDropRate) {
+		return int(math.Ceil(0.02 * math.Pow(float64(rate), 2.3)))
+	}
+	return 0
+}
+
+func dropAtRate(rate int) bool {
+	return rate > 0 && rand.IntN(101) <= rate
+}
+
+func writeIngestThrottle(w http.ResponseWriter, transport ingestTransport, retrySeconds int) {
 	contentType, body := "text/html; charset=utf-8", "Too Many Requests"
 	if transport != envelopeTransport {
 		contentType, body = "application/json", `{"message": "Please retry later"}`
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Retry-After", "600")
+	w.Header().Set("Retry-After", strconv.Itoa(retrySeconds))
 	w.WriteHeader(http.StatusTooManyRequests)
 	_, _ = w.Write([]byte(body))
 }
@@ -571,8 +588,8 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 		readError(w, r, "authenticate envelope", err)
 		return
 	}
-	if selectedProject.IngestPaused {
-		writeIngestPause(w, transport)
+	if retrySeconds := selectedProject.intakeRetrySeconds(); retrySeconds != 0 {
+		writeIngestThrottle(w, transport, retrySeconds)
 		return
 	}
 	payload, err := readIngestPayload(w, r)

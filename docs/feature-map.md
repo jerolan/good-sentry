@@ -57,7 +57,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Ingesta con deflate | Recibir envelope, store y CSP comprimidos con deflate envuelto en zlib o crudo. [ingesta] | Ambas formas aceptadas, flujos inválidos rechazados con 400. [Corrida][prueba deflate] | Ocurrencias consultadas en nativo y en ambos sentidos sobre la misma base, URL y DSN. [Corrida][prueba deflate] · [#76] |
 | Ingesta con Brotli | Recibir envelope, store y CSP con la codificación HTTP br. [ingesta] | HTTP 200 en envelope y store, 201 en CSP y 400 con un flujo malformado. [Corrida][prueba Brotli] | Las ocurrencias esperadas conservaron su ID tras reiniciar y después de alternar los servicios sobre la misma base, URL y DSN. [Corrida][prueba Brotli] · [#77] |
 | Ingesta con Zstandard | Recibir envelope, store y CSP con la codificación HTTP zstd. [ingesta] | HTTP 200 en envelope y store, 201 en CSP y 400 con un flujo malformado. [Corrida][prueba Zstandard] | Las ocurrencias esperadas conservaron su ID tras reiniciar y después de alternar sobre la misma base, URL y DSN. La candidata limita la ventana del decodificador a 8 MiB. [Corrida][prueba Zstandard] · [#78] |
-| Límites y claves de ingesta | Aplicar cuotas por clave, tasas parciales y límites de cuerpo. [ingesta] · [proyectos] | Pendiente | Pendiente · [#33] |
+| Tasas parciales de ingesta | Respetar las tasas existentes de proyecto y organización antes de procesar envelope, store y CSP. [ingesta] · [proyectos] | Se observaron aceptaciones y HTTP 429 con Retry-After de 97 s para tasa de organización de 40 y 115 s si el proyecto tenía tasa de 43. [Corrida][prueba tasas parciales] | Respuestas, ocurrencias exactas y pausa completa verificadas al alternar sobre la misma base, URL y DSN. [Corrida][prueba tasas parciales] · [#79] |
+| Límites y claves de ingesta | Comprobar el contrato de cuotas por clave y los límites de cuerpo. [ingesta] · [proyectos] | Pendiente | Pendiente · [#33] |
 | Anonimización y depuración de datos | Aplicar reglas de instancia y proyecto a las demás secciones de la telemetría y consultar el resultado depurado en interfaces autenticadas. [configuración de instancia] · [administración de proyectos] | Pendiente | Pendiente · [#34] |
 | CSP y reportes de seguridad del navegador | Configurar la URL del proyecto en `report-uri` y consultar el informe CSP. [CSP] · [ingesta] | Reporte `application/csp-report` y campos observados por API. [Corrida][prueba CSP] | URL, reporte de Chromium y lectura verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba CSP] |
 | Agrupación de errores Go | Mantener el issue al recibir de nuevo la misma excepción con el mismo DSN, separar una excepción distinta e ignorar el reintento del mismo ID. [Errores] · [eventos] | Agrupación predeterminada y excepción distinta observadas. [Corrida][prueba agrupación] | ID y recuento verificados con cada servicio como primer escritor. [Corrida][prueba agrupación] · [#39] |
@@ -217,6 +218,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba depuración frames]: ../verify/replacement/sdk-frame-scrub-evidence.md
 [prueba búsqueda frames]: ../verify/replacement/issue-frame-search-evidence.md
 [prueba pausa ingesta]: ../verify/replacement/ingest-hard-pause-evidence.md
+[prueba tasas parciales]: ../verify/replacement/ingest-partial-throttle-evidence.md
+[#79]: https://github.com/jerolan/good-sentry/issues/79
 [prueba deflate]: ../verify/replacement/ingest-deflate-evidence.md
 [prueba Brotli]: ../verify/replacement/ingest-brotli-evidence.md
 [prueba Zstandard]: ../verify/replacement/ingest-zstd-evidence.md

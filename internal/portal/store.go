@@ -43,14 +43,16 @@ type nativeStore struct {
 }
 
 type project struct {
-	ID           int64
-	Name         string
-	WebhookURL   string
-	IngestPaused bool
-	Organization string
-	TeamNames    string
-	Slug         string
-	Platform     string
+	ID                       int64
+	Name                     string
+	WebhookURL               string
+	OrganizationIngestPaused bool
+	OrganizationDropRate     int
+	IngestDropRate           int
+	Organization             string
+	TeamNames                string
+	Slug                     string
+	Platform                 string
 }
 
 type issueListOptions struct {

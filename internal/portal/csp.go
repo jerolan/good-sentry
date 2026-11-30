@@ -42,8 +42,8 @@ func (p *portal) captureCSP(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "authenticate CSP report", err)
 		return
 	}
-	if project.IngestPaused {
-		writeIngestPause(w, cspReportTransport)
+	if retrySeconds := project.intakeRetrySeconds(); retrySeconds != 0 {
+		writeIngestThrottle(w, cspReportTransport, retrySeconds)
 		return
 	}
 
