@@ -65,7 +65,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Registro manual de releases | Registrar una versión y su referencia opcional en un proyecto antes del primer evento. Conservar la fecha y asociar el evento cuando llegue. [releases] | Registro y reintento sin duplicado observados. [Corrida][prueba release manual] | Portal, metadatos y asociación verificados en modo nativo y sobre la misma base. [Corrida][prueba release manual] · [#45] |
 | Deploys de una release | Registrar y consultar entorno, enlace y tiempos del deploy. Comprobar su inclusión en el recuento de la release. [releases] | Registro, catálogo y contador observados. [Corrida][prueba deploy] | Portal nativo y compartido verificados, con ambos registros y recuento conservados tras volver a GlitchTip. [Corrida][prueba deploy] · [#46] |
 | Commits de una release | Asociar, consultar y reemplazar una lista ordenada de commits con mensaje y autor opcional. Conservar el resto de la release. [releases] | Lista y contador observados. [Corrida][prueba commits] | Portal nativo y compartido verificados. GlitchTip leyó el reemplazo y conservó los dos deploys. [Corrida][prueba commits] · [#47] |
-| Administración de releases | Editar releases por proyecto u organización y asociar repositorios. [CLI] · [releases] · [repositorios] | Pendiente | Pendiente · [#18] |
+| Repositorios de una organización | Registrar y listar repositorios con URL y metadatos de proveedor. Mostrar la asociación de una release. [repositorios] · [releases] | Catálogo REST, duplicado HTTP 409 y asociación mediante el administrador observados. [Corrida][prueba repositorios] | Catálogo compartido en ambas direcciones y lectura de la asociación verificados. Asignación nativa verificada. [Corrida][prueba repositorios] · [#48] |
+| Administración de releases | Editar releases por proyecto u organización y asociar repositorios en almacenamiento compartido. [CLI] · [releases] · [repositorios] | El detalle REST de una release vinculada devolvió HTTP 500 en la referencia. [Corrida][prueba repositorios] | Pendiente edición y reemplazo con escritura de asociación que conserve las lecturas públicas. [#18] |
 
 ## Rendimiento, logs y disponibilidad
 
@@ -113,6 +114,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba repositorios]: ../verify/replacement/release-repository-evidence.md
+[#48]: https://github.com/jerolan/good-sentry/issues/48
 [prueba commits]: ../verify/replacement/release-commits-evidence.md
 [#47]: https://github.com/jerolan/good-sentry/issues/47
 [prueba deploy]: ../verify/replacement/release-deploy-evidence.md

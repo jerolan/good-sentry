@@ -13,10 +13,12 @@ import (
 )
 
 type projectRelease struct {
-	Version    string
-	CreatedAt  time.Time
-	Ref        string
-	ReleasedAt *time.Time
+	Version        string
+	CreatedAt      time.Time
+	Ref            string
+	ReleasedAt     *time.Time
+	RepositoryID   int64
+	RepositoryName string
 }
 
 type releaseRegistration struct {
@@ -27,9 +29,11 @@ type releaseRegistration struct {
 
 func (s *nativeStore) projectReleases(ctx context.Context, projectID int64, version string) ([]projectRelease, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT r.version, r.created_at, r.ref, r.released_at FROM release_projects rp
+		SELECT r.version, r.created_at, r.ref, r.released_at, COALESCE(src.id, 0), COALESCE(src.name, '')
+		FROM release_projects rp
 		JOIN projects p ON p.id = rp.project_id
 		JOIN releases r ON r.id = rp.release_id AND r.organization_id = p.organization_id
+		LEFT JOIN repositories src ON src.id = r.repository_id AND src.organization_id = r.organization_id
 		WHERE p.id = $1 AND ($2 = '' OR r.version = $2)
 		ORDER BY r.created_at DESC, r.id DESC`, projectID, version)
 	if err != nil {
@@ -40,9 +44,11 @@ func (s *nativeStore) projectReleases(ctx context.Context, projectID int64, vers
 
 func (s *glitchTipV7Store) projectReleases(ctx context.Context, projectID int64, version string) ([]projectRelease, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT r.version, r.created, COALESCE(r.ref, ''), r.released FROM releases_release_projects rp
+		SELECT r.version, r.created, COALESCE(r.ref, ''), r.released, COALESCE(src.id, 0), COALESCE(src.name, '')
+		FROM releases_release_projects rp
 		JOIN projects_project p ON p.id = rp.project_id
 		JOIN releases_release r ON r.id = rp.release_id AND r.organization_id = p.organization_id
+		LEFT JOIN sourcecode_repository src ON src.id = r.repository_id AND src.organization_id = r.organization_id
 		WHERE p.id = $1 AND ($2 = '' OR r.version = $2)
 		ORDER BY r.created DESC, r.id DESC`, projectID, version)
 	if err != nil {
@@ -141,14 +147,25 @@ func (p *portal) showReleases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	canAssignRepository := version != "" && p.managedProjects != nil
+	var repositories []repository
+	if canAssignRepository {
+		repositories, err = p.repositories(r.Context(), projectID)
+		if err != nil {
+			readError(w, r, "list organization repositories", err)
+			return
+		}
+	}
 	render(w, "releases", struct {
-		Project     project
-		Items       []projectRelease
-		Version     string
-		CanRegister bool
-		Deploys     []releaseDeployment
-		Commits     releaseCommitList
-	}{selected, items, version, canRegister, deploys, commits})
+		Project             project
+		Items               []projectRelease
+		Version             string
+		CanRegister         bool
+		Deploys             []releaseDeployment
+		Commits             releaseCommitList
+		CanAssignRepository bool
+		Repositories        []repository
+	}{selected, items, version, canRegister, deploys, commits, canAssignRepository, repositories})
 }
 
 func (s *nativeStore) createRelease(ctx context.Context, projectID int64, release releaseRegistration) error {

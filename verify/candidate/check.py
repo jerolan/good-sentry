@@ -344,6 +344,41 @@ def verify_native_release_commits(detail):
     assert "native-initial" not in page and "<td>native-stage</td>" in page
     print("Native release preserved replacement commits alongside its deployment.")
 
+def observe_native_repository(release):
+    project = release["project"]
+    name = "example/native"
+    path = project + "/repositories"
+    data = urlencode({"name": name, "url": "https://code.example.test/native",
+                      "provider": json.dumps({"id": "local-git", "name": "Local Git"})}).encode()
+    status, headers, _ = request(path, data)
+    assert status == 303 and headers["Location"] == path
+    assert request(path, data)[0] == 409
+    body = get(path)
+    assert "Local Git" in body and "https://code.example.test/native" in body
+    repo_id = re.search(r'<li data-repository-id="([0-9]+)">\s*<strong>example/native</strong>', body).group(1)
+    assign = project + "/releases/repository"
+    version = {"version": release["version"]}
+    association = urlencode({**version, "repository_id": repo_id}).encode()
+    status, headers, _ = request(assign, association)
+    assert status == 303
+    state = {"catalog": path, "name": name, "id": repo_id, "detail": headers["Location"]}
+    assert request(assign, urlencode(version).encode())[0] == 400
+    verify_native_repository(state)
+    assert request(assign, urlencode({**version, "repository_id": ""}).encode())[0] == 303
+    assert f">{name}</a>" not in get(state["detail"])
+    assert request(assign, association)[0] == 303
+    return state
+
+
+def verify_native_repository(state):
+    body = get(state["catalog"])
+    assert re.search(r'<li data-repository-id="' + state["id"] + r'">\s*<strong>' + state["name"], body)
+    detail = get(state["detail"])
+    assert f'>{state["name"]}</a>' in detail
+    assert 'data-commit-id="native-final"' in detail and "<td>native-stage</td>" in detail
+    print("Native repository association retained the release commit and deployment.")
+
+
 def send_stackless_occurrence(project):
     dsn = urlsplit(project_dsn(project))
     event_id = uuid4().hex
@@ -540,9 +575,10 @@ if phase == "create":
     manual = observe_native_manual_release()
     deployment = observe_native_deployment(manual)
     commits = observe_native_release_commits(manual)
+    repository = observe_native_repository(manual)
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -568,5 +604,6 @@ elif phase == "verify":
     verify_native_manual_release(state["manual_release"])
     verify_native_deployment(state["deployment"])
     verify_native_release_commits(state["commits"])
+    verify_native_repository(state["repository"])
 else:
     raise SystemExit("Unknown phase")

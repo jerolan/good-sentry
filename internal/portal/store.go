@@ -20,6 +20,7 @@ type eventStore interface {
 	projectReleases(context.Context, int64, string) ([]projectRelease, error)
 	releaseDeployments(context.Context, int64, string) ([]releaseDeployment, error)
 	releaseCommits(context.Context, int64, string) (releaseCommitList, error)
+	repositories(context.Context, int64) ([]repository, error)
 	projectEnvironments(context.Context, int64, environmentVisibility) ([]projectEnvironment, error)
 	issueOrganizations(context.Context) ([]issueOrganization, error)
 	lookupIssue(context.Context, string, string, int64) (issueLocation, error)

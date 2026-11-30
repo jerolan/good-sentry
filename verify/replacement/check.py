@@ -16,6 +16,7 @@ from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_ope
 from uuid import uuid4
 
 import session_check
+from reference_admin import AdminForm
 
 
 phase, base, run, scratch = sys.argv[1:]
@@ -65,13 +66,17 @@ def wait_for(path, expected):
     raise AssertionError(f"{path} did not become ready with HTTP {expected}")
 
 
-def seed_state():
-    wait_for("/_health/", 200)
+def sign_in_reference():
     request("/_allauth/browser/v1/auth/session", 401)
     request("/_allauth/browser/v1/auth/login", payload={
         "email": "reference@example.com",
         "password": (run / "admin-password").read_text().strip(),
     })
+
+
+def seed_state():
+    wait_for("/_health/", 200)
+    sign_in_reference()
     org = json.loads(request("/api/0/organizations/", 201, payload={"name": "Replacement"}))["slug"]
     team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "backend"}))["slug"]
     target_team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={
@@ -88,7 +93,7 @@ def seed_state():
     dsn = keys[0]["dsn"]["public"]
     assert urlsplit(dsn).path == "/" + str(projects[project_slug])
     token = json.loads(request("/api/0/api-tokens/", 201, payload={
-        "scopes": ["event:read", "project:read", "project:releases", "team:read"],
+        "scopes": ["event:read", "project:read", "project:releases", "team:read", "org:read"],
         "label": "replacement verifier",
     }))["token"]
     return {
@@ -1194,6 +1199,114 @@ def verify_release_commits_on_return(state):
     print(f"GlitchTip read {len(result)} updated commits on {version} alongside both deployments")
 
 
+def reference_repos(state, org):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    result = json.loads(request(f"/api/0/organizations/{org}/repos/", headers=headers))
+    return {repo["name"]: repo for repo in result}
+
+
+def seed_release_repository(state):
+    old = {"name": "example/reference", "url": "https://code.example.test/reference",
+           "provider": {"id": "gitlab", "name": "GitLab"}}
+    route = f"/api/0/organizations/{state['org']}/repos/"
+    old.update(json.loads(request(route, 201, payload=old)))
+    request(route, 409, payload={"name": old["name"]})
+    assert reference_repos(state, state["org"])[old["name"]]["status"] == "active"
+    control_org = state["lookup_control_org"]
+    control_team = json.loads(request(f"/api/0/organizations/{control_org}/teams/", 201, payload={"slug": "repo-control"}))
+    target = json.loads(request(f"/api/0/teams/{control_org}/{control_team['slug']}/projects/", 201, payload={
+        "name": "Repository Control", "slug": "repository-control", "platform": "go",
+    }))
+    other = json.loads(request(f"/api/0/organizations/{control_org}/repos/", 201, payload={"name": "example/control"}))
+    assert old["name"] not in reference_repos(state, control_org)
+
+    org = state["org"]
+    project = json.loads(request(f"/api/0/teams/{org}/backend/projects/", 201, payload={
+        "name": "Repository Release Fixture", "slug": "repository-release-fixture", "platform": "go",
+    }))
+    version = "repository-read@1.0"
+    request(f"/api/0/projects/{org}/{project['slug']}/releases/", 201, payload={
+        "version": version, "ref": "refs/tags/repository-read-1",
+    })
+    admin = request("/admin/releases/release/?" + urlencode({"q": "Repository Release Fixture"}))
+    edit = re.search(r'<a href="(/admin/releases/release/[0-9]+/change/)[^"]*">' + re.escape(version) + r"</a>", admin)
+    assert edit, "Reference release admin did not expose an edit form for the fixture"
+    path = edit.group(1)
+    document = request(path)
+    fields = AdminForm(document, "release_form").fields
+    assert re.search(r'<option value="' + re.escape(old["id"]) + r'"[^>]*>' + re.escape(old["name"]), document)
+    fields["repository"] = old["id"]
+    fields["data"] = json.dumps({"fixture": "repository-read"})
+    fields["_save"] = "Save"
+    payload = urlencode(fields, doseq=True).encode()
+    with http.open(Request(base + path, data=payload, headers={"Referer": base + path}), timeout=5) as reply:
+        assert reply.status == 200
+        if urlsplit(reply.geturl()).path == path:
+            document = reply.read().decode()
+            errors = re.findall(r'<ul class="errorlist[^"]*"[^>]*>(.*?)</ul>', document, re.S)
+            raise AssertionError("Reference admin did not save the release: " + " ".join(re.sub(r"<[^>]+>", "", err).strip() for err in errors))
+    selected = AdminForm(request(path), "release_form").fields.get("repository")
+    assert selected == [old["id"]], f"Expected repository {old['id']}; reference selected {selected}"
+    state["repositories"] = {
+        "reference": old, "project_control": target["id"], "repo_control": other,
+        "admin_path": path, "version": version, "project": project["id"],
+    }
+    print(f"GlitchTip admin linked repository {old['id']} to {version}")
+
+
+def candidate_repo_id(page, name):
+    row = next(entry for entry in re.findall(r'<li data-repository-id="([^"]+)">(.*?)</li>', page, re.S) if name in entry[1])
+    return row
+
+
+def verify_candidate_release_repository(state):
+    sample = state["repositories"]
+    group = state["manual_release"]
+    path = f"/projects/{group['id']}"
+    headers = candidate_authorization()
+    catalog = html.unescape(request(path + "/repositories", headers=headers))
+    assert 'id="repository-name"' in catalog, "GoodSentry had no repository registration form"
+    source = sample["reference"]
+    repo_id, row = candidate_repo_id(catalog, source["name"])
+    assert repo_id == source["id"] and source["url"] in row and "GitLab" in row
+    other_catalog = request(f"/projects/{sample['project_control']}/repositories", headers=headers)
+    assert source["name"] not in other_catalog and "example/control" in other_catalog
+
+    candidate = {"name": "example/candidate", "url": "https://code.example.test/candidate",
+                 "provider": {"id": "local-git", "name": "Local Git"}}
+    data = urlencode({**candidate, "provider": json.dumps(candidate["provider"])}).encode()
+    form = Request(base + path + "/repositories", data=data, headers=headers)
+    with http.open(form, timeout=5) as reply:
+        new_catalog = html.unescape(reply.read().decode())
+    candidate["id"], row = candidate_repo_id(new_catalog, candidate["name"])
+    assert candidate["url"] in row and "Local Git" in row
+    try:
+        http.open(form, timeout=5)
+        raise AssertionError("Duplicate repository registration did not return 409")
+    except HTTPError as error:
+        assert error.code == 409
+
+    linked_detail = f"/projects/{sample['project']}/releases?" + urlencode({"version": sample["version"]})
+    page = html.unescape(request(linked_detail, headers=headers))
+    assert f">{source['name']}</a>" in page
+    assert 'name="repository_id"' not in page
+    sample["candidate"] = candidate
+    print(f"GoodSentry read the reference association and registered repository {candidate['id']}")
+
+
+def verify_release_repository_on_return(state):
+    sample = state["repositories"]
+    candidate = sample["candidate"]
+    repos = reference_repos(state, state["org"])
+    assert all(repos[candidate["name"]][field] == candidate[field] for field in ("id", "name", "url", "provider"))
+    assert sample["reference"]["name"] in repos
+    assert candidate["name"] not in reference_repos(state, state["lookup_control_org"])
+    sign_in_reference()
+    admin_fields = AdminForm(request(sample["admin_path"]), "release_form").fields
+    assert admin_fields["repository"] == [sample["reference"]["id"]]
+    print(f"GlitchTip read replacement repository {candidate['id']} alongside its existing catalog and association")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -1211,6 +1324,7 @@ if phase == "reference":
     seed_manual_release(state)
     seed_release_deployment(state)
     seed_release_commits(state)
+    seed_release_repository(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
@@ -1235,6 +1349,7 @@ elif phase == "candidate":
     verify_candidate_manual_release(state)
     verify_candidate_release_deployment(state)
     verify_candidate_release_commits(state)
+    verify_candidate_release_repository(state)
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
@@ -1280,6 +1395,7 @@ elif phase == "return":
     verify_environment_filter_on_return(state)
     verify_issue_status_on_return(state)
     verify_sdk_release_on_return(state)
+    verify_release_repository_on_return(state)
     verify_manual_release_on_return(state)
     verify_release_deployment_on_return(state)
     verify_release_commits_on_return(state)

@@ -132,7 +132,7 @@ def verify_candidate(base, state):
     assert "captureSyntheticException" in browser.request(issue_path + "/events/" + event_id)[1]
 
     control = f"/projects/{state['projects']['synthetic-backend']}"
-    for path in (control, control + "/environments", control + "/releases"):
+    for path in (control, control + "/environments", control + "/releases", control + "/repositories"):
         browser.request(path, 404)
     other = state["grouping"]["reference"]
     browser.request(f"/projects/{other['id']}/issues/{other['issue_id']}", 404)
@@ -143,6 +143,10 @@ def verify_candidate(base, state):
     browser.request(project + "/releases", 403, method="POST", form={"version": "local-only"})
     browser.request(project + "/releases/deploys", 403, method="POST", form={"version": "local-only"})
     browser.request(project + "/releases/commits", 403, method="POST", form={"version": "local-only", "commits": "[]"})
+    catalog = browser.request(project + "/repositories")[1]
+    assert 'id="repository-name"' not in catalog
+    browser.request(project + "/repositories", 403, method="POST", form={"name": "Local scope check"})
+    browser.request(project + "/releases/repository", 403, method="POST", form={"version": "local-only"})
     browser.request("/logout", method="POST", form={})
     browser.request("/", 401)
     Browser(base).request("/", 401, headers={"Cookie": f"{session.name}={session.value}"})

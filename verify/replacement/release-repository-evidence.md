@@ -1,0 +1,11 @@
+# Organization repositories and release links
+
+GlitchTip v7.0.0 lists repositories by organization and registers them with a name, URL and optional provider metadata. Duplicate names in the same organization return HTTP 409. The release admin form can associate a repository with a release. [Pinned repository API](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/sourcecode/api.py) · [Pinned release admin](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/releases/admin.py)
+
+The pinned GlitchTip release detail API returned HTTP 500 after linking a repository through its admin form. The nested release repository schema expects a string ID and the repository model uses a numeric ID. GoodSentry reads existing links in shared storage and keeps assignment available in native storage. Shared assignment remains open in [#18](https://github.com/jerolan/good-sentry/issues/18). [Pinned release schema](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/releases/schema.py)
+
+The native public smoke registered a repository, rejected the duplicate, and assigned, cleared, and restored a link. The release kept its commit and deployment through restart. An upgrade from `8544950` on the same native database kept the old DSN, occurrences, release, commit and deployment before adding a repository association.
+
+On 2026-11-30 UTC, the [replacement runner](replacement.sh) verified the shared catalog and an existing release link with GoodSentry image `sha256:5bd5457e15f94c5a4b114ba943ae7e25105484ed1c48110bed51616d877fc28c`. GlitchTip registered repository `1` with its GitLab metadata and linked it to `repository-read@1.0` through the admin form. GoodSentry displayed the repository and link, kept the control organization's catalog separate, and registered repository `4` with its own URL and provider metadata. It rejected a duplicate with HTTP 409 and denied writes by the scoped read account.
+
+After the switch back, GlitchTip returned repository `4` through its repository API with the same ID and metadata. Its admin form retained the original link to repository `1`. Both services used the same PostgreSQL container, URL and SDK DSN with one writer active at a time. The release fixtures for commit and deployment regressions were independent of the linked release.

@@ -170,6 +170,7 @@
             <nav class="project-settings" aria-label="Project settings">
               <a href="/projects/{{.Project.ID}}/environments">Environments</a>
               <a href="/projects/{{.Project.ID}}/releases">Releases</a>
+              <a href="/projects/{{.Project.ID}}/repositories">Repositories</a>
             </nav>
             <section class="card dsn-card" aria-labelledby="dsn-heading">
               <h2 id="dsn-heading">Project DSNs</h2>
@@ -350,6 +351,68 @@
     </body>
   </html>
 {{end}}
+{{define "repositories"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Repositories · {{.Project.Organization}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <div class="layout">
+        <aside class="sidebar">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <div class="sidebar-label">WORKSPACE</div>
+          <nav aria-label="Main navigation">
+            <a class="nav-link active" href="/">▦ <span>Projects</span></a>
+          </nav>
+        </aside>
+        <div class="workspace">
+          <header class="topbar">
+            <a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / Repositories
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <div><h1>Repositories</h1><p class="subtitle">{{.Project.Organization}}</p></div>
+            </div>
+            {{if .CanRegister}}
+            <section class="card create-card" aria-labelledby="register-repository-heading">
+              <h2 id="register-repository-heading">Register a repository</h2>
+              <form action="/projects/{{.Project.ID}}/repositories" method="post" class="create-form commit-form">
+                <label for="repository-name">Name</label>
+                <input id="repository-name" name="name" maxlength="200" required>
+                <label for="repository-url">Repository URL</label>
+                <input id="repository-url" name="url" type="url" maxlength="200">
+                <label for="repository-provider">Provider metadata (optional JSON object)</label>
+                <textarea id="repository-provider" name="provider" rows="4" spellcheck="false"></textarea>
+                <button type="submit">Register repository</button>
+              </form>
+            </section>
+            {{end}}
+            <section class="card" aria-label="Registered repositories">
+              {{if .Items}}
+              <ul class="release-commit-list">
+                {{range .Items}}
+                <li data-repository-id="{{.ID}}">
+                  <strong>{{.Name}}</strong>
+                  <p>{{with .Link}}<a class="table-link" href="{{.}}">{{.}}</a>{{else}}{{.URL}}{{end}}</p>
+                  <p class="muted">{{.Status}}</p>
+                  {{if .Provider}}<code class="break">{{prettyJSON .Provider}}</code>{{end}}
+                </li>
+                {{end}}
+              </ul>
+              {{else}}
+              <p class="muted">No repositories registered for this organization.</p>
+              {{end}}
+            </section>
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
+{{end}}
 {{define "releases"}}
   <!doctype html>
   <html lang="en">
@@ -396,10 +459,25 @@
                 <dl class="details">
                   <div><dt>Added</dt><dd>{{.CreatedAt.Format "Jan 2, 2006 15:04 MST"}}</dd></div>
                   {{with .Ref}}<div><dt>Source reference</dt><dd>{{.}}</dd></div>{{end}}
+                  {{with .RepositoryName}}<div><dt>Repository</dt><dd><a class="table-link" href="/projects/{{$.Project.ID}}/repositories">{{.}}</a></dd></div>{{end}}
                   {{with .ReleasedAt}}
                   <div><dt>Release date</dt><dd><time datetime="{{.Format "2006-01-02T15:04:05.999999999Z07:00"}}">{{.Format "Jan 2, 2006 15:04 MST"}}</time></dd></div>
                   {{end}}
                 </dl>
+                {{if $.CanAssignRepository}}
+                {{$selected := .RepositoryID}}
+                <form action="/projects/{{$.Project.ID}}/releases/repository" method="post" class="create-form project-create-form">
+                  <input type="hidden" name="version" value="{{.Version}}">
+                  <label for="release-repository">Repository</label>
+                  <select id="release-repository" name="repository_id">
+                    <option value="">None</option>
+                    {{range $.Repositories}}
+                    <option value="{{.ID}}"{{if eq .ID $selected}} selected{{end}}>{{.Name}}</option>
+                    {{end}}
+                  </select>
+                  <button type="submit">Save repository</button>
+                </form>
+                {{end}}
                 {{end}}
               {{else if .Items}}
                 <div class="table-wrap">

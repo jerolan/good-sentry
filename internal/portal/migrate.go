@@ -150,6 +150,18 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 				ALTER TABLE releases ADD COLUMN commits jsonb NOT NULL DEFAULT '[]'::jsonb,
 					ADD COLUMN commit_count integer NOT NULL DEFAULT 0;
 			`},
+			{14, `
+				CREATE TABLE repositories (
+					id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					organization_id bigint NOT NULL REFERENCES organizations (id),
+					name text NOT NULL,
+					url text NOT NULL DEFAULT '',
+					provider jsonb NOT NULL DEFAULT '{}'::jsonb,
+					status text NOT NULL DEFAULT 'active',
+					UNIQUE (organization_id, name)
+				);
+				ALTER TABLE releases ADD COLUMN repository_id bigint REFERENCES repositories (id);
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -173,5 +185,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 13").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 14").Scan(&version)
 }
