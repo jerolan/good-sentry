@@ -162,6 +162,9 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 				);
 				ALTER TABLE releases ADD COLUMN repository_id bigint REFERENCES repositories (id);
 			`},
+			{15, `
+				ALTER TABLE issues ADD COLUMN assigned_team_id bigint REFERENCES teams (id) ON DELETE SET NULL;
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -185,5 +188,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 14").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 15").Scan(&version)
 }

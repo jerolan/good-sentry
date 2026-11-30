@@ -634,6 +634,25 @@
               </form>
               {{end}}
             </section>
+            <section class="card issue-status" aria-labelledby="issue-assignment-heading">
+              <div>
+                <h2 id="issue-assignment-heading">Assignment</h2>
+                <strong data-assigned-team-id="{{.Assignment.TeamID}}">{{.Assignment.Label}}</strong>
+              </div>
+              {{if .CanTriage}}
+              <form action="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/assignment" method="post">
+                <label for="assigned-team">Team</label>
+                <select id="assigned-team" name="team_id" required>
+                  {{if .Assignment.Person}}<option value="" selected disabled>Current person assignment</option>{{end}}
+                  <option value="unassigned">Unassigned</option>
+                  {{range .Assignment.Teams}}
+                  <option value="{{.ID}}"{{if eq .ID $.Assignment.TeamID}} selected{{end}}>#{{.Slug}}</option>
+                  {{end}}
+                </select>
+                <button type="submit">Save assignment</button>
+              </form>
+              {{end}}
+            </section>
             <section class="card" aria-labelledby="events-heading">
               <div class="card-heading">
                 <div>

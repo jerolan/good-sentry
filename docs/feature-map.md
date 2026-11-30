@@ -56,7 +56,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Issues por entorno | Filtrar los issues de un proyecto por el entorno de sus ocurrencias y conservar el recuento total del issue. [filtros de issues] | Filtro y resumen de tags de entorno observados. [Corrida][prueba filtro entorno] | Portal nativo y compartido verificados. GlitchTip incluyó el evento escrito por GoodSentry en su filtro y resumen. [Corrida][prueba filtro entorno] · [#41] |
 | Búsqueda, filtros y tendencias | Buscar por texto, filtrar por proyecto, otros tags y tiempo, y consultar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Pendiente · [#15] |
 | Estado y reapertura de issues | Cambiar entre abierto, resuelto e ignorado. Una ocurrencia nueva reabre un issue resuelto manualmente, y un reintento conserva su estado. [estado de issues] | Cambio de estado y reapertura por recurrencia observados. [Corrida][prueba estado] | Estado y ocurrencias verificados en modo nativo y durante el reemplazo bidireccional. [Corrida][prueba estado] · [#43] |
-| Triaje de issues | Asignar según roles, resolver mediante una release, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente · [#15] |
+| Asignación de issues a equipos | Asignar y quitar equipos de la organización sin cambiar estados ni ocurrencias. [Errores] · [eventos] | Asignación y eliminación observadas, incluso con equipos sin vínculo directo al proyecto. [Corrida][prueba asignación] | Verificado en portal nativo y base compartida. La referencia leyó cambios y retiros. [Corrida][prueba asignación] · [#57] |
+| Triaje de issues | Asignar a personas, filtrar por asignación, resolver mediante una release, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente · [#15] |
 | Comentarios y detalle | Añadir, editar y borrar comentarios. Navegar ocurrencias, examinar tags, contexto y stack, y consultar el JSON de un evento. [rutas web] · [eventos] | Detalle de una ocurrencia observado por API. [Corrida][prueba 7] | Pendiente |
 | Feedback | Enviar `user_report` o `feedback` y consultar el reporte asociado a una ocurrencia reciente. [ingesta] · [eventos] | Ambos formatos y asociación observados por API. [Corrida][prueba feedback] | Ambos formatos y el SDK moderno verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba feedback] |
 | Source maps y artefactos de navegador | Subir archivos de release o un artifact bundle y comprobar que un error identifica la ubicación original. [CLI] · [archivos] · [notas] | Pendiente | Pendiente |
@@ -122,6 +123,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba asignación]: ../verify/replacement/issue-team-assignment-evidence.md
+[#57]: https://github.com/jerolan/good-sentry/issues/57
 [prueba eliminar release]: ../verify/replacement/release-delete-api-evidence.md
 [#56]: https://github.com/jerolan/good-sentry/issues/56
 [prueba commits REST]: ../verify/replacement/release-commits-api-evidence.md

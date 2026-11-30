@@ -27,6 +27,7 @@ type eventStore interface {
 	authenticateProject(context.Context, int64, string) (project, error)
 	issues(context.Context, int64, string) ([]issue, error)
 	issue(context.Context, int64, int64) (issue, error)
+	issueAssignment(context.Context, int64, int64, bool) (issueAssignment, error)
 	events(context.Context, int64, int64) ([]event, error)
 	event(context.Context, int64, int64, string) (event, error)
 	saveEvent(context.Context, int64, event) (int64, error)

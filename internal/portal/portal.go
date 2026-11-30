@@ -58,6 +58,7 @@ type projectEditor interface {
 	canRegisterRepository(context.Context, int64) (bool, error)
 	createRepository(context.Context, int64, repository) error
 	setIssueStatus(context.Context, int64, int64, issueStatus) error
+	setIssueTeam(context.Context, int64, int64, int64) error
 }
 
 type portal struct {
@@ -133,6 +134,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("POST /projects/{project}/keys/{key}/revoke", p.revokeProjectKey)
 		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/status", p.setIssueStatus)
+		operator.HandleFunc("POST /projects/{project}/issues/{issue}/assignment", p.setIssueTeam)
 		operator.HandleFunc("POST /projects/{project}/releases", p.createRelease)
 		operator.HandleFunc("POST /projects/{project}/releases/metadata", p.editRelease)
 		operator.HandleFunc("POST /projects/{project}/releases/deploys", p.createDeployment)
@@ -410,14 +412,20 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	assignment, err := p.issueAssignment(r.Context(), projectID, issueID, editable)
+	if err != nil {
+		readError(w, r, "read issue assignment", err)
+		return
+	}
 	selectedIssue.ShortID = displayShortID(selectedProject, selectedIssue.ShortNumber)
 	render(w, "issue", struct {
-		Project   project
-		Issue     issue
-		Events    []event
-		Reports   []userReport
-		CanTriage bool
-	}{selectedProject, selectedIssue, events, reports, editable})
+		Project    project
+		Issue      issue
+		Events     []event
+		Reports    []userReport
+		CanTriage  bool
+		Assignment issueAssignment
+	}{selectedProject, selectedIssue, events, reports, editable, assignment})
 }
 
 func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {

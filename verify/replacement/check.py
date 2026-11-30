@@ -2113,6 +2113,111 @@ def verify_candidate_release_deletion(state):
     verify_delete_ingestion_race(state)
 
 
+def update_reference_assignment(state, issue, assigned_to, expected=200):
+    body = request(issue_detail_path(state, issue), expected, method="PUT", payload={"assignedTo": assigned_to})
+    return json.loads(body) if expected == 200 else None
+
+
+def seed_team_assignment(state):
+    org = state["org"]
+    slug = "team-triage"
+    project = json.loads(request(f"/api/0/teams/{org}/backend/projects/", 201, payload={
+        "name": "Team Triage", "slug": slug, "platform": "go",
+    }))
+    keys = json.loads(request(f"/api/0/projects/{org}/{slug}/keys/"))
+    fixture = {"id": project["id"], "slug": slug, "dsn": keys[0]["dsn"]["public"]}
+    teams = {}
+    for label, scope in (("reference", org), ("candidate", org), ("foreign", state["lookup_control_org"])):
+        team = json.loads(request(f"/api/0/organizations/{scope}/teams/", 201, payload={"slug": "triage-" + label}))
+        teams[label] = team
+    fixture["teams"] = teams
+    fixture["issues"] = []
+    for alternate, status in ((False, "resolved"), (True, "ignored")):
+        event = send_exception(fixture, alternate=alternate)
+        issue = grouping_reference_event(state, fixture, event)
+        reference_status(state, issue, status)
+        assert update_reference_assignment(state, issue, None)["assignedTo"] is None
+        update_reference_assignment(state, issue, "team:" + teams["foreign"]["slug"], 404)
+        item = update_reference_assignment(state, issue, "team:" + teams["reference"]["slug"])
+        assert item["status"] == status and item["assignedTo"]["id"] == teams["reference"]["id"]
+        fixture["issues"].append({"id": issue, "event": event, "status": status})
+    person_project = json.loads(request(f"/api/0/teams/{org}/backend/projects/", 201, payload={
+        "name": "Person Triage", "slug": "person-triage", "platform": "go",
+    }))
+    person_keys = json.loads(request(f"/api/0/projects/{org}/{person_project['slug']}/keys/"))
+    person = {"id": person_project["id"], "slug": person_project["slug"], "dsn": person_keys[0]["dsn"]["public"]}
+    person["event"] = send_exception(person)
+    person["issue"] = grouping_reference_event(state, person, person["event"])
+    actor = update_reference_assignment(state, person["issue"], "reference@example.com")["assignedTo"]
+    assert actor["type"] == "user" and actor["email"] == "reference@example.com"
+    person["name"] = actor["name"]
+    fixture["person"] = person
+    state["team_assignment"] = fixture
+    print("GlitchTip assigned a resolved issue and an ignored issue to an organization team outside the project team.")
+
+
+def verify_candidate_team_assignment(state):
+    fixture = state["team_assignment"]
+    teams = fixture["teams"]
+    headers = candidate_authorization()
+    for index, item in enumerate(fixture["issues"]):
+        issue = f"/projects/{fixture['id']}/issues/{item['id']}"
+        page = html.unescape(request(issue, headers=headers))
+        assert 'id="assigned-team"' in page, "GoodSentry did not offer team assignment"
+        assert f'data-assigned-team-id="{teams["reference"]["id"]}"' in page
+        assert teams["foreign"]["slug"] not in page
+        assert item["event"] in page and f'data-issue-status="{item["status"]}"' in page
+        action = issue + "/assignment"
+        invalid = urlencode({"team_id": teams["foreign"]["id"]}).encode()
+        try:
+            http.open(Request(base + action, data=invalid, headers=headers), timeout=5)
+            raise AssertionError("Assignment accepted a team from another organization")
+        except HTTPError as error:
+            assert error.code == 404
+        team_id = teams["candidate"]["id"] if index == 0 else ""
+        change = urlencode({"team_id": team_id or "unassigned"}).encode()
+        with http.open(Request(base + action, data=change, headers=headers), timeout=5) as reply:
+            assert reply.status == 200
+            page = html.unescape(reply.read().decode())
+        assert f'data-assigned-team-id="{team_id or 0}"' in page
+        assert item["event"] in page and f'data-issue-status="{item["status"]}"' in page
+        if team_id:
+            assert f'#{teams["candidate"]["slug"]}' in page
+    person = fixture["person"]
+    issue = f"/projects/{person['id']}/issues/{person['issue']}"
+    page = html.unescape(request(issue, headers=headers))
+    assert f'>{person["name"]}</strong>' in page
+    assert 'id="assigned-team" name="team_id" required' in page
+    assert '<option value="" selected disabled>Current person assignment</option>' in page
+    for form in (b"", b"team_id="):
+        try:
+            http.open(Request(base + issue + "/assignment", data=form, headers=headers), timeout=5)
+            raise AssertionError("An implicit change cleared an existing person")
+        except HTTPError as error:
+            assert error.code == 400
+    assert f'>{person["name"]}</strong>' in html.unescape(request(issue, headers=headers))
+    with http.open(Request(base + issue + "/assignment", data=b"team_id=unassigned", headers=headers), timeout=5) as reply:
+        assert 'data-assigned-team-id="0">Unassigned</strong>' in html.unescape(reply.read().decode())
+    print("GoodSentry changed one team assignment and cleared the other while retaining issue state and events.")
+
+
+def verify_team_assignment_on_return(state):
+    fixture = state["team_assignment"]
+    for index, record in enumerate(fixture["issues"]):
+        item = reference_status(state, record["id"])
+        assert item["status"] == record["status"]
+        if index == 0:
+            assert item["assignedTo"]["type"] == "team"
+            assert item["assignedTo"]["id"] == fixture["teams"]["candidate"]["id"]
+        else:
+            assert item["assignedTo"] is None
+        assert grouping_reference_event(state, fixture, record["event"]) == record["id"]
+    person = fixture["person"]
+    assert reference_status(state, person["issue"])["assignedTo"] is None
+    assert grouping_reference_event(state, person, person["event"]) == person["issue"]
+    print("GlitchTip read the changed team and the explicit clears on the original issues.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -2146,6 +2251,7 @@ if phase == "reference":
     seed_deploy_api(state)
     seed_commit_api(state)
     seed_release_delete_api(state)
+    seed_team_assignment(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -2184,6 +2290,7 @@ elif phase == "candidate":
     verify_candidate_deploy_api(state)
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
+    verify_candidate_team_assignment(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -2229,6 +2336,7 @@ elif phase == "return":
     verify_short_ids_on_return(state)
     verify_environment_filter_on_return(state)
     verify_issue_status_on_return(state)
+    verify_team_assignment_on_return(state)
     verify_sdk_release_on_return(state)
     verify_release_repository_on_return(state)
     verify_release_metadata_on_return(state)

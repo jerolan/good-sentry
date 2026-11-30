@@ -256,6 +256,34 @@ def verify_native_issue_status(state):
     assert all(event in body for event in state["events"])
     print("Native issue kept its ID, occurrences and ignored status.")
 
+def assign_native_issue_team(state):
+    page = get(state["issue"])
+    assert 'id="assigned-team"' in page, "Native issue did not expose team assignment"
+    selector = re.search(r'<select id="assigned-team"[^>]*>(.*?)</select>', page, re.S)
+    team = re.search(r'<option value="([0-9]+)"[^>]*>#default</option>', selector.group(1))
+    assert team
+    action = state["issue"] + "/assignment"
+    payload = urlencode({"team_id": team.group(1)}).encode()
+    status, headers, _ = request(action, payload)
+    assert status == 303 and headers["Location"] == state["issue"]
+    state["assigned_team"] = team.group(1)
+    verify_native_issue_team(state)
+
+    assert request(action, urlencode({"team_id": "999999"}).encode())[0] == 404
+    assert request(action, b"")[0] == 400
+    verify_native_issue_team(state)
+    assert request(action, urlencode({"team_id": "unassigned"}).encode())[0] == 303
+    assert 'data-assigned-team-id="0"' in get(state["issue"])
+    assert request(action, payload)[0] == 303
+
+
+def verify_native_issue_team(state):
+    page = get(state["issue"])
+    assert f'data-assigned-team-id="{state["assigned_team"]}"' in page and "#default" in page
+    assert 'data-issue-status="ignored"' in page and all(event in page for event in state["events"])
+    print("Native issue retained its team assignment, status and event links.")
+
+
 def observe_native_release(control):
     project = create_project("native SDK release")
     version = "native-sdk@1.0.0"
@@ -594,6 +622,7 @@ if phase == "create":
     environment = observe_native_environment(stackless_project, projects[1])
     issue_filter = observe_native_issue_filter()
     triage = observe_native_issue_status()
+    assign_native_issue_team(triage)
     release = observe_native_release(projects[1])
     manual = observe_native_manual_release()
     deployment = observe_native_deployment(manual)
@@ -624,6 +653,7 @@ elif phase == "verify":
     verify_native_environment(state["environment"])
     verify_native_issue_filter(state["issue_filter"])
     verify_native_issue_status(state["triage"])
+    verify_native_issue_team(state["triage"])
     verify_native_release(state["release"])
     verify_native_manual_release(state["manual_release"])
     verify_native_deployment(state["deployment"])
