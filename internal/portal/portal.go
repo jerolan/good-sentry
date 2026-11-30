@@ -50,7 +50,8 @@ type projectEditor interface {
 	addProjectKey(context.Context, int64, string) error
 	revokeProjectKey(context.Context, int64, int64) error
 	setEnvironmentHidden(context.Context, int64, int64, bool) error
-	canTriageIssues(context.Context, int64) (bool, error)
+	hasProjectOperatorMembership(context.Context, int64) (bool, error)
+	createRelease(context.Context, int64, releaseRegistration) error
 	setIssueStatus(context.Context, int64, int64, issueStatus) error
 }
 
@@ -102,6 +103,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("POST /projects/{project}/keys/{key}/revoke", p.revokeProjectKey)
 		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/status", p.setIssueStatus)
+		operator.HandleFunc("POST /projects/{project}/releases", p.createRelease)
 	}
 	operator.HandleFunc("GET /{$}", p.listProjects)
 	operator.HandleFunc("GET /issues/lookup", p.lookupShortID)
@@ -368,7 +370,7 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	var editable bool
 	if p.projectEditor != nil && currentAccountID(r.Context()) == 0 {
-		editable, err = p.projectEditor.canTriageIssues(r.Context(), projectID)
+		editable, err = p.projectEditor.hasProjectOperatorMembership(r.Context(), projectID)
 		if err != nil {
 			readError(w, r, "check issue permissions", err)
 			return

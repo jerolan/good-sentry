@@ -378,8 +378,30 @@
               <h1>{{if .Version}}{{.Version}}{{else}}Releases{{end}}</h1>
               {{if .Version}}<a href="/projects/{{.Project.ID}}/releases">All releases</a>{{end}}
             </div>
+            {{if .CanRegister}}
+            <section class="card create-card" aria-labelledby="register-release-heading">
+              <h2 id="register-release-heading">Register a release</h2>
+              <form action="/projects/{{.Project.ID}}/releases" method="post" class="create-form project-create-form">
+                <label for="release-version">Version</label>
+                <input id="release-version" name="version" type="text" maxlength="255" required>
+                <label for="release-ref">Source reference</label>
+                <input id="release-ref" name="ref" type="text" maxlength="255" placeholder="Optional branch or tag">
+                <button type="submit">Register release</button>
+              </form>
+            </section>
+            {{end}}
             <section class="card">
-              {{if .Items}}
+              {{if .Version}}
+                {{range .Items}}
+                <dl class="details">
+                  <div><dt>Added</dt><dd>{{.CreatedAt.Format "Jan 2, 2006 15:04 MST"}}</dd></div>
+                  {{with .Ref}}<div><dt>Source reference</dt><dd>{{.}}</dd></div>{{end}}
+                  {{with .ReleasedAt}}
+                  <div><dt>Release date</dt><dd><time datetime="{{.Format "2006-01-02T15:04:05.999999999Z07:00"}}">{{.Format "Jan 2, 2006 15:04 MST"}}</time></dd></div>
+                  {{end}}
+                </dl>
+                {{end}}
+              {{else if .Items}}
                 <div class="table-wrap">
                   <table aria-label="Project releases">
                     <thead><tr><th scope="col">Version</th><th scope="col">Added</th></tr></thead>

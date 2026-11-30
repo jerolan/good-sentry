@@ -205,7 +205,7 @@ func (s *nativeStore) saveEvent(ctx context.Context, projectID int64, item event
 		if err != nil {
 			return err
 		}
-		releaseID, err := registerNativeRelease(ctx, tx, projectID, item.Release)
+		releaseID, err := registerNativeRelease(ctx, tx, projectID, releaseRegistration{Version: item.Release})
 		if err != nil {
 			return err
 		}

@@ -294,7 +294,7 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		if err := registerGlitchTipEnvironment(ctx, tx, orgID, projectID, item.Environment, now); err != nil {
 			return err
 		}
-		releaseID, err := registerGlitchTipRelease(ctx, tx, orgID, projectID, item.Release, now)
+		releaseID, err := registerGlitchTipRelease(ctx, tx, orgID, projectID, releaseRegistration{Version: item.Release}, now)
 		if err != nil {
 			return err
 		}

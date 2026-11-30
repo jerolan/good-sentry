@@ -275,6 +275,37 @@ def verify_native_release(state):
     get(state["control"] + "/releases?" + urlencode({"version": version}), 404)
     print(f"Native SDK release {version} matched its event and project catalog.")
 
+def observe_native_manual_release():
+    project = create_project("native manual release")
+    version, ref = "native-ship@2.0", "refs/tags/native-ship-2.0"
+    path = project + "/releases"
+    target = path + "?" + urlencode({"version": version})
+    dates = []
+    for supplied in (ref, "ignored-ref"):
+        status, headers, _ = request(path, urlencode({"version": version, "ref": supplied}).encode())
+        assert status == 303 and headers["Location"] == target
+        body = get(target)
+        assert f"<dd>{ref}</dd>" in body
+        dates.append(re.search(r'<time datetime="([^"]+)"', body).group(1))
+    assert dates[0] == dates[1]
+
+    event = subprocess.check_output([fixture], text=True, timeout=30, env={
+        **os.environ, "SENTRY_DSN": project_dsn(project), "GOODSENTRY_FIXTURE_RELEASE": version,
+    }).strip()
+    state = {"project": project, "event": event, "version": version, "ref": ref, "date": dates[0]}
+    verify_native_manual_release(state)
+    return state
+
+def verify_native_manual_release(state):
+    project, version = state["project"], state["version"]
+    path = project + "/releases"
+    assert get(path).count(f">{version}</a>") == 1
+    detail = get(path + "?" + urlencode({"version": version}))
+    assert f"<dd>{state['ref']}</dd>" in detail and f'datetime="{state["date"]}"' in detail
+    event = get(inspect(project)[state["event"]])
+    assert f">{version}</a>" in event
+    print(f"Manual native release {version} retained its metadata and linked occurrence.")
+
 def send_stackless_occurrence(project):
     dsn = urlsplit(project_dsn(project))
     event_id = uuid4().hex
@@ -468,9 +499,10 @@ if phase == "create":
     issue_filter = observe_native_issue_filter()
     triage = observe_native_issue_status()
     release = observe_native_release(projects[1])
+    manual = observe_native_manual_release()
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "manual_release": manual, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -493,5 +525,6 @@ elif phase == "verify":
     verify_native_issue_filter(state["issue_filter"])
     verify_native_issue_status(state["triage"])
     verify_native_release(state["release"])
+    verify_native_manual_release(state["manual_release"])
 else:
     raise SystemExit("Unknown phase")

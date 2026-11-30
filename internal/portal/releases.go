@@ -3,6 +3,8 @@ package portal
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -11,13 +13,21 @@ import (
 )
 
 type projectRelease struct {
-	Version   string
-	CreatedAt time.Time
+	Version    string
+	CreatedAt  time.Time
+	Ref        string
+	ReleasedAt *time.Time
+}
+
+type releaseRegistration struct {
+	Version    string
+	Ref        string
+	ReleasedAt *time.Time
 }
 
 func (s *nativeStore) projectReleases(ctx context.Context, projectID int64, version string) ([]projectRelease, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT r.version, r.created_at FROM release_projects rp
+		SELECT r.version, r.created_at, r.ref, r.released_at FROM release_projects rp
 		JOIN projects p ON p.id = rp.project_id
 		JOIN releases r ON r.id = rp.release_id AND r.organization_id = p.organization_id
 		WHERE p.id = $1 AND ($2 = '' OR r.version = $2)
@@ -30,7 +40,7 @@ func (s *nativeStore) projectReleases(ctx context.Context, projectID int64, vers
 
 func (s *glitchTipV7Store) projectReleases(ctx context.Context, projectID int64, version string) ([]projectRelease, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT r.version, r.created FROM releases_release_projects rp
+		SELECT r.version, r.created, COALESCE(r.ref, ''), r.released FROM releases_release_projects rp
 		JOIN projects_project p ON p.id = rp.project_id
 		JOIN releases_release r ON r.id = rp.release_id AND r.organization_id = p.organization_id
 		WHERE p.id = $1 AND ($2 = '' OR r.version = $2)
@@ -41,8 +51,8 @@ func (s *glitchTipV7Store) projectReleases(ctx context.Context, projectID int64,
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectRelease])
 }
 
-func registerNativeRelease(ctx context.Context, tx pgx.Tx, projectID int64, version string) (int64, error) {
-	if version == "" {
+func registerNativeRelease(ctx context.Context, tx pgx.Tx, projectID int64, release releaseRegistration) (int64, error) {
+	if release.Version == "" {
 		return 0, nil
 	}
 	var orgID int64
@@ -50,13 +60,13 @@ func registerNativeRelease(ctx context.Context, tx pgx.Tx, projectID int64, vers
 		return 0, err
 	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO releases (organization_id, version) VALUES ($1, $2)
-		ON CONFLICT (organization_id, version) DO NOTHING`, orgID, version)
+		INSERT INTO releases (organization_id, version, ref, released_at) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (organization_id, version) DO NOTHING`, orgID, release.Version, release.Ref, release.ReleasedAt)
 	if err != nil {
 		return 0, err
 	}
 	var id int64
-	err = tx.QueryRow(ctx, "SELECT id FROM releases WHERE organization_id = $1 AND version = $2", orgID, version).Scan(&id)
+	err = tx.QueryRow(ctx, "SELECT id FROM releases WHERE organization_id = $1 AND version = $2", orgID, release.Version).Scan(&id)
 	if err != nil {
 		return 0, err
 	}
@@ -66,19 +76,19 @@ func registerNativeRelease(ctx context.Context, tx pgx.Tx, projectID int64, vers
 	return id, err
 }
 
-func registerGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID, projectID int64, version string, observed time.Time) (int64, error) {
-	if version == "" {
+func registerGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID, projectID int64, release releaseRegistration, observed time.Time) (int64, error) {
+	if release.Version == "" {
 		return 0, nil
 	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO releases_release (version, organization_id, created, data, commit_count, deploy_count)
-		VALUES ($1, $2, $3, '{}'::jsonb, 0, 0) ON CONFLICT (organization_id, version) DO NOTHING`,
-		version, orgID, observed)
+		INSERT INTO releases_release (version, organization_id, created, data, commit_count, deploy_count, ref, released)
+		VALUES ($1, $2, $3, '{}'::jsonb, 0, 0, NULLIF($4, ''), $5) ON CONFLICT (organization_id, version) DO NOTHING`,
+		release.Version, orgID, observed, release.Ref, release.ReleasedAt)
 	if err != nil {
 		return 0, err
 	}
 	var id int64
-	err = tx.QueryRow(ctx, "SELECT id FROM releases_release WHERE organization_id = $1 AND version = $2", orgID, version).Scan(&id)
+	err = tx.QueryRow(ctx, "SELECT id FROM releases_release WHERE organization_id = $1 AND version = $2", orgID, release.Version).Scan(&id)
 	if err != nil {
 		return 0, err
 	}
@@ -96,7 +106,7 @@ func (p *portal) showReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	version := r.URL.Query().Get("version")
-	if utf8.RuneCountInString(version) > 255 || strings.ContainsRune(version, 0) {
+	if !validReleaseMetadata(version) {
 		http.Error(w, "Invalid release version", http.StatusBadRequest)
 		return
 	}
@@ -109,9 +119,61 @@ func (p *portal) showReleases(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	var canRegister bool
+	if p.projectEditor != nil && version == "" && currentAccountID(r.Context()) == 0 {
+		canRegister, err = p.projectEditor.hasProjectOperatorMembership(r.Context(), projectID)
+		if err != nil {
+			readError(w, r, "check release permissions", err)
+			return
+		}
+	}
 	render(w, "releases", struct {
-		Project project
-		Items   []projectRelease
-		Version string
-	}{selected, items, version})
+		Project     project
+		Items       []projectRelease
+		Version     string
+		CanRegister bool
+	}{selected, items, version, canRegister})
+}
+
+func (s *nativeStore) createRelease(ctx context.Context, projectID int64, release releaseRegistration) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		_, err := registerNativeRelease(ctx, tx, projectID, release)
+		return err
+	})
+}
+
+func (s *glitchTipV7Store) createRelease(ctx context.Context, projectID int64, release releaseRegistration) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var organizationID int64
+		if err := tx.QueryRow(ctx, "SELECT p.organization_id "+glitchTipProjectMemberScope+" FOR UPDATE OF p",
+			projectID, s.operatorEmail).Scan(&organizationID); err != nil {
+			return err
+		}
+		_, err := registerGlitchTipRelease(ctx, tx, organizationID, projectID, release, time.Now().UTC())
+		return err
+	})
+}
+
+func (p *portal) createRelease(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid release form", http.StatusBadRequest)
+		return
+	}
+	version, ref := r.PostForm.Get("version"), r.PostForm.Get("ref")
+	if strings.TrimSpace(version) == "" || !validReleaseMetadata(version) || !validReleaseMetadata(ref) {
+		http.Error(w, "Enter a release version and an optional source reference of up to 255 characters", http.StatusBadRequest)
+		return
+	}
+	projectID := positiveID(r.PathValue("project"))
+	released := time.Now().UTC()
+	if err := p.projectEditor.createRelease(r.Context(), projectID, releaseRegistration{version, ref, &released}); err != nil {
+		readError(w, r, "register project release", err)
+		return
+	}
+	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10)+"/releases?"+url.Values{"version": {version}}.Encode(), http.StatusSeeOther)
+}
+
+func validReleaseMetadata(value string) bool {
+	return utf8.ValidString(value) && utf8.RuneCountInString(value) <= 255 && !strings.ContainsRune(value, 0)
 }

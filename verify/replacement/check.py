@@ -1,5 +1,6 @@
 """Observe each service through its authenticated public interface."""
 import base64
+from datetime import datetime
 import html
 from http.cookiejar import CookieJar
 import json
@@ -887,7 +888,7 @@ def seed_sdk_release(state):
     print(f"GlitchTip registered release {version} from SDK event {event_id}")
 
 
-def candidate_event_release(group, sample):
+def candidate_event_release(group, sample, project_name="SDK Release"):
     path = f"/projects/{group['id']}/issues/{group['issue']}/events/{sample['event']}"
     headers = candidate_authorization()
     body = html.unescape(request(path, headers=headers))
@@ -895,7 +896,7 @@ def candidate_event_release(group, sample):
     assert match, "The event did not link to its SDK release"
     target = html.unescape(request(match.group(1), headers=headers))
     assert sample["version"] in target, "The event link did not resolve to the same release"
-    assert "SDK Release" in target
+    assert project_name in target
 
 
 def verify_candidate_sdk_release(state):
@@ -952,6 +953,97 @@ def verify_sdk_release_on_return(state):
     print(f"GlitchTip found candidate release {group['candidate']['version']} and its event {group['candidate']['event']}")
 
 
+
+def manual_release_endpoint(state, group):
+    return f"/api/0/projects/{state['org']}/{group['slug']}/releases/"
+
+
+def seed_manual_release(state):
+    project = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+        "name": "Manual Release", "slug": "manual-release", "platform": "go",
+    }))
+    keys = json.loads(request(f"/api/0/projects/{state['org']}/{project['slug']}/keys/"))
+    assert keys
+    group = {"id": project["id"], "slug": project["slug"], "dsn": keys[0]["dsn"]["public"]}
+    endpoint = manual_release_endpoint(state, group)
+    version = "ship@2.0.0"
+    ref = "refs/tags/ship-2.0.0"
+    original = json.loads(request(endpoint, 201, payload={"version": version, "ref": ref}))
+    duplicate = json.loads(request(endpoint, 201, payload={"version": version, "ref": "ignored-ref"}))
+    assert original["version"] == version and original["ref"] == ref
+    assert original["dateReleased"] and original["dateReleased"] == duplicate["dateReleased"]
+    assert duplicate["ref"] == ref
+    group["reference"] = {"version": version, "ref": ref, "date": original["dateReleased"]}
+    state["manual_release"] = group
+    print(f"GlitchTip registered {version} before SDK traffic and preserved it on retry")
+
+
+def expect_same_release_date(reference, candidate):
+    difference = abs((reference - candidate).total_seconds())
+    assert difference < .001, f"Release timestamp changed from {reference.isoformat()} to {candidate.isoformat()}"
+    if difference:
+        print(f"Release timestamp differs by {difference:.6f}s at the public API boundary")
+
+
+def candidate_release_detail(group, sample):
+    endpoint = f"/projects/{group['id']}/releases?" + urlencode({"version": sample["version"]})
+    body = html.unescape(request(endpoint, headers=candidate_authorization()))
+    assert f"<dd>{sample['ref']}</dd>" in body, "GoodSentry release did not display its source reference"
+    match = re.search(r'<time datetime="([^"]+)"', body)
+    assert match, "GoodSentry release did not display its release date"
+    return datetime.fromisoformat(match.group(1))
+
+
+def register_candidate_release(group, version, ref):
+    path = f"/projects/{group['id']}/releases"
+    data = urlencode({"version": version, "ref": ref}).encode()
+    with http.open(Request(base + path, data=data, headers=candidate_authorization()), timeout=5) as reply:
+        assert reply.status == 200
+        assert f"<h1>{version}</h1>" in html.unescape(reply.read().decode())
+
+
+
+def verify_candidate_manual_release(state):
+    group = state["manual_release"]
+    path = f"/projects/{group['id']}/releases"
+    page = html.unescape(request(path, headers=candidate_authorization()))
+    assert 'id="release-version"' in page, "GoodSentry had no project release registration form"
+    reference = group["reference"]
+    expect_same_release_date(datetime.fromisoformat(reference["date"]), candidate_release_detail(group, reference))
+    version = "ship@2.1.0"
+    ref = "refs/tags/ship-2.1.0"
+    register_candidate_release(group, version, ref)
+    sample = {"version": version, "ref": ref}
+    released = candidate_release_detail(group, sample)
+    register_candidate_release(group, version, "ignored-ref")
+    assert candidate_release_detail(group, sample) == released
+
+    event_id = send_exception(group, release=version)
+    issues = grouping_candidate_issues(group)
+    group["issue"] = next(issue_id for issue_id, ids in issues.items() if event_id in ids)
+    sample.update({"date": released.isoformat(), "event": event_id})
+    candidate_event_release(group, sample, project_name="Manual Release")
+    assert candidate_release_detail(group, sample) == released
+    group["candidate"] = sample
+
+
+def verify_manual_release_on_return(state):
+    group = state["manual_release"]
+    headers = {"Authorization": "Bearer " + state["token"]}
+    items = json.loads(request(manual_release_endpoint(state, group), headers=headers))
+    for label in ("reference", "candidate"):
+        sample = group[label]
+        versions = [item for item in items if item["version"] == sample["version"]]
+        assert len(versions) == 1
+        assert versions[0]["ref"] == sample["ref"]
+        expect_same_release_date(datetime.fromisoformat(versions[0]["dateReleased"]), datetime.fromisoformat(sample["date"]))
+    sample = group["candidate"]
+    assert grouping_reference_event(state, group, sample["event"]) == group["issue"]
+    reference_event_release(state, group, sample["event"], sample["version"])
+    assert sample["version"] not in project_release_versions(state, "control")
+    print(f"GlitchTip read manually registered {sample['version']} and linked event {sample['event']}")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -966,6 +1058,7 @@ if phase == "reference":
     seed_environment_filter(state)
     seed_issue_status(state)
     seed_sdk_release(state)
+    seed_manual_release(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
@@ -987,6 +1080,7 @@ elif phase == "candidate":
     verify_candidate_environment_filter(state)
     verify_candidate_issue_status(state)
     verify_candidate_sdk_release(state)
+    verify_candidate_manual_release(state)
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
@@ -1032,6 +1126,7 @@ elif phase == "return":
     verify_environment_filter_on_return(state)
     verify_issue_status_on_return(state)
     verify_sdk_release_on_return(state)
+    verify_manual_release_on_return(state)
     session_check.verify_reference_return(base, state["session_fixture"])
 else:
     raise SystemExit("Unknown replacement phase")

@@ -62,7 +62,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Source maps y artefactos de navegador | Subir archivos de release o un artifact bundle y comprobar que un error identifica la ubicación original. [CLI] · [archivos] · [notas] | Pendiente | Pendiente |
 | Minidump y símbolos nativos | Enviar un minidump por endpoint o envelope, subir archivos de depuración admitidos y examinar un stack simbolizado. [notas] · [ingesta] · [símbolos] | Pendiente | Pendiente |
 | Releases registradas por el SDK | Registrar la versión del evento, consultarla en el catálogo del proyecto y abrirla desde el evento. Conservar la primera y última release del issue y respetar su condición de reapertura. [releases] · [eventos] | Registro, catálogo y condición de resolución observados. [Corrida][prueba release SDK] | Portal nativo y compartido verificados. La referencia leyó la nueva versión, sus eventos y la proyección del issue. [Corrida][prueba release SDK] · [#44] |
-| Administración de releases | Crear y editar por proyecto u organización, asociar commits y repositorios y registrar deploys. [CLI] · [releases] · [repositorios] | Pendiente | Pendiente · [#18] |
+| Registro manual de releases | Registrar una versión y su referencia opcional en un proyecto antes del primer evento. Conservar la fecha y asociar el evento cuando llegue. [releases] | Registro y reintento sin duplicado observados. [Corrida][prueba release manual] | Portal, metadatos y asociación verificados en modo nativo y sobre la misma base. [Corrida][prueba release manual] · [#45] |
+| Administración de releases | Editar releases por proyecto u organización, asociar commits y repositorios y registrar deploys. [CLI] · [releases] · [repositorios] | Pendiente | Pendiente · [#18] |
 
 ## Rendimiento, logs y disponibilidad
 
@@ -110,6 +111,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba release manual]: ../verify/replacement/manual-release-evidence.md
+[#45]: https://github.com/jerolan/good-sentry/issues/45
 [prueba release SDK]: ../verify/replacement/sdk-release-evidence.md
 [#44]: https://github.com/jerolan/good-sentry/issues/44
 [#18]: https://github.com/jerolan/good-sentry/issues/18

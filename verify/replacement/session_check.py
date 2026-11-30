@@ -140,6 +140,7 @@ def verify_candidate(base, state):
     browser.request("/issues/lookup?" + query, 404)
     browser.request(project + "/keys", 403, method="POST", form={"name": "Local scope check"})
     browser.request(issue_path + "/status", 403, method="POST", form={"status": "resolved"})
+    browser.request(project + "/releases", 403, method="POST", form={"version": "local-only"})
     browser.request("/logout", method="POST", form={})
     browser.request("/", 401)
     Browser(base).request("/", 401, headers={"Cookie": f"{session.name}={session.value}"})

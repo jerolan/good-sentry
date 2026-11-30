@@ -42,7 +42,7 @@ func (s issueStatus) Label() string {
 	}
 }
 
-func (s *nativeStore) canTriageIssues(context.Context, int64) (bool, error) {
+func (s *nativeStore) hasProjectOperatorMembership(context.Context, int64) (bool, error) {
 	return true, nil
 }
 
@@ -53,8 +53,8 @@ func (s *nativeStore) setIssueStatus(ctx context.Context, projectID, issueID int
 		projectID, issueID, status).Scan(&id)
 }
 
-// The configured GlitchTip account must hold event write access in this project.
-const glitchTipIssueWriterScope = `
+// These actions require a live organization membership for the configured operator.
+const glitchTipProjectMemberScope = `
 	FROM projects_project p
 	JOIN organizations_ext_organization o ON o.id = p.organization_id
 	JOIN organizations_ext_organizationuser m ON m.organization_id = o.id
@@ -62,9 +62,9 @@ const glitchTipIssueWriterScope = `
 	WHERE p.id = $1 AND NOT p.is_deleted AND NOT o.is_deleted
 		AND u.email = $2 AND u.is_active AND m.role IN (0, 1, 2, 3)`
 
-func (s *glitchTipV7Store) canTriageIssues(ctx context.Context, projectID int64) (bool, error) {
+func (s *glitchTipV7Store) hasProjectOperatorMembership(ctx context.Context, projectID int64) (bool, error) {
 	var allowed bool
-	err := s.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 "+glitchTipIssueWriterScope+")",
+	err := s.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 "+glitchTipProjectMemberScope+")",
 		projectID, s.operatorEmail).Scan(&allowed)
 	return allowed, err
 }
@@ -72,7 +72,7 @@ func (s *glitchTipV7Store) canTriageIssues(ctx context.Context, projectID int64)
 func (s *glitchTipV7Store) setIssueStatus(ctx context.Context, projectID, issueID int64, status issueStatus) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var organizationID int64
-		if err := tx.QueryRow(ctx, "SELECT p.organization_id "+glitchTipIssueWriterScope+" FOR UPDATE OF p",
+		if err := tx.QueryRow(ctx, "SELECT p.organization_id "+glitchTipProjectMemberScope+" FOR UPDATE OF p",
 			projectID, s.operatorEmail).Scan(&organizationID); err != nil {
 			return err
 		}
