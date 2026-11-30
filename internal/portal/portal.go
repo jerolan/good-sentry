@@ -60,6 +60,7 @@ type projectEditor interface {
 	setIssueStatus(context.Context, int64, int64, issueStatus) error
 	resolveIssueInRelease(context.Context, int64, int64, string) error
 	setIssueTeam(context.Context, int64, int64, int64) error
+	addIssueComment(context.Context, int64, int64, string) error
 }
 
 type portal struct {
@@ -137,6 +138,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/status", p.setIssueStatus)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/resolve-in-release", p.resolveIssueInRelease)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/assignment", p.setIssueTeam)
+		operator.HandleFunc("POST /projects/{project}/issues/{issue}/comments", p.addIssueComment)
 		operator.HandleFunc("POST /projects/{project}/releases", p.createRelease)
 		operator.HandleFunc("POST /projects/{project}/releases/metadata", p.editRelease)
 		operator.HandleFunc("POST /projects/{project}/releases/deploys", p.createDeployment)
@@ -406,6 +408,11 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "read feedback", err)
 		return
 	}
+	comments, err := p.issueComments(r.Context(), projectID, issueID)
+	if err != nil {
+		readError(w, r, "read issue comments", err)
+		return
+	}
 	var editable bool
 	if p.projectEditor != nil && currentAccountID(r.Context()) == 0 {
 		editable, err = p.projectEditor.hasProjectOperatorMembership(r.Context(), projectID)
@@ -436,7 +443,8 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		CanTriage          bool
 		Assignment         issueAssignment
 		ResolutionReleases []projectRelease
-	}{selectedProject, selectedIssue, events, reports, editable, assignment, resolutionReleases})
+		Comments           []issueComment
+	}{selectedProject, selectedIssue, events, reports, editable, assignment, resolutionReleases, comments})
 }
 
 func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {

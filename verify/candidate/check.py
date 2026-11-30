@@ -284,6 +284,34 @@ def verify_native_issue_team(state):
     print("Native issue retained its team assignment, status and event links.")
 
 
+def write_native_issue_comment(triage):
+    path = triage["issue"]
+    page = get(path)
+    assert 'id="issue-comment-text"' in page
+    assert "No comments yet." in page
+    text = "Native issue comment <review> & evidence.\nRetain its occurrences."
+    action = path + "/comments"
+    assert request(action, urlencode({"text": ""}).encode())[0] == 400
+    status, headers, _ = request(action, urlencode({"text": text}).encode())
+    assert status == 303 and headers["Location"] == path
+    page = get(path)
+    comment = re.search(r'data-issue-comment-id="([0-9]+)"', page)
+    assert comment
+    triage["comment"] = {"id": comment.group(1), "text": text}
+    verify_native_issue_comment(triage)
+
+
+def verify_native_issue_comment(triage):
+    page = get(triage["issue"])
+    sample = triage["comment"]
+    article = re.search(r'data-issue-comment-id="' + sample["id"] + r'"[^>]*>(.*?)</article>', page, re.S)
+    assert article and sample["text"] in html.unescape(article.group(1))
+    assert "Operator" in article.group(1) and re.search(r'<time\b[^>]*\bdatetime="[^"]+"', article.group(1))
+    assert "&lt;review&gt; &amp; evidence." in page
+    assert 'data-issue-status="ignored"' in page and all(event in page for event in triage["events"])
+    print("Native portal retained the issue comment with its author and original event history.")
+
+
 def observe_native_named_issue_resolution():
     project = create_project("native named resolution")
     dsn = project_dsn(project)
@@ -673,6 +701,7 @@ if phase == "create":
     issue_filter = observe_native_issue_filter()
     triage = observe_native_issue_status()
     assign_native_issue_team(triage)
+    write_native_issue_comment(triage)
     named_resolution = observe_native_named_issue_resolution()
     release = observe_native_release(projects[1])
     manual = observe_native_manual_release()
@@ -705,6 +734,7 @@ elif phase == "verify":
     verify_native_issue_filter(state["issue_filter"])
     verify_native_issue_status(state["triage"])
     verify_native_issue_team(state["triage"])
+    verify_native_issue_comment(state["triage"])
     verify_native_named_issue_resolution(state["named_resolution"])
     verify_native_release(state["release"])
     verify_native_manual_release(state["manual_release"])

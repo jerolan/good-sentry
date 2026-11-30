@@ -710,6 +710,24 @@
               </div>
             {{end}}
           </section>
+          <section class="card detail-card" aria-labelledby="issue-comments-heading">
+            <h2 id="issue-comments-heading">Comments</h2>
+            {{if .CanTriage}}
+            <form action="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/comments" method="post" class="create-form commit-form">
+              <label for="issue-comment-text">Comment</label>
+              <textarea id="issue-comment-text" name="text" rows="3" required></textarea>
+              <button type="submit">Add comment</button>
+            </form>
+            {{end}}
+            {{range .Comments}}
+            <article data-issue-comment-id="{{.ID}}">
+              <p><strong>{{.Author}}</strong> <time class="muted" datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05.999999999Z07:00"}}">{{.CreatedAt.UTC.Format "Jan 2, 2006 15:04 MST"}}</time></p>
+              <p class="message">{{.Text}}</p>
+            </article>
+            {{else}}
+            <p class="muted">No comments yet.</p>
+            {{end}}
+          </section>
           {{if .Reports}}
           <section class="card detail-card" aria-labelledby="reports-heading">
             <h2 id="reports-heading">User feedback</h2>

@@ -2324,6 +2324,88 @@ def verify_named_resolution_on_return(state):
     print("GlitchTip read the GoodSentry resolution, then reopened the same issue on a different SDK release.")
 
 
+def reference_issue_comments_path(state, issue):
+    return f"/api/0/organizations/{state['org']}/issues/{issue}/comments/"
+
+
+def reference_issue_comments(state, issue):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    return json.loads(request(reference_issue_comments_path(state, issue), headers=headers))
+
+
+def seed_issue_comments(state):
+    fixture = state["team_assignment"]
+    item = fixture["issues"][0]
+    issue = item["id"]
+    texts = ("Review the event before triage.", "Keep <review> & notes.\nLink the decision to this issue.")
+    comments = []
+    for content in texts:
+        comment = json.loads(request(reference_issue_comments_path(state, issue), 201, payload={
+            "data": {"text": content},
+        }))
+        assert comment["data"]["text"] == content and comment["type"] == "note"
+        assert comment["user"] and comment["dateCreated"]
+        comments.append(comment)
+    stored = reference_issue_comments(state, issue)
+    assert [row["id"] for row in stored] == [row["id"] for row in reversed(comments)]
+    state["issue_comments"] = {"reference": comments, "issue": item, "project": fixture["id"]}
+    print("GlitchTip persisted two attributable comments in newest-first order.")
+
+
+def expect_issue_comment(page, sample):
+    row = re.search(r'<article[^>]*data-issue-comment-id="' + re.escape(str(sample["id"])) + r'"[^>]*>(.*?)</article>', page, re.S)
+    assert row, "An existing issue comment was missing"
+    body = html.unescape(row.group(1))
+    assert sample["data"]["text"] in body
+    assert (sample["user"].get("name") or sample["user"]["email"]) in body
+    clock = datetime.fromisoformat(re.search(r'<time\b[^>]*\bdatetime="([^"]+)"', body).group(1))
+    expect_same_release_date(datetime.fromisoformat(sample["dateCreated"]), clock)
+    return row.start()
+
+
+def verify_candidate_issue_comments(state):
+    fixture = state["issue_comments"]
+    issue = fixture["issue"]
+    path = f"/projects/{fixture['project']}/issues/{issue['id']}"
+    headers = candidate_authorization()
+    page = request(path, headers=headers)
+    assert 'id="issue-comment-text"' in page, "GoodSentry did not offer issue comments"
+    positions = [expect_issue_comment(page, sample) for sample in reversed(fixture["reference"])]
+    assert positions == sorted(positions)
+    assert "&lt;review&gt; &amp; notes." in page
+    text = "GoodSentry kept this discussion.\nSecond line & next step."
+    payload = urlencode({"text": text}).encode()
+    control = f"/projects/{state['projects']['control']}/issues/{issue['id']}/comments"
+    try:
+        http.open(Request(base + control, data=payload, headers=headers), timeout=5)
+        raise AssertionError("Accepted a comment under the wrong project")
+    except HTTPError as error:
+        assert error.code == 404
+    with http.open(Request(base + path + "/comments", data=payload, headers=headers), timeout=5) as reply:
+        assert reply.status == 200
+        updated = html.unescape(reply.read().decode())
+    first = re.search(r'<article[^>]*data-issue-comment-id="([0-9]+)"[^>]*>(.*?)</article>', updated, re.S)
+    assert first and text in first.group(2)
+    author = fixture["reference"][0]["user"]
+    assert (author.get("name") or author["email"]) in first.group(2)
+    assert f'data-issue-status="{issue["status"]}"' in updated and issue["event"] in updated
+    team = state["team_assignment"]["teams"]["candidate"]["id"]
+    assert f'data-assigned-team-id="{team}"' in updated
+    fixture["candidate"] = {"id": first.group(1), "text": text, "author": author}
+    print("GoodSentry displayed the original comments and added one to the same issue.")
+
+
+def verify_issue_comments_on_return(state):
+    fixture = state["issue_comments"]
+    rows = reference_issue_comments(state, fixture["issue"]["id"])
+    candidate = fixture["candidate"]
+    assert len(rows) == 3 and str(rows[0]["id"]) == candidate["id"]
+    assert rows[0]["data"]["text"] == candidate["text"] and rows[0]["user"] == candidate["author"]
+    assert [row["id"] for row in rows[1:]] == [row["id"] for row in reversed(fixture["reference"])]
+    assert reference_status(state, fixture["issue"]["id"])["status"] == fixture["issue"]["status"]
+    print("GlitchTip returned the GoodSentry comment with the mapped author and original issue history.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -2359,6 +2441,7 @@ if phase == "reference":
     seed_release_delete_api(state)
     seed_team_assignment(state)
     seed_named_release_resolution(state)
+    seed_issue_comments(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -2399,6 +2482,7 @@ elif phase == "candidate":
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
     verify_candidate_named_resolution(state)
+    verify_candidate_issue_comments(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -2446,6 +2530,7 @@ elif phase == "return":
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)
+    verify_issue_comments_on_return(state)
     verify_sdk_release_on_return(state)
     verify_release_repository_on_return(state)
     verify_release_metadata_on_return(state)

@@ -141,6 +141,7 @@ def verify_candidate(base, state):
     browser.request(issue_path + "/status", 403, method="POST", form={"status": "resolved"})
     browser.request(issue_path + "/assignment", 403, method="POST", form={"team_id": ""})
     browser.request(issue_path + "/resolve-in-release", 403, method="POST", form={"version": "local-only"})
+    browser.request(issue_path + "/comments", 403, method="POST", form={"text": "Read-only fixture"})
     browser.request(project + "/releases", 403, method="POST", form={"version": "local-only"})
     browser.request(project + "/releases/metadata", 403, method="POST", form={
         "version": "local-only", "ref": "", "date_released": "",

@@ -188,6 +188,16 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 				FOR EACH ROW WHEN (NEW.status <> 1 AND NEW.resolved_in_release_id IS NOT NULL)
 				EXECUTE FUNCTION clear_issue_resolution_release();
 			`},
+			{17, `
+				CREATE TABLE issue_comments (
+					id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					issue_id bigint NOT NULL REFERENCES issues (id) ON DELETE CASCADE,
+					author text NOT NULL,
+					body text NOT NULL,
+					created_at timestamptz NOT NULL DEFAULT now()
+				);
+				CREATE INDEX issue_comments_by_issue ON issue_comments (issue_id, created_at DESC, id DESC);
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -211,5 +221,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 16").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 17").Scan(&version)
 }
