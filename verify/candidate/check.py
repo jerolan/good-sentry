@@ -284,6 +284,56 @@ def verify_native_issue_team(state):
     print("Native issue retained its team assignment, status and event links.")
 
 
+def observe_native_named_issue_resolution():
+    project = create_project("native named resolution")
+    dsn = project_dsn(project)
+
+    def occurrence(version):
+        return subprocess.check_output([fixture], text=True, timeout=30, env={
+            **os.environ, "SENTRY_DSN": dsn, "GOODSENTRY_FIXTURE_RELEASE": version or "",
+            "GOODSENTRY_FIXTURE_NO_RELEASE": "1" if version is None else "",
+        }).strip()
+
+    version = "native-named@1"
+    events = [occurrence(version)]
+    path = inspect(project)[events[0]].split("/events/", 1)[0]
+    target = path + "/resolve-in-release"
+
+    def resolve(release):
+        status, headers, _ = request(target, urlencode({"version": release}).encode())
+        assert status == 303 and headers["Location"] == path
+
+    page = get(path)
+    assert 'id="resolution-release"' in page
+    assert request(target, urlencode({"version": "missing-local-release"}).encode())[0] == 404
+    resolve(version)
+    for release in (version, None):
+        events.append(occurrence(release))
+        page = get(path)
+        assert 'data-issue-status="resolved"' in page and f'data-resolved-release="{version}"' in page
+    newer = "native-named@2"
+    events.append(occurrence(newer))
+    page = get(path)
+    assert 'data-issue-status="unresolved"' in page and "data-resolved-release=" not in page
+    resolve(newer)
+    assert request(path + "/status", urlencode({"status": "ignored"}).encode())[0] == 303
+    assert "data-resolved-release=" not in get(path)
+    assert request(path + "/status", urlencode({"status": "resolved"}).encode())[0] == 303
+    assert "data-resolved-release=" not in get(path)
+    resolve(newer)
+    state = {"issue": path, "version": newer, "events": events}
+    verify_native_named_issue_resolution(state)
+    return state
+
+
+def verify_native_named_issue_resolution(state):
+    page = get(state["issue"])
+    assert 'data-issue-status="resolved"' in page
+    assert f'data-resolved-release="{state["version"]}"' in page
+    assert all(event in page for event in state["events"])
+    print("Native issue retained its named resolution and occurrences.")
+
+
 def observe_native_release(control):
     project = create_project("native SDK release")
     version = "native-sdk@1.0.0"
@@ -623,6 +673,7 @@ if phase == "create":
     issue_filter = observe_native_issue_filter()
     triage = observe_native_issue_status()
     assign_native_issue_team(triage)
+    named_resolution = observe_native_named_issue_resolution()
     release = observe_native_release(projects[1])
     manual = observe_native_manual_release()
     deployment = observe_native_deployment(manual)
@@ -631,7 +682,7 @@ if phase == "create":
     edit_native_release(manual, commits)
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "named_resolution": named_resolution, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -654,6 +705,7 @@ elif phase == "verify":
     verify_native_issue_filter(state["issue_filter"])
     verify_native_issue_status(state["triage"])
     verify_native_issue_team(state["triage"])
+    verify_native_named_issue_resolution(state["named_resolution"])
     verify_native_release(state["release"])
     verify_native_manual_release(state["manual_release"])
     verify_native_deployment(state["deployment"])

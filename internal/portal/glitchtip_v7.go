@@ -108,15 +108,15 @@ func (s *glitchTipV7Store) authenticateProject(ctx context.Context, projectID in
 	return item, err
 }
 
-const glitchTipV7IssueQuery = `
-	SELECT i.id, i.title, x.count, COALESCE(i.short_id, -1), x.status
+const glitchTipV7IssueFields = "SELECT i.id, i.title, x.count, COALESCE(i.short_id, -1), x.status"
+const glitchTipV7IssueScope = `
 	FROM issue_events_issue i
 	JOIN projects_project p ON p.id = i.project_id
 	JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
 	WHERE p.id = $1 AND NOT p.is_deleted AND NOT i.is_deleted`
 
 func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64, environment string) ([]issue, error) {
-	rows, err := s.db.Query(ctx, glitchTipV7IssueQuery+`
+	rows, err := s.db.Query(ctx, glitchTipV7IssueFields+glitchTipV7IssueScope+`
 		AND ($2 = '' OR EXISTS (
 			SELECT 1 FROM issue_events_issuetag t
 			JOIN issue_events_tagkey k ON k.id = t.tag_key_id
@@ -138,7 +138,13 @@ func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64, environm
 }
 
 func (s *glitchTipV7Store) issue(ctx context.Context, projectID, issueID int64) (issue, error) {
-	return scanGlitchTipV7Issue(s.db.QueryRow(ctx, glitchTipV7IssueQuery+` AND i.id = $2`, projectID, issueID))
+	var item issue
+	err := s.db.QueryRow(ctx, glitchTipV7IssueFields+`,
+		COALESCE((SELECT r.version FROM releases_release r
+			WHERE x.status = 1 AND r.id = i.resolved_in_release_id AND r.organization_id = p.organization_id), '')
+	`+glitchTipV7IssueScope+` AND i.id = $2`, projectID, issueID).
+		Scan(&item.ID, &item.Title, &item.Count, &item.ShortNumber, &item.Status, &item.ResolvedInRelease)
+	return item, err
 }
 
 func scanGlitchTipV7Issue(row pgx.Row) (issue, error) {

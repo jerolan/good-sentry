@@ -1,0 +1,9 @@
+# Resolve an issue in a named release
+
+GlitchTip v7.0.0 records a release when an issue is resolved with `statusDetails.inRelease`. A later occurrence in the same release or without a release keeps that resolution. An occurrence in a different release reopens the issue. [Pinned issue update](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/api/issues.py) · [Pinned recurrence](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/models.py)
+
+GoodSentry lets the operator resolve an issue in an existing release linked to its project. The portal displays the named resolution. The status and the release reference are updated together. The shared replay submitted a named resolution and ordinary status change concurrently and checked that the final status and release reference agreed.
+
+On 2026-11-30 UTC, the [replacement runner](replacement.sh) read the reference's named resolution in GoodSentry image `sha256:f14cfbae8f6e048294d231ad275d22c5b605d4644ce3bfa4d4ee7ba7c7d232f6`. The operator applied a different named resolution, which survived same-release and unversioned SDK events. A new release reopened the original issue. The operator resolved it in that new release, and GlitchTip read the new resolution and its original team and occurrences. On a later release, GlitchTip reopened the same issue again.
+
+The native v15 to v16 upgrade preserved the original DSN, issue, events and assigned team from `ea69b88`. The previous binary then emitted occurrences while using the upgraded PostgreSQL database. The upgraded trigger kept the resolution for the same or missing release and reopened on a different release. The current binary read those same records after starting again. The shared replay used the same PostgreSQL, URL and DSN with one active service writing at a time.

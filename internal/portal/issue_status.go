@@ -71,25 +71,22 @@ func (s *glitchTipV7Store) hasProjectOperatorMembership(ctx context.Context, pro
 
 func (s *glitchTipV7Store) setIssueStatus(ctx context.Context, projectID, issueID int64, status issueStatus) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var organizationID int64
-		if err := tx.QueryRow(ctx, "SELECT p.organization_id "+glitchTipProjectMemberScope+" FOR UPDATE OF p",
-			projectID, s.operatorEmail).Scan(&organizationID); err != nil {
-			return err
-		}
-		if status != issueResolved {
-			if _, err := tx.Exec(ctx, `
-				UPDATE issue_events_issue SET resolved_in_release_id = NULL
-				WHERE project_id = $1 AND id = $2 AND NOT is_deleted`, projectID, issueID); err != nil {
-				return err
-			}
-		}
 		var updatedID int64
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			UPDATE issue_events_issueindex x SET status = $4
 			FROM issue_events_issue i
-			WHERE x.issue_id = i.id AND x.organization_id = $3
-				AND i.project_id = $1 AND i.id = $2 AND NOT i.is_deleted
-			RETURNING x.issue_id`, projectID, issueID, organizationID, status).Scan(&updatedID)
+			WHERE x.issue_id = i.id AND i.project_id = $1 AND i.id = $3 AND NOT i.is_deleted
+				AND EXISTS (SELECT 1 `+glitchTipProjectMemberScope+` AND p.organization_id = x.organization_id)
+			RETURNING x.issue_id`, projectID, s.operatorEmail, issueID, status).Scan(&updatedID); err != nil {
+			return err
+		}
+		if status == issueResolved {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE issue_events_issue SET resolved_in_release_id = NULL
+			WHERE project_id = $1 AND id = $2 AND NOT is_deleted`, projectID, updatedID)
+		return err
 	})
 }
 

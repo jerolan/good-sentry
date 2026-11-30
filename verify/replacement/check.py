@@ -2218,6 +2218,112 @@ def verify_team_assignment_on_return(state):
     print("GlitchTip read the changed team and the explicit clears on the original issues.")
 
 
+def reference_resolve_in_release(state, fixture, version):
+    item = json.loads(request(issue_detail_path(state, fixture["issue"]), method="PUT", payload={
+        "status": "resolved", "statusDetails": {"inRelease": version},
+    }))
+    assert item["status"] == "resolved" and item["statusDetails"]["inRelease"] == version
+
+
+def seed_named_release_resolution(state):
+    org = state["org"]
+    slug = "named-release-resolution"
+    project = json.loads(request(f"/api/0/teams/{org}/backend/projects/", 201, payload={
+        "name": "Named Release Resolution", "slug": slug, "platform": "go",
+    }))
+    keys = json.loads(request(f"/api/0/projects/{org}/{slug}/keys/"))
+    fixture = {"id": project["id"], "slug": slug, "dsn": keys[0]["dsn"]["public"], "events": []}
+    initial, reference_other = "named-reference@1", "named-reference@2"
+    fixture["events"].append(send_exception(fixture, release=initial))
+    fixture["issue"] = grouping_reference_event(state, fixture, fixture["events"][0])
+    actor = update_reference_assignment(state, fixture["issue"], "team:backend")["assignedTo"]
+    fixture["team"] = actor["id"]
+    reference_resolve_in_release(state, fixture, initial)
+    for version in (initial, None, reference_other):
+        event = send_exception(fixture, release=version)
+        fixture["events"].append(event)
+        assert grouping_reference_event(state, fixture, event) == fixture["issue"]
+        details = reference_status(state, fixture["issue"])
+        status = "unresolved" if version == reference_other else "resolved"
+        assert details["status"] == status
+        assert details["statusDetails"].get("inRelease") == (initial if status == "resolved" else None)
+    reference_resolve_in_release(state, fixture, initial)
+    fixture["reference"] = initial
+    fixture["available"] = reference_other
+    state["named_resolution"] = fixture
+    print("GlitchTip kept the named resolution for the same or absent release and reopened on a different release.")
+
+
+def candidate_named_resolution_page(fixture, status, version):
+    path = candidate_status_page(fixture, status, len(fixture["events"]))
+    page = html.unescape(request(path, headers=candidate_authorization()))
+    assert 'id="resolution-release"' in page, "GoodSentry did not offer named release resolution"
+    assert f'data-assigned-team-id="{fixture["team"]}"' in page
+    assert all(event in page for event in fixture["events"])
+    if version is None:
+        assert "data-resolved-release=" not in page
+    else:
+        assert f'data-resolved-release="{version}"' in page
+    return path
+
+
+def candidate_resolve_named(path, version, expected=200):
+    data = urlencode({"version": version}).encode()
+    headers = candidate_authorization()
+    try:
+        with http.open(Request(base + path + "/resolve-in-release", data=data, headers=headers), timeout=5) as reply:
+            assert reply.status == expected
+    except HTTPError as error:
+        assert error.code == expected
+
+
+def verify_candidate_named_resolution(state):
+    fixture = state["named_resolution"]
+    path = candidate_named_resolution_page(fixture, "resolved", fixture["reference"])
+    unrelated = state["manual_release"]["reference"]["version"]
+    candidate_resolve_named(path, unrelated, 404)
+    candidate_named_resolution_page(fixture, "resolved", fixture["reference"])
+    version = fixture["available"]
+    candidate_resolve_named(path, version)
+    candidate_named_resolution_page(fixture, "resolved", version)
+    newer = "named-goodsentry@3"
+    for release in (version, None, newer):
+        fixture["events"].append(send_exception(fixture, release=release))
+        if release == newer:
+            candidate_named_resolution_page(fixture, "unresolved", None)
+        else:
+            candidate_named_resolution_page(fixture, "resolved", version)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        named = executor.submit(candidate_resolve_named, path, newer)
+        ignored = executor.submit(set_candidate_status, path, "ignored")
+        named.result()
+        ignored.result()
+    page = html.unescape(request(path, headers=candidate_authorization()))
+    if 'data-issue-status="resolved"' in page:
+        assert f'data-resolved-release="{newer}"' in page
+    else:
+        assert 'data-issue-status="ignored"' in page and "data-resolved-release=" not in page
+    candidate_resolve_named(path, newer)
+    candidate_named_resolution_page(fixture, "resolved", newer)
+    fixture["candidate"] = newer
+    print("GoodSentry resolved an issue in an existing release and reapplied that choice after recurrence.")
+
+
+def verify_named_resolution_on_return(state):
+    fixture = state["named_resolution"]
+    issue = reference_status(state, fixture["issue"])
+    assert issue["status"] == "resolved" and issue["statusDetails"]["inRelease"] == fixture["candidate"]
+    assert issue["assignedTo"]["id"] == fixture["team"]
+    for event in fixture["events"]:
+        assert grouping_reference_event(state, fixture, event) == fixture["issue"]
+    newer = "named-reference-return@4"
+    event = send_exception(fixture, release=newer)
+    assert grouping_reference_event(state, fixture, event) == fixture["issue"]
+    issue = reference_status(state, fixture["issue"])
+    assert issue["status"] == "unresolved" and issue["statusDetails"] == {}
+    print("GlitchTip read the GoodSentry resolution, then reopened the same issue on a different SDK release.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -2252,6 +2358,7 @@ if phase == "reference":
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
+    seed_named_release_resolution(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -2291,6 +2398,7 @@ elif phase == "candidate":
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
+    verify_candidate_named_resolution(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -2337,6 +2445,7 @@ elif phase == "return":
     verify_environment_filter_on_return(state)
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
+    verify_named_resolution_on_return(state)
     verify_sdk_release_on_return(state)
     verify_release_repository_on_return(state)
     verify_release_metadata_on_return(state)

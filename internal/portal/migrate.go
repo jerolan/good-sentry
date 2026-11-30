@@ -165,6 +165,29 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 			{15, `
 				ALTER TABLE issues ADD COLUMN assigned_team_id bigint REFERENCES teams (id) ON DELETE SET NULL;
 			`},
+			{16, `
+				ALTER TABLE issues ADD COLUMN resolved_in_release_id bigint REFERENCES releases (id) ON DELETE SET NULL;
+
+				CREATE OR REPLACE FUNCTION reopen_resolved_issue() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					UPDATE issues SET status = 0, resolved_in_release_id = NULL
+					WHERE project_id = NEW.project_id AND id = NEW.issue_id AND status = 1
+						AND (resolved_in_release_id IS NULL OR
+							(NEW.release_id IS NOT NULL AND NEW.release_id <> resolved_in_release_id));
+					RETURN NEW;
+				END
+				$$;
+
+				CREATE FUNCTION clear_issue_resolution_release() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					NEW.resolved_in_release_id := NULL;
+					RETURN NEW;
+				END
+				$$;
+				CREATE TRIGGER clear_issue_resolution_release BEFORE UPDATE OF status ON issues
+				FOR EACH ROW WHEN (NEW.status <> 1 AND NEW.resolved_in_release_id IS NOT NULL)
+				EXECUTE FUNCTION clear_issue_resolution_release();
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -188,5 +211,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 15").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 16").Scan(&version)
 }

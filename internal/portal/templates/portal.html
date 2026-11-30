@@ -619,6 +619,7 @@
               <div>
                 <h2 id="issue-status-heading">Status</h2>
                 <strong data-issue-status="{{.Issue.Status.Code}}">{{.Issue.Status.Label}}</strong>
+                {{with .Issue.ResolvedInRelease}}<p class="muted" data-resolved-release="{{.}}">Resolved in {{.}}</p>{{end}}
               </div>
               {{if .CanTriage}}
               <form action="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/status" method="post">
@@ -631,6 +632,18 @@
                   </select>
                   <button type="submit">Save status</button>
                 </div>
+              </form>
+              {{end}}
+              {{if .ResolutionReleases}}
+              <form action="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/resolve-in-release" method="post">
+                <label for="resolution-release">Resolve in release</label>
+                <select id="resolution-release" name="version" required>
+                  <option value="" selected disabled>Select a release</option>
+                  {{range .ResolutionReleases}}
+                  <option value="{{.Version}}">{{.Version}}</option>
+                  {{end}}
+                </select>
+                <button type="submit">Resolve</button>
               </form>
               {{end}}
             </section>

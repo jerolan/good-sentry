@@ -50,12 +50,13 @@ type project struct {
 }
 
 type issue struct {
-	ID          int64
-	Title       string
-	Count       int64
-	ShortNumber int64
-	ShortID     string
-	Status      issueStatus
+	ID                int64
+	Title             string
+	Count             int64
+	ShortNumber       int64
+	ShortID           string
+	Status            issueStatus
+	ResolvedInRelease string
 }
 
 type event struct {
@@ -158,10 +159,12 @@ func (s *nativeStore) issues(ctx context.Context, projectID int64, environment s
 func (s *nativeStore) issue(ctx context.Context, projectID, issueID int64) (issue, error) {
 	result := issue{ID: issueID, ShortNumber: issueID}
 	err := s.db.QueryRow(ctx, `
-		SELECT i.title, count(*), i.status
+		SELECT i.title, count(*), i.status, COALESCE(r.version, '')
 		FROM issues i JOIN events e ON (i.project_id, i.id) = (e.project_id, e.issue_id)
+		LEFT JOIN releases r ON r.id = i.resolved_in_release_id AND i.status = 1
 		WHERE i.project_id = $1 AND i.id = $2
-		GROUP BY i.id, i.title`, projectID, issueID).Scan(&result.Title, &result.Count, &result.Status)
+		GROUP BY i.id, i.title, r.version`, projectID, issueID).
+		Scan(&result.Title, &result.Count, &result.Status, &result.ResolvedInRelease)
 	return result, err
 }
 

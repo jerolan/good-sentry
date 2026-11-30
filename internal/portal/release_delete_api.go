@@ -52,15 +52,15 @@ func (s *glitchTipV7Store) deleteReleaseAPI(w http.ResponseWriter, r *http.Reque
 
 		var changes pgx.Batch
 		changes.Queue(`
+			UPDATE issue_events_issueindex SET last_release_id = NULL
+			WHERE organization_id = $2 AND last_release_id = $1`, releaseID, organizationID)
+		changes.Queue(`
 			UPDATE issue_events_issue i
 			SET first_release_id = NULLIF(i.first_release_id, $1),
 				resolved_in_release_id = NULLIF(i.resolved_in_release_id, $1)
 			FROM projects_project p
 			WHERE p.id = i.project_id AND p.organization_id = $2
 				AND (i.first_release_id = $1 OR i.resolved_in_release_id = $1)`, releaseID, organizationID)
-		changes.Queue(`
-			UPDATE issue_events_issueindex SET last_release_id = NULL
-			WHERE organization_id = $2 AND last_release_id = $1`, releaseID, organizationID)
 		changes.Queue(`
 			UPDATE sourcecode_debugsymbolbundle SET release_id = NULL
 			WHERE organization_id = $2 AND release_id = $1`, releaseID, organizationID)
