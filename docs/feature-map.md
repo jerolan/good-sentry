@@ -45,7 +45,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Ingesta por envelope | Recibir errores mediante envelope y atribuir al proyecto identificado por el DSN. [ingesta] · [proyectos] | Envelope de excepción Go observado. [Corrida][prueba 7] | Envelope y separación de dos proyectos verificados. [Reemplazo][reemplazo SDK] |
 | Ingesta legacy por store | Recibir excepciones JSON planas y gzip por `store`, devolver el ID y rechazar un reintento duplicado. [ingesta] | JSON y gzip observados con el mismo proyecto y DSN. [Corrida][prueba store] | Ambas variantes verificadas en el reemplazo y JSON plano en base propia. [Corrida][prueba store] |
 | Límites y claves de ingesta | Aplicar límites de clave, proyecto y cuerpo, incluidas las codificaciones deflate, br y zstd que admite la referencia. [ingesta] · [proyectos] | Pendiente | Pendiente |
-| CSP y reportes de seguridad del navegador | Configurar el endpoint de reportes y consultar un informe de CSP en el proyecto esperado. [CSP] · [ingesta] | Pendiente | Pendiente |
+| CSP y reportes de seguridad del navegador | Configurar la URL del proyecto en `report-uri` y consultar el informe CSP. [CSP] · [ingesta] | Reporte `application/csp-report` y campos observados por API. [Corrida][prueba CSP] | URL, reporte de Chromium y lectura verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba CSP] |
 | Agrupación, búsqueda y tendencias | Agrupar ocurrencias, buscar por texto o ID corto, filtrar por proyecto, tags, entorno y tiempo, y consultar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Pendiente |
 | Triaje de issues | Cambiar estado, asignar según roles, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente |
 | Comentarios y detalle | Añadir, editar y borrar comentarios. Navegar ocurrencias, examinar tags, contexto y stack, y consultar el JSON de un evento. [rutas web] · [eventos] | Detalle de una ocurrencia observado por API. [Corrida][prueba 7] | Pendiente |
@@ -98,6 +98,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba 7]: ../verify/reference/v7-evidence.md
 [reemplazo SDK]: ../verify/replacement/evidence.md
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
+[prueba CSP]: ../verify/replacement/csp-evidence.md
 [Compose local]: ../verify/reference/compose.yaml
 [release]: https://gitlab.com/glitchtip/glitchtip-backend/-/releases/v7.0.0
 [endpoint de releases]: https://gitlab.com/api/v4/projects/glitchtip%2Fglitchtip-backend/releases/permalink/latest

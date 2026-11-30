@@ -16,7 +16,10 @@ type glitchTipV7Store struct {
 	db *pgxpool.Pool
 }
 
-const glitchTipV7Error = 1
+const (
+	glitchTipV7Error = 1
+	glitchTipV7CSP   = 2
+)
 
 // CheckGlitchTipV7Schema verifies the pinned persistence contract without mutating it.
 func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
@@ -108,16 +111,26 @@ const glitchTipV7EventQuery = `
 	WHERE p.id = $1 AND i.id = $2 AND NOT p.is_deleted AND NOT i.is_deleted`
 
 type glitchTipV7Data struct {
-	Exception struct {
-		Values []sentryException `json:"values"`
-	} `json:"exception"`
+	Exception *glitchTipV7Exceptions `json:"exception,omitempty"`
+	CSP       *cspReport             `json:"csp,omitempty"`
+}
+
+type glitchTipV7Exceptions struct {
+	Values []sentryException `json:"values"`
 }
 
 func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 	var item event
 	var data glitchTipV7Data
 	err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &data)
-	if err == nil && len(data.Exception.Values) > 0 {
+	if err != nil {
+		return event{}, err
+	}
+	if data.CSP != nil {
+		item.CSP = data.CSP
+		item.Type = "csp"
+	}
+	if data.Exception != nil && len(data.Exception.Values) > 0 {
 		exception := data.Exception.Values[len(data.Exception.Values)-1]
 		item.Type = exception.Type
 		item.Message = exception.Value
@@ -143,20 +156,28 @@ func (s *glitchTipV7Store) event(ctx context.Context, projectID, issueID int64, 
 }
 
 func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
-	var data glitchTipV7Data
-	exception := sentryException{Type: item.Type, Value: item.Message}
-	exception.Stacktrace.Frames = item.Frames
-	if exception.Stacktrace.Frames == nil {
-		exception.Stacktrace.Frames = []frame{}
+	data := glitchTipV7Data{CSP: item.CSP}
+	issueAttributes := glitchTipV7IssueAttributes{
+		kind: glitchTipV7Error, title: item.Message, metadata: map[string]string{},
 	}
-	data.Exception.Values = []sentryException{exception}
-
-	title := item.Message
-	if item.Type != "" {
-		title = item.Type + ": " + item.Message
+	if item.CSP != nil {
+		issueAttributes.kind = glitchTipV7CSP
+		issueAttributes.transaction = item.CSP.EffectiveDirective
+	} else {
+		exception := sentryException{Type: item.Type, Value: item.Message}
+		exception.Stacktrace.Frames = item.Frames
+		if exception.Stacktrace.Frames == nil {
+			exception.Stacktrace.Frames = []frame{}
+		}
+		data.Exception = &glitchTipV7Exceptions{Values: []sentryException{exception}}
+		issueAttributes.metadata["type"] = item.Type
+		issueAttributes.metadata["value"] = item.Message
+		if item.Type != "" {
+			issueAttributes.title = item.Type + ": " + item.Message
+		}
 	}
-	if runes := []rune(title); len(runes) > 255 {
-		title = string(runes[:255])
+	if runes := []rune(issueAttributes.title); len(runes) > 255 {
+		issueAttributes.title = string(runes[:255])
 	}
 	fingerprint := eventFingerprint(item)
 	hash := hex.EncodeToString(fingerprint[:16])
@@ -182,19 +203,19 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		}
 
 		now := time.Now().UTC()
-		issueID, err = glitchTipV7Issue(ctx, tx, projectID, hash, title, now, exception)
+		issueID, err = glitchTipV7Issue(ctx, tx, projectID, hash, now, issueAttributes)
 		if err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
 			INSERT INTO issue_events_issueevent (id, event_id, timestamp, issue_id, organization_id,
 				type, title, transaction, data, tags, hashes)
-			VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, '', $8, '{}'::jsonb, ARRAY[$9]::text[])`,
-			occurrenceID(now), item.ID, now, issueID, orgID, glitchTipV7Error, title, data, hash)
+			VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, '{}'::jsonb, ARRAY[$10]::text[])`,
+			occurrenceID(now), item.ID, now, issueID, orgID, issueAttributes.kind, issueAttributes.title, issueAttributes.transaction, data, hash)
 		if err != nil {
 			return err
 		}
-		searchText := strings.Join([]string{title, item.ID}, " ")
+		searchText := strings.Join([]string{issueAttributes.title, item.ID}, " ")
 		_, err = tx.Exec(ctx, `
 			INSERT INTO issue_events_issueindex (issue_id, organization_id, last_seen, fts_document)
 			VALUES ($1, $2, $3, to_tsvector('english', $4))
@@ -213,7 +234,13 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 	return issueID, err
 }
 
-func glitchTipV7Issue(ctx context.Context, tx pgx.Tx, projectID int64, hash, title string, now time.Time, exception sentryException) (int64, error) {
+type glitchTipV7IssueAttributes struct {
+	kind               int
+	title, transaction string
+	metadata           map[string]string
+}
+
+func glitchTipV7Issue(ctx context.Context, tx pgx.Tx, projectID int64, hash string, now time.Time, attributes glitchTipV7IssueAttributes) (int64, error) {
 	var issueID int64
 	err := tx.QueryRow(ctx, `
 		SELECT issue_id FROM issue_events_issuehash
@@ -230,11 +257,10 @@ func glitchTipV7Issue(ctx context.Context, tx pgx.Tx, projectID int64, hash, tit
 	if err != nil {
 		return 0, err
 	}
-	metadata := map[string]string{"type": exception.Type, "value": exception.Value}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO issue_events_issue (project_id, type, title, metadata, first_seen, short_id, is_public, is_deleted)
 		VALUES ($1, $2, $3, $4, $5, $6, false, false) RETURNING id`,
-		projectID, glitchTipV7Error, title, metadata, now, shortID).Scan(&issueID)
+		projectID, attributes.kind, attributes.title, attributes.metadata, now, shortID).Scan(&issueID)
 	if err != nil {
 		return 0, err
 	}

@@ -80,6 +80,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	mux.HandleFunc("POST /api/{project}/store/{$}", func(w http.ResponseWriter, r *http.Request) {
 		p.ingest(w, r, legacyStoreTransport)
 	})
+	mux.HandleFunc("POST /api/{project}/security/{$}", p.captureCSP)
 	mux.Handle("/", http.NewCrossOriginProtection().Handler(p.authenticate(operator)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -178,19 +179,24 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list issues", err)
 		return
 	}
-	var dsn string
+	var dsn, securityURL string
 	if selectedProject.Key != "" {
 		origin := p.publicURL
 		origin.User = url.User(selectedProject.Key)
 		origin.Path = "/" + strconv.FormatInt(selectedProject.ID, 10)
 		dsn = origin.String()
+		reporting := p.publicURL
+		reporting.Path = "/api/" + strconv.FormatInt(selectedProject.ID, 10) + "/security/"
+		reporting.RawQuery = url.Values{"glitchtip_key": {selectedProject.Key}}.Encode()
+		securityURL = reporting.String()
 	}
 	render(w, "project", struct {
 		Project        project
 		DSN            string
+		SecurityURL    string
 		Issues         []issue
 		ManageProjects bool
-	}{selectedProject, dsn, issues, p.managedProjects != nil})
+	}{selectedProject, dsn, securityURL, issues, p.managedProjects != nil})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

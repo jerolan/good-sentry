@@ -84,7 +84,10 @@ def seed_state():
         "scopes": ["event:read"],
         "label": "replacement verifier",
     }))["token"]
-    return {"org": org, "projects": projects, "dsn": dsn, "token": token}
+    return {
+        "org": org, "projects": projects, "dsn": dsn, "token": token,
+        "security_url": keys[0]["dsn"]["security"],
+    }
 
 
 def send_exception(state):
@@ -114,6 +117,44 @@ def read_glitchtip(state, event_id):
     )
 
 
+def send_csp_report(state, marker):
+    subprocess.run(
+        ["python3", repo / "verify/fixtures/csp_report.py", marker],
+        check=True, env={**os.environ, "CSP_REPORT_URL": state["security_url"]},
+    )
+
+
+def csp_title(marker):
+    return f"Blocked 'style-elem' from '{marker}.assets.example.test'"
+
+
+def read_glitchtip_csp(state, marker):
+    org = state["org"]
+    headers = {"Authorization": "Bearer " + state["token"]}
+    prefix = f"/api/0/projects/{org}"
+    for _ in range(30):
+        issues = json.loads(request(f"{prefix}/{project_slug}/issues/", headers=headers))
+        issue = next((item for item in issues if item["title"] == csp_title(marker)), None)
+        if issue:
+            break
+        time.sleep(1)
+    assert issue, f"CSP issue not found for {marker}"
+    assert issue["type"] == "csp", f"Unexpected CSP issue type {issue['type']!r}"
+    details = json.loads(request(
+        f"/api/0/organizations/{org}/issues/{issue['id']}/events/latest/", headers=headers,
+    ))
+    assert details["culprit"] == "style-src-elem", f"Unexpected CSP event culprit {details['culprit']!r}"
+    report = next(entry["data"] for entry in details["entries"] if entry["type"] == "csp")
+    assert report["document_uri"] == f"https://app.example.test/csp/{marker}"
+    assert report["blocked_uri"] == f"https://{marker}.assets.example.test/theme.css"
+    assert report["effective_directive"] == "style-src-elem"
+    assert report["disposition"] == "report" and report["status_code"] == 200
+    event_id = details["eventID"]
+    request(f"{prefix}/control/events/{event_id}/", 404, headers=headers)
+    print(f"GlitchTip CSP {marker}: issue {issue['id']}, event {event_id}")
+    return event_id
+
+
 def candidate_authorization():
     password = next(
         row.split("=", 1)[1]
@@ -123,7 +164,7 @@ def candidate_authorization():
     return {"Authorization": "Basic " + base64.b64encode(f"replacement:{password}".encode()).decode()}
 
 
-def read_candidate(state, event_id):
+def read_candidate(state, event_id=None, csp_marker=None):
     headers = candidate_authorization()
     project = f"/projects/{state['projects'][project_slug]}"
     home = request("/", headers=headers)
@@ -132,16 +173,31 @@ def read_candidate(state, event_id):
     assert state["dsn"] in html.unescape(project_page), "Source DSN changed in GoodSentry"
     issue_paths = set(re.findall(r'href="(' + re.escape(project) + r'/issues/[0-9]+)"', project_page))
     for issue in sorted(issue_paths):
-        issue_body = request(issue, headers=headers)
+        issue_body = html.unescape(request(issue, headers=headers))
+        if csp_marker:
+            if csp_title(csp_marker) not in issue_body:
+                continue
+            match = re.search(re.escape(issue) + r"/events/([0-9a-f]{32})", issue_body)
+            assert match, "CSP issue has no linked event"
+            event_id = match.group(1)
         event_path = f"{issue}/events/{event_id}"
         if event_path not in issue_body:
             continue
         event_page = html.unescape(request(event_path, headers=headers))
-        assert expected_message in event_page and expected_frame in event_page
+        if csp_marker:
+            assert csp_title(csp_marker) in event_page
+            assert f"https://app.example.test/csp/{csp_marker}" in event_page
+            assert f"https://{csp_marker}.assets.example.test/theme.css" in event_page
+            assert "style-src-elem" in event_page and "report" in event_page
+        else:
+            assert expected_message in event_page and expected_frame in event_page
         control = project.replace(str(state["projects"][project_slug]), str(state["projects"]["control"]))
         request(event_path.replace(project, control, 1), 404, headers=headers)
-        print(f"GoodSentry preserved project {project_slug}, event {event_id}, exception and named frame.")
-        return
+        if csp_marker:
+            print(f"GoodSentry CSP {csp_marker}: event {event_id}")
+        else:
+            print(f"GoodSentry preserved project {project_slug}, event {event_id}, exception and named frame.")
+        return event_id
     raise AssertionError(f"Project occurrence {event_id} missing from GoodSentry")
 
 
@@ -152,6 +208,8 @@ if phase == "reference":
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
     read_glitchtip(state, state["legacy_before"])
+    send_csp_report(state, "reference")
+    state["csp_before"] = read_glitchtip_csp(state, "reference")
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -162,6 +220,11 @@ elif phase == "candidate":
     read_candidate(state, state["after"])
     state["legacy_after"] = send_legacy_exception(state)
     read_candidate(state, state["legacy_after"])
+    send_csp_report(state, "candidate")
+    assert read_candidate(state, csp_marker="reference") == state["csp_before"]
+    project = f"/projects/{state['projects'][project_slug]}"
+    assert state["security_url"] in html.unescape(request(project, headers=candidate_authorization()))
+    state["csp_after"] = read_candidate(state, csp_marker="candidate")
     state_path.write_text(json.dumps(state))
 elif phase == "return":
     state = json.loads(state_path.read_text())
@@ -170,5 +233,7 @@ elif phase == "return":
     read_glitchtip(state, state["after"])
     read_glitchtip(state, state["legacy_before"])
     read_glitchtip(state, state["legacy_after"])
+    assert read_glitchtip_csp(state, "reference") == state["csp_before"]
+    assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
 else:
     raise SystemExit("Unknown replacement phase")

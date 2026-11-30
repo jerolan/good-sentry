@@ -114,6 +114,9 @@
               <h2 id="dsn-heading">Project DSN</h2>
               <p class="muted">Use this DSN to configure your application SDK.</p>
               <code class="dsn">{{.DSN}}</code>
+              <h3>CSP reporting URL</h3>
+              <p class="muted">Use this URL in your policy's report-uri directive.</p>
+              <code class="dsn">{{.SecurityURL}}</code>
             </section>
             {{end}}
             {{if .ManageProjects}}
@@ -316,6 +319,22 @@
                 </div>
               </dl>
             </section>
+            {{with .Event.CSP}}
+            <section class="card detail-card" aria-labelledby="csp-heading">
+              <h2 id="csp-heading">Content Security Policy report</h2>
+              <dl class="details">
+                <div><dt>Effective directive</dt><dd>{{.EffectiveDirective}}</dd></div>
+                <div><dt>Disposition</dt><dd>{{.Disposition}}</dd></div>
+                <div class="full"><dt>Document URI</dt><dd class="break">{{.DocumentURI}}</dd></div>
+                <div class="full"><dt>Blocked URI</dt><dd class="break">{{.BlockedURI}}</dd></div>
+                {{with .StatusCode}}<div><dt>HTTP status</dt><dd>{{.}}</dd></div>{{end}}
+                {{with .LineNumber}}<div><dt>Line</dt><dd>{{.}}</dd></div>{{end}}
+                {{with .ColumnNumber}}<div><dt>Column</dt><dd>{{.}}</dd></div>{{end}}
+                {{with .OriginalPolicy}}<div class="full"><dt>Policy</dt><dd>{{.}}</dd></div>{{end}}
+                {{with .ScriptSample}}<div class="full"><dt>Script sample</dt><dd>{{.}}</dd></div>{{end}}
+              </dl>
+            </section>
+            {{else}}
             <section class="card" aria-labelledby="stack-heading">
               <div class="card-heading">
                 <div>
@@ -354,6 +373,7 @@
                 </div>
               {{end}}
             </section>
+            {{end}}
           </main>
         </div>
       </div>

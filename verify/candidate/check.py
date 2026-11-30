@@ -125,6 +125,19 @@ def verify_legacy_occurrence(project, event_id):
     print(f"Legacy store occurrence {event_id}: {events[event_id]}")
 
 
+def verify_csp_occurrence(project):
+    for event_id, event_url in inspect(project).items():
+        detail = html.unescape(get(event_url))
+        if "https://native.assets.example.test/theme.css" not in detail:
+            continue
+        assert "Content Security Policy report" in detail and "style-src-elem" in detail
+        assert "https://app.example.test/csp/native" in detail
+        assert "report" in detail and "200" in detail
+        print(f"Native CSP occurrence {event_id}: {event_url}")
+        return event_id
+    raise AssertionError("CSP report is missing from the project")
+
+
 def receiver_attempts():
     with opener.open("http://127.0.0.1:" + env["RECEIVER_PORT"] + "/inspect", timeout=3) as response:
         return json.load(response) or []
@@ -198,8 +211,16 @@ if phase == "create":
         text=True,
         timeout=15,
     ).strip()
+    reporting_url = re.search(
+        r"http://127[.]0[.]0[.]1:[0-9]+/api/[0-9]+/security/[?]glitchtip_key=[a-f0-9]{32}",
+        html.unescape(get(stackless_project)),
+    )
+    assert reporting_url, "Project page did not display a CSP reporting URL"
+    subprocess.run(["python3", legacy_fixture.with_name("csp_report.py"), "native"],
+                   env={**os.environ, "CSP_REPORT_URL": reporting_url.group(0)}, check=True, timeout=15)
+    csp_id = verify_csp_occurrence(stackless_project)
     state = {"projects": projects, "ids": ids, "stackless_project": stackless_project,
-             "stackless_id": stackless_id, "legacy_id": legacy_id}
+             "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
     verify_legacy_occurrence(stackless_project, legacy_id)
@@ -211,5 +232,6 @@ elif phase == "verify":
     verify(state)
     verify_stackless_occurrence(state["stackless_project"], state["stackless_id"])
     verify_legacy_occurrence(state["stackless_project"], state["legacy_id"])
+    assert verify_csp_occurrence(state["stackless_project"]) == state["csp_id"]
 else:
     raise SystemExit("Unknown phase")
