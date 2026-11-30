@@ -278,6 +278,17 @@ td:last-child,th:last-child {
   gap:1.2rem;
   margin-bottom:1rem;
 }
+.issue-environment-filter {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:flex-end;
+  gap:.75rem;
+  margin:0 0 1rem;
+}
+.issue-environment-filter label {
+  display:grid;
+  gap:.35rem;
+}
 .environment-filters [aria-current="page"] {
   color:inherit;
   font-weight:700;

@@ -260,7 +260,12 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "read project", err)
 		return
 	}
-	issues, err := p.issues(r.Context(), projectID)
+	environment := r.URL.Query().Get("environment")
+	if utf8.RuneCountInString(environment) > 255 || strings.ContainsRune(environment, 0) {
+		http.Error(w, "Invalid environment name", http.StatusBadRequest)
+		return
+	}
+	issues, err := p.issues(r.Context(), projectID, environment)
 	if err != nil {
 		readError(w, r, "list issues", err)
 		return
@@ -277,6 +282,18 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 	for _, key := range keys {
 		keyViews = append(keyViews, p.projectKeyView(projectID, key))
 	}
+	environments, err := p.projectEnvironments(r.Context(), projectID, environmentsVisible)
+	if err != nil {
+		readError(w, r, "list project environments", err)
+		return
+	}
+	otherEnvironment := environment
+	for _, option := range environments {
+		if option.Name == environment {
+			otherEnvironment = ""
+			break
+		}
+	}
 	var canManageKeys bool
 	if p.projectEditor != nil {
 		canManageKeys, err = p.projectEditor.canEditProject(r.Context(), projectID)
@@ -286,12 +303,15 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	render(w, "project", struct {
-		Project        project
-		Keys           []projectKeyView
-		CanManageKeys  bool
-		Issues         []issue
-		ManageProjects bool
-	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil})
+		Project          project
+		Keys             []projectKeyView
+		CanManageKeys    bool
+		Issues           []issue
+		ManageProjects   bool
+		Environments     []projectEnvironment
+		Environment      string
+		OtherEnvironment string
+	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil, environments, environment, otherEnvironment})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

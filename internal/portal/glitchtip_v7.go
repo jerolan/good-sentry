@@ -39,7 +39,10 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 		  AND to_regclass('projects_projectkey') IS NOT NULL
 		  AND to_regclass('projects_projectcounter') IS NOT NULL
 		  AND to_regclass('teams_team_projects') IS NOT NULL
-		  AND to_regclass('environments_environmentproject') IS NOT NULL`).Scan(&ready)
+		  AND to_regclass('environments_environmentproject') IS NOT NULL
+		  AND to_regclass('issue_events_tagkey') IS NOT NULL
+		  AND to_regclass('issue_events_tagvalue') IS NOT NULL
+		  AND to_regclass('issue_events_issuetag') IS NOT NULL`).Scan(&ready)
 	if err != nil {
 		return err
 	}
@@ -97,8 +100,20 @@ const glitchTipV7IssueQuery = `
 	JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
 	WHERE p.id = $1 AND NOT p.is_deleted AND NOT i.is_deleted`
 
-func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64) ([]issue, error) {
-	rows, err := s.db.Query(ctx, glitchTipV7IssueQuery+` ORDER BY x.last_seen DESC, i.id DESC`, projectID)
+func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64, environment string) ([]issue, error) {
+	rows, err := s.db.Query(ctx, glitchTipV7IssueQuery+`
+		AND ($2 = '' OR EXISTS (
+			SELECT 1 FROM issue_events_issuetag t
+			JOIN issue_events_tagkey k ON k.id = t.tag_key_id
+			JOIN issue_events_tagvalue v ON v.id = t.tag_value_id
+			WHERE t.issue_id = i.id AND t.organization_id = p.organization_id
+				AND k.key = 'environment' AND v.value = $2
+		) OR EXISTS (
+			-- GoodSentry releases before issue filtering recorded only the occurrence tag.
+			SELECT 1 FROM issue_events_issueevent e WHERE e.issue_id = i.id
+				AND e.organization_id = p.organization_id AND e.tags->>'environment' = $2
+		))
+		ORDER BY x.last_seen DESC, i.id DESC`, projectID, environment)
 	if err != nil {
 		return nil, err
 	}
@@ -273,6 +288,9 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 			VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, ARRAY[$12]::text[])`,
 			occurrenceID(now), item.ID, now, issueID, orgID, issueAttributes.kind, level, issueAttributes.title, issueAttributes.transaction, data, tags, hash)
 		if err != nil {
+			return err
+		}
+		if err := indexGlitchTipEnvironment(ctx, tx, orgID, issueID, item.Environment, now); err != nil {
 			return err
 		}
 		searchText := strings.Join([]string{issueAttributes.title, item.ID}, " ")

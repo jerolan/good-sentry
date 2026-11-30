@@ -679,6 +679,86 @@ def verify_short_ids_on_return(state):
         print(f"Short ID {group['short_id']} still resolves to issue {group['issue_id']}")
 
 
+
+def expect_reference_issue_filter(state, group, environment, expected):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    query = urlencode({"project": group["id"], "environment": environment})
+    path = f"/api/0/organizations/{state['org']}/issues/?{query}"
+    for _ in range(20):
+        status, body = response(path, headers=headers)
+        if status == 200:
+            result = {str(issue["id"]): int(issue["count"]) for issue in json.loads(body)}
+            if result == expected:
+                return
+        else:
+            assert status == 404, f"Reference environment filter returned HTTP {status}"
+        time.sleep(.25)
+    raise AssertionError(f"Reference issue counts for {environment} did not reach {expected}")
+
+
+def issue_environment_summary(state, issue_id):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    path = f"/api/0/organizations/{state['org']}/issues/{issue_id}/tags/?key=environment"
+    result = json.loads(request(path, headers=headers))
+    values = next((tag["topValues"] for tag in result if tag["key"] == "environment"), [])
+    return {row["value"]: row["count"] for row in values}
+
+
+def seed_environment_filter(state):
+    project = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+        "name": "Environment Filter", "slug": "environment-filter", "platform": "go",
+    }))
+    keys = json.loads(request(f"/api/0/projects/{state['org']}/{project['slug']}/keys/"))
+    assert keys, f"New project {project['slug']} did not have an SDK key"
+    group = {"id": project["id"], "slug": project["slug"], "dsn": keys[0]["dsn"]["public"]}
+    a = send_exception(group, "filter-preprod")
+    b = send_exception(group, "filter-production")
+    c = send_exception(group, "filter-production", alternate=True)
+    group["ordinary"] = grouping_reference_event(state, group, a)
+    assert grouping_reference_event(state, group, b) == group["ordinary"]
+    group["different"] = grouping_reference_event(state, group, c)
+    expect_reference_issue_filter(state, group, "filter-preprod", {group["ordinary"]: 2})
+    expect_reference_issue_filter(state, group, "filter-production", {
+        group["ordinary"]: 2, group["different"]: 1,
+    })
+    assert issue_environment_summary(state, group["ordinary"]) == {"filter-preprod": 1, "filter-production": 1}
+    state["environment_filter"] = group
+    print(f"Reference filtered issue {group['ordinary']} by environment with its total count 2")
+
+
+def filtered_candidate_issues(group, environment):
+    project = f"/projects/{group['id']}"
+    query = urlencode({"environment": environment})
+    page = html.unescape(request(project + "?" + query, headers=candidate_authorization()))
+    assert 'name="environment"' in page, "GoodSentry issue environment selector was unavailable"
+    return {issue_id: int(count) for issue_id, count in re.findall(
+        r'<a class="table-link" href="' + re.escape(project) + r'/issues/([0-9]+)">.*?</td>\s*<td>([0-9]+)</td>',
+        page, re.S,
+    )}
+
+
+def verify_candidate_environment_filter(state):
+    group = state["environment_filter"]
+    assert filtered_candidate_issues(group, "filter-preprod") == {group["ordinary"]: 2}
+    assert filtered_candidate_issues(group, "filter-production") == {group["ordinary"]: 2, group["different"]: 1}
+    event_id = send_exception(group, "filter-candidate")
+    assert filtered_candidate_issues(group, "filter-candidate") == {group["ordinary"]: 3}
+    assert send_exception(group, "filter-candidate", retry=event_id) == event_id
+    assert filtered_candidate_issues(group, "filter-candidate") == {group["ordinary"]: 3}
+    assert filtered_candidate_issues(group, "unknown-environment") == {}
+    group["candidate_event"] = event_id
+
+
+def verify_environment_filter_on_return(state):
+    group = state["environment_filter"]
+    assert grouping_reference_event(state, group, group["candidate_event"]) == group["ordinary"]
+    expect_reference_issue_filter(state, group, "filter-candidate", {group["ordinary"]: 3})
+    assert issue_environment_summary(state, group["ordinary"]) == {
+        "filter-preprod": 1, "filter-production": 1, "filter-candidate": 1,
+    }
+    print(f"Reference filter and tag summary include GoodSentry event {group['candidate_event']} exactly once")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -690,6 +770,7 @@ if phase == "reference":
     seed_environment(state)
     seed_grouping(state)
     seed_short_id(state)
+    seed_environment_filter(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -707,6 +788,7 @@ elif phase == "candidate":
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
     verify_candidate_short_id(state)
+    verify_candidate_environment_filter(state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)
@@ -748,5 +830,6 @@ elif phase == "return":
     verify_environments_on_return(state)
     verify_grouping_on_return(state)
     verify_short_ids_on_return(state)
+    verify_environment_filter_on_return(state)
 else:
     raise SystemExit("Unknown replacement phase")

@@ -21,7 +21,7 @@ type eventStore interface {
 	issueOrganizations(context.Context) ([]issueOrganization, error)
 	lookupIssue(context.Context, string, string, int64) (issueLocation, error)
 	authenticateProject(context.Context, int64, string) (project, error)
-	issues(context.Context, int64) ([]issue, error)
+	issues(context.Context, int64, string) ([]issue, error)
 	issue(context.Context, int64, int64) (issue, error)
 	events(context.Context, int64, int64) ([]event, error)
 	event(context.Context, int64, int64, string) (event, error)
@@ -126,13 +126,16 @@ func (s *nativeStore) setWebhook(ctx context.Context, projectID int64, webhookUR
 	return s.db.QueryRow(ctx, "UPDATE projects SET webhook_url = $2 WHERE id = $1 RETURNING id", projectID, webhookURL).Scan(&id)
 }
 
-func (s *nativeStore) issues(ctx context.Context, projectID int64) ([]issue, error) {
+func (s *nativeStore) issues(ctx context.Context, projectID int64, environment string) ([]issue, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT i.id, i.title, count(*)
 		FROM issues i JOIN events e ON (i.project_id, i.id) = (e.project_id, e.issue_id)
-		WHERE i.project_id = $1
+		WHERE i.project_id = $1 AND ($2 = '' OR EXISTS (
+			SELECT 1 FROM events candidate WHERE candidate.project_id = i.project_id
+				AND candidate.issue_id = i.id AND candidate.environment = $2
+		))
 		GROUP BY i.id, i.title
-		ORDER BY max(e.received_at) DESC, i.id DESC`, projectID)
+		ORDER BY max(e.received_at) DESC, i.id DESC`, projectID, environment)
 	if err != nil {
 		return nil, err
 	}

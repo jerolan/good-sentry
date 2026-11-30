@@ -90,6 +90,26 @@ func registerGlitchTipEnvironment(ctx context.Context, tx pgx.Tx, orgID, project
 	return err
 }
 
+func indexGlitchTipEnvironment(ctx context.Context, tx pgx.Tx, organizationID, issueID int64, name string, received time.Time) error {
+	if name == "" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO issue_events_tagkey (key) VALUES ('environment') ON CONFLICT (key) DO NOTHING`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO issue_events_tagvalue (value) VALUES ($1) ON CONFLICT (value) DO NOTHING`, name); err != nil {
+		return err
+	}
+	day := received.UTC().Truncate(24 * time.Hour)
+	_, err := tx.Exec(ctx, `
+		INSERT INTO issue_events_issuetag (date, issue_id, organization_id, tag_key_id, tag_value_id, count)
+		SELECT $1, $2, $3, k.id, v.id, 1 FROM issue_events_tagkey k CROSS JOIN issue_events_tagvalue v
+		WHERE k.key = 'environment' AND v.value = $4
+		ON CONFLICT (issue_id, organization_id, tag_key_id, tag_value_id, date)
+		DO UPDATE SET count = issue_events_issuetag.count + 1`, day, issueID, organizationID, name)
+	return err
+}
+
 func (p *portal) showEnvironments(w http.ResponseWriter, r *http.Request) {
 	projectID := positiveID(r.PathValue("project"))
 	visibility := environmentVisibility(r.URL.Query().Get("visibility"))

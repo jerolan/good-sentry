@@ -173,6 +173,40 @@ def verify_native_environment(state):
         assert re.search(r"<dt>Environment</dt>\s*<dd>" + re.escape(name) + r"</dd>", body)
     print("Native environment stayed hidden and both events kept the original environment.")
 
+def observe_native_issue_filter():
+    project = create_project("native environment filtering")
+    dsn = project_dsn(project)
+    events = []
+    for environment, variant in (("native-filter-preprod", ""), ("native-filter-production", ""),
+                                 ("native-filter-production", "alternate")):
+        event_id = subprocess.check_output([fixture], text=True, timeout=30, env={
+            **os.environ, "SENTRY_DSN": dsn, "SENTRY_ENVIRONMENT": environment,
+            "GOODSENTRY_FIXTURE_VARIANT": variant,
+        }).strip()
+        events.append(event_id)
+    paths = inspect(project)
+    group = paths[events[0]].split("/events/", 1)[0]
+    assert paths[events[1]].split("/events/", 1)[0] == group
+    unrelated = paths[events[2]].split("/events/", 1)[0]
+    assert unrelated != group
+    state = {"project": project, "group": group, "unrelated": unrelated}
+    verify_native_issue_filter(state)
+    return state
+
+def verify_native_issue_filter(state):
+    path = state["project"] + "?environment=native-filter-preprod"
+    page = html.unescape(get(path))
+    assert 'name="environment"' in page and 'value="native-filter-preprod" selected' in page
+    row = next(row for row in re.findall(r"<tr>(.*?)</tr>", page, re.S) if state["group"] in row)
+    assert "<td>2</td>" in row
+    assert state["unrelated"] + '"' not in page
+    page = html.unescape(get(state["project"] + "?environment=native-filter-production"))
+    assert state["group"] + '"' in page and state["unrelated"] + '"' in page
+    page = html.unescape(get(state["project"] + "?environment=unknown-environment"))
+    assert 'value="unknown-environment" selected hidden' in page
+    assert "No issues in unknown-environment" in page
+    print("Native issue environment filter preserved totals and excluded the unrelated issue.")
+
 def send_stackless_occurrence(project):
     dsn = urlsplit(project_dsn(project))
     event_id = uuid4().hex
@@ -362,9 +396,10 @@ if phase == "create":
         report_ids[mode] = associated
     verify_native_reports(stackless_project, report_ids)
     environment = observe_native_environment(stackless_project, projects[1])
+    issue_filter = observe_native_issue_filter()
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"environment": environment, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"environment": environment, "issue_filter": issue_filter, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -384,5 +419,6 @@ elif phase == "verify":
     verify_native_reports(state["stackless_project"], state["report_ids"])
     verify_native_rotation(state["rotation"])
     verify_native_environment(state["environment"])
+    verify_native_issue_filter(state["issue_filter"])
 else:
     raise SystemExit("Unknown phase")

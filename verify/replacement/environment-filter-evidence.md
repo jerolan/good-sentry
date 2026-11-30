@@ -1,0 +1,9 @@
+# Filter a project's issues by environment
+
+GlitchTip v7.0.0 matches issues by the environment tag on their occurrences. The issue list keeps the total occurrence count of a matching issue. The issue tag API reports counts for each environment value. [Issue list filters](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/services.py) · [Tag summary API](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/api/issues.py)
+
+On 2026-11-30 UTC, the [replacement runner](replacement.sh) sent one recurring Go exception to `filter-preprod` and `filter-production` and a different exception only to `filter-production`. GlitchTip listed issue `5` with a total of two occurrences in the preproduction filter. The production filter also returned the unrelated issue. The prior GoodSentry build had no selector on the project issue list.
+
+GoodSentry image `sha256:17aa4d3a2fa24e1f5cab6fdf33ed315fa38ab8c5e951fd69c739c13c07a37d06` matched those results in the portal. It received SDK event `c92e40cb14c1405aaa0bd20e7631078e` in `filter-candidate` and displayed issue `5` with a total of three. A retry with the same event ID left the count at three. After returning to GlitchTip, the new environment filter returned exactly that issue, and the authenticated tag summary reported one occurrence for each of `filter-preprod`, `filter-production`, and `filter-candidate`. Both services used the same database and DSN, with one writer active at a time.
+
+The native smoke checked the same filter results, an empty state for an unknown environment, and persistence after restart. Earlier shared GoodSentry releases wrote the environment on each event. The portal can filter those stored occurrences as well. The new writes populate GlitchTip's issue tag summary.
