@@ -3951,8 +3951,11 @@ def project_rest_document(path, token):
 def assert_project_rest_document(observed, expected):
     def normalized(document):
         project = dict(document)
-        project["organization"] = dict(project["organization"])
-        for item, fields in ((project, ("dateCreated", "firstEvent")), (project["organization"], ("dateCreated",))):
+        dates = [(project, ("dateCreated", "firstEvent"))]
+        if "organization" in project:
+            project["organization"] = dict(project["organization"])
+            dates.append((project["organization"], ("dateCreated",)))
+        for item, fields in dates:
             for field in fields:
                 if item[field] is not None:
                     item[field] = datetime.fromisoformat(item[field].replace("Z", "+00:00"))
@@ -4030,7 +4033,7 @@ def verify_project_detail_read(state, phase):
     print(f"Project REST detail in {phase} preserved settings, first event, and actor team membership.")
 
 
-def record_project_metadata_event(state, fixture, phase, marker):
+def record_project_api_event(state, fixture, phase, marker):
     event_id, status, _, _ = send_ingest(fixture, "envelope", marker)
     if phase == "return" and status == 429:
         print("Waiting for GlitchTip's 30-second cached pause to expire.")
@@ -4052,7 +4055,7 @@ def verify_project_metadata_update(state, phase):
         fixture = ingest_fixture_project("tied-catalog", "key-detail", "rest-metadata")
         fixture["events"] = []
         state["project_metadata_api"] = fixture
-        record_project_metadata_event({**state, "org": fixture["org"]}, fixture, phase, "project-metadata-first")
+        record_project_api_event({**state, "org": fixture["org"]}, fixture, phase, "project-metadata-first")
     fixture = state["project_metadata_api"]
     scoped = {**state, "org": fixture["org"]}
     root = f"/api/0/projects/{fixture['org']}/"
@@ -4066,7 +4069,7 @@ def verify_project_metadata_update(state, phase):
             assert read_wire_capture_reference(scoped, fixture, transport, event_id, marker) == event_id
         final_keys = json.loads(request(path + "keys/", headers=release_bearer(token)))
         assert [item["dsn"]["public"] for item in final_keys] == [fixture["dsn"]]
-        record_project_metadata_event(scoped, fixture, phase, "project-metadata-returned")
+        record_project_api_event(scoped, fixture, phase, "project-metadata-returned")
         verify_wire_capture_totals(scoped, fixture, phase)
         print("GlitchTip reused the original DSN and read all metadata-update captures after switching back.")
         return
@@ -4130,10 +4133,98 @@ def verify_project_metadata_update(state, phase):
         _, status, headers, _ = send_ingest(fixture, "envelope", "project-metadata-paused")
         assert status == 429 and headers.get("Retry-After") == "600"
     else:
-        record_project_metadata_event(scoped, fixture, phase, "project-metadata-resumed")
+        record_project_api_event(scoped, fixture, phase, "project-metadata-resumed")
     fixture["expected"] = expected
     verify_wire_capture_totals(scoped, fixture, phase)
     print(f"REST project metadata in {phase} preserved the project ID, original DSN and prior capture.")
+
+
+def team_identity(team):
+    return {"id": team["id"], "slug": team["slug"]}
+
+
+def seed_project_team_attach(state):
+    org = "tied-catalog"
+    main = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "attach-primary"}))
+    next_team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "attach-candidate"}))
+    joined = json.loads(request(f"/api/0/teams/{org}/key-detail/"))
+    fixture = ingest_fixture_project(org, main["slug"], "rest-team-attach")
+    fixture["events"] = []
+    path = f"/api/0/projects/{org}/{fixture['slug']}/"
+    fixture.update(path=path, initial=team_identity(main), reference_team=team_identity(joined),
+                   candidate_team=team_identity(next_team))
+    scoped = {**state, "org": org}
+    record_project_api_event(scoped, fixture, "reference", "project-team-attach-first")
+    assert project_rest_document(path, state["key_detail_api"]["member_read"])["isMember"] is False
+
+    role_org = "team-link-role"
+    role_base = json.loads(request(f"/api/0/organizations/{role_org}/teams/", 201, payload={"slug": "role-base-team"}))
+    role_target = json.loads(request(f"/api/0/organizations/{role_org}/teams/", 201, payload={"slug": "outside-target"}))
+    role_project = ingest_fixture_project(role_org, role_base["slug"], "team-link-role-project")
+    role_root = f"/api/0/projects/{role_org}/{role_project['slug']}/teams/"
+    fixture.update(role_root=role_root, role_base=team_identity(role_base), outside_team=role_target["slug"])
+    fixture["writer"] = json.loads(request("/api/0/api-tokens/", 201, payload={
+        "scopes": ["org:write"], "label": "project team organization writer",
+    }))["token"]
+    member = login_comment_author()
+    fixture["denied_actor"] = member.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "scopes": ["org:write", "project:admin"], "label": "project team role ceiling",
+    })["token"]
+    return fixture
+
+
+def verify_project_team_attach(state, phase):
+    if phase == "reference":
+        state["project_team_attach_api"] = seed_project_team_attach(state)
+    fixture = state["project_team_attach_api"]
+    scoped = {**state, "org": fixture["org"]}
+    token = state["token"]
+    member_token = state["key_detail_api"]["member_read"]
+    path = fixture["path"]
+    client = session_check.Browser(base)
+    if phase == "return":
+        rows = json.loads(request(path + "teams/", headers=release_bearer(token)))
+        assert_team_identities([team_identity(row) for row in rows],
+                               [fixture[field] for field in ("initial", "reference_team", "candidate_team")])
+        untouched = json.loads(request(fixture["role_root"], headers=release_bearer(token)))
+        assert [team_identity(row) for row in untouched] == [fixture["role_base"]]
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_reference(scoped, fixture, transport, event_id, marker) == event_id
+        assert project_rest_document(path, member_token)["isMember"] is True
+        verify_wire_capture_totals(scoped, fixture, phase)
+        print("GlitchTip read both REST team links and all captures after the project switch.")
+        return
+    if phase == "candidate":
+        assert project_rest_document(path, member_token)["isMember"] is True
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_candidate(fixture, transport, event_id, marker) == event_id
+
+    target = fixture[f"{phase}_team"]
+    action = path + "teams/" + target["slug"] + "/"
+    writer = release_bearer(fixture["writer"])
+    denied = release_bearer(fixture["denied_actor"])
+    client.request(action, 403, method="POST", headers=release_bearer(state["deploy_api"]["tokens"]["project:admin"]))
+    client.request(action, 403, method="POST", headers=denied)
+    client.request(fixture["role_root"] + fixture["outside_team"] + "/", 403, method="POST", headers=denied)
+    client.request(path + "teams/" + fixture["outside_team"] + "/", 404, method="POST", headers=writer)
+
+    fields = ("initial", "reference_team") if phase == "reference" else ("initial", "reference_team", "candidate_team")
+    expected_teams = [fixture[field] for field in fields]
+    for _ in range(2):
+        embedded = client.document(action, 201, method="POST", headers=writer)
+        assert_team_identities(embedded.pop("teams"), expected_teams)
+        expected = project_rest_document(path, token)
+        expected.pop("organization")
+        assert_project_rest_document(embedded, expected)
+    assert project_rest_document(path, member_token)["isMember"] is True
+    if phase == "candidate":
+        record_project_api_event(scoped, fixture, phase, "project-team-attach-candidate")
+    verify_wire_capture_totals(scoped, fixture, phase)
+    print(f"REST project team attach in {phase} was repeatable, scoped and reflected membership.")
+
+
+def assert_team_identities(observed, expected):
+    assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
 
 def verify_compressed_roundtrip(state, phase):
@@ -4234,6 +4325,7 @@ if phase == "reference":
     verify_project_key_revoke(state, "reference")
     verify_project_detail_read(state, "reference")
     verify_project_metadata_update(state, "reference")
+    verify_project_team_attach(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4317,6 +4409,7 @@ elif phase == "candidate":
     verify_project_key_revoke(state, "candidate")
     verify_project_detail_read(state, "candidate")
     verify_project_metadata_update(state, "candidate")
+    verify_project_team_attach(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4391,6 +4484,7 @@ elif phase == "return":
     verify_project_key_revoke(state, "return")
     verify_project_detail_read(state, "return")
     verify_project_metadata_update(state, "return")
+    verify_project_team_attach(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

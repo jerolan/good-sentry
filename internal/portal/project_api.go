@@ -89,13 +89,7 @@ project_result AS (
 )
 ` + glitchTipProjectResultSQL
 
-const glitchTipProjectResultSQL = `
-SELECT EXISTS (SELECT 1 FROM credential),
-	EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM membership),
-	EXISTS (SELECT 1 FROM membership WHERE permitted),
-	(
-		SELECT jsonb_build_object(
+const glitchTipProjectFieldsSQL = `
 			'id', p.id::text,
 			'name', p.name,
 			'slug', p.slug,
@@ -110,7 +104,16 @@ SELECT EXISTS (SELECT 1 FROM credential),
 			'hasAccess', true,
 			'isBookmarked', false,
 			'isInternal', false,
-			'isPublic', false,
+			'isPublic', false`
+
+const glitchTipProjectResultSQL = `
+SELECT EXISTS (SELECT 1 FROM credential),
+	EXISTS (SELECT 1 FROM credential WHERE allowed),
+	EXISTS (SELECT 1 FROM membership),
+	EXISTS (SELECT 1 FROM membership WHERE permitted),
+	(
+		SELECT jsonb_build_object(
+` + glitchTipProjectFieldsSQL + `,
 			'isMember', EXISTS (
 				SELECT 1 FROM teams_team_projects tp
 				JOIN teams_team_members tm ON tm.team_id = tp.team_id

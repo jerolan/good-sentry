@@ -84,6 +84,10 @@ for slug, role in (("comment-member", 0), ("comment-manager", 2)):
     OrganizationUser.objects.create(organization=group, user=operator, role=role)
     OrganizationUser.objects.create(organization=group, user=release_member, role=3)
 
+team_link_org = Organization.objects.create(name="Team Link Role", slug="team-link-role")
+OrganizationUser.objects.create(organization=team_link_org, user=operator, role=3)
+OrganizationUser.objects.create(organization=team_link_org, user=release_member, role=1)
+
 Release.objects.bulk_create([
     Release(organization=catalog, version=f"tied-catalog@{index:03d}") for index in range(205)
 ])
