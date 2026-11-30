@@ -42,6 +42,10 @@ func (p *portal) captureCSP(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "authenticate CSP report", err)
 		return
 	}
+	if project.IngestPaused {
+		writeIngestPause(w, cspReportTransport)
+		return
+	}
 
 	payload, err := readIngestPayload(w, r)
 	switch {

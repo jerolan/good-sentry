@@ -46,6 +46,7 @@ type project struct {
 	ID           int64
 	Name         string
 	WebhookURL   string
+	IngestPaused bool
 	Organization string
 	TeamNames    string
 	Slug         string

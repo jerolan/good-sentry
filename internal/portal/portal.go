@@ -535,7 +535,19 @@ type ingestTransport uint8
 const (
 	envelopeTransport ingestTransport = iota
 	legacyStoreTransport
+	cspReportTransport
 )
+
+func writeIngestPause(w http.ResponseWriter, transport ingestTransport) {
+	contentType, body := "text/html; charset=utf-8", "Too Many Requests"
+	if transport != envelopeTransport {
+		contentType, body = "application/json", `{"message": "Please retry later"}`
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Retry-After", "600")
+	w.WriteHeader(http.StatusTooManyRequests)
+	_, _ = w.Write([]byte(body))
+}
 
 func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingestTransport) {
 	unauthorized := http.StatusForbidden
@@ -557,6 +569,10 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 	}
 	if err != nil {
 		readError(w, r, "authenticate envelope", err)
+		return
+	}
+	if selectedProject.IngestPaused {
+		writeIngestPause(w, transport)
 		return
 	}
 	payload, err := readIngestPayload(w, r)

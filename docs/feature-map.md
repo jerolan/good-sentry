@@ -53,7 +53,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Depuración de texto de frames del SDK | Aplicar la política a función, archivo y módulo antes de guardar y calcular la ubicación del issue. [Errores] · [configuración de instancia] | Campos y ubicación observados con política global, opt-out y override de archivo. [Corrida][prueba depuración frames] | Reinicio nativo y reemplazo verificados. Los valores filtrados conservaron el número de línea y el ID de issue. [Corrida][prueba depuración frames] · [#73] |
 | Depuración de reportes CSP | Aplicar la política al texto del reporte y generar el título de los datos depurados. [Errores] · [configuración de instancia] | URLs, muestra, título y campos estructurales observados con política global y overrides. [Corrida][prueba depuración CSP] | Recepción, lectura, reinicio nativo y reemplazo verificados. GlitchTip leyó informes nuevos, incluido el resultado ante una política malformada. [Corrida][prueba depuración CSP] · [#72] |
 | Ingesta legacy por store | Recibir excepciones JSON planas y gzip por `store`, devolver el ID y rechazar un reintento duplicado. [ingesta] | JSON y gzip observados con el mismo proyecto y DSN. [Corrida][prueba store] | Ambas variantes verificadas en el reemplazo y JSON plano en base propia. [Corrida][prueba store] |
-| Límites y claves de ingesta | Aplicar límites de clave, proyecto y cuerpo, incluidas las codificaciones deflate, br y zstd que admite la referencia. [ingesta] · [proyectos] | Pendiente | Pendiente |
+| Pausa completa de ingesta | Respetar la pausa de organización o una tasa de 100 en proyecto u organización. [ingesta] · [proyectos] | Envelope, store y CSP retornaron 429 y Retry-After de 600 s. [Corrida][prueba pausa ingesta] | Respuestas, ausencia de nuevas ocurrencias, lecturas anteriores y proyecto de control verificados sobre la misma base. [Corrida][prueba pausa ingesta] · [#75] |
+| Límites y claves de ingesta | Aplicar cuotas por clave, tasas parciales y límites de cuerpo, incluidas las codificaciones deflate, br y zstd que admite la referencia. [ingesta] · [proyectos] | Pendiente | Pendiente |
 | Anonimización y depuración de datos | Aplicar reglas de instancia y proyecto a las demás secciones de la telemetría y consultar el resultado depurado en interfaces autenticadas. [configuración de instancia] · [administración de proyectos] | Pendiente | Pendiente · [#34] |
 | CSP y reportes de seguridad del navegador | Configurar la URL del proyecto en `report-uri` y consultar el informe CSP. [CSP] · [ingesta] | Reporte `application/csp-report` y campos observados por API. [Corrida][prueba CSP] | URL, reporte de Chromium y lectura verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba CSP] |
 | Agrupación de errores Go | Mantener el issue al recibir de nuevo la misma excepción con el mismo DSN, separar una excepción distinta e ignorar el reintento del mismo ID. [Errores] · [eventos] | Agrupación predeterminada y excepción distinta observadas. [Corrida][prueba agrupación] | ID y recuento verificados con cada servicio como primer escritor. [Corrida][prueba agrupación] · [#39] |
@@ -154,6 +155,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#72]: https://github.com/jerolan/good-sentry/issues/72
 [#73]: https://github.com/jerolan/good-sentry/issues/73
 [#74]: https://github.com/jerolan/good-sentry/issues/74
+[#75]: https://github.com/jerolan/good-sentry/issues/75
 [prueba siguiente release]: ../verify/replacement/issue-next-release-resolution-evidence.md
 [#61]: https://github.com/jerolan/good-sentry/issues/61
 [prueba moderación]: ../verify/replacement/issue-comment-moderation-evidence.md
@@ -210,6 +212,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba depuración CSP]: ../verify/replacement/csp-policy-scrub-evidence.md
 [prueba depuración frames]: ../verify/replacement/sdk-frame-scrub-evidence.md
 [prueba búsqueda frames]: ../verify/replacement/issue-frame-search-evidence.md
+[prueba pausa ingesta]: ../verify/replacement/ingest-hard-pause-evidence.md
 [filtros de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/services.py
 [#41]: https://github.com/jerolan/good-sentry/issues/41
 [prueba ID corto]: ../verify/replacement/short-id-evidence.md

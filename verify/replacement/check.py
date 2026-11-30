@@ -3085,25 +3085,33 @@ custom_sdk_tags = {
 }
 
 
-def configure_reference_tag_policy(project_id, policy):
-    path = f"/admin/projects/project/{project_id}/change/"
-    fields = AdminForm(request(path), "project_form").fields
-    assert "scrub_config" in fields
-    assert "first_event_0" in fields and "first_event_1" in fields
-    if not fields["first_event_0"] and not fields["first_event_1"]:
-        # The reference admin requires this split date/time even on a new project.
-        fields.update(first_event_0="2026-11-30", first_event_1="00:00:00")
-    fields.update(scrub_config=json.dumps(policy), _save="Save")
+def save_reference_admin_fields(path, form, fields):
+    fields["_save"] = "Save"
     payload = urlencode(fields, doseq=True).encode()
     with http.open(Request(base + path, data=payload, headers={"Referer": base + path}), timeout=5) as reply:
         assert reply.status == 200
         if urlsplit(reply.geturl()).path == path:
             errors = re.findall(r'<ul class="errorlist[^"]*"[^>]*>(.*?)</ul>', reply.read().decode(), re.S)
             messages = [html.unescape(re.sub(r"<[^>]+>", " ", error)).strip() for error in errors]
-            raise AssertionError("Reference did not save the tag policy: " + "; ".join(messages))
-    saved = AdminForm(request(path), "project_form").fields
-    assert json.loads(saved["scrub_config"]) == policy
+            raise AssertionError("Reference admin did not save fixture settings: " + " ".join(messages))
+    return AdminForm(request(path), form).fields
 
+
+def configure_reference_project(project_id, changes):
+    path = f"/admin/projects/project/{project_id}/change/"
+    fields = AdminForm(request(path), "project_form").fields
+    assert set(changes).issubset(fields)
+    assert "first_event_0" in fields and "first_event_1" in fields
+    if not fields["first_event_0"] and not fields["first_event_1"]:
+        # The reference admin requires this split date/time even on a new project.
+        fields.update(first_event_0="2026-11-30", first_event_1="00:00:00")
+    fields.update(changes)
+    return save_reference_admin_fields(path, "project_form", fields)
+
+
+def configure_reference_tag_policy(project_id, policy):
+    saved = configure_reference_project(project_id, {"scrub_config": json.dumps(policy)})
+    assert json.loads(saved["scrub_config"]) == policy
 
 def check_reference_sdk_event_tags(state, fixture, event_id, count):
     issue_id = grouping_reference_event(state, fixture, event_id)
@@ -3436,6 +3444,120 @@ def verify_frame_search(state, phase):
     print(f"Stack basename search verified over the public issue list during {phase}.")
 
 
+def hard_pause_fixture_project(org, team, slug):
+    project = json.loads(request(f"/api/0/teams/{org}/{team}/projects/", 201, payload={
+        "name": slug, "slug": slug, "platform": "go",
+    }))
+    keys = json.loads(request(f"/api/0/projects/{org}/{slug}/keys/"))
+    return {"id": project["id"], "slug": slug, "org": org, "dsn": keys[0]["dsn"]["public"],
+            "security_url": keys[0]["dsn"]["security"]}
+
+
+def configure_hard_pause_organization(organization_id, mode):
+    path = f"/admin/organizations_ext/organization/{organization_id}/change/"
+    fields = AdminForm(request(path), "organization_form").fields
+    if mode == "disabled":
+        assert fields.pop("is_accepting_events") == "on"
+    else:
+        assert "event_throttle_rate" in fields
+        fields["event_throttle_rate"] = "100"
+    saved = save_reference_admin_fields(path, "organization_form", fields)
+    if mode == "disabled":
+        assert "is_accepting_events" not in saved
+    else:
+        assert saved["event_throttle_rate"] == "100"
+
+
+def try_paused_ingest(fixture, transport, phase):
+    dsn = urlsplit(fixture["dsn"])
+    assert dsn.scheme == "http" and dsn.hostname == "127.0.0.1" and dsn.port and dsn.username
+    event_id = uuid4().hex
+    event = json.dumps({"event_id": event_id, "platform": "go", "message": "local hard pause " + phase}).encode()
+    destination = dsn._replace(netloc=f"127.0.0.1:{dsn.port}", path=f"/api{dsn.path}/{transport}/").geturl()
+    headers = {"X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={dsn.username}"}
+    if transport == "envelope":
+        headers["Content-Type"] = "application/x-sentry-envelope"
+        payload = (json.dumps({"event_id": event_id}) + "\n" +
+                   json.dumps({"type": "event", "length": len(event)}) + "\n").encode() + event + b"\n"
+    elif transport == "store":
+        headers["Content-Type"] = "application/json"
+        payload = event
+    else:
+        destination = fixture["security_url"]
+        target = urlsplit(destination)
+        assert target.scheme == "http" and target.hostname == "127.0.0.1" and target.port == dsn.port
+        assert target.path == f"/api{dsn.path}/security/"
+        headers = {"Content-Type": "application/csp-report"}
+        payload = json.dumps({"csp-report": {
+            "blocked-uri": "https://local-pause-fixture.example.test/a.css",
+            "document-uri": "https://local-pause-fixture.example.test/",
+            "effective-directive": "style-src-elem", "disposition": "report",
+        }}).encode()
+    client = build_opener(ProxyHandler({}))
+    try:
+        with client.open(Request(destination, data=payload, headers=headers), timeout=5) as response:
+            raise AssertionError(f"{fixture['mode']} {transport} returned HTTP {response.status}, expected 429")
+    except HTTPError as blocked:
+        assert blocked.code == 429 and blocked.headers.get("Retry-After") == "600", (
+            fixture["mode"], transport, blocked.code, blocked.headers.get("Retry-After"),
+        )
+        return event_id, blocked.headers.get_content_type(), blocked.read().decode().strip()
+
+
+def verify_hard_pause(state, phase):
+    if phase == "reference":
+        state["hard_pause"] = []
+        for mode in ("project", "organization", "disabled"):
+            org, team = state["org"], "backend"
+            if mode != "project":
+                document = json.loads(request("/api/0/organizations/", 201, payload={"name": "Hard Pause " + mode}))
+                org = document["slug"]
+                org_id = json.loads(request(f"/api/0/organizations/{org}/"))["id"]
+                team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "pause-team"}))["slug"]
+            fixture = hard_pause_fixture_project(org, team, "pause-" + mode)
+            fixture["mode"] = mode
+            fixture["before"] = send_exception(fixture, "pause-before", verify_receipt=True)
+            fixture["issue"] = grouping_reference_event({**state, "org": org}, fixture, fixture["before"])
+            if mode == "project":
+                saved = configure_reference_project(fixture["id"], {"event_throttle_rate": "100"})
+                assert saved["event_throttle_rate"] == "100"
+            else:
+                configure_hard_pause_organization(org_id, mode)
+            state["hard_pause"].append(fixture)
+        state["hard_pause_control"] = hard_pause_fixture_project(state["org"], "backend", "pause-control")
+
+    for fixture in state["hard_pause"]:
+        responses = {}
+        for transport in ("envelope", "store", "security"):
+            event_id, mime, body = try_paused_ingest(fixture, transport, phase)
+            responses[transport] = [mime, body]
+            if transport != "security" and phase != "candidate":
+                path = f"/api/0/projects/{fixture['org']}/{fixture['slug']}/events/{event_id}/"
+                request(path, 404, headers=release_bearer(state["token"]))
+        if phase == "reference":
+            fixture["responses"] = responses
+            print(f"Pinned hard-pause response for {fixture['mode']}: {responses}")
+        else:
+            assert responses == fixture["responses"], (fixture["mode"], responses, fixture["responses"])
+        if phase == "candidate":
+            grouped = grouping_candidate_issues(fixture)
+            assert grouped == {fixture["issue"]: {fixture["before"]}}
+        else:
+            path = f"/api/0/projects/{fixture['org']}/{fixture['slug']}/issues/"
+            issues = json.loads(request(path, headers=release_bearer(state["token"])))
+            assert {str(issue["id"]): int(issue["count"]) for issue in issues} == {fixture["issue"]: 1}
+    control = state["hard_pause_control"]
+    if phase in ("reference", "candidate"):
+        control[phase] = send_exception(control, f"pause-control-{phase}", verify_receipt=True)
+    if phase == "candidate":
+        assert set().union(*grouping_candidate_issues(control).values()) == {control["reference"], control["candidate"]}
+    elif phase == "return":
+        assert grouping_reference_event(state, control, control["reference"]) == grouping_reference_event(state, control, control["candidate"])
+    else:
+        grouping_reference_event(state, control, control["reference"])
+    print(f"Hard pause preserved prior records and allowed the active control project in {phase}.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -3467,6 +3589,7 @@ if phase == "reference":
     verify_csp_policy_roundtrip(state, "reference")
     verify_frame_policy_roundtrip(state, "reference")
     verify_frame_search(state, "reference")
+    verify_hard_pause(state, "reference")
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3520,6 +3643,7 @@ elif phase == "candidate":
     verify_csp_policy_roundtrip(state, "candidate")
     verify_frame_policy_roundtrip(state, "candidate")
     verify_frame_search(state, "candidate")
+    verify_hard_pause(state, "candidate")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
     by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
@@ -3614,6 +3738,7 @@ elif phase == "return":
     verify_csp_policy_roundtrip(state, "return")
     verify_frame_policy_roundtrip(state, "return")
     verify_frame_search(state, "return")
+    verify_hard_pause(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)
