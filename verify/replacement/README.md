@@ -1,0 +1,13 @@
+# Switch GlitchTip and GoodSentry on the same database
+
+Run from the repo root on a Linux Docker host with Compose, Bash, Python 3, OpenSSL and Go:
+
+```sh
+bash verify/replacement/replacement.sh
+```
+
+On a host with exhausted Docker address pools, pass one unused private CIDR as the sole argument. The runner owns a disposable Compose project and keeps the same PostgreSQL container, database and connection URL throughout. Both services bind the same loopback URL in turn. One prebuilt Sentry Go fixture uses the same project DSN throughout. The runner checks the exact event IDs, exception and stack through the authenticated public interfaces, including a control project that must return 404 for each event.
+
+GoodSentry selects the pinned schema with `GOODSENTRY_STORAGE=glitchtip-v7`. In this mode `goodsentry migrate` checks the existing GlitchTip migrations and relations. Run the pinned GlitchTip release's migrations before switching. Configure `DATABASE_URL` and `PUBLIC_URL` with the same database and public origin and set the GoodSentry operator credentials. Stop the active service before starting the other. Allow GlitchTip to finish ingesting queued events before stopping it.
+
+This slice covers project and error inspection, ingestion and rollback within the existing event partition window. The GoodSentry operator can see projects across the shared database. GlitchTip provisions the event partitions used by this slice. Use the [feature map](../../docs/feature-map.md) for coverage of account permissions, partition maintenance, grouping, archived data and other workflows.

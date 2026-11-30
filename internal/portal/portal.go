@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -28,15 +29,25 @@ var stylesheet []byte
 
 var views = template.Must(template.ParseFS(templateFiles, "templates/portal.html"))
 
+// StorageMode identifies the schema that holds projects and events.
+type StorageMode string
+
+const (
+	StorageNative      StorageMode = ""
+	StorageGlitchTipV7 StorageMode = "glitchtip-v7"
+)
+
 type portal struct {
-	db        *pgxpool.Pool
-	publicURL url.URL
-	operator  [32]byte
-	password  [32]byte
+	eventStore
+	managedProjects *nativeStore
+	db              *pgxpool.Pool
+	publicURL       url.URL
+	operator        [32]byte
+	password        [32]byte
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode) http.Handler {
 	p := &portal{
 		db:        db,
 		publicURL: publicURL,
@@ -44,10 +55,16 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string) http.Handle
 		password:  sha256.Sum256([]byte(password)),
 	}
 	operator := http.NewServeMux()
+	if storage == StorageGlitchTipV7 {
+		p.eventStore = &glitchTipV7Store{db: db}
+	} else {
+		p.managedProjects = &nativeStore{db: db}
+		p.eventStore = p.managedProjects
+		operator.HandleFunc("POST /projects", p.addProject)
+		operator.HandleFunc("POST /projects/{project}/webhook", p.updateWebhook)
+	}
 	operator.HandleFunc("GET /{$}", p.listProjects)
-	operator.HandleFunc("POST /projects", p.addProject)
 	operator.HandleFunc("GET /projects/{project}", p.showProject)
-	operator.HandleFunc("POST /projects/{project}/webhook", p.updateWebhook)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)
 
@@ -100,7 +117,10 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list projects", err)
 		return
 	}
-	render(w, "projects", struct{ Projects []project }{projects})
+	render(w, "projects", struct {
+		Projects       []project
+		ManageProjects bool
+	}{projects, p.managedProjects != nil})
 }
 
 func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +134,7 @@ func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Project name must contain 1 to 80 characters", http.StatusBadRequest)
 		return
 	}
-	id, err := p.createProject(r.Context(), name)
+	id, err := p.managedProjects.createProject(r.Context(), name)
 	if err != nil {
 		readError(w, r, "create project", err)
 		return
@@ -134,7 +154,7 @@ func (p *portal) updateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := positiveID(r.PathValue("project"))
-	if err := p.setWebhook(r.Context(), projectID, value); err != nil {
+	if err := p.managedProjects.setWebhook(r.Context(), projectID, value); err != nil {
 		readError(w, r, "update webhook", err)
 		return
 	}
@@ -153,14 +173,19 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list issues", err)
 		return
 	}
-	dsn := p.publicURL
-	dsn.User = url.User(selectedProject.Key)
-	dsn.Path = "/" + strconv.FormatInt(selectedProject.ID, 10)
+	var dsn string
+	if selectedProject.Key != "" {
+		origin := p.publicURL
+		origin.User = url.User(selectedProject.Key)
+		origin.Path = "/" + strconv.FormatInt(selectedProject.ID, 10)
+		dsn = origin.String()
+	}
 	render(w, "project", struct {
-		Project project
-		DSN     string
-		Issues  []issue
-	}{selectedProject, dsn.String(), issues})
+		Project        project
+		DSN            string
+		Issues         []issue
+		ManageProjects bool
+	}{selectedProject, dsn, issues, p.managedProjects != nil})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
@@ -223,9 +248,8 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid project key", http.StatusForbidden)
 		return
 	}
-	selectedProject, err := p.project(r.Context(), projectID)
-	if errors.Is(err, pgx.ErrNoRows) ||
-		(err == nil && subtle.ConstantTimeCompare([]byte(key), []byte(selectedProject.Key)) != 1) {
+	selectedProject, err := p.authenticateProject(r.Context(), projectID, key)
+	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "Invalid project key", http.StatusForbidden)
 		return
 	}
@@ -282,6 +306,11 @@ func readError(w http.ResponseWriter, r *http.Request, operation string, err err
 		http.NotFound(w, r)
 		return
 	}
-	log.Printf("%s failed", operation)
+	var databaseError *pgconn.PgError
+	if errors.As(err, &databaseError) {
+		log.Printf("%s failed (PostgreSQL SQLSTATE %s)", operation, databaseError.Code)
+	} else {
+		log.Printf("%s failed", operation)
+	}
 	http.Error(w, "PostgreSQL operation failed", http.StatusInternalServerError)
 }

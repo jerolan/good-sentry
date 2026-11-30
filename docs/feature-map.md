@@ -19,7 +19,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 - **Comportamiento y fuente** registra lo documentado o declarado por la versión. OpenAPI y las rutas de la aplicación identifican superficies que requieren una prueba.
 - **Referencia** registra resultados observados en la imagen fijada. `Pendiente` significa que el resultado completo del flujo queda por observar.
 - **GoodSentry** registra resultados comprobados contra una candidata identificada. `Pendiente` incluye flujos con evidencia histórica que requieren volver a verificarse.
-- [Corrida de la referencia v7.0.0][prueba 7] · [evidencia histórica del #3][mapa #3]. El reemplazo bidireccional sobre la misma base se acredita con una corrida propia del [#11].
+- [Corrida de la referencia v7.0.0][prueba 7] · [evidencia histórica del #3][mapa #3]. El [#11] acredita el primer error SDK con una [corrida bidireccional sobre la misma base][reemplazo SDK].
 
 ## Cuenta, organización y proyectos
 
@@ -40,7 +40,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 
 | Flujo | Comportamiento y fuente | Referencia | GoodSentry |
 | --- | --- | --- | --- |
-| Error de backend con SDK | Enviar una excepción con un DSN. Localizar el issue y leer el ID, mensaje y stack de la ocurrencia en su proyecto. [Errores] · [ingesta] · [eventos] | Sentry Go v0.50.0 y lectura autenticada observados. [Corrida][prueba 7] | Fixture verificado en base propia. [Corrida][prueba 7] · [#6] histórico. |
+| Error de backend con SDK | Enviar una excepción con un DSN. Localizar el issue y leer el ID, mensaje y stack de la ocurrencia en su proyecto. [Errores] · [ingesta] · [eventos] | Sentry Go v0.50.0 y lectura autenticada observados. [Corrida][prueba 7] | Mismo SDK, URL, DSN y base verificados en ambos sentidos. [Reemplazo][reemplazo SDK] · [#6] histórico. |
 | Errores de navegador y mensajes | Capturar errores del navegador y mensajes del SDK, incluidos datos de contexto y breadcrumbs. [Errores] · [ingesta] · [eventos] | Pendiente | Pendiente |
 | Ingesta Sentry compatible | Recibir errores por envelope y por `store`, asociar el DSN al proyecto correcto y aplicar la política de límites documentada. [ingesta] · [proyectos] | Envelope de excepción Go observado. [Corrida][prueba 7] | Envelope y separación de dos proyectos verificados en base propia. [Corrida][prueba 7] |
 | CSP y reportes de seguridad del navegador | Configurar el endpoint de reportes y consultar un informe de CSP en el proyecto esperado. [CSP] · [ingesta] | Pendiente | Pendiente |
@@ -94,6 +94,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#8]: ../verify/webhook/evidence.md
 [mapa #3]: https://github.com/jerolan/good-sentry/blob/4943d120d708c92706e0e60b17013c9acfe9be84/docs/feature-map.md
 [prueba 7]: ../verify/reference/v7-evidence.md
+[reemplazo SDK]: ../verify/replacement/evidence.md
 [Compose local]: ../verify/reference/compose.yaml
 [release]: https://gitlab.com/glitchtip/glitchtip-backend/-/releases/v7.0.0
 [endpoint de releases]: https://gitlab.com/api/v4/projects/glitchtip%2Fglitchtip-backend/releases/permalink/latest

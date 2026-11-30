@@ -1,0 +1,159 @@
+"""Observe each service through its authenticated public interface."""
+import base64
+import html
+from http.cookiejar import CookieJar
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+
+
+phase, base, run, scratch = sys.argv[1:]
+assert urlsplit(base).hostname == "127.0.0.1"
+run = Path(run)
+scratch = Path(scratch)
+repo = Path(__file__).resolve().parents[2]
+cookies = CookieJar()
+http = build_opener(ProxyHandler({}), HTTPCookieProcessor(cookies))
+project_name = "Synthetic Backend"
+project_slug = "synthetic-backend"
+expected_message = "goodsentry reference: synthetic backend exception"
+expected_frame = "captureSyntheticException"
+
+
+def response(path, *, payload=None, headers=None):
+    headers = dict(headers or {})
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        headers["Referer"] = base + "/login"
+        headers["X-CSRFToken"] = next(
+            cookie.value for cookie in cookies if cookie.name == "csrftoken"
+        )
+        data = json.dumps(payload).encode()
+    try:
+        with http.open(Request(base + path, data=data, headers=headers), timeout=3) as reply:
+            return reply.status, reply.read().decode()
+    except HTTPError as error:
+        return error.code, error.read().decode()
+
+
+def request(path, expected=200, **kwargs):
+    status, body = response(path, **kwargs)
+    assert status == expected, f"{path}: expected HTTP {expected}, received {status}"
+    return body
+
+
+def wait_for(path, expected):
+    for _ in range(60):
+        try:
+            if response(path)[0] == expected:
+                return
+        except (URLError, TimeoutError, ConnectionError):
+            pass
+        time.sleep(1)
+    raise AssertionError(f"{path} did not become ready with HTTP {expected}")
+
+
+def seed_state():
+    wait_for("/_health/", 200)
+    request("/_allauth/browser/v1/auth/session", 401)
+    request("/_allauth/browser/v1/auth/login", payload={
+        "email": "reference@example.com",
+        "password": (run / "admin-password").read_text().strip(),
+    })
+    org = json.loads(request("/api/0/organizations/", 201, payload={"name": "Replacement"}))["slug"]
+    team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "backend"}))["slug"]
+    projects = {}
+    for slug, name in ((project_slug, project_name), ("control", "Control")):
+        projects[slug] = json.loads(request(f"/api/0/teams/{org}/{team}/projects/", 201, payload={
+            "name": name,
+            "slug": slug,
+            "platform": "go",
+        }))["id"]
+    keys = json.loads(request(f"/api/0/projects/{org}/{project_slug}/keys/"))
+    dsn = keys[0]["dsn"]["public"]
+    assert urlsplit(dsn).path == "/" + str(projects[project_slug])
+    token = json.loads(request("/api/0/api-tokens/", 201, payload={
+        "scopes": ["event:read"],
+        "label": "replacement verifier",
+    }))["token"]
+    return {"org": org, "projects": projects, "dsn": dsn, "token": token}
+
+
+def send_exception(state):
+    return subprocess.check_output([scratch / "fixture"], text=True, env={
+        **os.environ,
+        "SENTRY_DSN": state["dsn"],
+    }).strip()
+
+
+def read_glitchtip(state, event_id):
+    subprocess.run([
+        "python3", repo / "verify/reference/assert-event.py", base,
+        state["org"], project_slug, event_id,
+    ], check=True, env={**os.environ, "GLITCHTIP_AUTH_TOKEN": state["token"]})
+    request(
+        f"/api/0/projects/{state['org']}/control/events/{event_id}/",
+        404,
+        headers={"Authorization": "Bearer " + state["token"]},
+    )
+
+
+def candidate_authorization():
+    password = next(
+        row.split("=", 1)[1]
+        for row in (run / "compose.env").read_text().splitlines()
+        if row.startswith("REFERENCE_SECRET_KEY=")
+    )
+    return {"Authorization": "Basic " + base64.b64encode(f"replacement:{password}".encode()).decode()}
+
+
+def read_candidate(state, event_id):
+    headers = candidate_authorization()
+    project = f"/projects/{state['projects'][project_slug]}"
+    home = request("/", headers=headers)
+    assert project in home and project_name in home, "Source project missing from GoodSentry"
+    project_page = request(project, headers=headers)
+    assert state["dsn"] in html.unescape(project_page), "Source DSN changed in GoodSentry"
+    issue_paths = set(re.findall(r'href="(' + re.escape(project) + r'/issues/[0-9]+)"', project_page))
+    for issue in sorted(issue_paths):
+        issue_body = request(issue, headers=headers)
+        event_path = f"{issue}/events/{event_id}"
+        if event_path not in issue_body:
+            continue
+        event_page = html.unescape(request(event_path, headers=headers))
+        assert expected_message in event_page and expected_frame in event_page
+        control = project.replace(str(state["projects"][project_slug]), str(state["projects"]["control"]))
+        request(event_path.replace(project, control, 1), 404, headers=headers)
+        print(f"GoodSentry preserved project {project_slug}, event {event_id}, exception and named frame.")
+        return
+    raise AssertionError(f"Project occurrence {event_id} missing from GoodSentry")
+
+
+state_path = scratch / "state.json"
+if phase == "reference":
+    state = seed_state()
+    state["before"] = send_exception(state)
+    read_glitchtip(state, state["before"])
+    state_path.write_text(json.dumps(state))
+elif phase == "candidate":
+    state = json.loads(state_path.read_text())
+    wait_for("/healthz", 204)
+    read_candidate(state, state["before"])
+    state["after"] = send_exception(state)
+    read_candidate(state, state["after"])
+    state_path.write_text(json.dumps(state))
+elif phase == "return":
+    state = json.loads(state_path.read_text())
+    wait_for("/_health/", 200)
+    read_glitchtip(state, state["before"])
+    read_glitchtip(state, state["after"])
+else:
+    raise SystemExit("Unknown replacement phase")

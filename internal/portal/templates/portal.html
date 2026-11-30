@@ -30,6 +30,7 @@
                 <p class="subtitle">Monitor application errors across your projects.</p>
               </div>
             </div>
+            {{if .ManageProjects}}
             <section class="card create-card" aria-labelledby="create-heading">
               <h2 id="create-heading">Create a project</h2>
               <p class="muted">Add a project to start collecting events.</p>
@@ -41,6 +42,7 @@
                 </div>
               </form>
             </section>
+            {{end}}
             <section class="card" aria-labelledby="projects-heading">
               <div class="card-heading">
                 <h2 id="projects-heading">Your projects</h2>
@@ -63,7 +65,7 @@
               {{else}}
                 <div class="empty">
                   <strong>No projects yet</strong>
-                  <p>Create a project above to get started.</p>
+                  {{if .ManageProjects}}<p>Create a project above to get started.</p>{{end}}
                 </div>
               {{end}}
             </section>
@@ -107,11 +109,14 @@
                 <p class="subtitle">Review errors reported by this application.</p>
               </div>
             </div>
+            {{if .DSN}}
             <section class="card dsn-card" aria-labelledby="dsn-heading">
               <h2 id="dsn-heading">Project DSN</h2>
               <p class="muted">Use this DSN to configure your application SDK.</p>
               <code class="dsn">{{.DSN}}</code>
             </section>
+            {{end}}
+            {{if .ManageProjects}}
             <section class="card" aria-labelledby="webhook-heading">
               <h2 id="webhook-heading">Webhook</h2>
               <p class="muted">Send a notification for each new event. Leave blank to disable.</p>
@@ -123,6 +128,7 @@
                 </div>
               </form>
             </section>
+            {{end}}
             <section class="card" aria-labelledby="issues-heading">
               <div class="card-heading">
                 <div>

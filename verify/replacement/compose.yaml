@@ -1,0 +1,12 @@
+services:
+  candidate:
+    image: "${CANDIDATE_IMAGE:?Use replacement.sh}"
+    ports:
+      - "127.0.0.1:${REFERENCE_PORT:?Use replacement.sh}:8000"
+    environment:
+      DATABASE_URL: postgres://postgres:${REFERENCE_DATABASE_PASSWORD:?Use replacement.sh}@postgres:5432/postgres
+      GOODSENTRY_STORAGE: glitchtip-v7
+      PORT: "8000"
+      PORTAL_USER: replacement
+      PORTAL_PASSWORD: ${REFERENCE_SECRET_KEY:?Use replacement.sh}
+      PUBLIC_URL: http://127.0.0.1:${REFERENCE_PORT:?Use replacement.sh}

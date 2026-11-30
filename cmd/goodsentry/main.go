@@ -38,6 +38,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("usage: goodsentry [serve|migrate]")
 	}
 
+	storage := portal.StorageMode(os.Getenv("GOODSENTRY_STORAGE"))
+	if storage != portal.StorageNative && storage != portal.StorageGlitchTipV7 {
+		return errors.New("GOODSENTRY_STORAGE must be empty or glitchtip-v7")
+	}
+
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("DATABASE_URL is required")
@@ -48,9 +53,21 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer db.Close()
 
+	checkSchema := portal.CheckSchema
+	if storage == portal.StorageGlitchTipV7 {
+		checkSchema = portal.CheckGlitchTipV7Schema
+	}
+
 	if command == "migrate" {
 		migrationCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
+		if storage == portal.StorageGlitchTipV7 {
+			if err := checkSchema(migrationCtx, db); err != nil {
+				return errors.New("GlitchTip v7.0.0 schema is unavailable; migrate it with GlitchTip")
+			}
+			log.Print("GlitchTip v7.0.0 schema verified")
+			return nil
+		}
 		if err := portal.Migrate(migrationCtx, db); err != nil {
 			return errors.New("PostgreSQL migration failed")
 		}
@@ -78,7 +95,7 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	startupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	err = portal.CheckSchema(startupCtx, db)
+	err = checkSchema(startupCtx, db)
 	cancel()
 	if err != nil {
 		return errors.New("PostgreSQL schema is unavailable; check DATABASE_URL and run goodsentry migrate")
@@ -86,7 +103,7 @@ func run(ctx context.Context, args []string) error {
 
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
-		Handler:           portal.New(db, *publicURL, user, password),
+		Handler:           portal.New(db, *publicURL, user, password, storage),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      20 * time.Second,

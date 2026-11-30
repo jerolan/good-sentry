@@ -1,0 +1,257 @@
+package portal
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type glitchTipV7Store struct {
+	db *pgxpool.Pool
+}
+
+const glitchTipV7Error = 1
+
+// CheckGlitchTipV7Schema verifies the pinned persistence contract without mutating it.
+func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
+	var ready bool
+	err := db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM django_migrations WHERE app = 'issue_events' AND name = '0022_drop_issue_hot_columns'
+		) AND EXISTS (
+			SELECT 1 FROM django_migrations WHERE app = 'projects' AND name = '0023_project_scrub_config'
+		) AND to_regclass('issue_events_issueevent') IS NOT NULL
+		  AND to_regclass('issue_events_issueindex') IS NOT NULL
+		  AND to_regclass('issue_events_issuehash') IS NOT NULL
+		  AND to_regclass('projects_projectkey') IS NOT NULL
+		  AND to_regclass('projects_projectcounter') IS NOT NULL`).Scan(&ready)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return errors.New("missing GlitchTip v7.0.0 migrations or relations")
+	}
+	return nil
+}
+
+func (s *glitchTipV7Store) projects(ctx context.Context) ([]project, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, name FROM projects_project WHERE NOT is_deleted ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (project, error) {
+		var item project
+		err := row.Scan(&item.ID, &item.Name)
+		return item, err
+	})
+}
+
+func (s *glitchTipV7Store) project(ctx context.Context, projectID int64) (project, error) {
+	item := project{ID: projectID}
+	err := s.db.QueryRow(ctx, `
+		SELECT p.name, COALESCE((
+			SELECT replace(k.public_key::text, '-', '') FROM projects_projectkey k
+			WHERE k.project_id = p.id AND k.is_active ORDER BY k.id LIMIT 1
+		), '')
+		FROM projects_project p WHERE p.id = $1 AND NOT p.is_deleted`, projectID).Scan(&item.Name, &item.Key)
+	return item, err
+}
+
+func (s *glitchTipV7Store) authenticateProject(ctx context.Context, projectID int64, key string) (project, error) {
+	if !validEventID(key) {
+		return project{}, pgx.ErrNoRows
+	}
+	item := project{ID: projectID}
+	err := s.db.QueryRow(ctx, `
+		SELECT p.name
+		FROM projects_project p
+		JOIN projects_projectkey k ON k.project_id = p.id
+		WHERE p.id = $1 AND k.public_key = $2::text::uuid AND k.is_active AND NOT p.is_deleted`,
+		projectID, key).Scan(&item.Name)
+	return item, err
+}
+
+const glitchTipV7IssueQuery = `
+	SELECT i.id, i.title, x.count
+	FROM issue_events_issue i
+	JOIN projects_project p ON p.id = i.project_id
+	JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
+	WHERE p.id = $1 AND NOT p.is_deleted AND NOT i.is_deleted`
+
+func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64) ([]issue, error) {
+	rows, err := s.db.Query(ctx, glitchTipV7IssueQuery+` ORDER BY x.last_seen DESC, i.id DESC`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[issue])
+}
+
+func (s *glitchTipV7Store) issue(ctx context.Context, projectID, issueID int64) (issue, error) {
+	var item issue
+	err := s.db.QueryRow(ctx, glitchTipV7IssueQuery+` AND i.id = $2`, projectID, issueID).
+		Scan(&item.ID, &item.Title, &item.Count)
+	return item, err
+}
+
+const glitchTipV7EventQuery = `
+	SELECT replace(COALESCE(e.event_id, e.id)::text, '-', ''), e.title, e.timestamp, e.data
+	FROM issue_events_issueevent e
+	JOIN issue_events_issue i ON i.id = e.issue_id
+	JOIN projects_project p ON p.id = i.project_id AND p.organization_id = e.organization_id
+	WHERE p.id = $1 AND i.id = $2 AND NOT p.is_deleted AND NOT i.is_deleted`
+
+type glitchTipV7Data struct {
+	Exception struct {
+		Values []sentryException `json:"values"`
+	} `json:"exception"`
+}
+
+func scanGlitchTipV7Event(row pgx.Row) (event, error) {
+	var item event
+	var data glitchTipV7Data
+	err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &data)
+	if err == nil && len(data.Exception.Values) > 0 {
+		exception := data.Exception.Values[len(data.Exception.Values)-1]
+		item.Type = exception.Type
+		item.Message = exception.Value
+		item.Frames = exception.Stacktrace.Frames
+	}
+	return item, err
+}
+
+func (s *glitchTipV7Store) events(ctx context.Context, projectID, issueID int64) ([]event, error) {
+	rows, err := s.db.Query(ctx, glitchTipV7EventQuery+` ORDER BY e.id DESC`, projectID, issueID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (event, error) {
+		return scanGlitchTipV7Event(row)
+	})
+}
+
+func (s *glitchTipV7Store) event(ctx context.Context, projectID, issueID int64, id string) (event, error) {
+	return scanGlitchTipV7Event(s.db.QueryRow(ctx, glitchTipV7EventQuery+`
+		AND (e.event_id = $3::text::uuid OR (e.event_id IS NULL AND e.id = $3::text::uuid))
+		ORDER BY e.id DESC LIMIT 1`, projectID, issueID, id))
+}
+
+func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
+	var data glitchTipV7Data
+	exception := sentryException{Type: item.Type, Value: item.Message}
+	exception.Stacktrace.Frames = item.Frames
+	if exception.Stacktrace.Frames == nil {
+		exception.Stacktrace.Frames = []frame{}
+	}
+	data.Exception.Values = []sentryException{exception}
+
+	title := item.Message
+	if item.Type != "" {
+		title = item.Type + ": " + item.Message
+	}
+	if runes := []rune(title); len(runes) > 255 {
+		title = string(runes[:255])
+	}
+	fingerprint := eventFingerprint(item)
+	hash := hex.EncodeToString(fingerprint[:16])
+	var issueID int64
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		// Serialize GoodSentry writes in this project before checking for an SDK retry.
+		var orgID int64
+		err := tx.QueryRow(ctx, `
+			SELECT organization_id FROM projects_project WHERE id = $1 AND NOT is_deleted FOR UPDATE`,
+			projectID).Scan(&orgID)
+		if err != nil {
+			return err
+		}
+		var duplicate bool
+		err = tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM issue_events_issueevent e
+				JOIN issue_events_issue i ON i.id = e.issue_id
+				WHERE e.organization_id = $1 AND e.event_id = $2::text::uuid AND i.project_id = $3
+			)`, orgID, item.ID, projectID).Scan(&duplicate)
+		if err != nil || duplicate {
+			return err
+		}
+
+		now := time.Now().UTC()
+		issueID, err = glitchTipV7Issue(ctx, tx, projectID, hash, title, now, exception)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO issue_events_issueevent (id, event_id, timestamp, issue_id, organization_id,
+				type, title, transaction, data, tags, hashes)
+			VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, '', $8, '{}'::jsonb, ARRAY[$9]::text[])`,
+			occurrenceID(now), item.ID, now, issueID, orgID, glitchTipV7Error, title, data, hash)
+		if err != nil {
+			return err
+		}
+		searchText := strings.Join([]string{title, item.ID}, " ")
+		_, err = tx.Exec(ctx, `
+			INSERT INTO issue_events_issueindex (issue_id, organization_id, last_seen, fts_document)
+			VALUES ($1, $2, $3, to_tsvector('english', $4))
+			ON CONFLICT (issue_id, organization_id) DO UPDATE
+			SET count = issue_events_issueindex.count + 1,
+				last_seen = GREATEST(issue_events_issueindex.last_seen, EXCLUDED.last_seen)`,
+			issueID, orgID, now, searchText)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE projects_project SET first_event = $2 WHERE id = $1 AND first_event IS NULL`,
+			projectID, now)
+		return err
+	})
+	return issueID, err
+}
+
+func glitchTipV7Issue(ctx context.Context, tx pgx.Tx, projectID int64, hash, title string, now time.Time, exception sentryException) (int64, error) {
+	var issueID int64
+	err := tx.QueryRow(ctx, `
+		SELECT issue_id FROM issue_events_issuehash
+		WHERE project_id = $1 AND value = $2::text::uuid`, projectID, hash).Scan(&issueID)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return issueID, err
+	}
+
+	var shortID int
+	err = tx.QueryRow(ctx, `
+		INSERT INTO projects_projectcounter (project_id, value) VALUES ($1, 1)
+		ON CONFLICT (project_id) DO UPDATE SET value = projects_projectcounter.value + 1
+		RETURNING value`, projectID).Scan(&shortID)
+	if err != nil {
+		return 0, err
+	}
+	metadata := map[string]string{"type": exception.Type, "value": exception.Value}
+	err = tx.QueryRow(ctx, `
+		INSERT INTO issue_events_issue (project_id, type, title, metadata, first_seen, short_id, is_public, is_deleted)
+		VALUES ($1, $2, $3, $4, $5, $6, false, false) RETURNING id`,
+		projectID, glitchTipV7Error, title, metadata, now, shortID).Scan(&issueID)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO issue_events_issuehash (issue_id, project_id, value) VALUES ($1, $2, $3::text::uuid)`,
+		issueID, projectID, hash)
+	return issueID, err
+}
+
+// occurrenceID encodes server receipt time as a UUIDv7, the reference partition key.
+// The client-supplied SDK event ID is stored separately.
+func occurrenceID(receivedAt time.Time) string {
+	id := randomBytes(16)
+	var timestamp [8]byte
+	binary.BigEndian.PutUint64(timestamp[:], uint64(receivedAt.UnixMilli()))
+	copy(id[:6], timestamp[2:])
+	id[6] = (id[6] & 0x0f) | 0x70
+	id[8] = (id[8] & 0x3f) | 0x80
+	return hex.EncodeToString(id)
+}
