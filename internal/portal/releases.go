@@ -86,22 +86,36 @@ func registerGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID, projectID i
 	if release.Version == "" {
 		return 0, nil
 	}
+	var ref *string
+	if release.Ref != "" {
+		ref = &release.Ref
+	}
+	id, err := ensureGlitchTipRelease(ctx, tx, orgID, release.Version, ref, release.ReleasedAt, observed)
+	if err != nil {
+		return 0, err
+	}
+	return id, linkGlitchTipReleaseProjects(ctx, tx, id, []int64{projectID})
+}
+
+func ensureGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID int64, version string, ref *string, date *time.Time, observed time.Time) (int64, error) {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO releases_release (version, organization_id, created, data, commit_count, deploy_count, ref, released)
-		VALUES ($1, $2, $3, '{}'::jsonb, 0, 0, NULLIF($4, ''), $5) ON CONFLICT (organization_id, version) DO NOTHING`,
-		release.Version, orgID, observed, release.Ref, release.ReleasedAt)
+		VALUES ($1, $2, $3, '{}'::jsonb, 0, 0, $4, $5) ON CONFLICT (organization_id, version) DO NOTHING`,
+		version, orgID, observed, ref, date)
 	if err != nil {
 		return 0, err
 	}
 	var id int64
-	err = tx.QueryRow(ctx, "SELECT id FROM releases_release WHERE organization_id = $1 AND version = $2", orgID, release.Version).Scan(&id)
-	if err != nil {
-		return 0, err
-	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO releases_release_projects (release_id, project_id) VALUES ($1, $2)
-		ON CONFLICT (release_id, project_id) DO NOTHING`, id, projectID)
+	err = tx.QueryRow(ctx, "SELECT id FROM releases_release WHERE organization_id = $1 AND version = $2", orgID, version).Scan(&id)
 	return id, err
+}
+
+func linkGlitchTipReleaseProjects(ctx context.Context, tx pgx.Tx, releaseID int64, projects []int64) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO releases_release_projects (release_id, project_id)
+		SELECT $1, project_id FROM unnest($2::bigint[]) AS selected(project_id) ORDER BY project_id
+		ON CONFLICT (release_id, project_id) DO NOTHING`, releaseID, projects)
+	return err
 }
 
 func (p *portal) showReleases(w http.ResponseWriter, r *http.Request) {

@@ -1,5 +1,6 @@
 """Observe each service through its authenticated public interface."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import html
 from http.cookiejar import CookieJar
@@ -1521,6 +1522,111 @@ def exercise_release_metadata_api(state, latest, final, *, reference=False):
     verify_release_api_document(state, final)
 
 
+def register_release_through_api(state, version, *, reference=False):
+    api = state["release_api"]
+    org = state["org"]
+    fixture = state["manual_release"]
+    organization = f"/api/0/organizations/{api['org_id']}/releases/"
+    project = manual_release_endpoint(state, fixture)
+    token = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    fields = {"version": version, "ref": "refs/tags/" + version, "dateReleased": "2026-11-30T07:10:32.456Z"}
+    no_bearer = (401, 403) if reference else 401
+    for headers, status in (({}, no_bearer), (release_bearer(api["revoked"]), no_bearer),
+                            (release_bearer(api["insufficient"]), 403), (release_bearer(api["outsider"]), 404)):
+        client.request(project, status, method="POST", payload=fields, headers=headers)
+    encoded = quote(version, safe="")
+    read = organization + encoded + "/"
+    client.request(read, 404, headers=token)
+    client.request(organization, 422, method="POST", payload={**fields, "projects": ["repository-control"]}, headers=token)
+    client.request(organization, 422, method="POST", payload={**fields, "projects": [fixture["slug"], None]}, headers=token)
+    client.request(read, 404, headers=token)
+
+    created = client.document(project, 201, method="POST", payload=fields, headers=token)
+    assert created["shortVersion"] == created["version"] == version and created["ref"] == fields["ref"]
+    expect_same_release_date(datetime.fromisoformat(created["dateReleased"]), datetime.fromisoformat(fields["dateReleased"]))
+    assert {item["slug"] for item in created["projects"]} == {fixture["slug"]}
+    assert created["deployCount"] == created["commitCount"] == 0
+
+    update = {**fields, "ref": "never-replace-original", "dateReleased": "2026-11-30T08:30:00Z",
+              "projects": ["control", "repository-control", fixture["slug"], "control"]}
+    linked = client.document(organization, 201, method="POST", payload=update, headers=token)
+    repeat = client.document(project, 201, method="POST", payload=update, headers=token)
+    assert len(linked["projects"]) == 2 and {item["slug"] for item in linked["projects"]} == {fixture["slug"], "control"}
+    assert repeat == linked
+    assert all(linked[field] == created[field] for field in ("version", "ref", "dateReleased", "dateCreated", "data"))
+    verify_registered_release(state, linked)
+    return linked
+
+
+def verify_registered_release(state, observed):
+    group = state["manual_release"]
+    version = quote(observed["version"], safe="")
+    org = state["org"]
+    client = session_check.Browser(base)
+    token = release_bearer(state["token"])
+    for endpoint in (
+        deployment_api(state, observed["version"]),
+        manual_release_endpoint(state, group) + version + "/",
+        f"/api/0/projects/{org}/control/releases/{version}/",
+    ):
+        found = client.document(endpoint, headers=token)
+        assert set(found) == set(observed)
+        for field in ("version", "shortVersion", "ref", "repository", "data", "commitCount", "deployCount", "url"):
+            assert found[field] == observed[field], f"Registration changed {field} at {endpoint}"
+        assert sorted(found["projects"], key=lambda p: p["slug"]) == sorted(observed["projects"], key=lambda p: p["slug"])
+        for field in ("dateCreated", "dateReleased"):
+            expect_same_release_date(datetime.fromisoformat(found[field]), datetime.fromisoformat(observed[field]))
+
+
+def register_release_concurrently(state, version):
+    org = state["org"]
+    project = state["manual_release"]
+    headers = release_bearer(state["token"])
+    routes = (manual_release_endpoint(state, project), f"/api/0/projects/{org}/control/releases/")
+    date = "2026-11-30T07:30:00Z"
+
+    def register(job):
+        route, ref = job
+        return session_check.Browser(base).document(route, 201, method="POST", headers=headers, payload={
+            "version": version, "ref": ref, "dateReleased": date,
+        })
+
+    refs = ["refs/heads/parallel-register-a", "refs/heads/parallel-register-b"]
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(register, zip(routes, refs)))
+    assert results[0]["ref"] == results[1]["ref"] and results[0]["ref"] in refs
+    assert results[0]["dateCreated"] == results[1]["dateCreated"]
+    combined = session_check.Browser(base).document(deployment_api(state, version), headers=headers)
+    assert len(combined["projects"]) == 2
+    assert {item["slug"] for item in combined["projects"]} == {project["slug"], "control"}
+    assert combined["ref"] == results[0]["ref"]
+    verify_registered_release(state, combined)
+    return combined
+
+
+def exercise_candidate_registered_release(state):
+    verify_registered_release(state, state["registered_api"]["reference"])
+    new = register_release_through_api(state, "api-created-in-goodsentry@1")
+    group = state["manual_release"]
+    event = send_exception(group, release=new["version"])
+    issues = grouping_candidate_issues(group)
+    issue = next(issue for issue, ids in issues.items() if event in ids)
+    candidate_event_release({**group, "issue": issue}, {"event": event, "version": new["version"]}, project_name="Manual Release")
+    verify_registered_release(state, new)
+    raced = register_release_concurrently(state, "api-created-concurrently-in-goodsentry@1")
+    state["registered_api"].update({"candidate": new, "event": event, "candidate_parallel": raced})
+    print(f"GoodSentry registered and retried {new['version']} and linked event {event}.")
+
+
+def verify_registered_release_on_return(state):
+    registered = state["registered_api"]
+    for label in ("reference", "candidate", "reference_parallel", "candidate_parallel"):
+        verify_registered_release(state, registered[label])
+    reference_event_release(state, state["manual_release"], registered["event"], registered["candidate"]["version"])
+    print(f"GlitchTip read {registered['candidate']['version']} with its two projects and original SDK event link.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -1545,6 +1651,11 @@ if phase == "reference":
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
+    state["registered_api"] = {
+        "reference": register_release_through_api(state, "api-created-in-reference@1", reference=True),
+        "reference_parallel": register_release_concurrently(state, "api-created-concurrently-in-reference@1"),
+    }
+    print("GlitchTip registered a release and preserved its metadata through project and organization retries.")
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -1576,6 +1687,7 @@ elif phase == "candidate":
     exercise_release_metadata_api(state, metadata["candidate"], final)
     metadata["candidate"] = final
     print(f"GoodSentry updated {metadata['version']} using the existing release token.")
+    exercise_candidate_registered_release(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -1625,6 +1737,7 @@ elif phase == "return":
     verify_release_repository_on_return(state)
     verify_release_metadata_on_return(state)
     verify_release_api_document(state, state["release_metadata"]["candidate"])
+    verify_registered_release_on_return(state)
     verify_manual_release_on_return(state)
     verify_release_deployment_on_return(state)
     verify_release_commits_on_return(state)

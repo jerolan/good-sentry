@@ -16,16 +16,9 @@ import (
 const glitchTipReleaseScope = 1 << 3
 
 func (s *glitchTipV7Store) releaseAPI(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/json")
-	authorization := strings.Fields(r.Header.Get("Authorization"))
-	if len(authorization) != 2 || !strings.EqualFold(authorization[0], "Bearer") ||
-		len(authorization[1]) != 64 {
-		writeReleaseAPIError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-	token := authorization[1]
-	if _, err := hex.DecodeString(token); err != nil {
+	setReleaseAPIHeaders(w)
+	token := releaseAPIToken(r)
+	if token == "" {
 		writeReleaseAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
@@ -35,7 +28,7 @@ func (s *glitchTipV7Store) releaseAPI(w http.ResponseWriter, r *http.Request) {
 	if strings.ContainsAny(projectSlug, "/\x00") || strings.ContainsAny(version, "/\x00") || !validReleaseMetadata(version) {
 		orgID, orgSlug, projectSlug, version = 0, "", "", ""
 	}
-	query := glitchTipReleaseAPIVisible + ", result AS (SELECT * FROM visible_release)" + glitchTipReleaseAPIResponse
+	query := glitchTipReleaseAPIRead
 	params := []any{token, glitchTipReleaseScope, orgID, orgSlug, projectSlug, version}
 	invalid := false
 	if r.Method == http.MethodPut {
@@ -67,13 +60,16 @@ func (s *glitchTipV7Store) releaseAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const glitchTipReleaseAPIVisible = `
+const glitchTipReleaseAPICredential = `
 WITH credential AS (
 	SELECT t.user_id, (t.scopes & $2::bigint) <> 0 AS allowed
 	FROM api_tokens_apitoken t JOIN users_user u ON u.id = t.user_id
 	WHERE t.token = $1 AND u.is_active
-),
-visible_release AS (
+)
+`
+
+const glitchTipReleaseAPIVisible = glitchTipReleaseAPICredential + `
+, visible_release AS (
 	SELECT r.* FROM releases_release r
 	JOIN organizations_ext_organization o ON o.id = r.organization_id
 	WHERE NOT o.is_deleted AND r.version = $6
@@ -90,6 +86,8 @@ visible_release AS (
 		))
 )
 `
+
+const glitchTipReleaseAPIRead = glitchTipReleaseAPIVisible + ", result AS (SELECT * FROM visible_release)" + glitchTipReleaseAPIResponse
 
 const glitchTipReleaseAPIUpdate = `, result AS (
 	UPDATE releases_release r SET ref = $7, released = $8
@@ -123,13 +121,24 @@ type releaseAPIUpdate struct {
 	ReleasedAt *time.Time
 }
 
-func readReleaseAPIUpdate(w http.ResponseWriter, r *http.Request) (releaseAPIUpdate, bool) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8192))
+func readReleaseAPIFields(w http.ResponseWriter, r *http.Request, limit int64) map[string]json.RawMessage {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
-		return releaseAPIUpdate{}, false
+		return nil
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(body, &fields) != nil || fields == nil {
+	if json.Unmarshal(body, &fields) != nil {
+		return nil
+	}
+	return fields
+}
+
+func readReleaseAPIUpdate(w http.ResponseWriter, r *http.Request) (releaseAPIUpdate, bool) {
+	return parseReleaseAPIUpdate(readReleaseAPIFields(w, r, 8192))
+}
+
+func parseReleaseAPIUpdate(fields map[string]json.RawMessage) (releaseAPIUpdate, bool) {
+	if fields == nil {
 		return releaseAPIUpdate{}, false
 	}
 	var update releaseAPIUpdate
@@ -204,6 +213,23 @@ func releaseAPIOrganization(segment string) (int, string) {
 		return 0, ""
 	}
 	return int(id), ""
+}
+
+func setReleaseAPIHeaders(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+}
+
+func releaseAPIToken(r *http.Request) string {
+	authorization := strings.Fields(r.Header.Get("Authorization"))
+	if len(authorization) != 2 || !strings.EqualFold(authorization[0], "Bearer") || len(authorization[1]) != 64 {
+		return ""
+	}
+	token := authorization[1]
+	if _, err := hex.DecodeString(token); err != nil {
+		return ""
+	}
+	return token
 }
 
 func writeReleaseAPIError(w http.ResponseWriter, status int, detail string) {
