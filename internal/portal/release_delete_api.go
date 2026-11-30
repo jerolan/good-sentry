@@ -19,13 +19,13 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `
 
 func (s *glitchTipV7Store) deleteReleaseAPI(w http.ResponseWriter, r *http.Request) {
-	setReleaseAPIHeaders(w)
-	token := releaseAPIToken(r)
+	setGlitchTipAPIHeaders(w)
+	token := glitchTipAPIToken(r)
 	if token == "" {
-		writeReleaseAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, slug := releaseAPIOrganization(r.PathValue("organization"))
+	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
 	project, version := r.PathValue("project"), r.PathValue("version")
 	if strings.ContainsAny(project, "/\x00") || strings.ContainsRune(version, '/') || !validReleaseMetadata(version) {
 		orgID, slug, project, version = 0, "", "", ""
@@ -73,18 +73,18 @@ func (s *glitchTipV7Store) deleteReleaseAPI(w http.ResponseWriter, r *http.Reque
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "release deletion API database operation failed")
-		writeReleaseAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeReleaseAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeReleaseAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
+		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
 	case releaseID == 0:
-		writeReleaseAPIError(w, http.StatusNotFound, "Not found.")
+		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case hasReleaseOnlyBundles:
-		writeReleaseAPIError(w, http.StatusConflict, "The release has artifacts that require it.")
+		writeGlitchTipAPIError(w, http.StatusConflict, "The release has artifacts that require it.")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

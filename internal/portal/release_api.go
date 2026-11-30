@@ -1,7 +1,6 @@
 package portal
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -16,14 +15,14 @@ import (
 const glitchTipReleaseScope = 1 << 3
 
 func (s *glitchTipV7Store) releaseAPI(w http.ResponseWriter, r *http.Request) {
-	setReleaseAPIHeaders(w)
-	token := releaseAPIToken(r)
+	setGlitchTipAPIHeaders(w)
+	token := glitchTipAPIToken(r)
 	if token == "" {
-		writeReleaseAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
-	orgID, orgSlug := releaseAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	projectSlug, version := r.PathValue("project"), r.PathValue("version")
 	if strings.ContainsAny(projectSlug, "/\x00") || strings.ContainsAny(version, "/\x00") || !validReleaseMetadata(version) {
 		orgID, orgSlug, projectSlug, version = 0, "", "", ""
@@ -42,31 +41,23 @@ func (s *glitchTipV7Store) releaseAPI(w http.ResponseWriter, r *http.Request) {
 	err := s.db.QueryRow(r.Context(), query, params...).Scan(&authenticated, &allowed, &document)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "release API database operation failed")
-		writeReleaseAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeReleaseAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case invalid:
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = w.Write([]byte(`{"detail":[{"type":"value_error","loc":["body","payload"],"msg":"Expected an optional source reference and an ISO 8601 date or Unix timestamp."}]}`))
 	case !allowed:
-		writeReleaseAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
+		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
 	case len(document) == 0:
-		writeReleaseAPIError(w, http.StatusNotFound, "Not found.")
+		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		_, _ = w.Write(document)
 	}
 }
-
-const glitchTipReleaseAPICredential = `
-WITH credential AS (
-	SELECT t.user_id, t.scopes, (t.scopes & $2::bigint) <> 0 AS allowed
-	FROM api_tokens_apitoken t JOIN users_user u ON u.id = t.user_id
-	WHERE t.token = $1 AND u.is_active
-)
-`
 
 const glitchTipReleaseAPIReachable = `
 	SELECT r.* FROM releases_release r
@@ -85,7 +76,7 @@ const glitchTipReleaseAPIReachable = `
 		))
 `
 
-const glitchTipReleaseAPIVisible = glitchTipReleaseAPICredential + ", visible_release AS (" +
+const glitchTipReleaseAPIVisible = glitchTipAPICredential + ", visible_release AS (" +
 	glitchTipReleaseAPIReachable + "AND r.version = $6)"
 
 const glitchTipReleaseAPIRead = glitchTipReleaseAPIVisible + ", result AS (SELECT * FROM visible_release)" + glitchTipReleaseAPIResponse
@@ -202,40 +193,4 @@ func parseReleaseAPIDate(raw json.RawMessage) (time.Time, bool) {
 	seconds, fraction := math.Modf(epoch)
 	date := time.Unix(int64(seconds), int64(math.Round(fraction*1_000_000))*1_000).UTC()
 	return date, date.Year() >= 1 && date.Year() <= 9999
-}
-
-func releaseAPIOrganization(segment string) (int, string) {
-	if segment == "" || strings.ContainsAny(segment, "/\x00") {
-		return 0, ""
-	}
-	if strings.Trim(segment, "0123456789") != "" {
-		return 0, segment
-	}
-	id, err := strconv.ParseInt(segment, 10, 32)
-	if err != nil || id < 1 || segment[0] == '0' {
-		return 0, ""
-	}
-	return int(id), ""
-}
-
-func setReleaseAPIHeaders(w http.ResponseWriter) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/json")
-}
-
-func releaseAPIToken(r *http.Request) string {
-	authorization := strings.Fields(r.Header.Get("Authorization"))
-	if len(authorization) != 2 || !strings.EqualFold(authorization[0], "Bearer") || len(authorization[1]) != 64 {
-		return ""
-	}
-	token := authorization[1]
-	if _, err := hex.DecodeString(token); err != nil {
-		return ""
-	}
-	return token
-}
-
-func writeReleaseAPIError(w http.ResponseWriter, status int, detail string) {
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"detail": detail})
 }

@@ -34,13 +34,13 @@ type releaseCatalogKeyset struct {
 }
 
 func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Request, publicURL url.URL) {
-	setReleaseAPIHeaders(w)
-	token := releaseAPIToken(r)
+	setGlitchTipAPIHeaders(w)
+	token := glitchTipAPIToken(r)
 	if token == "" {
-		writeReleaseAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	organization, slug := releaseAPIOrganization(r.PathValue("organization"))
+	organization, slug := glitchTipAPIOrganization(r.PathValue("organization"))
 	project := r.PathValue("project")
 	limit, cursor, valid := releaseCatalogQuery(r.URL.Query())
 	if !valid || strings.ContainsAny(project, "/\x00") {
@@ -54,7 +54,7 @@ func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Requ
 	if cursor.Keyset.Created != nil {
 		offset = 0
 	}
-	statement := glitchTipReleaseAPICredential + ", visible_release AS NOT MATERIALIZED (" + glitchTipReleaseAPIReachable + ")," +
+	statement := glitchTipAPICredential + ", visible_release AS NOT MATERIALIZED (" + glitchTipReleaseAPIReachable + ")," +
 		fmt.Sprintf(`
 	page AS (
 		SELECT r.* FROM visible_release r
@@ -80,18 +80,18 @@ func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Requ
 		cursor.Position, offset, limit+1, cursor.Keyset.Created, cursor.Keyset.ID).Scan(&authenticated, &allowed, &hits, &rows)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "release catalog database read failed")
-		writeReleaseAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeReleaseAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeReleaseAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 		return
 	case !allowed:
-		writeReleaseAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
+		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
 		return
 	}
 

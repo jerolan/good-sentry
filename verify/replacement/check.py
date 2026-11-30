@@ -2885,6 +2885,85 @@ def verify_issue_search_on_return(state):
     print("GlitchTip found the exception indexed by GoodSentry through word and wildcard searches.")
 
 
+def issue_tags_path(state, issue_id, organization=None, key=""):
+    organization = state["org"] if organization is None else organization
+    path = f"/api/0/organizations/{organization}/issues/{issue_id}/tags/"
+    return path + ("?" + urlencode({"key": key}) if key else "")
+
+
+def issue_tag_document(client, path, headers):
+    tags = client.document(path, headers=headers)
+    for tag in tags:
+        assert set(tag) == {"key", "name", "topValues", "uniqueValues", "totalValues"}
+        assert tag["name"] == tag["key"]
+        values = tag["topValues"]
+        assert tag["uniqueValues"] == len(values)
+        assert tag["totalValues"] == sum(value["count"] for value in values)
+        assert [value["count"] for value in values] == sorted((value["count"] for value in values), reverse=True)
+        for value in values:
+            assert set(value) == {"key", "name", "value", "count"}
+            assert value["key"] == tag["key"] and value["name"] == value["value"]
+        tag["topValues"] = sorted(values, key=lambda value: (-value["count"], value["value"]))
+    return {tag["key"]: tag for tag in tags}
+
+
+def verify_issue_tag_api(state, *, candidate=False, recurred=False):
+    fixture = state["issue_tag_api"]
+    issue_id = state["environment_filter"]["ordinary"]
+    path = issue_tags_path(state, issue_id)
+    client = session_check.Browser(base)
+    auth = release_bearer(state["token"])
+    full = issue_tag_document(client, path, auth)
+    environment = full["environment"]
+    expected = {"filter-preprod": 1, "filter-production": 1}
+    if recurred:
+        expected["filter-candidate"] = 1
+    assert {value["value"]: value["count"] for value in environment["topValues"]} == expected
+    key_path = issue_tags_path(state, issue_id, state["release_api"]["org_id"], "environment")
+    for scope in ("writer", "admin"):
+        assert issue_tag_document(client, key_path, release_bearer(fixture[scope])) == {"environment": environment}
+    assert issue_tag_document(client, path + "?key=", auth) == full
+    assert issue_tag_document(client, issue_tags_path(state, issue_id, key="unknown-key"), auth) == {}
+    if not recurred:
+        for headers, status in (
+            ({}, 401 if candidate else (401, 403)),
+            (release_bearer(state["release_api"]["revoked"]), 401 if candidate else (401, 403)),
+            (release_bearer(state["release_api"]["insufficient"]), 403),
+            (release_bearer(fixture["outsider"]), 404),
+        ):
+            client.request(path, status, headers=headers)
+        client.request(issue_tags_path(state, issue_id, state["lookup_control_org"]), 404, headers=auth)
+        if candidate:
+            client.request(path + "?key=%00", 400, headers=auth)
+            client.request(path + "?key=%00", 401, headers=release_bearer(state["release_api"]["revoked"]))
+    snapshot = "new_snapshot" if recurred else "original_snapshot"
+    if candidate == recurred:
+        fixture[snapshot] = full
+    else:
+        assert full == fixture[snapshot]
+    service = "GoodSentry" if candidate else "GlitchTip"
+    phase = "after recurrence and retry" if recurred else "for reference occurrences"
+    print(f"{service} verified exact issue tag counts and values {phase}.")
+
+
+def seed_issue_tag_api(state):
+    tokens = {}
+    for name, scope in (("writer", "event:write"), ("admin", "event:admin")):
+        token = json.loads(request("/api/0/api-tokens/", 201, payload={
+            "scopes": [scope], "label": f"issue tag {name} scope verifier",
+        }))
+        tokens[name] = token["token"]
+    outsider = session_check.Browser(base)
+    outsider.request(session_check.SESSION_API, 401)
+    outsider.request(session_check.ACCOUNT_API + "/login", method="POST",
+                     payload=state["session_fixture"]["account"]["credentials"])
+    other = outsider.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "scopes": ["event:read"], "label": "separate organization issue verifier",
+    })
+    state["issue_tag_api"] = {**tokens, "outsider": other["token"]}
+    verify_issue_tag_api(state)
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -2909,6 +2988,7 @@ if phase == "reference":
     seed_release_metadata(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     seed_release_api(state)
+    seed_issue_tag_api(state)
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -2947,7 +3027,9 @@ elif phase == "candidate":
     verify_candidate_status_filters_before_event(state)
     verify_issue_order(state, candidate=True)
     verify_candidate_issue_search(state)
+    verify_issue_tag_api(state, candidate=True)
     verify_candidate_environment_filter(state)
+    verify_issue_tag_api(state, candidate=True, recurred=True)
     verify_candidate_status_filters_after_event(state)
     verify_issue_order(state, candidate=True, recurred=True)
     verify_candidate_issue_status(state)
@@ -3020,6 +3102,7 @@ elif phase == "return":
     verify_grouping_on_return(state)
     verify_short_ids_on_return(state)
     verify_environment_filter_on_return(state)
+    verify_issue_tag_api(state, recurred=True)
     verify_status_filters_on_return(state)
     verify_issue_order(state, recurred=True)
     verify_issue_search_on_return(state)

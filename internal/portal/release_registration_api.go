@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const glitchTipReleaseRegistrationScope = glitchTipReleaseAPICredential + `
+const glitchTipReleaseRegistrationScope = glitchTipAPICredential + `
 , visible_org AS (
 	SELECT o.id FROM organizations_ext_organization o
 	WHERE NOT o.is_deleted
@@ -34,13 +34,13 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 var errReleaseRegistrationScopeChanged = errors.New("release registration scope changed")
 
 func (s *glitchTipV7Store) registerReleaseAPI(w http.ResponseWriter, r *http.Request) {
-	setReleaseAPIHeaders(w)
-	token := releaseAPIToken(r)
+	setGlitchTipAPIHeaders(w)
+	token := glitchTipAPIToken(r)
 	if token == "" {
-		writeReleaseAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := releaseAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	project := r.PathValue("project")
 	if strings.ContainsAny(project, "/\x00") {
 		orgID, orgSlug, project = 0, "", ""
@@ -98,20 +98,20 @@ func (s *glitchTipV7Store) registerReleaseAPI(w http.ResponseWriter, r *http.Req
 	})
 	if err != nil && !errors.Is(err, errReleaseRegistrationScopeChanged) {
 		slog.ErrorContext(ctx, "release registration API database operation failed")
-		writeReleaseAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeReleaseAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !valid:
-		writeReleaseAPIError(w, http.StatusUnprocessableEntity, "Expected a release version, optional metadata, and organization projects.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a release version, optional metadata, and organization projects.")
 	case !allowed:
-		writeReleaseAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
+		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
 	case target == 0 || (project != "" && len(projects) == 0):
-		writeReleaseAPIError(w, http.StatusNotFound, "Not found.")
+		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case len(projects) == 0:
-		writeReleaseAPIError(w, http.StatusUnprocessableEntity, "Specify at least one project in the organization.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Specify at least one project in the organization.")
 	default:
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(document)
