@@ -76,6 +76,11 @@ operator = get_user_model().objects.get(email="reference@example.com")
 catalog = Organization.objects.create(name="Tied Catalog", slug="tied-catalog")
 OrganizationUser.objects.create(organization=catalog, user=operator, role=3)
 OrganizationUser.objects.create(organization=catalog, user=release_member, role=0)
+for slug, role in (("comment-member", 0), ("comment-manager", 2)):
+    group = Organization.objects.create(name=slug, slug=slug)
+    OrganizationUser.objects.create(organization=group, user=operator, role=role)
+    OrganizationUser.objects.create(organization=group, user=release_member, role=3)
+
 Release.objects.bulk_create([
     Release(organization=catalog, version=f"tied-catalog@{index:03d}") for index in range(205)
 ])

@@ -2406,6 +2406,123 @@ def verify_issue_comments_on_return(state):
     print("GlitchTip returned the GoodSentry comment with the mapped author and original issue history.")
 
 
+def login_comment_author():
+    author = session_check.Browser(base)
+    author.request(session_check.SESSION_API, 401)
+    author.request(session_check.ACCOUNT_API + "/login", method="POST", payload={
+        "email": "deployment-member@example.com",
+        "password": (scratch / "deploy-member-password").read_text().strip(),
+    })
+    return author
+
+
+def seed_comment_moderation(state):
+    author = login_comment_author()
+    fixtures = []
+    for org, reviewer_role in (("comment-member", "member"), ("comment-manager", "manager")):
+        team = author.document(f"/api/0/organizations/{org}/teams/", 201, method="POST", payload={"slug": "moderation"})
+        slug = "moderated-issue"
+        project = author.document(f"/api/0/teams/{org}/{team['slug']}/projects/", 201, method="POST",
+                                  payload={"name": "Moderated Issue", "slug": slug, "platform": "go"})
+        keys = author.document(f"/api/0/projects/{org}/{slug}/keys/")
+        group = {"id": project["id"], "slug": slug, "dsn": keys[0]["dsn"]["public"]}
+        scoped = {**state, "org": org}
+        event = send_exception(group)
+        issue = grouping_reference_event(scoped, group, event)
+        endpoint = reference_issue_comments_path(scoped, issue)
+        samples = {}
+        for identity in ("operator", "other"):
+            for use in ("edit", "delete"):
+                content = {"data": {"text": f"{identity} keeps a {use} note.\nOriginal line."}}
+                if identity == "operator":
+                    note = json.loads(request(endpoint, 201, payload=content))
+                else:
+                    note = author.document(endpoint, 201, method="POST", payload=content)
+                samples[f"{identity}-{use}"] = note
+        permitted = "operator" if reviewer_role == "member" else "other"
+        editable = samples[permitted + "-edit"]
+        edited = json.loads(request(endpoint + str(editable["id"]) + "/", method="PUT", payload={
+            "data": {"text": "GlitchTip edited the permitted note."},
+        }))
+        assert edited["id"] == editable["id"] and edited["user"] == editable["user"]
+        assert edited["dateCreated"] == editable["dateCreated"]
+        samples[permitted + "-edit"] = edited
+        if reviewer_role == "member":
+            forbidden = endpoint + str(samples["other-edit"]["id"]) + "/"
+            request(forbidden, 403, method="PUT", payload={"data": {"text": "Rejected edit"}})
+            request(forbidden, 403, method="DELETE", payload={})
+        if reviewer_role == "manager":
+            gone = author.document(endpoint, 201, method="POST", payload={"data": {"text": "Reference-only discard"}})
+        else:
+            gone = json.loads(request(endpoint, 201, payload={"data": {"text": "Reference-only discard"}}))
+        request(endpoint + str(gone["id"]) + "/", 204, method="DELETE", payload={})
+        results = reference_issue_comments(scoped, issue)
+        assert {item["id"] for item in results} == {item["id"] for item in samples.values()}
+        fixtures.append({"org": org, "scope": reviewer_role, "group": group, "issue": issue,
+                         "event": event, "permitted": permitted, "samples": samples})
+    state["comment_moderation"] = fixtures
+    print("GlitchTip applied canonical author and moderator permissions to comment edits and deletions.")
+
+
+def submit_comment_moderation(path, action, data, expected=200):
+    headers = candidate_authorization()
+    try:
+        with http.open(Request(base + path + "/" + action, data=data, headers=headers), timeout=5) as reply:
+            assert reply.status == expected
+            return reply.read().decode()
+    except HTTPError as error:
+        assert error.code == expected
+        return ""
+
+
+def verify_candidate_comment_moderation(state):
+    for fixture in state["comment_moderation"]:
+        group, issue = fixture["group"], fixture["issue"]
+        path = f"/projects/{group['id']}/issues/{issue}"
+        page = request(path, headers=candidate_authorization())
+        assert fixture["event"] in page and 'data-issue-status="unresolved"' in page
+        for label, item in fixture["samples"].items():
+            prefix = f"{path}/comments/{item['id']}"
+            row = re.search(r'data-issue-comment-id="' + str(item["id"]) + r'"[^>]*>(.*?)</article>', page, re.S)
+            assert row and item["data"]["text"] in html.unescape(row.group(1))
+            can_change = label.startswith("operator") or fixture["scope"] == "manager"
+            assert (f'action="{prefix}/edit"' in row.group(1)) == can_change, "Comment edit control did not match its permissions"
+            assert (f'action="{prefix}/delete"' in row.group(1)) == can_change
+        if fixture["scope"] == "member":
+            other = fixture["samples"]["other-edit"]
+            prefix = f"{path}/comments/{other['id']}"
+            submit_comment_moderation(prefix, "edit", b"text=Rejected", 403)
+            submit_comment_moderation(prefix, "delete", b"", 403)
+        target = fixture["permitted"]
+        edited = fixture["samples"][target + "-edit"]
+        removed = fixture["samples"][target + "-delete"]
+        wrong = f"/projects/{state['projects']['control']}/issues/{issue}/comments/{edited['id']}"
+        submit_comment_moderation(wrong, "edit", b"text=Rejected", 404)
+        submit_comment_moderation(wrong, "delete", b"", 404)
+        text = "GoodSentry edited the authorized note.\nPreserve <review> & history."
+        target_path = f"{path}/comments/{edited['id']}"
+        submit_comment_moderation(target_path, "edit", b"text=", 400)
+        page = submit_comment_moderation(target_path, "edit", urlencode({"text": text}).encode())
+        expected = {**edited, "data": {"text": text}}
+        expect_issue_comment(page, expected)
+        page = submit_comment_moderation(f"{path}/comments/{removed['id']}", "delete", b"")
+        assert f'data-issue-comment-id="{removed["id"]}"' not in page and fixture["event"] in page
+        submit_comment_moderation(f"{path}/comments/{removed['id']}", "delete", b"", 404)
+        fixture["samples"][target + "-edit"] = expected
+        del fixture["samples"][target + "-delete"]
+    print("GoodSentry applied author and manager moderation and denied unauthorized comment changes.")
+
+
+def verify_comment_moderation_on_return(state):
+    for fixture in state["comment_moderation"]:
+        scoped = {**state, "org": fixture["org"]}
+        actual = reference_issue_comments(scoped, fixture["issue"])
+        expected = {str(item["id"]): item for item in fixture["samples"].values()}
+        assert {str(item["id"]): item for item in actual} == expected
+        assert grouping_reference_event(scoped, fixture["group"], fixture["event"]) == fixture["issue"]
+    print("GlitchTip read the preserved comment metadata, edits, and deletions after replacement.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -2442,6 +2559,7 @@ if phase == "reference":
     seed_team_assignment(state)
     seed_named_release_resolution(state)
     seed_issue_comments(state)
+    seed_comment_moderation(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -2483,6 +2601,7 @@ elif phase == "candidate":
     verify_candidate_team_assignment(state)
     verify_candidate_named_resolution(state)
     verify_candidate_issue_comments(state)
+    verify_candidate_comment_moderation(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -2531,6 +2650,7 @@ elif phase == "return":
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)
     verify_issue_comments_on_return(state)
+    verify_comment_moderation_on_return(state)
     verify_sdk_release_on_return(state)
     verify_release_repository_on_return(state)
     verify_release_metadata_on_return(state)

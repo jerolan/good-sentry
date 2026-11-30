@@ -312,6 +312,30 @@ def verify_native_issue_comment(triage):
     print("Native portal retained the issue comment with its author and original event history.")
 
 
+def moderate_native_issue_comment(triage):
+    path = triage["issue"] + "/comments"
+    sample = triage["comment"]
+    body = get(triage["issue"])
+    existing = re.search(r'data-issue-comment-id="' + sample["id"] + r'"[^>]*>(.*?)</article>', body, re.S).group(1)
+    clock = re.search(r'<time\b[^>]*\bdatetime="([^"]+)"', existing).group(1)
+    assert f'action="{path}/{sample["id"]}/edit"' in existing
+    replacement = sample["text"] + "\nEdited while preserving <review> & evidence."
+    status, _, _ = request(path + f"/{sample['id']}/edit", urlencode({"text": replacement}).encode())
+    assert status == 303
+    sample["text"] = replacement
+    edited = re.search(r'data-issue-comment-id="' + sample["id"] + r'"[^>]*>(.*?)</article>', get(triage["issue"]), re.S).group(1)
+    assert clock in edited
+    assert request(path, b"text=Disposable+native+comment")[0] == 303
+    body = get(triage["issue"])
+    ids = re.findall(r'data-issue-comment-id="([0-9]+)"', body)
+    assert len(ids) == 2 and ids[1] == sample["id"]
+    assert request(path + f"/{ids[0]}/delete", b"")[0] == 303
+    assert request(path + f"/{ids[0]}/delete", b"")[0] == 404
+    assert f'data-issue-comment-id="{ids[0]}"' not in get(triage["issue"])
+    verify_native_issue_comment(triage)
+    print("Native comment edit retained its timestamp and author and deletion removed only the chosen comment.")
+
+
 def observe_native_named_issue_resolution():
     project = create_project("native named resolution")
     dsn = project_dsn(project)
@@ -702,6 +726,7 @@ if phase == "create":
     triage = observe_native_issue_status()
     assign_native_issue_team(triage)
     write_native_issue_comment(triage)
+    moderate_native_issue_comment(triage)
     named_resolution = observe_native_named_issue_resolution()
     release = observe_native_release(projects[1])
     manual = observe_native_manual_release()

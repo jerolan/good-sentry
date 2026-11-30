@@ -59,7 +59,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Asignación de issues a equipos | Asignar y quitar equipos de la organización sin cambiar estados ni ocurrencias. [Errores] · [eventos] | Asignación y eliminación observadas, incluso con equipos sin vínculo directo al proyecto. [Corrida][prueba asignación] | Verificado en portal nativo y base compartida. La referencia leyó cambios y retiros. [Corrida][prueba asignación] · [#57] |
 | Resolución de issues en una release | Resolver en una versión concreta y conservar o reabrir según la release del evento siguiente. [Errores] · [eventos] | Se mantuvo con la misma versión o sin versión y se reabrió con otra. [Corrida][prueba resolución release] | Portal nativo y reemplazo compartido verificados. La referencia leyó la resolución y reabrió el mismo issue. [Corrida][prueba resolución release] · [#58] |
 | Comentarios de issues | Consultar y añadir comentarios con autor y fecha, conservando el estado y las ocurrencias. [Errores] · [comentarios] | Lectura y alta desde la referencia verificadas. [Corrida][prueba comentarios] | Portal nativo y reemplazo compartido verificados. GlitchTip leyó el nuevo comentario con su autor. [Corrida][prueba comentarios] · [#59] |
-| Triaje de issues | Asignar a personas, filtrar por asignación, editar o eliminar comentarios, resolver automáticamente en la próxima release, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente · [#15] |
+| Moderación de comentarios | Editar y eliminar comentarios según autoría o permiso de manager u owner. [comentarios] | Edición, eliminación y rechazo por permisos en rutas de organización observados. [Corrida][prueba moderación] | Portal nativo y reemplazo compartido verificados. La referencia conservó autores, fechas, issues y eventos. [Corrida][prueba moderación] · [#60] |
+| Triaje de issues | Asignar a personas, filtrar por asignación, usar rutas REST de comentarios, resolver automáticamente en la próxima release, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente · [#15] |
 | Comentarios y detalle | Añadir, editar y borrar comentarios. Navegar ocurrencias, examinar tags, contexto y stack, y consultar el JSON de un evento. [rutas web] · [eventos] | Detalle de una ocurrencia observado por API. [Corrida][prueba 7] | Pendiente |
 | Feedback | Enviar `user_report` o `feedback` y consultar el reporte asociado a una ocurrencia reciente. [ingesta] · [eventos] | Ambos formatos y asociación observados por API. [Corrida][prueba feedback] | Ambos formatos y el SDK moderno verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba feedback] |
 | Source maps y artefactos de navegador | Subir archivos de release o un artifact bundle y comprobar que un error identifica la ubicación original. [CLI] · [archivos] · [notas] | Pendiente | Pendiente |
@@ -125,6 +126,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba moderación]: ../verify/replacement/issue-comment-moderation-evidence.md
+[#60]: https://github.com/jerolan/good-sentry/issues/60
 [prueba comentarios]: ../verify/replacement/issue-comments-evidence.md
 [#59]: https://github.com/jerolan/good-sentry/issues/59
 [comentarios]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/api/comments.py
