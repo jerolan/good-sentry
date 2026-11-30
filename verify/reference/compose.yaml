@@ -2,7 +2,7 @@
 # https://glitchtip.com/documentation/install/#docker-compose
 services:
   postgres:
-    image: postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     command: ["-c", "max_locks_per_transaction=512"]
     environment:
       POSTGRES_PASSWORD: ${REFERENCE_DATABASE_PASSWORD:?Use reference.sh}
@@ -15,7 +15,7 @@ services:
       - pg-data:/var/lib/postgresql
 
   web:
-    image: glitchtip/glitchtip:6.2.6@sha256:a3d8eb1b36c1e1603d55ab32711ea3dd8115874742a781a57391a62a16e0dff6
+    image: glitchtip/glitchtip:7.0.0@sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01
     depends_on:
       postgres:
         condition: service_healthy
@@ -32,7 +32,6 @@ services:
       ENABLE_USER_REGISTRATION: "False"
       ENABLE_ORGANIZATION_CREATION: "True"
       ALLOWED_HOSTS: 127.0.0.1
-      GLITCHTIP_ENABLE_UPTIME: "False"
     volumes:
       - uploads:/code/uploads
 

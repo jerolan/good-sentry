@@ -39,7 +39,7 @@ def main():
         parser.error("event_id must be the SDK event ID (32 lower-case hex characters)")
     token = os.environ.get("GLITCHTIP_AUTH_TOKEN")
     if not token:
-        parser.error("set GLITCHTIP_AUTH_TOKEN to a disposable token with project:read")
+        parser.error("set GLITCHTIP_AUTH_TOKEN to a disposable token with event:read")
 
     path = f"/api/0/projects/{args.organization}/{args.project}/events/{args.event_id}/"
     request = Request(

@@ -1,73 +1,139 @@
-# Mapa funcional de referencia: GlitchTip
+# Mapa funcional de GlitchTip autohospedado
 
-Este mapa ayuda a elegir incrementos de GoodSentry. El [spec #3] fija el alcance: el primer incremento no espera a que el inventario sea exhaustivo ni a que exista paridad. El glosario define términos; no registra prestaciones ni resultados.
+El [spec #9] fija el alcance. Cada fila describe un resultado que se puede comprobar desde una interfaz pública. Salvo indicación expresa, los comportamientos proceden de las guías, las notas de versión o el código público indicado en la fila.
 
-## Referencia y estados de evidencia
+## Referencia fijada
 
-- **Referencia fijada:** GlitchTip [v6.2.6], tag del backend en `d3039088e913a591a8e6544a2d2fffc865a9711a`. El tag identifica la versión, no el build que se ejecutó. [#5] usa el [Compose oficial] con PostgreSQL desechable y registra el artefacto exacto.
-- **Documentado:** las [guías de GlitchTip] consultadas el 22 de noviembre de 2026 evolucionan con el producto. Las [notas de 7.0], por ejemplo, anuncian alertas por entorno, un destinatario Slack y cambios de permisos y simbolicación. No atribuir esas novedades a v6.2.6. Las notas de [6.1] y [6.2] ayudan a ubicar funciones en el tiempo; tampoco acreditan una ejecución en v6.2.6.
-- **Observado en la referencia:** solo si una corrida identificada en GlitchTip muestra el resultado esperado. El flujo de errores de servidor tiene una [observación histórica][evidencia #5] y una [comparación DSN-only][evidencia #6].
-- **Histórico:** la [investigación de octubre] registra fuentes y el tag, no un resultado de ejecución en GlitchTip. La [guía del GoodSentry anterior] registra comprobaciones de la implementación anterior, entre ellas SDKs, triaje y receptores locales. Sirven para elegir qué probar, no como evidencia de GlitchTip ni del reinicio.
-- **Verificado en la candidata:** solo después de ejecutar el flujo sobre una imagen identificada de GoodSentry y observar el resultado. Los flujos del [#6] y el [#8] tienen evidencia local de la candidata. [Comparación DSN-only][evidencia #6] · [Recibo y fallo de webhook][evidencia #8].
-
-## Alcance comprometido
-
-| Flujo | Comportamiento documentado en GlitchTip | Resultado en GoodSentry |
-| --- | --- | --- |
-| Primer incremento: investigar un error de backend ([#6]) | [Inicio] y [Errores]: crear o elegir un proyecto, obtener su DSN, enviar un error con el SDK y abrir el issue. | Crear o elegir el proyecto y obtener su DSN. Enviar la misma excepción sintética desde un backend de prueba con el SDK oficial, fuera de producción, cambiando solo el DSN y manteniendo SDK, código y el resto de la configuración. En la referencia y la candidata, abrir el issue y su ocurrencia en el proyecto esperado y leer mensaje y stack. Con dos proyectos y eventos distinguibles, cada evento aparece en el suyo y no en el otro. Un HTTP exitoso no basta. [Verificado localmente][evidencia #6]. |
-| Piloto posterior ([#7]) | Los [proyectos][Inicio] reciben errores por separado. No es un flujo de paridad de despliegue. | Usar la imagen verificada en un portal Railway con dos backends personales, cada uno con su proyecto y DSN. Integrar el SDK oficial donde falte. Verificar el aislamiento fuera de producción; en producción, observar solo errores naturales. No configurar alertas ni webhooks en el piloto. |
-| Siguiente incremento, independiente: alerta por webhook ([#8]) | [Errores] describe reglas de frecuencia y un destinatario webhook. No especifica aquí un contrato de payload. | Un receptor controlado procesa la notificación y conserva un recibo asociado al issue o evento. En otra prueba, provocar un fallo de entrega y comprobar que el error sigue guardado y se pueden leer mensaje y stack. No depende del piloto ni promete reutilizar receptores existentes. [Verificado localmente][evidencia #8]. |
-
-La entrega inicial conserva la apariencia de GoodSentry. CI migra y arranca con la misma imagen Go y PostgreSQL externo, sin worker separado obligatorio. En Railway, se ejecuta la migración de esa imagen antes del arranque. Son decisiones de GoodSentry, no comportamientos que deba copiar de GlitchTip.
-
-## Candidatos no comprometidos
-
-Estas pistas se evalúan por separado. Las fuentes describen resultados que vale la pena contrastar, no verificaciones en v6.2.6 ni requisitos de entrega.
-
-| Familia | Flujo a evaluar y fuente |
+| Componente | Identidad |
 | --- | --- |
-| Disponibilidad | Configurar un chequeo HTTP o heartbeat y observar caída y recuperación; evaluar historial o página de estado por separado. [Uptime], [notas de 7.0]. |
-| Rendimiento | Enviar transacciones y spans, localizar una operación lenta y abrir su desglose. [Rendimiento], [6.2]. |
-| Logs | Enviar, filtrar y seguir un log hasta su traza. Probar aparte el exportador OTLP directo: la [guía de logs] y el [anuncio de 6.2][6.2] no coinciden sobre ese transporte. |
-| Triaje | Agrupar, buscar y filtrar issues; asignar, comentar o resolver un issue. [Errores], [CLI beta], [6.2]. |
-| Frontend y stacks | Capturar un error del navegador, subir source maps y leer la ubicación original; registrar reportes CSP como flujo separado. [Errores], [CSP]. |
-| Diagnóstico nativo | Enviar un minidump y leer el stack con símbolos de una compilación identificada. [6.1], [CLI beta]. No inferir formatos admitidos en v6.2.6 a partir de las [notas de 7.0]. |
-| Releases y deploys | Registrar una versión, un deploy o los commits asociados y consultarlos con un cliente identificado. [CLI beta]. |
-| Identidad y administración | Gestionar organizaciones, equipos, accesos, claves de proyecto y proveedores de inicio de sesión. [Inicio], [Instalación], [notas de 7.0]. |
-| Automatización e integraciones | Consultar datos permitidos mediante API, CLI o MCP, o abrir datos en GitLab o Grafana. [API], [CLI beta], [MCP], [Integraciones]. Evaluar cada cliente y versión de SDK adicionales por flujo. |
-| Canales adicionales de alerta | Recibir email o mensajes en un proveedor específico y confirmar el recibo; el webhook genérico no los acredita. [Errores], [notas de 7.0]. |
-| Operación de datos | Medir qué datos se retienen y comprobar que un conjunto archivado se puede consultar. [Instalación], [6.1]. La migración de datos históricos no forma parte del reinicio inicial. |
-| Feedback y adjuntos | El [GoodSentry anterior][guía del GoodSentry anterior] documenta estos flujos. Quedan como pistas históricas: esta entrada no establece qué admite GlitchTip v6.2.6. |
+| GlitchTip | [v7.0.0][release] · backend `ff0d7bb2f6fb312305ee23792b14d0f3d751956b` |
+| Aplicación web | [v7.0.0][frontend] · `f2d8ae690eeda6ccc7aed84e68b38938e47d57c1`. El [pipeline oficial] descarga el artefacto web del mismo tag. |
+| Imagen oficial | `glitchtip/glitchtip:7.0.0` · índice OCI `sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01` · manifiesto Linux amd64 `sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`. [Registro OCI] |
+| PostgreSQL | La [versión 7.0][notas] requiere 15 o posterior. La receta local fija `postgres:18.7` por digest. |
+| Configuración de prueba | [Compose local], rol integrado, PostgreSQL externo, sin Valkey. Logs y disponibilidad habilitados. Facturación y MCP deshabilitados en esta corrida. |
 
-## Cómo registrar una comprobación
+El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como versión estable más reciente. La versión anunciada en el blog y la etiqueta mayor del registro resolvieron al mismo lanzamiento.
 
-Para cada flujo elegido, registrar fecha, artefacto de GlitchTip, imagen candidata si existe, SDK y versión, revisión del backend de prueba, resultado esperado y observado, y enlace a la evidencia. Registrar por separado el resultado de cada sistema, incluido si no se reprodujo. Una prueba histórica no sustituye la verificación de la candidata. Un resultado positivo no amplía el alcance comprometido.
+## Evidencia
 
-[spec #3]: https://github.com/jerolan/good-sentry/issues/3
-[#5]: https://github.com/jerolan/good-sentry/issues/5
-[#6]: https://github.com/jerolan/good-sentry/issues/6
-[#7]: https://github.com/jerolan/good-sentry/issues/7
-[#8]: https://github.com/jerolan/good-sentry/issues/8
-[v6.2.6]: https://gitlab.com/glitchtip/glitchtip-backend/-/tags/v6.2.6
-[Compose oficial]: https://glitchtip.com/documentation/install/#docker-compose
-[guías de GlitchTip]: https://glitchtip.com/documentation/
-[6.1]: https://glitchtip.com/blog/2026-03-23-glitchtip-6-1-released/
-[6.2]: https://glitchtip.com/blog/2026-06-22-glitchtip-6-2-released/
-[notas de 7.0]: https://glitchtip.com/blog/2026-11-09-glitchtip-7-0-release/
-[investigación de octubre]: https://github.com/jerolan/good-sentry/blob/7b9d7796bff343deebfcf5c58a6cc66d426f039a/tasks/wayfinder/research/glitchtip-baseline.md
-[guía del GoodSentry anterior]: https://github.com/jerolan/good-sentry/blob/4deff897ba95c6900175d5bcc4aef3905bbc6964/docs/compatibility.md
+- **Comportamiento y fuente** registra lo documentado o declarado por la versión. OpenAPI y las rutas de la aplicación identifican superficies que requieren una prueba.
+- **Referencia** registra resultados observados en la imagen fijada. `Pendiente` significa que el resultado completo del flujo queda por observar.
+- **GoodSentry** registra resultados comprobados contra una candidata identificada. `Pendiente` incluye flujos con evidencia histórica que requieren volver a verificarse.
+- [Corrida de la referencia v7.0.0][prueba 7] · [evidencia histórica del #3][mapa #3]. El reemplazo bidireccional sobre la misma base se acredita con una corrida propia del [#11].
+
+## Cuenta, organización y proyectos
+
+| Flujo | Comportamiento y fuente | Referencia | GoodSentry |
+| --- | --- | --- | --- |
+| Primer acceso e inicio de sesión | Completar configuración inicial, iniciar y cerrar sesión, seleccionar organización y consultar configuración pública. [Inicio] · [rutas web] · [rutas HTTP] | Inicio de sesión y configuración pública observados. [Corrida][prueba 7] | Pendiente |
+| Alta y recuperación de cuenta | Registrarse cuando está permitido, confirmar correo, recuperar contraseña y aceptar una invitación. [Instalación] · [rutas web] · [rutas HTTP] | Pendiente | Pendiente |
+| Perfil y MFA | Editar perfil y correos, cambiar contraseña, activar MFA, gestionar códigos de recuperación y preferencias de notificación. [rutas web] · [cuentas] | Pendiente | Pendiente |
+| Tokens y permisos de API | Crear, listar y revocar tokens con scopes. Ejecutar lecturas autorizadas y comprobar límites de acceso con cuentas y proyectos de prueba. [tokens] · [API] | Creación y scope de lectura de eventos observados. [Corrida][prueba 7] | Pendiente |
+| Inicio de sesión con proveedor | Configurar un proveedor OAuth/OIDC de instancia o de organización, iniciar sesión y respetar la política de alta. [Instalación] · [notas] · [organizaciones] | Pendiente | Pendiente |
+| Organizaciones | Crear, seleccionar, editar y administrar una organización. Consultar recursos bajo el alcance de la organización. [Inicio] · [organizaciones] | Creación observada. [Corrida][prueba 7] | Pendiente |
+| Miembros y roles | Invitar, aceptar, listar y retirar miembros, modificar permisos y transferir la propiedad. [notas] · [organizaciones] | Pendiente | Pendiente |
+| Equipos | Crear equipos, gestionar pertenencia, asignar proyectos y verificar visibilidad por rol. [rutas web] · [equipos] | Creación observada. [Corrida][prueba 7] | Pendiente |
+| Proyectos y claves | Crear, listar, cambiar plataforma/nombre y eliminar proyectos. Consultar DSN, crear o rotar claves y administrar su alcance. [Inicio] · [proyectos] | Creación y lectura del DSN observadas. [Corrida][prueba 7] | Pendiente |
+| Entornos | Registrar el entorno de un evento, listarlo, configurar su visibilidad y filtrar datos por él. [entornos] · [notas] | Pendiente | Pendiente |
+
+## Errores y diagnóstico
+
+| Flujo | Comportamiento y fuente | Referencia | GoodSentry |
+| --- | --- | --- | --- |
+| Error de backend con SDK | Enviar una excepción con un DSN. Localizar el issue y leer el ID, mensaje y stack de la ocurrencia en su proyecto. [Errores] · [ingesta] · [eventos] | Sentry Go v0.50.0 y lectura autenticada observados. [Corrida][prueba 7] | Fixture verificado en base propia. [Corrida][prueba 7] · [#6] histórico. |
+| Errores de navegador y mensajes | Capturar errores del navegador y mensajes del SDK, incluidos datos de contexto y breadcrumbs. [Errores] · [ingesta] · [eventos] | Pendiente | Pendiente |
+| Ingesta Sentry compatible | Recibir errores por envelope y por `store`, asociar el DSN al proyecto correcto y aplicar la política de límites documentada. [ingesta] · [proyectos] | Envelope de excepción Go observado. [Corrida][prueba 7] | Envelope y separación de dos proyectos verificados en base propia. [Corrida][prueba 7] |
+| CSP y reportes de seguridad del navegador | Configurar el endpoint de reportes y consultar un informe de CSP en el proyecto esperado. [CSP] · [ingesta] | Pendiente | Pendiente |
+| Agrupación, búsqueda y tendencias | Agrupar ocurrencias, buscar por texto o ID corto, filtrar por proyecto, tags, entorno y tiempo, y consultar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Pendiente |
+| Triaje de issues | Cambiar estado, asignar según roles, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente |
+| Comentarios y detalle | Añadir, editar y borrar comentarios. Navegar ocurrencias, examinar tags, contexto y stack, y consultar el JSON de un evento. [rutas web] · [eventos] | Detalle de una ocurrencia observado por API. [Corrida][prueba 7] | Pendiente |
+| Feedback | Enviar `user_report` o `feedback` con un SDK y consultar el reporte asociado al issue. [ingesta] · [eventos] | Pendiente | Pendiente |
+| Source maps y artefactos de navegador | Subir archivos de release o un artifact bundle y comprobar que un error identifica la ubicación original. [CLI] · [archivos] · [notas] | Pendiente | Pendiente |
+| Minidump y símbolos nativos | Enviar un minidump por endpoint o envelope, subir archivos de depuración admitidos y examinar un stack simbolizado. [notas] · [ingesta] · [símbolos] | Pendiente | Pendiente |
+| Releases | Crear, consultar y gestionar releases por proyecto u organización, asociar commits y repositorios, registrar deploys y navegar al error correspondiente. [CLI] · [releases] · [repositorios] | Pendiente | Pendiente |
+
+## Rendimiento, logs y disponibilidad
+
+| Flujo | Comportamiento y fuente | Referencia | GoodSentry |
+| --- | --- | --- | --- |
+| Transacciones y spans | Enviar una transacción con spans, localizar un grupo, filtrar métricas y abrir detalle, tendencia y desglose. [Rendimiento] · [ingesta] · [rendimiento API] | Pendiente | Pendiente |
+| Cuellos de botella | Consultar grupos de spans y detección N+1 con una transacción de prueba. [rendimiento API] | Pendiente | Pendiente |
+| Logs por envelope | Enviar un log estructurado desde un SDK Sentry u OTel con transporte compatible y consultar mensaje, severidad y atributos. [Logs] · [ingesta] | Pendiente | Pendiente |
+| Logs por OTLP/HTTP directo | Enviar un lote a `/v1/logs` atribuido a un DSN. El tag registra el receptor aunque la guía general de logs lo describe de otra forma. [rutas HTTP] · [ingesta] · [Logs] | Pendiente | Pendiente |
+| Investigación de logs | Buscar, filtrar y paginar, agrupar recursos, consultar estadísticas y abrir detalle con contexto de traza donde exista. [Logs] · [logs API] | Pendiente | Pendiente |
+| Monitores activos | Configurar un chequeo de disponibilidad, observar caída y recuperación y consultar historial y configuración. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
+| Heartbeats | Configurar monitor de heartbeat, registrar un ping, observar atraso y recuperación. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
+| Página de estado | Configurar una página con monitores seleccionados y consultar estado e historial públicos. [Uptime] · [disponibilidad API] · [rutas HTTP] | Pendiente | Pendiente |
+
+## Entrega, integraciones y operación
+
+| Flujo | Comportamiento y fuente | Referencia | GoodSentry |
+| --- | --- | --- | --- |
+| Reglas de alerta | Configurar frecuencia, umbral, proyecto y entorno, ejecutar una prueba y comprobar que el disparo coincide con la regla. [Errores] · [notas] · [alertas API] | Pendiente | Pendiente |
+| Webhook genérico | Configurar un receptor y comprobar que procesa el aviso. Verificar que un fallo de entrega conserva el evento. [Errores] · [alertas API] | Pendiente | Recibo y fallo verificados en base propia. Formato de la referencia pendiente. [Corrida][prueba 7] · [#8] histórico. |
+| Correo | Recibir avisos de errores o disponibilidad según reglas y preferencias. [Errores] · [Uptime] · [cuentas] | Pendiente | Pendiente |
+| Slack y Rocket.Chat | Configurar los destinatarios admitidos y comprobar aviso y enlace al issue en cada receptor. [Errores] · [notas] · [alertas API] | Pendiente | Pendiente |
+| GitLab Error Tracking | Configurar el origen compatible con Sentry, seleccionar el proyecto GlitchTip y consultar sus errores desde GitLab. [Integraciones] | Pendiente | Pendiente |
+| Grafana | Configurar la fuente de datos Sentry y comprobar consultas de datos de un proyecto y organización. [Integraciones] · [estadísticas] | Pendiente | Pendiente |
+| Asistentes de SDK y CLI | Completar el intercambio de configuración del wizard y usar un CLI identificado para proyectos, releases, deploys y subida de artefactos. [CLI] · [wizard] | Pendiente | Pendiente |
+| MCP | Activar Streamable HTTP, autenticar por OAuth o token y consultar organizaciones, proyectos, issues, eventos, rendimiento, monitores y logs habilitados. [MCP] · [servidor MCP] | Pendiente | Pendiente |
+| Importador opcional | Importar desde el origen compatible documentado y comprobar organización, proyectos y objetos que el importador soporta. Es una herramienta independiente del reemplazo sobre la misma base. [importador] | Pendiente | Pendiente |
+| Página de error integrada | Mostrar el formulario embebido de un evento y enviar un reporte que aparezca en el issue del proyecto. [API embed] | Pendiente | Pendiente |
+| Retención y consulta histórica | Configurar retención y archivo en almacenamiento compatible. Registrar datos de prueba y consultar datos retenidos o archivados. [Instalación] · [Archivo] | Pendiente | Pendiente |
+| Administración de instancia | Arrancar y migrar con PostgreSQL, comprobar salud y versión, usar la administración Django cuando está habilitada y consultar métricas de instancia si se habilitaron. [Instalación] · [rutas HTTP] | Arranque, migraciones, salud y versión observados. [Corrida][prueba 7] | Pendiente |
+
+## Límites del inventario
+
+- El [spec #9] excluye facturación, funciones exclusivas de SaaS, reproducción visual o de la implementación interna, escritura simultánea y exportación/importación como mecanismo de reemplazo.
+- El [esquema de ingesta] clasifica como ignorados los items de sesión, client report, check-in, perfil, replay, span independiente, trace metric y adjuntos genéricos. El minidump y los spans dentro de una transacción tienen rutas de procesamiento propias. La ruta de reprocessing de proyectos declara un resultado de compatibilidad sin reprocesamiento. [proyectos]
+- La [API] y la aplicación web incluyen rutas condicionadas por flags o permisos. La evidencia de una ruta expuesta acredita la superficie, y cada fila registra por separado el resultado funcional observado.
+
+[spec #9]: https://github.com/jerolan/good-sentry/issues/9
+[#11]: https://github.com/jerolan/good-sentry/issues/11
+[#6]: ../verify/candidate/evidence.md
+[#8]: ../verify/webhook/evidence.md
+[mapa #3]: https://github.com/jerolan/good-sentry/blob/4943d120d708c92706e0e60b17013c9acfe9be84/docs/feature-map.md
+[prueba 7]: ../verify/reference/v7-evidence.md
+[Compose local]: ../verify/reference/compose.yaml
+[release]: https://gitlab.com/glitchtip/glitchtip-backend/-/releases/v7.0.0
+[endpoint de releases]: https://gitlab.com/api/v4/projects/glitchtip%2Fglitchtip-backend/releases/permalink/latest
+[frontend]: https://gitlab.com/glitchtip/glitchtip-frontend/-/tree/v7.0.0
+[pipeline oficial]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/.gitlab-ci.yml
+[Registro OCI]: https://hub.docker.com/r/glitchtip/glitchtip/tags?name=7.0.0
+[notas]: https://glitchtip.com/blog/2026-11-09-glitchtip-7-0-release/
+[rutas web]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/v7.0.0/src/app/app.routes.ts
+[rutas HTTP]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/urls.py
+[API]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/api/api.py
+[cuentas]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/users
+[tokens]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/api_tokens
+[organizaciones]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/organizations_ext
+[equipos]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/teams/api.py
+[proyectos]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/api.py
+[entornos]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/environments/api.py
+[ingesta]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/event_ingest
+[esquema de ingesta]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/event_ingest/schema.py
+[eventos]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/issue_events/api
+[estadísticas]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/stats/api.py
+[archivos]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/files/api.py
+[símbolos]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/difs/api.py
+[releases]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/releases/api.py
+[repositorios]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/sourcecode/api.py
+[rendimiento API]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/performance/api.py
+[logs API]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/logs/api.py
+[disponibilidad API]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/uptime
+[alertas API]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/alerts/api.py
+[wizard]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/wizard/api.py
+[servidor MCP]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/mcp/server.py
+[importador]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/importer
+[API embed]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/event_ingest/embed_api.py
 [Inicio]: https://glitchtip.com/documentation/getting-started/
-[Errores]: https://glitchtip.com/documentation/error-tracking/
-[Rendimiento]: https://glitchtip.com/documentation/performance/
-[Uptime]: https://glitchtip.com/documentation/uptime-monitoring/
-[guía de logs]: https://glitchtip.com/documentation/logs/
-[CLI beta]: https://glitchtip.com/documentation/cli/
-[CSP]: https://glitchtip.com/blog/2022-05-26-csp/
 [Instalación]: https://glitchtip.com/documentation/install/
-[API]: https://app.glitchtip.com/api/docs
-[MCP]: https://glitchtip.com/documentation/mcp/
+[Errores]: https://glitchtip.com/documentation/error-tracking/
+[CSP]: https://glitchtip.com/blog/2022-05-26-csp/
+[CLI]: https://glitchtip.com/documentation/cli/
+[Rendimiento]: https://glitchtip.com/documentation/performance/
+[Logs]: https://glitchtip.com/documentation/logs/
+[Uptime]: https://glitchtip.com/documentation/uptime-monitoring/
 [Integraciones]: https://glitchtip.com/documentation/integrations/
-
-[evidencia #5]: ../verify/reference/evidence.md
-[evidencia #6]: ../verify/candidate/evidence.md
-[evidencia #8]: ../verify/webhook/evidence.md
+[MCP]: https://glitchtip.com/documentation/mcp/
+[Archivo]: https://glitchtip.com/blog/2026-04-20-columnar-analytics-without-columnar-database/
