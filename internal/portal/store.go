@@ -50,6 +50,7 @@ type issue struct {
 	Count       int64
 	ShortNumber int64
 	ShortID     string
+	Status      issueStatus
 }
 
 type event struct {
@@ -128,7 +129,7 @@ func (s *nativeStore) setWebhook(ctx context.Context, projectID int64, webhookUR
 
 func (s *nativeStore) issues(ctx context.Context, projectID int64, environment string) ([]issue, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT i.id, i.title, count(*)
+		SELECT i.id, i.title, count(*), i.status
 		FROM issues i JOIN events e ON (i.project_id, i.id) = (e.project_id, e.issue_id)
 		WHERE i.project_id = $1 AND ($2 = '' OR EXISTS (
 			SELECT 1 FROM events candidate WHERE candidate.project_id = i.project_id
@@ -141,7 +142,7 @@ func (s *nativeStore) issues(ctx context.Context, projectID int64, environment s
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (issue, error) {
 		var item issue
-		err := row.Scan(&item.ID, &item.Title, &item.Count)
+		err := row.Scan(&item.ID, &item.Title, &item.Count, &item.Status)
 		item.ShortNumber = item.ID
 		return item, err
 	})
@@ -150,10 +151,10 @@ func (s *nativeStore) issues(ctx context.Context, projectID int64, environment s
 func (s *nativeStore) issue(ctx context.Context, projectID, issueID int64) (issue, error) {
 	result := issue{ID: issueID, ShortNumber: issueID}
 	err := s.db.QueryRow(ctx, `
-		SELECT i.title, count(*)
+		SELECT i.title, count(*), i.status
 		FROM issues i JOIN events e ON (i.project_id, i.id) = (e.project_id, e.issue_id)
 		WHERE i.project_id = $1 AND i.id = $2
-		GROUP BY i.id, i.title`, projectID, issueID).Scan(&result.Title, &result.Count)
+		GROUP BY i.id, i.title`, projectID, issueID).Scan(&result.Title, &result.Count, &result.Status)
 	return result, err
 }
 

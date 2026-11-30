@@ -433,3 +433,15 @@ dd {
 .sign-out {
   margin-left:auto;
 }
+
+.issue-status {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:1rem;
+}
+.issue-status label {
+  display:block;
+  margin-bottom:.35rem;
+}

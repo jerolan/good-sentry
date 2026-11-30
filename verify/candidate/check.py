@@ -226,6 +226,36 @@ def verify_native_issue_filter(state):
     assert "No issues in unknown-environment" in page
     print("Native issue environment filter preserved totals and excluded the unrelated issue.")
 
+def observe_native_issue_status():
+    project = create_project("native triage")
+    dsn = project_dsn(project)
+    env_for_fixture = {**os.environ, "SENTRY_DSN": dsn}
+    original = subprocess.check_output([fixture], text=True, timeout=30, env=env_for_fixture).strip()
+    issue = inspect(project)[original].split("/events/", 1)[0]
+
+    def update(status):
+        response, _, _ = request(issue + "/status", urlencode({"status": status}).encode())
+        assert response == 303
+
+    update("resolved")
+    retry_env = {**env_for_fixture, "GOODSENTRY_FIXTURE_EVENT_ID": original}
+    assert subprocess.check_output([fixture], text=True, timeout=30, env=retry_env).strip() == original
+    assert 'data-issue-status="resolved"' in get(issue) and "1 events" in get(issue)
+
+    reopened = subprocess.check_output([fixture], text=True, timeout=30, env=env_for_fixture).strip()
+    assert 'data-issue-status="unresolved"' in get(issue) and "2 events" in get(issue)
+    update("ignored")
+    ignored = subprocess.check_output([fixture], text=True, timeout=30, env=env_for_fixture).strip()
+    state = {"project": project, "issue": issue, "events": [original, reopened, ignored]}
+    verify_native_issue_status(state)
+    return state
+
+def verify_native_issue_status(state):
+    body = get(state["issue"])
+    assert 'data-issue-status="ignored"' in body and "3 events" in body
+    assert all(event in body for event in state["events"])
+    print("Native issue kept its ID, occurrences and ignored status.")
+
 def send_stackless_occurrence(project):
     dsn = urlsplit(project_dsn(project))
     event_id = uuid4().hex
@@ -417,9 +447,10 @@ if phase == "create":
     verify_native_reports(stackless_project, report_ids)
     environment = observe_native_environment(stackless_project, projects[1])
     issue_filter = observe_native_issue_filter()
+    triage = observe_native_issue_status()
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"environment": environment, "issue_filter": issue_filter, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -440,5 +471,6 @@ elif phase == "verify":
     verify_native_rotation(state["rotation"])
     verify_native_environment(state["environment"])
     verify_native_issue_filter(state["issue_filter"])
+    verify_native_issue_status(state["triage"])
 else:
     raise SystemExit("Unknown phase")

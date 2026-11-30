@@ -101,6 +101,20 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 				);
 				ALTER TABLE events ADD COLUMN environment text NOT NULL DEFAULT '';
 			`},
+			{9, `
+				ALTER TABLE issues ADD COLUMN status smallint NOT NULL DEFAULT 0 CHECK (status IN (0, 1, 2));
+
+				-- Also reopen issues when the preceding server is still handling an event.
+				CREATE FUNCTION reopen_resolved_issue() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					UPDATE issues SET status = 0
+					WHERE project_id = NEW.project_id AND id = NEW.issue_id AND status = 1;
+					RETURN NEW;
+				END
+				$$;
+				CREATE TRIGGER reopen_resolved_issue AFTER INSERT ON events
+				FOR EACH ROW EXECUTE FUNCTION reopen_resolved_issue();
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -124,5 +138,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 8").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 9").Scan(&version)
 }

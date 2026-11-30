@@ -241,6 +241,7 @@
                       <tr>
                         <th scope="col">Issue</th>
                         <th scope="col">Events</th>
+                        <th scope="col">Status</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -252,6 +253,7 @@
                             {{if .ShortID}}<small class="event-id">{{.ShortID}}</small>{{end}}
                         </td>
                         <td>{{.Count}}</td>
+                          <td>{{.Status.Label}}</td>
                       </tr>
                     {{end}}
                   </tbody>
@@ -378,6 +380,25 @@
                 <p class="subtitle">{{.Issue.Count}} events · {{.Project.Name}}</p>
               </div>
             </div>
+            <section class="card issue-status" aria-labelledby="issue-status-heading">
+              <div>
+                <h2 id="issue-status-heading">Status</h2>
+                <strong data-issue-status="{{.Issue.Status.Code}}">{{.Issue.Status.Label}}</strong>
+              </div>
+              {{if .CanTriage}}
+              <form action="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/status" method="post">
+                <label for="issue-status">Change status</label>
+                <div class="form-row">
+                  <select id="issue-status" name="status">
+                    <option value="unresolved"{{if eq .Issue.Status.Code "unresolved"}} selected{{end}}>Unresolved</option>
+                    <option value="resolved"{{if eq .Issue.Status.Code "resolved"}} selected{{end}}>Resolved</option>
+                    <option value="ignored"{{if eq .Issue.Status.Code "ignored"}} selected{{end}}>Ignored</option>
+                  </select>
+                  <button type="submit">Save status</button>
+                </div>
+              </form>
+              {{end}}
+            </section>
             <section class="card" aria-labelledby="events-heading">
               <div class="card-heading">
                 <div>

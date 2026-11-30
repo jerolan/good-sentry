@@ -103,7 +103,7 @@ func (s *glitchTipV7Store) authenticateProject(ctx context.Context, projectID in
 }
 
 const glitchTipV7IssueQuery = `
-	SELECT i.id, i.title, x.count, COALESCE(i.short_id, -1)
+	SELECT i.id, i.title, x.count, COALESCE(i.short_id, -1), x.status
 	FROM issue_events_issue i
 	JOIN projects_project p ON p.id = i.project_id
 	JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
@@ -137,7 +137,7 @@ func (s *glitchTipV7Store) issue(ctx context.Context, projectID, issueID int64) 
 
 func scanGlitchTipV7Issue(row pgx.Row) (issue, error) {
 	var item issue
-	err := row.Scan(&item.ID, &item.Title, &item.Count, &item.ShortNumber)
+	err := row.Scan(&item.ID, &item.Title, &item.Count, &item.ShortNumber, &item.Status)
 	return item, err
 }
 
@@ -308,8 +308,11 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 			VALUES ($1, $2, $3, to_tsvector('english', $4), $5)
 			ON CONFLICT (issue_id, organization_id) DO UPDATE
 			SET count = issue_events_issueindex.count + 1,
-				last_seen = GREATEST(issue_events_issueindex.last_seen, EXCLUDED.last_seen)`,
-			issueID, orgID, now, searchText, level)
+				last_seen = GREATEST(issue_events_issueindex.last_seen, EXCLUDED.last_seen),
+				status = CASE WHEN issue_events_issueindex.status = $6 AND EXISTS (
+					SELECT 1 FROM issue_events_issue WHERE id = $1 AND resolved_in_release_id IS NULL
+				) THEN $7 ELSE issue_events_issueindex.status END`,
+			issueID, orgID, now, searchText, level, issueResolved, issueUnresolved)
 		if err != nil {
 			return err
 		}

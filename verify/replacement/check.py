@@ -761,6 +761,93 @@ def verify_environment_filter_on_return(state):
     print(f"Reference filter and tag summary include GoodSentry event {group['candidate_event']} exactly once")
 
 
+
+def issue_detail_path(state, issue_id):
+    return f"/api/0/organizations/{state['org']}/issues/{issue_id}/"
+
+
+def reference_status(state, issue_id, status=None):
+    if status:
+        return json.loads(request(issue_detail_path(state, issue_id), method="PUT", payload={"status": status}))
+    headers = {"Authorization": "Bearer " + state["token"]}
+    return json.loads(request(issue_detail_path(state, issue_id), headers=headers))
+
+
+def expect_reference_status(state, issue_id, status, count):
+    for _ in range(25):
+        item = reference_status(state, issue_id)
+        if item["status"] == status and int(item["count"]) == count:
+            return
+        time.sleep(.2)
+    raise AssertionError(f"GlitchTip issue {issue_id} did not reach {status} with {count} occurrences")
+
+
+def seed_issue_status(state):
+    project = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+        "name": "Triage State", "slug": "triage-state", "platform": "go",
+    }))
+    keys = json.loads(request(f"/api/0/projects/{state['org']}/{project['slug']}/keys/"))
+    assert keys
+    group = {"id": project["id"], "slug": project["slug"], "dsn": keys[0]["dsn"]["public"]}
+    original = send_exception(group)
+    issue_id = grouping_reference_event(state, group, original)
+    assert reference_status(state, issue_id, "resolved")["status"] == "resolved"
+    repeated = send_exception(group)
+    assert grouping_reference_event(state, group, repeated) == issue_id
+    expect_reference_status(state, issue_id, "unresolved", 2)
+    assert reference_status(state, issue_id, "resolved")["status"] == "resolved"
+    group.update({"issue": issue_id, "events": [original, repeated]})
+    state["issue_status"] = group
+    print(f"GlitchTip resolved and reopened issue {issue_id} on a recurring SDK event")
+
+
+def candidate_status_page(group, status, count):
+    path = f"/projects/{group['id']}/issues/{group['issue']}"
+    headers = candidate_authorization()
+    page = html.unescape(request(path, headers=headers))
+    assert f'data-issue-status="{status}"' in page, f"GoodSentry issue did not display status {status}"
+    assert f"{count} events" in page
+    return path
+
+
+def set_candidate_status(path, status):
+    data = urlencode({"status": status}).encode()
+    with http.open(Request(base + path + "/status", data=data, headers=candidate_authorization()), timeout=5) as reply:
+        assert reply.status == 200
+
+
+def verify_candidate_issue_status(state):
+    group = state["issue_status"]
+    path = candidate_status_page(group, "resolved", 2)
+    set_candidate_status(path, "unresolved")
+    candidate_status_page(group, "unresolved", 2)
+    set_candidate_status(path, "ignored")
+    ignored = send_exception(group)
+    group["events"].append(ignored)
+    candidate_status_page(group, "ignored", 3)
+    set_candidate_status(path, "resolved")
+    assert send_exception(group, retry=ignored) == ignored
+    candidate_status_page(group, "resolved", 3)
+    reopened = send_exception(group)
+    group["events"].append(reopened)
+    candidate_status_page(group, "unresolved", 4)
+    set_candidate_status(path, "resolved")
+    candidate_status_page(group, "resolved", 4)
+    print(f"GoodSentry kept issue {group['issue']}; recurrence {reopened} reopened it")
+
+
+def verify_issue_status_on_return(state):
+    group = state["issue_status"]
+    issue_id = group["issue"]
+    expect_reference_status(state, issue_id, "resolved", 4)
+    for event_id in group["events"]:
+        assert grouping_reference_event(state, group, event_id) == issue_id
+    repeated = send_exception(group)
+    assert grouping_reference_event(state, group, repeated) == issue_id
+    expect_reference_status(state, issue_id, "unresolved", 5)
+    print(f"GlitchTip preserved issue {issue_id} and reopened it with SDK event {repeated}")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -773,6 +860,7 @@ if phase == "reference":
     seed_grouping(state)
     seed_short_id(state)
     seed_environment_filter(state)
+    seed_issue_status(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
@@ -792,6 +880,7 @@ elif phase == "candidate":
     verify_candidate_grouping(state)
     verify_candidate_short_id(state)
     verify_candidate_environment_filter(state)
+    verify_candidate_issue_status(state)
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
@@ -835,6 +924,7 @@ elif phase == "return":
     verify_grouping_on_return(state)
     verify_short_ids_on_return(state)
     verify_environment_filter_on_return(state)
+    verify_issue_status_on_return(state)
     session_check.verify_reference_return(base, state["session_fixture"])
 else:
     raise SystemExit("Unknown replacement phase")

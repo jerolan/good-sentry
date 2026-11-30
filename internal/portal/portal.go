@@ -50,6 +50,8 @@ type projectEditor interface {
 	addProjectKey(context.Context, int64, string) error
 	revokeProjectKey(context.Context, int64, int64) error
 	setEnvironmentHidden(context.Context, int64, int64, bool) error
+	canTriageIssues(context.Context, int64) (bool, error)
+	setIssueStatus(context.Context, int64, int64, issueStatus) error
 }
 
 type portal struct {
@@ -99,6 +101,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("POST /projects/{project}/keys", p.addProjectKey)
 		operator.HandleFunc("POST /projects/{project}/keys/{key}/revoke", p.revokeProjectKey)
 		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
+		operator.HandleFunc("POST /projects/{project}/issues/{issue}/status", p.setIssueStatus)
 	}
 	operator.HandleFunc("GET /{$}", p.listProjects)
 	operator.HandleFunc("GET /issues/lookup", p.lookupShortID)
@@ -362,13 +365,22 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "read feedback", err)
 		return
 	}
+	var editable bool
+	if p.projectEditor != nil && currentAccountID(r.Context()) == 0 {
+		editable, err = p.projectEditor.canTriageIssues(r.Context(), projectID)
+		if err != nil {
+			readError(w, r, "check issue permissions", err)
+			return
+		}
+	}
 	selectedIssue.ShortID = displayShortID(selectedProject, selectedIssue.ShortNumber)
 	render(w, "issue", struct {
-		Project project
-		Issue   issue
-		Events  []event
-		Reports []userReport
-	}{selectedProject, selectedIssue, events, reports})
+		Project   project
+		Issue     issue
+		Events    []event
+		Reports   []userReport
+		CanTriage bool
+	}{selectedProject, selectedIssue, events, reports, editable})
 }
 
 func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {
