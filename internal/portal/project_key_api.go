@@ -13,7 +13,8 @@ import (
 )
 
 // The first three v7 API token bits grant project:read, project:write, and project:admin.
-const glitchTipProjectKeyWriteScopes = 1<<1 | 1<<2
+const glitchTipProjectKeyAdminScope = 1 << 2
+const glitchTipProjectKeyWriteScopes = 1<<1 | glitchTipProjectKeyAdminScope
 const glitchTipProjectKeyReadScopes = 1<<0 | glitchTipProjectKeyWriteScopes
 
 func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +34,7 @@ func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 	keyID := r.PathValue("key")
 	query, scopes := glitchTipProjectKeyDetailSQL, glitchTipProjectKeyReadScopes
 	creating := r.Method == http.MethodPost
+	deleting := r.Method == http.MethodDelete
 	var creation projectKeyCreation
 	valid := true
 	if creating {
@@ -44,6 +46,9 @@ func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 		if key.Scan(keyID) != nil || key.String() != keyID {
 			writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 			return
+		}
+		if deleting {
+			query, scopes = glitchTipProjectKeyDeleteSQL, glitchTipProjectKeyAdminScope
 		}
 	}
 	params := []any{token, scopes, orgID, orgSlug, projectSlug, keyID}
@@ -77,6 +82,8 @@ func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusForbidden, "The project scope exceeds the organization's role.")
 	case record.ProjectID == 0 || created == nil:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+	case deleting:
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		if creating {
 			w.WriteHeader(http.StatusCreated)
@@ -137,6 +144,15 @@ key_result AS (
 	SELECT p.id, $6::text::uuid, $7, CURRENT_TIMESTAMP, true, $8::smallint, $9::smallint
 	FROM reachable_project p WHERE $10::boolean
 	RETURNING project_id, public_key, name, created, rate_limit_count, rate_limit_window
+)
+` + glitchTipProjectKeyResultSQL
+
+const glitchTipProjectKeyDeleteSQL = glitchTipProjectKeyAccessSQL + `,
+key_result AS (
+	DELETE FROM projects_projectkey AS k
+	USING reachable_project p
+	WHERE p.id = k.project_id AND k.public_key = $6::text::uuid
+	RETURNING k.project_id, k.public_key, k.name, k.created, k.rate_limit_count, k.rate_limit_window
 )
 ` + glitchTipProjectKeyResultSQL
 

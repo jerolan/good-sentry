@@ -3874,6 +3874,76 @@ def verify_project_key_catalog(state, phase):
     print(f"Project key catalogue in {phase} verified documents, total, scope, and both cursor directions.")
 
 
+def read_revocation_capture(state, fixture, phase, key, marker):
+    event_id, status, _, _ = send_ingest({**fixture, "dsn": key["dsn"]["public"]}, "envelope", marker)
+    assert status == 200, (phase, marker, status)
+    if phase == "reference":
+        observed = read_wire_capture_reference(state, fixture, "envelope", event_id, marker)
+    else:
+        observed = read_wire_capture_candidate(fixture, "envelope", event_id, marker)
+    assert observed == event_id
+    fixture["events"].append(["envelope", event_id, marker])
+
+
+def seed_project_key_revoke(state):
+    org = "tied-catalog"
+    fixture = ingest_fixture_project(org, "key-detail", "rest-key-revoke")
+    scoped = {**state, "org": org}
+    root = f"/api/0/projects/{org}/{fixture['slug']}/keys/"
+    tokens = state["deploy_api"]["tokens"]
+    client = session_check.Browser(base)
+    control = json.loads(request(root, headers=release_bearer(state["token"])))[0]
+    keys = [control]
+    fixture.update(root=root, keys=keys, removed=[], events=[])
+    for side in ("reference", "candidate"):
+        document = client.document(root, 201, method="POST", headers=release_bearer(tokens["project:admin"]),
+                                   payload={"name": f"Disposable key for {side}"})
+        keys.append(document)
+        read_revocation_capture(scoped, fixture, "reference", document, f"before-key-revoke-{side}")
+    member = login_comment_author()
+    fixture["member_admin"] = member.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "scopes": ["project:read", "project:admin"], "label": "project key revocation role fixture",
+    })["token"]
+    return fixture
+
+
+def verify_project_key_revoke(state, phase):
+    if phase == "reference":
+        state["key_revoke_api"] = seed_project_key_revoke(state)
+    fixture = state["key_revoke_api"]
+    scoped = {**state, "org": fixture["org"]}
+    root = fixture["root"]
+    read_token = state["token"]
+    tokens = state["deploy_api"]["tokens"]
+    client = session_check.Browser(base)
+    if phase == "candidate":
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_candidate(fixture, transport, event_id, marker) == event_id
+    if phase in ("reference", "candidate"):
+        target = fixture["keys"][1 if phase == "reference" else 2]
+        path = root + target["id"] + "/"
+        for token in (read_token, tokens["project:write"], fixture["member_admin"]):
+            client.request(path, 403, method="DELETE", headers=release_bearer(token))
+        wrong = path.replace("/rest-key-revoke/", "/different-project/")
+        client.request(wrong, 404, method="DELETE", headers=release_bearer(tokens["project:admin"]))
+        read_project_key_detail(path, read_token, target)
+        client.request(path, 204, method="DELETE", headers=release_bearer(tokens["project:admin"]))
+        client.request(path, 404, method="DELETE", headers=release_bearer(tokens["project:admin"]))
+        fixture["removed"].append(target["id"])
+        read_revocation_capture(scoped, fixture, phase, fixture["keys"][0], f"key-revoke-control-{phase}")
+    for key in fixture["keys"]:
+        if key["id"] in fixture["removed"]:
+            request(root + key["id"] + "/", 404, headers=release_bearer(read_token))
+            rejected_key(key["dsn"]["public"])
+    remaining = [key for key in reversed(fixture["keys"]) if key["id"] not in fixture["removed"]]
+    expect_project_key_catalog(root, read_token, remaining, len(remaining))
+    if phase == "return":
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_reference(scoped, fixture, transport, event_id, marker) == event_id
+    verify_wire_capture_totals(scoped, fixture, phase)
+    print(f"REST key revocation in {phase} preserved historical captures and the control key.")
+
+
 def verify_compressed_roundtrip(state, phase):
     for codec, formats in COMPRESSION_FORMATS.items():
         verify_compressed_codec(state, phase, codec, formats)
@@ -3969,6 +4039,7 @@ if phase == "reference":
     verify_project_key_detail(state, "reference")
     verify_project_key_create(state, "reference")
     verify_project_key_catalog(state, "reference")
+    verify_project_key_revoke(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4049,6 +4120,7 @@ elif phase == "candidate":
     verify_project_key_catalog(state, "candidate-swap")
     verify_project_key_create(state, "candidate")
     verify_project_key_catalog(state, "candidate")
+    verify_project_key_revoke(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4120,6 +4192,7 @@ elif phase == "return":
     verify_project_key_detail(state, "return")
     verify_project_key_create(state, "return")
     verify_project_key_catalog(state, "return")
+    verify_project_key_revoke(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
