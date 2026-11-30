@@ -2,6 +2,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import html
 from http.cookiejar import CookieJar
 import json
@@ -1661,7 +1662,11 @@ def verify_registered_release_on_return(state):
 
 def read_catalog_page(path, token, expected=200):
     browser = build_opener(ProxyHandler({}))
-    query = Request(base + path, headers=release_bearer(token))
+    return read_catalog_page_with(browser, path, release_bearer(token), expected)
+
+
+def read_catalog_page_with(browser, path, headers, expected=200, *, no_store=False):
+    query = Request(base + path, headers=headers)
     try:
         reply = browser.open(query, timeout=5)
     except HTTPError as error:
@@ -1669,6 +1674,8 @@ def read_catalog_page(path, token, expected=200):
         return None
     with reply:
         assert reply.status == expected, f"{path}: catalog returned {reply.status}, expected {expected}"
+        if no_store:
+            assert "no-store" in reply.headers.get("Cache-Control", "")
         items = json.loads(reply.read().decode())
         links = {}
         for url, rel, results in re.findall(r'<([^>]+)>; rel="(next|previous)"; results="(true|false)"', reply.headers["Link"]):
@@ -5114,6 +5121,91 @@ def verify_project_portal_delete(state, phase):
     print(f"Project removal from the portal in {phase} preserved the control DSN, captures and scope.")
 
 
+def account_token_metadata(entry):
+    assert set(entry) == {"id", "label", "created", "scopes", "token"}
+    value = entry["token"]
+    assert re.fullmatch(r"[0-9a-f]{64}", value) is not None, "Invalid local token shape"
+    return {"id": entry["id"], "label": entry["label"], "created": entry["created"],
+            "scopes": entry["scopes"], "digest": sha256(value.encode()).hexdigest()}
+
+
+def seed_account_token_catalog():
+    def seed(email, specifications):
+        browser, credentials = session_check.reference_signup(base, email)
+        tokens = []
+        for label, scopes in specifications:
+            item = browser.document("/api/0/api-tokens/", 201, method="POST", payload={"label": label, "scopes": scopes})
+            tokens.append(account_token_metadata(item))
+        return {"credentials": credentials, "tokens": list(reversed(tokens))}
+
+    first = seed("api-token-list-first@example.com", [
+        ("First reader", ["event:read"]),
+        ("Project release", ["project:releases", "project:admin"]),
+        ("Combined read", ["org:read", "team:read", "project:read"]),
+    ])
+    second = seed("api-token-list-second@example.com", [("Separate account", ["member:write"])])
+    empty = seed("api-token-list-empty@example.com", [])
+    return {"first": first, "second": second, "empty": empty, "cursors": {}}
+
+
+def sign_in_for_account_token_catalog(account, phase):
+    client = session_check.Browser(base)
+    credentials = account["credentials"]
+    if phase == "candidate":
+        client.request("/login", method="POST", form={"identity": credentials["email"], "password": credentials["password"]})
+    else:
+        client.request(session_check.SESSION_API, 401)
+        client.request("/_allauth/browser/v1/auth/login", method="POST", payload=credentials)
+    return client
+
+
+def expect_account_token_page(client, path, expected, count, phase, headers=None):
+    rows, links, hits = read_catalog_page_with(client.opener, path, headers or {}, no_store=(phase == "candidate"))
+    assert hits == count and len(rows) == len(expected)
+    assert [account_token_metadata(row) for row in rows] == expected, "Token descriptors or digests changed"
+    return rows, links
+
+
+def verify_account_token_catalog(state, phase):
+    if phase == "reference":
+        state["account_token_catalog"] = seed_account_token_catalog()
+    fixture = state["account_token_catalog"]
+    root = "/api/0/api-tokens/"
+    first = sign_in_for_account_token_catalog(fixture["first"], phase)
+    second = sign_in_for_account_token_catalog(fixture["second"], phase)
+    empty = sign_in_for_account_token_catalog(fixture["empty"], phase)
+    tokens = fixture["first"]["tokens"]
+    if phase != "reference":
+        producer = "reference" if phase == "candidate" else "candidate"
+        _, links = expect_account_token_page(first, fixture["cursors"][producer], tokens[2:], 3, phase)
+        expect_account_token_page(first, links["previous"], tokens[:2], 3, phase)
+
+    rows, head = expect_account_token_page(first, root + "?limit=2&origin=fixture", tokens[:2], 3, phase)
+    assert head["previous"] is None and head["next"]
+    assert parse_qs(urlsplit(head["next"]).query)["origin"] == ["fixture"]
+    _, tail = expect_account_token_page(first, head["next"], tokens[2:], 3, phase)
+    assert tail["next"] is None
+    expect_account_token_page(first, tail["previous"], tokens[:2], 3, phase)
+    fixture["cursors"][phase] = head["next"]
+
+    foreign_bearer = release_bearer(rows[0]["token"])
+    expect_account_token_page(second, root, fixture["second"]["tokens"], 1, phase, foreign_bearer)
+    _, empty_links = expect_account_token_page(empty, root, [], 0, phase)
+    assert empty_links["previous"] is None and empty_links["next"] is None
+    anonymous = session_check.Browser(base)
+    anonymous.request(root, 401)
+    anonymous.request(root, 401, headers=foreign_bearer)
+    if phase == "candidate":
+        anonymous.request(root, 401, headers=candidate_authorization())
+        first.request(root + "?cursor=invalid", 422)
+        first.request(root + "?limit=invalid", 422)
+        first.request("/logout", method="POST", form={})
+    else:
+        session_check.reference_logout(first)
+    first.request(root, 401)
+    print(f"API token catalogue in {phase} preserved account isolation, cursor exchange and exact token digests.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5228,6 +5320,7 @@ if phase == "reference":
     verify_project_portal_team_link(state, "reference")
     verify_project_portal_team_unlink(state, "reference")
     verify_project_portal_delete(state, "reference")
+    verify_account_token_catalog(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5323,6 +5416,7 @@ elif phase == "candidate":
     verify_project_portal_team_link(state, "candidate")
     verify_project_portal_team_unlink(state, "candidate")
     verify_project_portal_delete(state, "candidate")
+    verify_account_token_catalog(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5409,6 +5503,7 @@ elif phase == "return":
     verify_project_portal_team_link(state, "return")
     verify_project_portal_team_unlink(state, "return")
     verify_project_portal_delete(state, "return")
+    verify_account_token_catalog(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
