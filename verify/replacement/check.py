@@ -3752,6 +3752,77 @@ def verify_project_key_detail(state, phase):
     print(f"Project key detail in {phase} preserved DSN, CSP URL, and quota metadata with scoped project and role isolation.")
 
 
+def verify_project_key_create(state, phase):
+    detail = state["key_detail_api"]
+    root = detail["root"]
+    read_token = state["token"]
+    tokens = state["deploy_api"]["tokens"]
+    if phase == "reference":
+        member = login_comment_author()
+        combined = member.document("/api/0/api-tokens/", 201, method="POST", payload={
+            "scopes": ["project:read", "project:write"], "label": "key creation role ceiling fixture",
+        })["token"]
+        state["key_create_api"] = {
+            "id": detail["default"]["projectID"], "slug": "client-key-detail", "org": "tied-catalog",
+            "keys": [detail["default"], detail["limited"]], "events": [], "member_combined": combined,
+        }
+    fixture = state["key_create_api"]
+    scoped = {**state, "org": fixture["org"]}
+    if phase == "return":
+        keys = json.loads(request(root, headers=release_bearer(read_token)))
+        assert {document["id"] for document in keys} == {document["id"] for document in fixture["keys"]}
+        for document in fixture["keys"]:
+            read_project_key_detail(root + document["id"] + "/", read_token, document)
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_reference(scoped, fixture, transport, event_id, marker) == event_id
+        verify_wire_capture_totals(scoped, fixture, phase)
+        print("GlitchTip read both generations of REST-created project keys and their captures.")
+        return
+    if phase == "candidate":
+        for document in fixture["keys"]:
+            read_project_key_detail(root + document["id"] + "/", read_token, document)
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_candidate(fixture, transport, event_id, marker) == event_id
+
+    client = session_check.Browser(base)
+    named = "SDK REST fixture " + phase
+    quota = {"count": 2, "window": 60}
+    limited = client.document(root, 201, method="POST", headers=release_bearer(tokens["project:write"]), payload={
+        "name": named, "rateLimit": {"count": "2", "window": "60"},
+    })
+    empty = client.document(root, 201, method="POST", headers=release_bearer(tokens["project:admin"]), payload={
+        "name": "", "rateLimit": {"count": 0, "window": 0},
+    })
+    assert limited["name"] == limited["label"] == named and limited["rateLimit"] == quota
+    assert empty["name"] == empty["label"] == "" and empty["rateLimit"] is None
+    assert len({document["id"] for document in [*fixture["keys"], limited, empty]}) == len(fixture["keys"]) + 2
+    for document in (limited, empty):
+        assert document["projectID"] == fixture["id"] and document["public"] == document["id"]
+        assert document["dsn"]["public"] == document["dsn"]["secret"]
+        read_project_key_detail(root + document["id"] + "/", read_token, document)
+    fixture["keys"].extend((limited, empty))
+    forbidden = {"name": "Unexpected fixture key"}
+    for token in (read_token, tokens["member-project:write"], fixture["member_combined"]):
+        client.request(root, 403, method="POST", headers=release_bearer(token), payload=forbidden)
+    client.request(root.replace("/client-key-detail/", "/unrelated-project/"), 404, method="POST",
+                   headers=release_bearer(tokens["project:write"]), payload=forbidden)
+    client.request(root, 422, method="POST", headers=release_bearer(tokens["project:write"]),
+                   payload={**forbidden, "rateLimit": {"count": 2}})
+
+    key_fixture = {**fixture, "dsn": limited["dsn"]["public"]}
+    for index in range(3):
+        marker = f"restkey-{phase}-{index}"
+        event_id, status, _, _ = send_ingest(key_fixture, "envelope", marker)
+        assert status == 200, (phase, index, status)
+        if phase == "reference":
+            assert read_wire_capture_reference(scoped, fixture, "envelope", event_id, marker) == event_id
+        else:
+            assert read_wire_capture_candidate(fixture, "envelope", event_id, marker) == event_id
+        fixture["events"].append(["envelope", event_id, marker])
+    verify_wire_capture_totals(scoped, fixture, phase)
+    print(f"REST key creation in {phase} persisted quota metadata and all three ordinary captures.")
+
+
 def verify_compressed_roundtrip(state, phase):
     for codec, formats in COMPRESSION_FORMATS.items():
         verify_compressed_codec(state, phase, codec, formats)
@@ -3845,6 +3916,7 @@ if phase == "reference":
     seed_release_catalog(state)
     seed_deploy_api(state)
     verify_project_key_detail(state, "reference")
+    verify_project_key_create(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -3922,6 +3994,7 @@ elif phase == "candidate":
     verify_catalog_tied_timestamps(state)
     verify_candidate_deploy_api(state)
     verify_project_key_detail(state, "candidate")
+    verify_project_key_create(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -3991,6 +4064,7 @@ elif phase == "return":
     verify_compressed_roundtrip(state, "return")
     verify_partial_throttle(state, "return")
     verify_project_key_detail(state, "return")
+    verify_project_key_create(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

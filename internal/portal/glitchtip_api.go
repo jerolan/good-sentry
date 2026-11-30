@@ -3,6 +3,7 @@ package portal
 import (
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -50,4 +51,16 @@ func glitchTipAPIToken(r *http.Request) string {
 func writeGlitchTipAPIError(w http.ResponseWriter, status int, detail string) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"detail": detail})
+}
+
+func readGlitchTipAPIFields(w http.ResponseWriter, r *http.Request, limit int64) map[string]json.RawMessage {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil {
+		return nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return nil
+	}
+	return fields
 }

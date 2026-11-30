@@ -45,7 +45,7 @@ func (s *glitchTipV7Store) releaseDeploymentAPI(w http.ResponseWriter, r *http.R
 }
 
 func readReleaseDeploymentAPI(w http.ResponseWriter, r *http.Request) (releaseDeployment, bool) {
-	fields := readReleaseAPIFields(w, r, 8192)
+	fields := readGlitchTipAPIFields(w, r, 8192)
 	var environment *string
 	if json.Unmarshal(fields["environment"], &environment) != nil || environment == nil ||
 		!validReleaseMetadata(*environment) || utf8.RuneCountInString(*environment) > 64 {

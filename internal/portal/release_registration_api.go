@@ -45,7 +45,7 @@ func (s *glitchTipV7Store) registerReleaseAPI(w http.ResponseWriter, r *http.Req
 	if strings.ContainsAny(project, "/\x00") {
 		orgID, orgSlug, project = 0, "", ""
 	}
-	fields := readReleaseAPIFields(w, r, 64<<10)
+	fields := readGlitchTipAPIFields(w, r, 64<<10)
 	metadata, valid := parseReleaseAPIUpdate(fields)
 	var version *string
 	valid = valid && json.Unmarshal(fields["version"], &version) == nil &&

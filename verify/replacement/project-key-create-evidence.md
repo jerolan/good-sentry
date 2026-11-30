@@ -1,0 +1,9 @@
+# Create a project key through REST
+
+The pinned GlitchTip v7.0.0 creates project keys with a project write or admin token whose organization role grants the same scope. It accepts explicit names, including the empty string. It accepts integer quota values and numeric strings and returns a null `rateLimit` for a saved count of zero. Each successful request creates a separate public UUID. [Reference route](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/api.py) · [Key schema](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/schema.py)
+
+The prior GoodSentry candidate returned HTTP 401 for the authorized POST. The verified GoodSentry build returned 201 and kept the UUID, name, DSN, CSP URL, and quota data visible through the scoped detail route. Both services denied creation with a read-only token or a regular member's write token, including a token carrying read and write together. Requests for an unrelated project returned 404. An incomplete quota returned 422. The GlitchTip probe returned 500 for missing and null names. GoodSentry validates those cases and returns 422.
+
+On November 30, 2026, both services accepted three ordinary SDK-shaped envelopes with a saved limit of two in a single 60-second window. This verified the reference's metadata behavior. GoodSentry read the keys and captures created by GlitchTip. After switching back, GlitchTip listed exactly the expected keys, read the records GoodSentry created, and found all six accepted event IDs. Each replay used one PostgreSQL 18.7 container, URL, and DSN origin with one service writing at a time.
+
+The focused replay, full replacement suite and native smoke passed. The full replacement candidate image digest was `sha256:58136d5a03e0a2a7a10702976c824d16b8efd750996d7bda2d0af4d0fb757ae2`.

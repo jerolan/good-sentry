@@ -2,7 +2,6 @@ package portal
 
 import (
 	"encoding/json"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -115,20 +114,8 @@ type releaseAPIUpdate struct {
 	ReleasedAt *time.Time
 }
 
-func readReleaseAPIFields(w http.ResponseWriter, r *http.Request, limit int64) map[string]json.RawMessage {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-	if err != nil {
-		return nil
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(body, &fields) != nil {
-		return nil
-	}
-	return fields
-}
-
 func readReleaseAPIUpdate(w http.ResponseWriter, r *http.Request) (releaseAPIUpdate, bool) {
-	return parseReleaseAPIUpdate(readReleaseAPIFields(w, r, 8192))
+	return parseReleaseAPIUpdate(readGlitchTipAPIFields(w, r, 8192))
 }
 
 func parseReleaseAPIUpdate(fields map[string]json.RawMessage) (releaseAPIUpdate, bool) {
