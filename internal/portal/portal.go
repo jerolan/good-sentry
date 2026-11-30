@@ -49,6 +49,7 @@ const (
 
 type projectEditor interface {
 	canEditProject(context.Context, int64) (bool, error)
+	editProjectMetadata(context.Context, int64, string, string) error
 	addProjectKey(context.Context, int64, string) error
 	revokeProjectKey(context.Context, int64, int64) error
 	setEnvironmentHidden(context.Context, int64, int64, bool) error
@@ -153,6 +154,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("POST /projects", p.addProject)
 	}
 	if p.projectEditor != nil {
+		operator.HandleFunc("GET /projects/{project}/settings", p.projectSettings)
+		operator.HandleFunc("POST /projects/{project}/settings", p.projectSettings)
 		operator.HandleFunc("POST /projects/{project}/keys", p.addProjectKey)
 		operator.HandleFunc("POST /projects/{project}/keys/{key}/revoke", p.revokeProjectKey)
 		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
@@ -419,18 +422,18 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	var canManageKeys bool
+	var canEditProject bool
 	if p.projectEditor != nil && currentAccountID(r.Context()) == 0 {
-		canManageKeys, err = p.projectEditor.canEditProject(r.Context(), projectID)
+		canEditProject, err = p.projectEditor.canEditProject(r.Context(), projectID)
 		if err != nil {
-			readError(w, r, "check project key permissions", err)
+			readError(w, r, "check project edit permissions", err)
 			return
 		}
 	}
 	render(w, "project", struct {
 		Project          project
 		Keys             []projectKeyView
-		CanManageKeys    bool
+		CanEditProject   bool
 		Issues           []issue
 		ManageProjects   bool
 		Environments     []projectEnvironment
@@ -442,7 +445,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		SortOptions      []issueSort
 		Query            string
 		Tag              issueTagFilter
-	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag})
+	}{selectedProject, keyViews, canEditProject, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
@@ -679,6 +682,10 @@ func positiveID(raw string) int64 {
 }
 
 func render(w http.ResponseWriter, name string, data any) {
+	renderStatus(w, http.StatusOK, name, data)
+}
+
+func renderStatus(w http.ResponseWriter, status int, name string, data any) {
 	var body bytes.Buffer
 	if err := views.ExecuteTemplate(&body, name, data); err != nil {
 		log.Printf("render %s: %v", name, err)
@@ -686,6 +693,7 @@ func render(w http.ResponseWriter, name string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	body.WriteTo(w)
 }
 

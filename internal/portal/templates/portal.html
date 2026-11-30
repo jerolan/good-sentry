@@ -168,6 +168,7 @@
               </div>
             </div>
             <nav class="project-settings" aria-label="Project settings">
+              {{if .CanEditProject}}<a href="/projects/{{.Project.ID}}/settings">General settings</a>{{end}}
               <a href="/projects/{{.Project.ID}}/environments">Environments</a>
               <a href="/projects/{{.Project.ID}}/releases">Releases</a>
               <a href="/projects/{{.Project.ID}}/repositories">Repositories</a>
@@ -184,7 +185,7 @@
                 {{else}}
                 <p class="muted">Inactive</p>
                 {{end}}
-                {{if $.CanManageKeys}}
+                {{if $.CanEditProject}}
                 <form action="/projects/{{$.Project.ID}}/keys/{{.ID}}/revoke" method="post">
                   <button class="key-revoke" type="submit">Revoke key</button>
                 </form>
@@ -193,7 +194,7 @@
               {{else}}
               <p class="muted">This project has no keys.</p>
               {{end}}
-              {{if .CanManageKeys}}
+              {{if .CanEditProject}}
               <form action="/projects/{{.Project.ID}}/keys" method="post" class="create-form">
                 <label for="key-name">Key name</label>
                 <div class="form-row">
@@ -309,6 +310,63 @@
     </div>
   </body>
 </html>
+{{end}}
+{{define "projectSettings"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Project settings · {{.Project.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <div class="layout">
+        <aside class="sidebar">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <div class="sidebar-label">WORKSPACE</div>
+          <nav aria-label="Main navigation">
+            <a class="nav-link active" href="/">▦ <span>Projects</span></a>
+          </nav>
+        </aside>
+        <div class="workspace">
+          <header class="topbar">
+            <span><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a></span>
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <div>
+                <h1 id="project-settings-heading">Project settings</h1>
+                <p class="subtitle">{{.Project.Organization}}</p>
+              </div>
+            </div>
+            <section class="card detail-card">
+              <form action="/projects/{{.Project.ID}}/settings" method="post" class="project-create-form project-settings-form" aria-labelledby="project-settings-heading">
+                <div>
+                  <label for="project-settings-name">Project name</label>
+                  <div class="form-row">
+                    <input id="project-settings-name" name="name" type="text" value="{{.Name}}" maxlength="64" required{{if .NameError}} aria-invalid="true" aria-describedby="project-settings-name-error" autofocus{{end}}>
+                  </div>
+                  {{if .NameError}}<p id="project-settings-name-error" role="alert">{{.NameError}}</p>{{end}}
+                </div>
+                <div>
+                  <label for="project-settings-platform">Platform</label>
+                  <div class="form-row">
+                    <input id="project-settings-platform" name="platform" type="text" value="{{.Platform}}" maxlength="64"{{if .PlatformError}} aria-invalid="true" aria-describedby="project-settings-platform-error"{{if not .NameError}} autofocus{{end}}{{end}}>
+                  </div>
+                  {{if .PlatformError}}<p id="project-settings-platform-error" role="alert">{{.PlatformError}}</p>{{end}}
+                </div>
+                <div class="form-row project-settings-actions">
+                  <button type="submit">Save changes</button>
+                  <a href="/projects/{{.Project.ID}}">Cancel</a>
+                </div>
+              </form>
+            </section>
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
 {{end}}
 {{define "environments"}}
   <!doctype html>

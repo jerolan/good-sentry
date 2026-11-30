@@ -4781,6 +4781,82 @@ def verify_project_delete(state, phase):
     print(f"REST project delete in {phase} hid only the target and kept the control DSN and historical capture.")
 
 
+def apply_reference_portal_settings(state, fixture):
+    headers = release_bearer(state["deploy_api"]["tokens"]["project:write"])
+    client = session_check.Browser(base)
+    name = {"name": "Reference Portal Settings"}
+    client.request(fixture["detail"], method="PUT", headers=headers, payload=name)
+    client.request(fixture["detail"], method="PUT", headers=headers, payload={**name, "platform": "python"})
+
+
+def apply_candidate_portal_settings(state, fixture):
+    root = f"/projects/{fixture['id']}"
+    path = root + "/settings"
+    headers = candidate_authorization()
+    client = session_check.Browser(base)
+    _, project_page = client.request(root, headers=headers)
+    assert f'href="{path}"' in project_page
+    _, settings = client.request(path, headers=headers)
+    assert 'value="Reference Portal Settings"' in settings and 'value="python"' in settings
+
+    viewer = session_check.Browser(base)
+    viewer.request("/login", method="POST", form={
+        "identity": "deployment-member@example.com",
+        "password": (scratch / "deploy-member-password").read_text().strip(),
+    })
+    _, page = viewer.request(root)
+    assert f'href="{path}"' not in page
+    viewer.request(path, 403)
+    viewer.request(path, 403, method="POST", form={"name": "Unexpected write", "platform": "go"})
+
+    _, invalid = client.request(path, 422, method="POST", headers=headers, form={"name": " ", "platform": "node"})
+    assert "Enter a project name" in invalid and 'aria-invalid="true"' in invalid and 'value="node"' in invalid
+    current = project_rest_document(fixture["detail"], state["token"])
+    assert current["name"] == "Reference Portal Settings" and current["platform"] == "python"
+    _, changed = client.request(path, method="POST", headers=headers, form={
+        "name": "Candidate Portal Settings", "platform": "node",
+    })
+    assert "<h1>Candidate Portal Settings</h1>" in changed and " · node" in changed
+    assert fixture["dsn"] in html.unescape(changed)
+
+
+def verify_project_portal_metadata(state, phase):
+    token = state["token"]
+    if phase == "reference":
+        attached = state["project_team_attach_api"]
+        org, team = attached["org"], attached["initial"]["slug"]
+        root = f"/api/0/teams/{org}/{team}/projects/"
+        fixture = scoped_created_project(
+            state, root, org, team, {"name": "Portal Metadata Fixture", "platform": "go"},
+            state["deploy_api"]["tokens"]["project:write"], "portal-metadata-fixture", True, 0,
+        )
+        state["project_portal_metadata"] = fixture
+        record_project_api_event({**state, "org": org}, fixture, phase, "portal-metadata-first")
+    fixture = state["project_portal_metadata"]
+    scoped = {**state, "org": fixture["org"]}
+    verify_scoped_created_project(state, fixture, phase)
+    if phase == "return":
+        verify_wire_capture_totals(scoped, fixture, phase)
+        print("GlitchTip read the portal settings and both event IDs after the switch back.")
+        return
+    before = project_rest_document(fixture["detail"], token)
+    if phase == "reference":
+        apply_reference_portal_settings(state, fixture)
+        name, platform = "Reference Portal Settings", "python"
+    else:
+        apply_candidate_portal_settings(state, fixture)
+        name, platform = "Candidate Portal Settings", "node"
+    after = project_rest_document(fixture["detail"], token)
+    assert_project_rest_document(after, {**before, "name": name, "platform": platform})
+    after.pop("organization")
+    fixture["document"] = after
+    if phase == "candidate":
+        record_project_api_event(scoped, fixture, phase, "portal-metadata-after")
+    verify_scoped_created_project(state, fixture, phase)
+    verify_wire_capture_totals(scoped, fixture, phase)
+    print(f"Project settings in {phase} preserved project identity, team, DSN and historical events.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -4891,6 +4967,7 @@ if phase == "reference":
     verify_account_project_catalog(state, "reference")
     verify_team_project_create(state, "reference")
     verify_project_delete(state, "reference")
+    verify_project_portal_metadata(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4982,6 +5059,7 @@ elif phase == "candidate":
     verify_account_project_catalog(state, "candidate")
     verify_team_project_create(state, "candidate")
     verify_project_delete(state, "candidate")
+    verify_project_portal_metadata(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5064,6 +5142,7 @@ elif phase == "return":
     verify_account_project_catalog(state, "return")
     verify_team_project_create(state, "return")
     verify_project_delete(state, "return")
+    verify_project_portal_metadata(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

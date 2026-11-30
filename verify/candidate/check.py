@@ -130,6 +130,38 @@ def reject_revoked_dsn(dsn):
     assert status == 401, f"Native revoked DSN returned HTTP {status}"
     return event_id
 
+def observe_native_project_settings():
+    project = create_project("Native Metadata", platform="go")
+    dsn = project_dsn(project)
+    installed = {**os.environ, "SENTRY_DSN": dsn}
+    first = subprocess.check_output([fixture], text=True, timeout=30, env=installed).strip()
+    settings = project + "/settings"
+    assert f'href="{settings}"' in get(project)
+    form = get(settings)
+    assert 'value="Native Metadata"' in form and 'value="go"' in form
+    status, _, invalid = request(settings, urlencode({"name": "", "platform": "python"}).encode())
+    assert status == 422 and "Enter a project name" in invalid and 'value="python"' in invalid
+    assert "<h1>Native Metadata</h1>" in get(project)
+    status, headers, _ = request(settings, urlencode({
+        "name": "Native Metadata Updated", "platform": "python",
+    }).encode())
+    assert status == 303 and headers["Location"] == project
+    second = subprocess.check_output([fixture], text=True, timeout=30, env=installed).strip()
+    result = {"project": project, "dsn": dsn, "events": [first, second]}
+    verify_native_project_settings(result)
+    return result
+
+
+def verify_native_project_settings(state):
+    project = state["project"]
+    body = get(project)
+    assert "<h1>Native Metadata Updated</h1>" in body and " · python" in body
+    assert project_dsn(project) == state["dsn"]
+    assert set(inspect(project)) == set(state["events"])
+    assert 'value="python"' in get(project + "/settings")
+    print("Native project settings preserved the original DSN and both SDK occurrences.")
+
+
 def rotate_native_key():
     project = create_project("native key rotation")
     original = project_dsn(project)
@@ -904,6 +936,7 @@ except HTTPError as error:
     assert error.code == 401, f"Unauthenticated portal returned {error.code}, expected 401"
 if phase == "create":
     verify_operator_session()
+    metadata = observe_native_project_settings()
     projects, ids = [], []
     for name in ("smoke one", "smoke two"):
         location = create_project(name)
@@ -992,7 +1025,7 @@ if phase == "create":
     edit_native_release(manual, commits)
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "named_resolution": named_resolution, "next_resolution": next_resolution, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"metadata": metadata, "environment": environment, "issue_filter": issue_filter, "triage": triage, "named_resolution": named_resolution, "next_resolution": next_resolution, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids, "frame_ids": frame_ids, "frame_search_ids": frame_search_ids, "wire_ids": wire_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -1014,6 +1047,7 @@ elif phase == "verify":
     verify_native_wire_captures(state["stackless_project"], state["wire_ids"])
     verify_native_reports(state["stackless_project"], state["report_ids"])
     verify_native_rotation(state["rotation"])
+    verify_native_project_settings(state["metadata"])
     verify_native_environment(state["environment"])
     verify_native_issue_filter(state["issue_filter"])
     verify_native_status_filter(state["issue_filter"], "unresolved")

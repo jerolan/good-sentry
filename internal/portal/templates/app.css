@@ -153,6 +153,12 @@ h2 {
   justify-self:start;
   margin-top:4px;
 }
+.project-settings-form {
+  max-width:600px;
+}
+.project-settings-actions {
+  align-items:baseline;
+}
 label {
   display:block;
   font-weight:700;
