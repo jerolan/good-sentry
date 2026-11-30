@@ -1126,6 +1126,74 @@ def verify_release_deployment_on_return(state):
     print(f"GlitchTip returned deployment {record['id']} and count 2 for {version}")
 
 
+
+def commit_fields(items):
+    return [{field: item.get(field, "") for field in ("id", "message", "authorName", "authorEmail")} for item in items]
+
+
+def seed_release_commits(state):
+    version = state["manual_release"]["reference"]["version"]
+    endpoint = deployment_api(state, version)
+    sample = [
+        {"id": "a" * 40, "message": "Original launch fixture", "authorName": "Fixture Author", "authorEmail": "author@example.test"},
+        {"id": "b" * 40, "message": "Follow-up fixture", "authorName": "", "authorEmail": ""},
+    ]
+    info = json.loads(request(endpoint + "commits/", payload=sample))
+    assert info["commitCount"] == 2 and info["deployCount"] == 1
+    headers = {"Authorization": "Bearer " + state["token"]}
+    assert commit_fields(json.loads(request(endpoint + "commits/", headers=headers))) == sample
+    state["release_commits"] = {"reference": sample}
+    print(f"GlitchTip attached {len(sample)} ordered commits to {version}")
+
+
+def verify_commit_view(page, commits):
+    count = re.search(r'data-commit-count="([0-9]+)"', page)
+    assert count and int(count.group(1)) == len(commits)
+    rows = re.findall(r'<li data-commit-id="([^"]+)">(.*?)</li>', page, re.S)
+    assert [sha for sha, _ in rows] == [item["id"] for item in commits]
+    for (_, row), item in zip(rows, commits):
+        assert all(item[field] in row for field in ("id", "message", "authorName", "authorEmail"))
+
+
+def verify_candidate_release_commits(state):
+    group = state["manual_release"]
+    version = group["reference"]["version"]
+    path = f"/projects/{group['id']}/releases"
+    target = path + "?" + urlencode({"version": version})
+    headers = candidate_authorization()
+    first = html.unescape(request(target, headers=headers))
+    assert 'id="release-commits"' in first, "GoodSentry had no commit association form"
+    verify_commit_view(first, state["release_commits"]["reference"])
+    updated = [
+        {"id": "c" * 40, "message": "Candidate shares the release", "authorName": "Local Author", "authorEmail": "local@example.test"},
+        state["release_commits"]["reference"][0],
+        {"id": "d" * 40, "message": "Keep record ordering", "authorName": "", "authorEmail": ""},
+    ]
+    data = urlencode({"version": version, "commits": json.dumps(updated)}).encode()
+    with http.open(Request(base + path + "/commits", data=data, headers=headers), timeout=5) as reply:
+        assert reply.status == 200
+        page = html.unescape(reply.read().decode())
+    verify_commit_view(page, updated)
+    assert candidate_deployments(page) == candidate_deployments(first)
+    assert f"<dd>{group['reference']['ref']}</dd>" in page
+    assert 'datetime="' in page
+    state["release_commits"]["candidate"] = updated
+
+
+def verify_release_commits_on_return(state):
+    group = state["manual_release"]
+    version = group["reference"]["version"]
+    endpoint = deployment_api(state, version)
+    headers = {"Authorization": "Bearer " + state["token"]}
+    result = json.loads(request(endpoint + "commits/", headers=headers))
+    assert commit_fields(result) == state["release_commits"]["candidate"]
+    details = json.loads(request(endpoint, headers=headers))
+    assert details["commitCount"] == 3 and details["deployCount"] == 2
+    assert details["ref"] == group["reference"]["ref"]
+    expect_same_release_date(datetime.fromisoformat(details["dateReleased"]), datetime.fromisoformat(group["reference"]["date"]))
+    print(f"GlitchTip read {len(result)} updated commits on {version} alongside both deployments")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -1142,6 +1210,7 @@ if phase == "reference":
     seed_sdk_release(state)
     seed_manual_release(state)
     seed_release_deployment(state)
+    seed_release_commits(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
@@ -1165,6 +1234,7 @@ elif phase == "candidate":
     verify_candidate_sdk_release(state)
     verify_candidate_manual_release(state)
     verify_candidate_release_deployment(state)
+    verify_candidate_release_commits(state)
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
@@ -1212,6 +1282,7 @@ elif phase == "return":
     verify_sdk_release_on_return(state)
     verify_manual_release_on_return(state)
     verify_release_deployment_on_return(state)
+    verify_release_commits_on_return(state)
     session_check.verify_reference_return(base, state["session_fixture"])
 else:
     raise SystemExit("Unknown replacement phase")

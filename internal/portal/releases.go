@@ -120,10 +120,16 @@ func (p *portal) showReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var deploys []releaseDeployment
+	var commits releaseCommitList
 	if version != "" {
 		deploys, err = p.releaseDeployments(r.Context(), projectID, version)
 		if err != nil {
 			readError(w, r, "list deployments", err)
+			return
+		}
+		commits, err = p.releaseCommits(r.Context(), projectID, version)
+		if err != nil {
+			readError(w, r, "list release commits", err)
 			return
 		}
 	}
@@ -141,7 +147,8 @@ func (p *portal) showReleases(w http.ResponseWriter, r *http.Request) {
 		Version     string
 		CanRegister bool
 		Deploys     []releaseDeployment
-	}{selected, items, version, canRegister, deploys})
+		Commits     releaseCommitList
+	}{selected, items, version, canRegister, deploys, commits})
 }
 
 func (s *nativeStore) createRelease(ctx context.Context, projectID int64, release releaseRegistration) error {

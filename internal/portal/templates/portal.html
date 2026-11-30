@@ -420,6 +420,32 @@
               {{end}}
             </section>
             {{if .Version}}
+            <section class="card" aria-labelledby="release-commits-heading">
+              <h2 id="release-commits-heading">Commits</h2>
+              <p class="muted" data-commit-count="{{.Commits.Count}}">
+                {{if gt .Commits.Count (len .Commits.Items)}}Showing {{len .Commits.Items}} of {{.Commits.Count}} commits{{else}}{{.Commits.Count}} commits{{end}}
+              </p>
+              {{if .Commits.Items}}
+              <ol class="release-commit-list">
+                {{range .Commits.Items}}
+                <li data-commit-id="{{.ID}}">
+                  <code class="break">{{.ID}}</code>
+                  {{if .Message}}<p class="message">{{.Message}}</p>{{end}}
+                  {{if or .AuthorName .AuthorEmail}}<small class="muted">{{.AuthorName}} {{.AuthorEmail}}</small>{{end}}
+                </li>
+                {{end}}
+              </ol>
+              {{end}}
+              {{if .CanRegister}}
+              <form action="/projects/{{.Project.ID}}/releases/commits" method="post" class="create-form commit-form">
+                <input type="hidden" name="version" value="{{.Version}}">
+                <label for="release-commits">Replacement commit list</label>
+                <textarea id="release-commits" name="commits" rows="7" spellcheck="false" aria-describedby="release-commits-help" required>{{.Commits.JSON}}</textarea>
+                <p id="release-commits-help" class="muted">Enter a JSON array. Each commit needs an id. The message, authorName and authorEmail fields are optional.</p>
+                <button type="submit">Replace commits</button>
+              </form>
+              {{end}}
+            </section>
             <section class="card" aria-labelledby="deployments-heading">
               <h2 id="deployments-heading">Deployments</h2>
               {{if .Deploys}}

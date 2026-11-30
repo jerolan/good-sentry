@@ -142,6 +142,7 @@ def verify_candidate(base, state):
     browser.request(issue_path + "/status", 403, method="POST", form={"status": "resolved"})
     browser.request(project + "/releases", 403, method="POST", form={"version": "local-only"})
     browser.request(project + "/releases/deploys", 403, method="POST", form={"version": "local-only"})
+    browser.request(project + "/releases/commits", 403, method="POST", form={"version": "local-only", "commits": "[]"})
     browser.request("/logout", method="POST", form={})
     browser.request("/", 401)
     Browser(base).request("/", 401, headers={"Cookie": f"{session.name}={session.value}"})

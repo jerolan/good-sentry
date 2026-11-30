@@ -53,6 +53,7 @@ type projectEditor interface {
 	hasProjectOperatorMembership(context.Context, int64) (bool, error)
 	createRelease(context.Context, int64, releaseRegistration) error
 	createDeployment(context.Context, int64, string, releaseDeployment) error
+	setReleaseCommits(context.Context, int64, string, releaseCommitList) error
 	setIssueStatus(context.Context, int64, int64, issueStatus) error
 }
 
@@ -106,6 +107,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/status", p.setIssueStatus)
 		operator.HandleFunc("POST /projects/{project}/releases", p.createRelease)
 		operator.HandleFunc("POST /projects/{project}/releases/deploys", p.createDeployment)
+		operator.HandleFunc("POST /projects/{project}/releases/commits", p.setReleaseCommits)
 	}
 	operator.HandleFunc("GET /{$}", p.listProjects)
 	operator.HandleFunc("GET /issues/lookup", p.lookupShortID)

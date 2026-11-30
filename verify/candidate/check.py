@@ -325,6 +325,25 @@ def verify_native_deployment(detail):
     assert 'datetime="2026-11-30T04:16:00Z"' in row and row.count('datetime=') == 1
     print("Native release deployment retained its environment, link and optional timestamps.")
 
+def observe_native_release_commits(release):
+    path = release["project"] + "/releases"
+    final = [{"id": "native-final", "message": "Native commit fixture", "authorName": "Fixture Author"}]
+    for items in ([{"id": "native-initial"}], final):
+        status, headers, _ = request(path + "/commits", urlencode({
+            "version": release["version"], "commits": json.dumps(items),
+        }).encode())
+        assert status == 303
+    detail = headers["Location"]
+    verify_native_release_commits(detail)
+    return detail
+
+def verify_native_release_commits(detail):
+    page = get(detail)
+    assert 'data-commit-count="1"' in page and 'data-commit-id="native-final"' in page
+    assert "Fixture Author" in page and "Native commit fixture" in page
+    assert "native-initial" not in page and "<td>native-stage</td>" in page
+    print("Native release preserved replacement commits alongside its deployment.")
+
 def send_stackless_occurrence(project):
     dsn = urlsplit(project_dsn(project))
     event_id = uuid4().hex
@@ -520,9 +539,10 @@ if phase == "create":
     release = observe_native_release(projects[1])
     manual = observe_native_manual_release()
     deployment = observe_native_deployment(manual)
+    commits = observe_native_release_commits(manual)
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "manual_release": manual, "deployment": deployment, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -547,5 +567,6 @@ elif phase == "verify":
     verify_native_release(state["release"])
     verify_native_manual_release(state["manual_release"])
     verify_native_deployment(state["deployment"])
+    verify_native_release_commits(state["commits"])
 else:
     raise SystemExit("Unknown phase")

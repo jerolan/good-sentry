@@ -146,6 +146,10 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 				);
 				CREATE INDEX release_deploys_release ON release_deploys (release_id, created_at DESC, id DESC);
 			`},
+			{13, `
+				ALTER TABLE releases ADD COLUMN commits jsonb NOT NULL DEFAULT '[]'::jsonb,
+					ADD COLUMN commit_count integer NOT NULL DEFAULT 0;
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -169,5 +173,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 12").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 13").Scan(&version)
 }
