@@ -77,8 +77,8 @@ def inspect(project):
             events[event.rsplit("/", 1)[-1]] = event
     return events
 
-def create_project(name):
-    status, headers, _ = request("/projects", urlencode({"name": name}).encode())
+def create_project(name, **fields):
+    status, headers, _ = request("/projects", urlencode({"name": name, **fields}).encode())
     location = headers.get("Location", "")
     assert status == 303 and re.fullmatch(r"/projects/[1-9][0-9]*", location), (
         f"Project creation returned HTTP {status}"
@@ -229,7 +229,13 @@ if phase == "create":
         assert re.fullmatch(r"[0-9a-f]{32}", event_id), "Fixture did not return an SDK event ID"
         ids.append(event_id)
     assert ids[0] != ids[1], "Fixture returned duplicate SDK event IDs"
-    stackless_project = create_project("smoke without frames")
+    team = re.search(r'<option value="([1-9][0-9]*)">Workspace / default</option>', get("/"))
+    assert team, "Default organization and team missing from project creation"
+    stackless_project = create_project("smoke without frames", team_id=team.group(1),
+                                       slug="verified-native-onboarding", platform="go")
+    detail = html.unescape(get(stackless_project))
+    assert "Workspace / default" in detail
+    assert "verified-native-onboarding · go" in detail
     stackless_id = send_stackless_occurrence(stackless_project)
     legacy_fixture = Path(__file__).resolve().parents[1] / "fixtures/legacy_store.py"
     legacy_id = subprocess.check_output(

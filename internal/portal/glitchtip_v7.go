@@ -14,7 +14,8 @@ import (
 )
 
 type glitchTipV7Store struct {
-	db *pgxpool.Pool
+	db            *pgxpool.Pool
+	operatorEmail string
 }
 
 const (
@@ -36,7 +37,8 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 		  AND to_regclass('issue_events_issuehash') IS NOT NULL
 		  AND to_regclass('issue_events_userreport') IS NOT NULL
 		  AND to_regclass('projects_projectkey') IS NOT NULL
-		  AND to_regclass('projects_projectcounter') IS NOT NULL`).Scan(&ready)
+		  AND to_regclass('projects_projectcounter') IS NOT NULL
+		  AND to_regclass('teams_team_projects') IS NOT NULL`).Scan(&ready)
 	if err != nil {
 		return err
 	}
@@ -65,8 +67,14 @@ func (s *glitchTipV7Store) project(ctx context.Context, projectID int64) (projec
 		SELECT p.name, COALESCE((
 			SELECT replace(k.public_key::text, '-', '') FROM projects_projectkey k
 			WHERE k.project_id = p.id AND k.is_active ORDER BY k.id LIMIT 1
+		), ''), o.name, p.slug, COALESCE(p.platform, ''), COALESCE((
+			SELECT string_agg(t.slug, ', ' ORDER BY t.slug) FROM teams_team_projects pt
+			JOIN teams_team t ON t.id = pt.team_id WHERE pt.project_id = p.id
 		), '')
-		FROM projects_project p WHERE p.id = $1 AND NOT p.is_deleted`, projectID).Scan(&item.Name, &item.Key)
+		FROM projects_project p
+		JOIN organizations_ext_organization o ON o.id = p.organization_id
+		WHERE p.id = $1 AND NOT p.is_deleted AND NOT o.is_deleted`, projectID).
+		Scan(&item.Name, &item.Key, &item.Organization, &item.Slug, &item.Platform, &item.TeamNames)
 	return item, err
 }
 

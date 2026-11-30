@@ -32,10 +32,14 @@ type nativeStore struct {
 }
 
 type project struct {
-	ID         int64
-	Name       string
-	Key        string
-	WebhookURL string
+	ID           int64
+	Name         string
+	Key          string
+	WebhookURL   string
+	Organization string
+	TeamNames    string
+	Slug         string
+	Platform     string
 }
 
 type issue struct {
@@ -61,13 +65,6 @@ type frame struct {
 	Function string `json:"function"`
 	Filename string `json:"filename"`
 	Line     int    `json:"lineno"`
-}
-
-func (s *nativeStore) createProject(ctx context.Context, name string) (int64, error) {
-	var id int64
-	key := hex.EncodeToString(randomBytes(16))
-	err := s.db.QueryRow(ctx, "INSERT INTO projects (name, ingest_key) VALUES ($1, $2) RETURNING id", name, key).Scan(&id)
-	return id, err
 }
 
 func randomBytes(size int) []byte {
@@ -97,12 +94,20 @@ func (s *nativeStore) projects(ctx context.Context) ([]project, error) {
 
 func (s *nativeStore) project(ctx context.Context, projectID int64) (project, error) {
 	result := project{ID: projectID}
-	err := s.db.QueryRow(ctx, "SELECT name, ingest_key, webhook_url FROM projects WHERE id = $1", projectID).Scan(&result.Name, &result.Key, &result.WebhookURL)
+	err := s.db.QueryRow(ctx, `
+		SELECT p.name, p.ingest_key, p.webhook_url, o.name, p.slug, p.platform, COALESCE((
+			SELECT string_agg(t.slug, ', ' ORDER BY t.slug) FROM project_teams pt
+			JOIN teams t ON t.id = pt.team_id WHERE pt.project_id = p.id
+		), '')
+		FROM projects p JOIN organizations o ON o.id = p.organization_id WHERE p.id = $1`, projectID).
+		Scan(&result.Name, &result.Key, &result.WebhookURL, &result.Organization, &result.Slug, &result.Platform, &result.TeamNames)
 	return result, err
 }
 
 func (s *nativeStore) authenticateProject(ctx context.Context, projectID int64, key string) (project, error) {
-	selected, err := s.project(ctx, projectID)
+	selected := project{ID: projectID}
+	err := s.db.QueryRow(ctx, "SELECT ingest_key, webhook_url FROM projects WHERE id = $1", projectID).
+		Scan(&selected.Key, &selected.WebhookURL)
 	if err == nil && subtle.ConstantTimeCompare([]byte(key), []byte(selected.Key)) != 1 {
 		return project{}, pgx.ErrNoRows
 	}

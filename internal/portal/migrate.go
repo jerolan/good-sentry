@@ -43,6 +43,32 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 				);
 				CREATE INDEX user_reports_issue ON user_reports (project_id, issue_id, created_at DESC);
 			`},
+			{6, `
+				CREATE TABLE organizations (
+					id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					name text NOT NULL,
+					slug text NOT NULL UNIQUE
+				);
+				CREATE TABLE teams (
+					id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					organization_id bigint NOT NULL REFERENCES organizations (id),
+					slug text NOT NULL,
+					UNIQUE (organization_id, slug)
+				);
+				INSERT INTO organizations (name, slug) VALUES ('Workspace', 'workspace');
+				INSERT INTO teams (organization_id, slug) VALUES (1, 'default');
+				ALTER TABLE projects
+					ADD COLUMN organization_id bigint NOT NULL DEFAULT 1 REFERENCES organizations (id),
+					ADD COLUMN slug text NOT NULL DEFAULT '',
+					ADD COLUMN platform text NOT NULL DEFAULT '';
+				CREATE UNIQUE INDEX projects_organization_slug ON projects (organization_id, slug) WHERE slug <> '';
+				CREATE TABLE project_teams (
+					project_id bigint NOT NULL REFERENCES projects (id),
+					team_id bigint NOT NULL REFERENCES teams (id),
+					PRIMARY KEY (project_id, team_id)
+				);
+				INSERT INTO project_teams (project_id, team_id) SELECT id, 1 FROM projects;
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -66,5 +92,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 5").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 6").Scan(&version)
 }

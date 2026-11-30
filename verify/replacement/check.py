@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 
 
@@ -70,6 +70,9 @@ def seed_state():
     })
     org = json.loads(request("/api/0/organizations/", 201, payload={"name": "Replacement"}))["slug"]
     team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "backend"}))["slug"]
+    target_team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={
+        "slug": "onboarding",
+    }))
     projects = {}
     for slug, name in ((project_slug, project_name), ("control", "Control")):
         projects[slug] = json.loads(request(f"/api/0/teams/{org}/{team}/projects/", 201, payload={
@@ -81,12 +84,13 @@ def seed_state():
     dsn = keys[0]["dsn"]["public"]
     assert urlsplit(dsn).path == "/" + str(projects[project_slug])
     token = json.loads(request("/api/0/api-tokens/", 201, payload={
-        "scopes": ["event:read"],
+        "scopes": ["event:read", "project:read", "team:read"],
         "label": "replacement verifier",
     }))["token"]
     return {
         "org": org, "projects": projects, "dsn": dsn, "token": token,
         "security_url": keys[0]["dsn"]["security"],
+        "onboarding_team": target_team["id"],
     }
 
 
@@ -105,10 +109,10 @@ def send_legacy_exception(state):
     ).strip()
 
 
-def read_glitchtip(state, event_id):
+def read_glitchtip(state, event_id, slug=project_slug):
     subprocess.run([
         "python3", repo / "verify/reference/assert-event.py", base,
-        state["org"], project_slug, event_id,
+        state["org"], slug, event_id,
     ], check=True, env={**os.environ, "GLITCHTIP_AUTH_TOKEN": state["token"]})
     request(
         f"/api/0/projects/{state['org']}/control/events/{event_id}/",
@@ -238,11 +242,11 @@ def candidate_authorization():
     return {"Authorization": "Basic " + base64.b64encode(f"replacement:{password}".encode()).decode()}
 
 
-def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, browser_marker=None, report=None):
+def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, browser_marker=None, report=None, name=project_name):
     headers = candidate_authorization()
     project = f"/projects/{state['projects'][project_slug]}"
     home = request("/", headers=headers)
-    assert project in home and project_name in home, "Source project missing from GoodSentry"
+    assert project in home and name in home, "Source project missing from GoodSentry"
     project_page = request(project, headers=headers)
     assert state["dsn"] in html.unescape(project_page), "Source DSN changed in GoodSentry"
     issue_paths = set(re.findall(r'href="(' + re.escape(project) + r'/issues/[0-9]+)"', project_page))
@@ -288,6 +292,48 @@ def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, bro
     raise AssertionError(f"Project occurrence {event_id} missing from GoodSentry")
 
 
+def onboard_project(state):
+    headers = candidate_authorization()
+    listing = html.unescape(request("/", headers=headers))
+    assert re.search(r'name="team_id"', listing), "Shared project onboarding was unavailable"
+    assert "onboarding" in listing, "Reference team is absent from the selector"
+
+    form = urlencode({
+        "name": "Onboarded Service",
+        "team_id": state["onboarding_team"],
+        "slug": "onboarded-service",
+        "platform": "go",
+    }).encode()
+    with http.open(Request(base + "/projects", data=form, headers=headers), timeout=5) as reply:
+        assert reply.status == 200
+        location = urlsplit(reply.geturl()).path
+        assert re.fullmatch(r"/projects/[1-9][0-9]*", location)
+        detail = html.unescape(reply.read().decode())
+    assert "Onboarded Service" in detail and "onboarding" in detail
+    candidate_id = location.rsplit("/", 1)[1]
+    match = re.search(r"http://[a-f0-9]{32}@127[.]0[.]0[.]1:[0-9]+/" + candidate_id, detail)
+    assert match, "New project did not expose a DSN"
+    dsn = match.group(0)
+    project_state = {**state, "dsn": dsn, "projects": {**state["projects"], project_slug: candidate_id}}
+    event_id = send_exception(project_state)
+    read_candidate(project_state, event_id, name="Onboarded Service")
+    return {"id": candidate_id, "dsn": dsn, "event_id": event_id}
+
+
+def read_onboarded_reference(state):
+    org = state["org"]
+    created = state["onboarded"]
+    headers = {"Authorization": "Bearer " + state["token"]}
+    listing = json.loads(request(f"/api/0/teams/{org}/onboarding/projects/", headers=headers))
+    project = next((p for p in listing if p["slug"] == "onboarded-service"), None)
+    assert project and str(project["id"]) == created["id"], "Project was not present in the selected team in GlitchTip"
+    assert project["platform"] == "go"
+    keys = json.loads(request(f"/api/0/projects/{org}/onboarded-service/keys/", headers=headers))
+    assert any(key["dsn"]["public"] == created["dsn"] for key in keys)
+    read_glitchtip(state, created["event_id"], "onboarded-service")
+    print(f"GlitchTip read onboarded project {created['id']} in team onboarding")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -325,6 +371,7 @@ elif phase == "candidate":
         for mode, event_id in events.items():
             expected = f"goodsentry feedback {label} {mode}"
             read_candidate(state, event_id, report=expected)
+    state["onboarded"] = onboard_project(state)
     state_path.write_text(json.dumps(state))
 elif phase == "return":
     state = json.loads(state_path.read_text())
@@ -339,5 +386,6 @@ elif phase == "return":
     read_browser_reference(state, state["browser_after"], "candidate")
     read_reference_reports(state, state["reports_before"], "reference")
     read_reference_reports(state, state["reports_after"], "candidate")
+    read_onboarded_reference(state)
 else:
     raise SystemExit("Unknown replacement phase")

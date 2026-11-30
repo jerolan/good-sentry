@@ -103,7 +103,7 @@ func run(ctx context.Context, args []string) error {
 
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
-		Handler:           portal.New(db, *publicURL, user, password, storage),
+		Handler:           portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL")),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      20 * time.Second,

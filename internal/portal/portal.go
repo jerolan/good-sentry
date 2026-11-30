@@ -49,6 +49,7 @@ const (
 type portal struct {
 	eventStore
 	managedProjects *nativeStore
+	projectManager  projectManager
 	db              *pgxpool.Pool
 	publicURL       url.URL
 	operator        [32]byte
@@ -56,7 +57,7 @@ type portal struct {
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string) http.Handler {
 	p := &portal{
 		db:        db,
 		publicURL: publicURL,
@@ -65,12 +66,19 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	}
 	operator := http.NewServeMux()
 	if storage == StorageGlitchTipV7 {
-		p.eventStore = &glitchTipV7Store{db: db}
+		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail)}
+		p.eventStore = shared
+		if shared.operatorEmail != "" {
+			p.projectManager = shared
+		}
 	} else {
 		p.managedProjects = &nativeStore{db: db}
 		p.eventStore = p.managedProjects
-		operator.HandleFunc("POST /projects", p.addProject)
+		p.projectManager = p.managedProjects
 		operator.HandleFunc("POST /projects/{project}/webhook", p.updateWebhook)
+	}
+	if p.projectManager != nil {
+		operator.HandleFunc("POST /projects", p.addProject)
 	}
 	operator.HandleFunc("GET /{$}", p.listProjects)
 	operator.HandleFunc("GET /projects/{project}", p.showProject)
@@ -142,10 +150,18 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list projects", err)
 		return
 	}
+	var teams []projectTeam
+	if p.projectManager != nil {
+		teams, err = p.projectManager.projectTeams(r.Context())
+		if err != nil {
+			readError(w, r, "list teams", err)
+			return
+		}
+	}
 	render(w, "projects", struct {
-		Projects       []project
-		ManageProjects bool
-	}{projects, p.managedProjects != nil})
+		Projects []project
+		Teams    []projectTeam
+	}{projects, teams})
 }
 
 func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
@@ -159,9 +175,37 @@ func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Project name must contain 1 to 80 characters", http.StatusBadRequest)
 		return
 	}
-	id, err := p.managedProjects.createProject(r.Context(), name)
+	slug := strings.ToLower(strings.TrimSpace(r.PostForm.Get("slug")))
+	if slug == "" {
+		slug = newProjectSlug(name)
+	}
+	if !projectSlugPattern.MatchString(slug) {
+		http.Error(w, "Use up to 50 lowercase letters, digits, hyphens or underscores for the slug", http.StatusBadRequest)
+		return
+	}
+	platform := strings.TrimSpace(r.PostForm.Get("platform"))
+	if utf8.RuneCountInString(platform) > 64 || strings.ContainsRune(platform, 0) {
+		http.Error(w, "Platform must contain at most 64 characters", http.StatusBadRequest)
+		return
+	}
+	teamID := positiveID(r.PostForm.Get("team_id"))
+	if r.PostForm.Has("team_id") && teamID == 0 {
+		http.Error(w, "Select a team", http.StatusBadRequest)
+		return
+	}
+	id, err := p.projectManager.createProject(r.Context(), projectInput{
+		TeamID: teamID, Name: name, Slug: slug, Platform: platform,
+	})
 	if err != nil {
-		readError(w, r, "create project", err)
+		var databaseError *pgconn.PgError
+		switch {
+		case errors.Is(err, errSelectTeam), errors.Is(err, errSharedProjectName):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		case errors.As(err, &databaseError) && databaseError.Code == "23505":
+			http.Error(w, "A project with that slug already exists", http.StatusConflict)
+		default:
+			readError(w, r, "create project", err)
+		}
 		return
 	}
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(id, 10), http.StatusSeeOther)

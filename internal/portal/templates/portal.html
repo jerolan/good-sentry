@@ -30,16 +30,24 @@
                 <p class="subtitle">Monitor application errors across your projects.</p>
               </div>
             </div>
-            {{if .ManageProjects}}
+            {{if .Teams}}
             <section class="card create-card" aria-labelledby="create-heading">
               <h2 id="create-heading">Create a project</h2>
               <p class="muted">Add a project to start collecting events.</p>
-              <form action="/projects" method="post" class="create-form">
+              <form action="/projects" method="post" class="create-form project-create-form">
                 <label for="name">Project name</label>
-                <div class="form-row">
-                  <input id="name" name="name" type="text" required placeholder="My application">
-                  <button type="submit">Create project</button>
-                </div>
+                <input id="name" name="name" type="text" required placeholder="My application" maxlength="80">
+                <label for="team">Team</label>
+                <select id="team" name="team_id" required>
+                  {{range .Teams}}
+                  <option value="{{.ID}}">{{.Organization}} / {{.Slug}}</option>
+                  {{end}}
+                </select>
+                <label for="slug">Slug</label>
+                <input id="slug" name="slug" type="text" maxlength="50" placeholder="Generated if blank">
+                <label for="platform">Platform</label>
+                <input id="platform" name="platform" type="text" maxlength="64" placeholder="go">
+                <button type="submit">Create project</button>
               </form>
             </section>
             {{end}}
@@ -65,7 +73,7 @@
               {{else}}
                 <div class="empty">
                   <strong>No projects yet</strong>
-                  {{if .ManageProjects}}<p>Create a project above to get started.</p>{{end}}
+                  {{if .Teams}}<p>Create a project above to get started.</p>{{end}}
                 </div>
               {{end}}
             </section>
@@ -106,7 +114,8 @@
               <div>
                 <p class="eyebrow">PROJECT</p>
                 <h1>{{.Project.Name}}</h1>
-                <p class="subtitle">Review errors reported by this application.</p>
+                <p class="subtitle">{{.Project.Organization}}{{if .Project.TeamNames}} / {{.Project.TeamNames}}{{end}}</p>
+                {{if or .Project.Slug .Project.Platform}}<p class="muted">{{.Project.Slug}}{{if .Project.Platform}} · {{.Project.Platform}}{{end}}</p>{{end}}
               </div>
             </div>
             {{if .DSN}}

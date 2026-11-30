@@ -33,7 +33,9 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Organizaciones | Crear, seleccionar, editar y administrar una organización. Consultar recursos bajo el alcance de la organización. [Inicio] · [organizaciones] | Creación observada. [Corrida][prueba 7] | Pendiente |
 | Miembros y roles | Invitar, aceptar, listar y retirar miembros, modificar permisos y transferir la propiedad. [notas] · [organizaciones] | Pendiente | Pendiente |
 | Equipos | Crear equipos, gestionar pertenencia, asignar proyectos y verificar visibilidad por rol. [rutas web] · [equipos] | Creación observada. [Corrida][prueba 7] | Pendiente |
-| Proyectos y claves | Crear, listar, cambiar plataforma/nombre y eliminar proyectos. Consultar DSN, crear o rotar claves y administrar su alcance. [Inicio] · [proyectos] | Creación y lectura del DSN observadas. [Corrida][prueba 7] | Pendiente |
+| Alta de proyecto | Crear en un equipo existente, elegir nombre, slug y plataforma, consultar su DSN y enviar un primer error. [Inicio] · [proyectos] | Creación y DSN observados. [Corrida][prueba 7] | Alta nativa y en base compartida verificadas. GlitchTip leyó el proyecto, su equipo, el mismo DSN y el primer error. [Corrida][prueba alta] |
+| Administración de proyectos | Listar con el alcance correspondiente, editar metadata y equipos y eliminar proyectos. [proyectos] | Pendiente para el ciclo de administración. | Pendiente · [#37] |
+| Claves y DSN | Consultar DSN, crear, revocar o rotar claves y administrar su alcance. [proyectos] | Lectura del DSN inicial observada. [Corrida][prueba 7] | DSN inicial verificado. [Corrida][prueba alta]. Ciclo de claves pendiente · [#36] |
 | Entornos | Registrar el entorno de un evento, listarlo, configurar su visibilidad y filtrar datos por él. [entornos] · [notas] | Pendiente | Pendiente |
 
 ## Errores y diagnóstico
@@ -101,6 +103,9 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba alta]: ../verify/replacement/onboarding-evidence.md
+[#36]: https://github.com/jerolan/good-sentry/issues/36
+[#37]: https://github.com/jerolan/good-sentry/issues/37
 [prueba feedback]: ../verify/replacement/feedback-evidence.md
 [#34]: https://github.com/jerolan/good-sentry/issues/34
 [configuración de instancia]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/settings.py
