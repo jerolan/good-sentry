@@ -27,7 +27,7 @@ const glitchTipProjectReadScopes = glitchTipProjectReadScope | glitchTipProjectW
 const glitchTipOrganizationWriteScope = 1 << 11
 const glitchTipTeamCatalogReadScopes = (7 << 4) | (7 << 10)
 
-const glitchTipOrganizationAccessSQL = glitchTipAPICredential + `,
+const glitchTipOrganizationMembershipSQL = glitchTipAPICredential + `,
 membership AS (
 	SELECT o.id AS organization_id,
 		(c.scopes & $2::bigint & CASE m.role
@@ -42,6 +42,9 @@ membership AS (
 	JOIN organizations_ext_organizationuser m ON m.user_id = c.user_id
 	JOIN organizations_ext_organization o ON o.id = m.organization_id
 	WHERE NOT o.is_deleted
+`
+
+const glitchTipOrganizationAccessSQL = glitchTipOrganizationMembershipSQL + `
 		AND (($3 <> 0 AND o.id = $3) OR ($3 = 0 AND $4 <> '' AND o.slug = $4))
 )
 `

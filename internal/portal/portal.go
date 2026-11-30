@@ -105,6 +105,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/teams/{$}", p.projectTeamCatalogAPI)
 		mux.HandleFunc("GET /api/0/teams/{organization}/{team}/projects/{$}", p.projectCatalogAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/projects/{$}", p.projectCatalogAPI)
+		mux.HandleFunc("GET /api/0/projects/{$}", p.projectCatalogAPI)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
 		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{$}", p.projectKeyCatalogAPI)

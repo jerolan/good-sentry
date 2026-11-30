@@ -17,26 +17,35 @@ func (p *portal) projectCatalogAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	limit, cursor, valid := readCatalogQuery(r.URL.Query(), projectCatalogText, projectCatalogText)
 	invalidDetail := "Invalid catalog cursor or limit."
-	visibilitySQL, teamFieldsSQL := projectCatalogForTeamSQL, ""
-	var filterArgs []any
-	if team := r.PathValue("team"); team != "" {
-		if !projectRESTSlugPattern.MatchString(team) {
-			orgID, orgSlug = 0, ""
+	accessSQL := projectCatalogAccountAccessSQL
+	visibilitySQL := ""
+	extraFieldsSQL := ", 'organization', " + glitchTipProjectOrganizationSQL
+	documentJoinsSQL := "JOIN organizations_ext_organization o ON o.id = p.organization_id"
+	var scopeArgs []any
+	if organization := r.PathValue("organization"); organization != "" {
+		orgID, orgSlug := glitchTipAPIOrganization(organization)
+		accessSQL = projectCatalogScopedAccessSQL
+		extraFieldsSQL, documentJoinsSQL = "", ""
+		if team := r.PathValue("team"); team != "" {
+			if !projectRESTSlugPattern.MatchString(team) {
+				orgID, orgSlug = 0, ""
+			}
+			visibilitySQL = projectCatalogForTeamSQL
+			scopeArgs = []any{orgID, orgSlug, team}
+		} else {
+			visibilitySQL, extraFieldsSQL = projectCatalogForOrganizationSQL, projectCatalogTeamFieldsSQL
+			included, excluded, filtersValid := projectCatalogTeamFilters(r.URL.Query().Get("query"))
+			if valid && !filtersValid {
+				invalidDetail, valid = "Invalid team filter.", false
+			}
+			scopeArgs = []any{orgID, orgSlug, included, excluded}
 		}
-		filterArgs = []any{team}
-	} else {
-		visibilitySQL, teamFieldsSQL = projectCatalogForOrganizationSQL, projectCatalogTeamFieldsSQL
-		included, excluded, filtersValid := projectCatalogTeamFilters(r.URL.Query().Get("query"))
-		if valid && !filtersValid {
-			invalidDetail, valid = "Invalid team filter.", false
-		}
-		filterArgs = []any{included, excluded}
 	}
+	requestedScope := glitchTipProjectReadScope
 	if !valid {
-		orgID, orgSlug = 0, ""
+		requestedScope = 0
 	}
 
 	order, seek := "ASC", ">"
@@ -47,7 +56,7 @@ func (p *portal) projectCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
-	query := glitchTipOrganizationAccessSQL + fmt.Sprintf(`,
+	query := accessSQL + fmt.Sprintf(`,
 visible_projects AS NOT MATERIALIZED (
 	SELECT p.*
 	FROM membership m
@@ -56,10 +65,10 @@ visible_projects AS NOT MATERIALIZED (
 ),
 page AS (
 	SELECT p.* FROM visible_projects p
-	WHERE ($8::text IS NULL AND ($5::text IS NULL OR p.name %s $5))
-		OR ($8 IS NOT NULL AND (p.name, p.id) %s ($8, $9::bigint))
+	WHERE ($6::text IS NULL AND ($3::text IS NULL OR p.name %s $3))
+		OR ($6 IS NOT NULL AND (p.name, p.id) %s ($6, $7::bigint))
 	ORDER BY p.name %s, p.id %s
-	OFFSET $6 LIMIT $7
+	OFFSET $4 LIMIT $5
 )
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -69,17 +78,16 @@ SELECT EXISTS (SELECT 1 FROM credential),
 			'id', p.id,
 			'position', p.name,
 			'document', jsonb_build_object(`+glitchTipProjectFieldsSQL+`,
-				'isMember', `+glitchTipProjectIsMemberSQL+teamFieldsSQL+`)
+				'isMember', `+glitchTipProjectIsMemberSQL+extraFieldsSQL+`)
 		) ORDER BY p.name %s, p.id %s)
-		FROM page p CROSS JOIN credential c
+		FROM page p CROSS JOIN credential c `+documentJoinsSQL+`
 	), '[]'::jsonb)`, seek, seek, order, order, catalogMaxHits, order, order)
 
 	var authenticated, scoped bool
 	var hits int
 	var items []catalogItem[string]
-	args := []any{token, glitchTipProjectReadScope, orgID, orgSlug,
-		cursor.Position, offset, limit + 1, cursor.Keyset.Position, cursor.Keyset.ID}
-	err := p.db.QueryRow(r.Context(), query, append(args, filterArgs...)...).
+	args := []any{token, requestedScope, cursor.Position, offset, limit + 1, cursor.Keyset.Position, cursor.Keyset.ID}
+	err := p.db.QueryRow(r.Context(), query, append(args, scopeArgs...)...).
 		Scan(&authenticated, &scoped, &hits, &items)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project catalog database read failed")
@@ -109,6 +117,12 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next, func(name string) string { return name })
 	_ = json.NewEncoder(w).Encode(result)
 }
+
+const projectCatalogAccountAccessSQL = glitchTipOrganizationMembershipSQL + "\n)\n"
+
+const projectCatalogScopedAccessSQL = glitchTipOrganizationMembershipSQL + `
+		AND (($8 <> 0 AND o.id = $8) OR ($8 = 0 AND $9 <> '' AND o.slug = $9))
+)`
 
 const projectCatalogForTeamSQL = `
 	AND EXISTS (

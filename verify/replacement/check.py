@@ -4530,6 +4530,69 @@ def verify_org_project_catalog(state, phase):
     print(f"REST organization project catalog in {phase} preserved team filters, details, scope and cursors.")
 
 
+def seed_account_project_catalog():
+    actor, _ = session_check.reference_signup(base, "isolated-project-catalog@example.com")
+    outsider, _ = session_check.reference_signup(base, "empty-project-catalog@example.com")
+
+    def issue_token(browser, scope):
+        return browser.document("/api/0/api-tokens/", 201, method="POST", payload={
+            "scopes": [scope], "label": f"account project catalog {scope}",
+        })["token"]
+
+    token = issue_token(actor, "project:read")
+    documents = []
+    memberships = (
+        ("Catalog Actor First", ("Alpha Scope", "Zeta Scope")),
+        ("Catalog Actor Second", ("Middle Scope",)),
+    )
+    for name, names in memberships:
+        org = actor.document("/api/0/organizations/", 201, method="POST", payload={"name": name})
+        slug = org["slug"]
+        actor.request(f"/api/0/organizations/{slug}/teams/", 201, method="POST", payload={"slug": "catalog-actor"})
+        for project_name in names:
+            project_slug = project_name.lower().replace(" ", "-")
+            actor.request(f"/api/0/teams/{slug}/catalog-actor/projects/", 201, method="POST", payload={
+                "name": project_name, "slug": project_slug, "platform": "go",
+            })
+            doc = project_rest_document(f"/api/0/projects/{slug}/{project_slug}/", token)
+            assert doc["organization"]["id"] == org["id"] and doc["isMember"] is True
+            documents.append(doc)
+    docs = sorted(documents, key=lambda doc: doc["name"])
+    assert len({doc["organization"]["id"] for doc in docs}) == 2
+    return {"projects": docs, "token": token, "without_read": issue_token(actor, "project:write"),
+            "outsider": issue_token(outsider, "project:read"), "cursors": {}}
+
+
+def verify_account_project_catalog(state, phase):
+    if phase == "reference":
+        state["account_project_catalog_api"] = seed_account_project_catalog()
+    fixture = state["account_project_catalog_api"]
+    root = "/api/0/projects/"
+    token, projects = fixture["token"], fixture["projects"]
+    if phase != "reference":
+        producer = "reference" if phase == "candidate" else "candidate"
+        links = expect_team_project_catalog(fixture["cursors"][producer], token, projects[2:], 3)
+        expect_team_project_catalog(links["previous"], token, projects[:2], 3)
+    expect_team_project_catalog(root, token, projects, 3)
+    first = expect_team_project_catalog(root + "?limit=2&origin=fixture", token, projects[:2], 3)
+    assert first["previous"] is None and first["next"]
+    assert parse_qs(urlsplit(first["next"]).query)["origin"] == ["fixture"]
+    second = expect_team_project_catalog(first["next"], token, projects[2:], 3)
+    assert second["next"] is None
+    expect_team_project_catalog(second["previous"], token, projects[:2], 3)
+    fixture["cursors"][phase] = first["next"]
+
+    expect_team_project_catalog(root, fixture["outsider"], [], 0)
+    public_rows, _, hits = read_catalog_page(root, state["token"])
+    assert public_rows and hits >= len(public_rows)
+    private_orgs = {doc["organization"]["id"] for doc in projects}
+    assert not (private_orgs & {doc["organization"]["id"] for doc in public_rows})
+    for wrong in (fixture["without_read"], state["project_team_catalog_api"]["tokens"]["org"],
+                  state["deploy_api"]["tokens"]["project:admin"]):
+        read_catalog_page(root, wrong, 403)
+    print(f"REST account project catalog in {phase} preserved organization documents, isolation and cursors.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -4637,6 +4700,7 @@ if phase == "reference":
     verify_project_team_catalog(state, "reference")
     verify_team_project_catalog(state, "reference")
     verify_org_project_catalog(state, "reference")
+    verify_account_project_catalog(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4725,6 +4789,7 @@ elif phase == "candidate":
     verify_project_team_catalog(state, "candidate")
     verify_team_project_catalog(state, "candidate")
     verify_org_project_catalog(state, "candidate")
+    verify_account_project_catalog(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4804,6 +4869,7 @@ elif phase == "return":
     verify_project_team_catalog(state, "return")
     verify_team_project_catalog(state, "return")
     verify_org_project_catalog(state, "return")
+    verify_account_project_catalog(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

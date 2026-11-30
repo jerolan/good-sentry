@@ -113,16 +113,7 @@ const glitchTipProjectIsMemberSQL = `EXISTS (
 				WHERE tp.project_id = p.id AND m.organization_id = p.organization_id AND m.user_id = c.user_id
 			)`
 
-const glitchTipProjectResultSQL = `
-SELECT EXISTS (SELECT 1 FROM credential),
-	EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM membership),
-	EXISTS (SELECT 1 FROM membership WHERE permitted),
-	(
-		SELECT jsonb_build_object(
-` + glitchTipProjectFieldsSQL + `,
-			'isMember', ` + glitchTipProjectIsMemberSQL + `,
-			'organization', jsonb_build_object(
+const glitchTipProjectOrganizationSQL = `jsonb_build_object(
 				'id', o.id::text,
 				'name', o.name,
 				'slug', o.slug,
@@ -133,7 +124,18 @@ SELECT EXISTS (SELECT 1 FROM credential),
 				'status', '{"id":"active","name":"active"}'::jsonb,
 				'isEarlyAdopter', false,
 				'require2fa', false
-			)
+			)`
+
+const glitchTipProjectResultSQL = `
+SELECT EXISTS (SELECT 1 FROM credential),
+	EXISTS (SELECT 1 FROM credential WHERE allowed),
+	EXISTS (SELECT 1 FROM membership),
+	EXISTS (SELECT 1 FROM membership WHERE permitted),
+	(
+		SELECT jsonb_build_object(
+` + glitchTipProjectFieldsSQL + `,
+			'isMember', ` + glitchTipProjectIsMemberSQL + `,
+			'organization', ` + glitchTipProjectOrganizationSQL + `
 		)
 		FROM project_result p
 		JOIN organizations_ext_organization o ON o.id = p.organization_id
