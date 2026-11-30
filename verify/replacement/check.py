@@ -4410,7 +4410,8 @@ def seed_team_project_catalog(state):
     control_doc.pop("organization")
     return {"root": root, "numeric": root.replace(f"/{org}/", f"/{numeric_id}/"),
             "projects": documents, "member_project": member_project, "control": control,
-            "control_project": control_doc, "cursors": {}}
+            "control_project": control_doc, "cursors": {}, "team": team, "org_id": numeric_id,
+            "control_org": control_org}
 
 
 def expect_team_project_catalog(path, token, documents, count):
@@ -4452,6 +4453,81 @@ def verify_team_project_catalog(state, phase):
                   state["deploy_api"]["tokens"]["project:admin"]):
         read_catalog_page(root, wrong, 403)
     print(f"REST team project catalog in {phase} preserved name order, exact counts, scope and effective membership.")
+
+
+def seed_org_project_catalog(state):
+    link = state["project_team_attach_api"]
+    earlier = state["team_project_catalog_api"]
+    org, slug = link["org"], earlier["team"]
+    team = team_identity(json.loads(request(f"/api/0/teams/{org}/{slug}/")))
+    other = link["reference_team"]
+    projects = [
+        {**doc, "teams": [team, other] if doc["slug"] == earlier["member_project"] else [team]}
+        for doc in earlier["projects"]
+    ]
+    control_org = earlier["control_org"]
+    control_team = team_identity(json.loads(request(f"/api/0/teams/{control_org}/{slug}/")))
+    return {
+        "root": f"/api/0/organizations/{org}/projects/",
+        "numeric": f"/api/0/organizations/{earlier['org_id']}/projects/",
+        "control": f"/api/0/organizations/{control_org}/projects/",
+        "control_project": {**earlier["control_project"], "teams": [control_team]},
+        "projects": projects, "team": slug, "other": other["slug"], "cursors": {},
+    }
+
+
+def expect_org_project_catalog(path, token, documents, count):
+    page, links, hits = read_catalog_page(path, token)
+    assert hits == count and len(page) == len(documents), (path, hits, count)
+    for observed, expected in zip(page, documents):
+        assert_team_identities(observed["teams"], expected["teams"])
+        assert_project_rest_document({**observed, "teams": expected["teams"]}, expected)
+    return links
+
+
+def verify_org_project_catalog(state, phase):
+    if phase == "reference":
+        state["org_project_catalog_api"] = seed_org_project_catalog(state)
+    fixture = state["org_project_catalog_api"]
+    root, projects = fixture["root"], fixture["projects"]
+    token = state["token"]
+    member_token = state["key_detail_api"]["member_read"]
+    team = "team:" + fixture["team"]
+    exclude = "!team:" + fixture["other"]
+
+    if phase != "reference":
+        producer = "reference" if phase == "candidate" else "candidate"
+        links = expect_org_project_catalog(fixture["cursors"][producer], token, projects[2:], 3)
+        expect_org_project_catalog(links["previous"], token, projects[:2], 3)
+    first = expect_org_project_catalog(root + "?" + urlencode({"limit": 2, "query": team}), token, projects[:2], 3)
+    assert first["previous"] is None and first["next"]
+    assert parse_qs(urlsplit(first["next"]).query)["query"] == [team]
+    second = expect_org_project_catalog(first["next"], token, projects[2:], 3)
+    assert second["next"] is None
+    expect_org_project_catalog(second["previous"], token, projects[:2], 3)
+    fixture["cursors"][phase] = first["next"]
+
+    for query, expected in (
+        (f"{team} team:{fixture['other']}", projects[1:2]),
+        (f"{team} {exclude}", [projects[0], projects[2]]),
+        (f"other:ignored {team} !team:unknown-team", projects),
+        (f"{team} {team}", projects),
+        (f"{team} !{team}", []),
+        ("team:", []),
+    ):
+        expect_org_project_catalog(root + "?" + urlencode({"query": query}), token, expected, len(expected))
+    member_docs = [{**doc, "isMember": index == 1} for index, doc in enumerate(projects)]
+    expect_org_project_catalog(fixture["numeric"] + "?" + urlencode({"query": team}), member_token, member_docs, 3)
+    expect_org_project_catalog(fixture["control"], token, [fixture["control_project"]], 1)
+    expect_org_project_catalog(fixture["control"], member_token, [], 0)
+    expect_org_project_catalog("/api/0/organizations/unknown-catalog-org/projects/", token, [], 0)
+    waiting = "/api/0/organizations/team-link-role/projects/?query=team%3Acatalog-awaits-cleanup"
+    expect_org_project_catalog(waiting, token, [], 0)
+    for wrong in (state["project_team_catalog_api"]["tokens"]["team"],
+                  state["deploy_api"]["tokens"]["project:write"],
+                  state["deploy_api"]["tokens"]["project:admin"]):
+        read_catalog_page(root, wrong, 403)
+    print(f"REST organization project catalog in {phase} preserved team filters, details, scope and cursors.")
 
 
 def assert_team_identities(observed, expected):
@@ -4560,6 +4636,7 @@ if phase == "reference":
     verify_project_team_detach(state, "reference")
     verify_project_team_catalog(state, "reference")
     verify_team_project_catalog(state, "reference")
+    verify_org_project_catalog(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4647,6 +4724,7 @@ elif phase == "candidate":
     verify_project_team_detach(state, "candidate")
     verify_project_team_catalog(state, "candidate")
     verify_team_project_catalog(state, "candidate")
+    verify_org_project_catalog(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4725,6 +4803,7 @@ elif phase == "return":
     verify_project_team_detach(state, "return")
     verify_project_team_catalog(state, "return")
     verify_team_project_catalog(state, "return")
+    verify_org_project_catalog(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
