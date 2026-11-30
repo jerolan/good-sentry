@@ -4223,6 +4223,71 @@ def verify_project_team_attach(state, phase):
     print(f"REST project team attach in {phase} was repeatable, scoped and reflected membership.")
 
 
+def seed_project_team_detach(state):
+    attach = state["project_team_attach_api"]
+    fixture = ingest_fixture_project(attach["org"], attach["reference_team"]["slug"], "rest-team-detach")
+    path = f"/api/0/projects/{fixture['org']}/{fixture['slug']}/"
+    fixture.update(path=path, retained=attach["reference_team"], extra=attach["candidate_team"], events=[])
+    client = session_check.Browser(base)
+    response = client.document(path + "teams/" + fixture["extra"]["slug"] + "/", 201,
+                               method="POST", headers=release_bearer(attach["writer"]))
+    assert_team_identities(response["teams"], [fixture["retained"], fixture["extra"]])
+    assert project_rest_document(path, state["key_detail_api"]["member_read"])["isMember"] is True
+    record_project_api_event({**state, "org": fixture["org"]}, fixture, "reference", "project-team-detach-first")
+    return fixture
+
+
+def verify_project_team_detach(state, phase):
+    if phase == "reference":
+        state["project_team_detach_api"] = seed_project_team_detach(state)
+    fixture = state["project_team_detach_api"]
+    attach = state["project_team_attach_api"]
+    token = state["token"]
+    member_token = state["key_detail_api"]["member_read"]
+    scoped = {**state, "org": fixture["org"]}
+    path = fixture["path"]
+    root = path + "teams/"
+    removed = root + fixture["extra"]["slug"] + "/"
+    retained = root + fixture["retained"]["slug"] + "/"
+    writer = release_bearer(attach["writer"])
+    denied = release_bearer(attach["denied_actor"])
+    client = session_check.Browser(base)
+    if phase == "return":
+        client.request(removed, 404, method="DELETE", headers=writer)
+        client.request(retained, 404, method="DELETE", headers=writer)
+        assert json.loads(request(root, headers=release_bearer(token))) == []
+        for transport, event_id, marker in fixture["events"]:
+            assert read_wire_capture_reference(scoped, fixture, transport, event_id, marker) == event_id
+    else:
+        if phase == "candidate":
+            client.request(removed, 404, method="DELETE", headers=writer)
+            for transport, event_id, marker in fixture["events"]:
+                assert read_wire_capture_candidate(fixture, transport, event_id, marker) == event_id
+        assert project_rest_document(path, member_token)["isMember"] is True
+        action = removed if phase == "reference" else retained
+        client.request(action, 403, method="DELETE",
+                       headers=release_bearer(state["deploy_api"]["tokens"]["project:admin"]))
+        client.request(action, 403, method="DELETE", headers=denied)
+        client.request(attach["role_root"] + attach["outside_team"] + "/", 403, method="DELETE", headers=denied)
+        client.request(root + attach["initial"]["slug"] + "/", 404, method="DELETE", headers=writer)
+        client.request(root + attach["outside_team"] + "/", 404, method="DELETE", headers=writer)
+
+        updated = client.document(action, 200, method="DELETE", headers=writer)
+        assert updated.pop("teams") == ([fixture["retained"]] if phase == "reference" else [])
+        expected = project_rest_document(path, token)
+        expected.pop("organization")
+        assert_project_rest_document(updated, expected)
+        client.request(action, 404, method="DELETE", headers=writer)
+        if phase == "candidate":
+            record_project_api_event(scoped, fixture, phase, "project-team-detach-candidate")
+
+    assert project_rest_document(path, member_token)["isMember"] is (phase == "reference")
+    keys = json.loads(request(path + "keys/", headers=release_bearer(token)))
+    assert [key["dsn"]["public"] for key in keys] == [fixture["dsn"]]
+    verify_wire_capture_totals(scoped, fixture, phase)
+    print(f"REST project team removal in {phase} preserved the DSN and events with updated membership.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -4326,6 +4391,7 @@ if phase == "reference":
     verify_project_detail_read(state, "reference")
     verify_project_metadata_update(state, "reference")
     verify_project_team_attach(state, "reference")
+    verify_project_team_detach(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -4410,6 +4476,7 @@ elif phase == "candidate":
     verify_project_detail_read(state, "candidate")
     verify_project_metadata_update(state, "candidate")
     verify_project_team_attach(state, "candidate")
+    verify_project_team_detach(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4485,6 +4552,7 @@ elif phase == "return":
     verify_project_detail_read(state, "return")
     verify_project_metadata_update(state, "return")
     verify_project_team_attach(state, "return")
+    verify_project_team_detach(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

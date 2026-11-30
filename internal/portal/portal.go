@@ -100,7 +100,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.sharedAccounts = shared
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
 		mux.HandleFunc("PUT /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
-		mux.HandleFunc("POST /api/0/projects/{organization}/{project}/teams/{team}/{$}", p.attachProjectTeamAPI)
+		mux.HandleFunc("POST /api/0/projects/{organization}/{project}/teams/{team}/{$}", p.projectTeamAPI)
+		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/teams/{team}/{$}", p.projectTeamAPI)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
 		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{$}", p.projectKeyCatalogAPI)
