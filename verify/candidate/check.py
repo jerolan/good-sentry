@@ -151,6 +151,20 @@ def verify_browser_occurrences(project, ids):
         print(f"Native browser SDK {kind}: {event_id}")
 
 
+def verify_native_reports(project, ids):
+    events = inspect(project)
+    for mode, event_id in ids.items():
+        event_path = events[event_id]
+        issue = event_path.split("/events/", 1)[0]
+        articles = re.findall(r'<article class="user-report">(.*?)</article>',
+                              html.unescape(get(issue)), flags=re.DOTALL)
+        expected = f"goodsentry feedback native {mode}"
+        report = next((entry for entry in articles if expected in entry and f'href="{event_path}"' in entry), None)
+        assert report, f"Native {mode} report missing for {event_id}"
+        assert "Local Reporter" in report and "reporter@example.com" in report
+        print(f"Native {mode} feedback: {event_id}")
+
+
 def receiver_attempts():
     with opener.open("http://127.0.0.1:" + env["RECEIVER_PORT"] + "/inspect", timeout=3) as response:
         return json.load(response) or []
@@ -233,14 +247,23 @@ if phase == "create":
                    env={**os.environ, "CSP_REPORT_URL": reporting_url.group(0)}, check=True, timeout=15)
     csp_id = verify_csp_occurrence(stackless_project)
     browser_ids = json.loads(subprocess.check_output(
-        ["python3", legacy_fixture.with_name("browser_sdk.py"), "native"],
+        ["python3", "-B", legacy_fixture.with_name("browser_sdk.py"), "native"],
         text=True,
         env={**os.environ, "SENTRY_DSN": project_dsn(stackless_project)},
         timeout=65,
     ))
     verify_browser_occurrences(stackless_project, browser_ids)
+    report_ids = {}
+    for mode in ("legacy", "modern", "embed"):
+        dsn = project_dsn(stackless_project)
+        associated = subprocess.check_output([fixture], text=True, timeout=30,
+                                             env={**os.environ, "SENTRY_DSN": dsn}).strip()
+        subprocess.run(["python3", "-B", legacy_fixture.with_name("feedback_submit.py"), mode, associated, "native"],
+                       check=True, timeout=15, env={**os.environ, "SENTRY_DSN": dsn})
+        report_ids[mode] = associated
+    verify_native_reports(stackless_project, report_ids)
     state = {"projects": projects, "ids": ids, "stackless_project": stackless_project,
-             "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids}
+             "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
     verify_legacy_occurrence(stackless_project, legacy_id)
@@ -254,5 +277,6 @@ elif phase == "verify":
     verify_legacy_occurrence(state["stackless_project"], state["legacy_id"])
     assert verify_csp_occurrence(state["stackless_project"]) == state["csp_id"]
     verify_browser_occurrences(state["stackless_project"], state["browser_ids"])
+    verify_native_reports(state["stackless_project"], state["report_ids"])
 else:
     raise SystemExit("Unknown phase")

@@ -119,7 +119,7 @@ def read_glitchtip(state, event_id):
 
 def send_browser_events(state, marker):
     return json.loads(subprocess.check_output([
-        "python3", repo / "verify/fixtures/browser_sdk.py", marker,
+        "python3", "-B", repo / "verify/fixtures/browser_sdk.py", marker,
     ], text=True, env={**os.environ, "SENTRY_DSN": state["dsn"]}, timeout=65))
 
 
@@ -150,6 +150,45 @@ def read_browser_reference(state, ids, marker):
         assert crumb["message"] == "before browser capture" and crumb["data"]["step"] == 1
         request(f"/api/0/projects/{org}/control/events/{event_id}/", 404, headers=headers)
         print(f"GlitchTip browser SDK {marker} {kind}: {event_id}")
+
+
+report_modes = ("legacy", "modern", "embed")
+
+
+def send_reports(state, marker):
+    reports = {}
+    for mode in report_modes:
+        event_id = send_exception(state)
+        if marker == "reference":
+            read_glitchtip(state, event_id)
+        else:
+            read_candidate(state, event_id)
+        subprocess.run([
+            "python3", "-B", repo / "verify/fixtures/feedback_submit.py", mode, event_id, marker,
+        ], check=True, timeout=15, env={**os.environ, "SENTRY_DSN": state["dsn"]})
+        reports[mode] = event_id
+    return reports
+
+
+def read_reference_reports(state, events, marker):
+    org = state["org"]
+    headers = {"Authorization": "Bearer " + state["token"]}
+    for mode, event_id in events.items():
+        detail = json.loads(request(
+            f"/api/0/projects/{org}/{project_slug}/events/{event_id}/", headers=headers,
+        ))
+        issue = detail["groupID"]
+        path = f"/api/0/organizations/{org}/issues/{issue}/user-reports/"
+        expected = f"goodsentry feedback {marker} {mode}"
+        for _ in range(30):
+            reports = json.loads(request(path, headers=headers))
+            report = next((r for r in reports if r["event"]["eventId"] == event_id and r["comments"] == expected), None)
+            if report is not None:
+                break
+            time.sleep(1)
+        assert report, f"Missing {mode} feedback for {event_id}"
+        assert report["name"] == "Local Reporter" and report["email"] == "reporter@example.com"
+        print(f"GlitchTip feedback {marker} {mode}: {event_id}")
 
 
 def send_csp_report(state, marker):
@@ -199,7 +238,7 @@ def candidate_authorization():
     return {"Authorization": "Basic " + base64.b64encode(f"replacement:{password}".encode()).decode()}
 
 
-def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, browser_marker=None):
+def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, browser_marker=None, report=None):
     headers = candidate_authorization()
     project = f"/projects/{state['projects'][project_slug]}"
     home = request("/", headers=headers)
@@ -219,6 +258,11 @@ def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, bro
         if event_path not in issue_body:
             continue
         event_page = html.unescape(request(event_path, headers=headers))
+        if report:
+            reports = re.findall(r'<article class="user-report">(.*?)</article>', issue_body, flags=re.DOTALL)
+            entry = next((item for item in reports if report in item and f'href="{event_path}"' in item), None)
+            assert entry, f"Missing linked feedback for {event_id}"
+            assert "Local Reporter" in entry and "reporter@example.com" in entry
         if csp_marker:
             assert csp_title(csp_marker) in event_page
             assert f"https://app.example.test/csp/{csp_marker}" in event_page
@@ -255,6 +299,8 @@ if phase == "reference":
     state["csp_before"] = read_glitchtip_csp(state, "reference")
     state["browser_before"] = send_browser_events(state, "reference")
     read_browser_reference(state, state["browser_before"], "reference")
+    state["reports_before"] = send_reports(state, "reference")
+    read_reference_reports(state, state["reports_before"], "reference")
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -274,6 +320,11 @@ elif phase == "candidate":
     for label, events in (("reference", state["browser_before"]), ("candidate", state["browser_after"])):
         for kind, event_id in events.items():
             read_candidate(state, event_id, browser_kind=kind, browser_marker=label)
+    state["reports_after"] = send_reports(state, "candidate")
+    for label, events in (("reference", state["reports_before"]), ("candidate", state["reports_after"])):
+        for mode, event_id in events.items():
+            expected = f"goodsentry feedback {label} {mode}"
+            read_candidate(state, event_id, report=expected)
     state_path.write_text(json.dumps(state))
 elif phase == "return":
     state = json.loads(state_path.read_text())
@@ -286,5 +337,7 @@ elif phase == "return":
     assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
     read_browser_reference(state, state["browser_before"], "reference")
     read_browser_reference(state, state["browser_after"], "candidate")
+    read_reference_reports(state, state["reports_before"], "reference")
+    read_reference_reports(state, state["reports_after"], "candidate")
 else:
     raise SystemExit("Unknown replacement phase")

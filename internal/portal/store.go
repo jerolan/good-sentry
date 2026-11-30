@@ -23,6 +23,8 @@ type eventStore interface {
 	events(context.Context, int64, int64) ([]event, error)
 	event(context.Context, int64, int64, string) (event, error)
 	saveEvent(context.Context, int64, event) (int64, error)
+	userReports(context.Context, int64, int64) ([]userReport, error)
+	saveUserReport(context.Context, int64, userReport) error
 }
 
 type nativeStore struct {
@@ -72,6 +74,13 @@ func randomBytes(size int) []byte {
 	key := make([]byte, size)
 	rand.Read(key)
 	return key
+}
+
+func randomEventID() string {
+	id := randomBytes(16)
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	return hex.EncodeToString(id)
 }
 
 func (s *nativeStore) projects(ctx context.Context) ([]project, error) {

@@ -34,6 +34,7 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 		) AND to_regclass('issue_events_issueevent') IS NOT NULL
 		  AND to_regclass('issue_events_issueindex') IS NOT NULL
 		  AND to_regclass('issue_events_issuehash') IS NOT NULL
+		  AND to_regclass('issue_events_userreport') IS NOT NULL
 		  AND to_regclass('projects_projectkey') IS NOT NULL
 		  AND to_regclass('projects_projectcounter') IS NOT NULL`).Scan(&ready)
 	if err != nil {

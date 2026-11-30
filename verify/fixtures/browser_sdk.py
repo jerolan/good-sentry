@@ -4,15 +4,14 @@ from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import re
-import shutil
-import subprocess
 import sys
-from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
+
+
+from chromium import dump_dom
 
 
 SDK_URL = "https://browser.sentry-cdn.com/11.7.0/bundle.min.js"
@@ -22,13 +21,6 @@ assert dsn.scheme == "http" and dsn.hostname == "127.0.0.1" and dsn.port
 assert dsn.username and dsn.path[1:].isdecimal()
 marker, = sys.argv[1:]
 assert re.fullmatch(r"[a-z]+", marker)
-configured = os.environ.get("GOODSENTRY_TEST_CHROMIUM")
-cached = sorted((Path.home() / ".cache/ms-playwright").glob(
-    "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"
-))
-browser = configured or shutil.which("google-chrome") or shutil.which("chromium") or (cached[-1] if cached else None)
-assert browser, "Set GOODSENTRY_TEST_CHROMIUM to a Chromium executable"
-
 with urlopen(SDK_URL, timeout=20) as response:
     sdk = response.read(512_000)
 assert sha256(sdk).hexdigest() == SDK_SHA256, "Browser SDK bundle digest changed"
@@ -89,17 +81,13 @@ class FixturePage(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
 
-with ThreadingHTTPServer(("127.0.0.1", 0), FixturePage) as server, TemporaryDirectory() as profile:
+with ThreadingHTTPServer(("127.0.0.1", 0), FixturePage) as server:
     worker = Thread(target=server.serve_forever, daemon=True)
     worker.start()
     origin = f"http://127.0.0.1:{server.server_port}"
-    result = subprocess.run([
-        browser, "--headless", "--no-sandbox", "--disable-gpu", "--disable-background-networking",
-        "--no-first-run", f"--user-data-dir={profile}", "--dump-dom", "--virtual-time-budget=8000",
-        origin + "/",
-    ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=True, timeout=30)
+    dom = dump_dom(origin + "/")
     server.shutdown()
-    raw = re.search(r'<pre id="result">([^<]+)</pre>', result.stdout)
+    raw = re.search(r'<pre id="result">([^<]+)</pre>', dom)
     assert raw, "Browser fixture produced no SDK event IDs"
     ids = json.loads(unescape(raw.group(1)))
     assert set(ids) == {"exception", "message"}

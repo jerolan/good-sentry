@@ -1,7 +1,6 @@
 package portal
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -99,11 +98,8 @@ func parseCSPReport(payload []byte) (event, error) {
 		origin = blockedURL.Host
 	}
 	directive := strings.Replace(report.EffectiveDirective, "-src", "", 1)
-	id := randomBytes(16)
-	id[6] = id[6]&0x0f | 0x40
-	id[8] = id[8]&0x3f | 0x80
 	return event{
-		ID:      hex.EncodeToString(id),
+		ID:      randomEventID(),
 		Type:    "csp",
 		Message: fmt.Sprintf("Blocked '%s' from '%s'", directive, origin),
 		CSP: &cspReport{

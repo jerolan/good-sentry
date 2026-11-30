@@ -50,7 +50,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Agrupación, búsqueda y tendencias | Agrupar ocurrencias, buscar por texto o ID corto, filtrar por proyecto, tags, entorno y tiempo, y consultar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Pendiente |
 | Triaje de issues | Cambiar estado, asignar según roles, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente |
 | Comentarios y detalle | Añadir, editar y borrar comentarios. Navegar ocurrencias, examinar tags, contexto y stack, y consultar el JSON de un evento. [rutas web] · [eventos] | Detalle de una ocurrencia observado por API. [Corrida][prueba 7] | Pendiente |
-| Feedback | Enviar `user_report` o `feedback` con un SDK y consultar el reporte asociado al issue. [ingesta] · [eventos] | Pendiente | Pendiente |
+| Feedback | Enviar `user_report` o `feedback` y consultar el reporte asociado a una ocurrencia reciente. [ingesta] · [eventos] | Ambos formatos y asociación observados por API. [Corrida][prueba feedback] | Ambos formatos y el SDK moderno verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba feedback] |
 | Source maps y artefactos de navegador | Subir archivos de release o un artifact bundle y comprobar que un error identifica la ubicación original. [CLI] · [archivos] · [notas] | Pendiente | Pendiente |
 | Minidump y símbolos nativos | Enviar un minidump por endpoint o envelope, subir archivos de depuración admitidos y examinar un stack simbolizado. [notas] · [ingesta] · [símbolos] | Pendiente | Pendiente |
 | Releases | Crear, consultar y gestionar releases por proyecto u organización, asociar commits y repositorios, registrar deploys y navegar al error correspondiente. [CLI] · [releases] · [repositorios] | Pendiente | Pendiente |
@@ -81,7 +81,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Asistentes de SDK y CLI | Completar el intercambio de configuración del wizard y usar un CLI identificado para proyectos, releases, deploys y subida de artefactos. [CLI] · [wizard] | Pendiente | Pendiente |
 | MCP | Activar Streamable HTTP, autenticar por OAuth o token y consultar organizaciones, proyectos, issues, eventos, rendimiento, monitores y logs habilitados. [MCP] · [servidor MCP] | Pendiente | Pendiente |
 | Importador opcional | Importar desde el origen compatible documentado y comprobar organización, proyectos y objetos que el importador soporta. Es una herramienta independiente del reemplazo sobre la misma base. [importador] | Pendiente | Pendiente |
-| Página de error integrada | Mostrar el formulario embebido de un evento y enviar un reporte que aparezca en el issue del proyecto. [API embed] | Pendiente | Pendiente |
+| Página de error integrada | Mostrar el formulario embebido de un evento y enviar un reporte que aparezca en el issue del proyecto. [API embed] | Formulario y envío ejecutados en Chromium. [Corrida][prueba feedback] | Formulario, confirmación y reporte asociado verificados en Chromium y al alternar sobre la misma base. [Corrida][prueba feedback] |
 | Retención y consulta histórica | Configurar retención y archivo en almacenamiento compatible. Registrar datos de prueba y consultar datos retenidos o archivados. [Instalación] · [Archivo] | Pendiente | Pendiente |
 | Administración de instancia | Arrancar y migrar con PostgreSQL, comprobar salud y versión, usar la administración Django cuando está habilitada y consultar métricas de instancia si se habilitaron. [Instalación] · [rutas HTTP] | Arranque, migraciones, salud y versión observados. [Corrida][prueba 7] | Pendiente |
 
@@ -101,6 +101,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba feedback]: ../verify/replacement/feedback-evidence.md
 [#34]: https://github.com/jerolan/good-sentry/issues/34
 [configuración de instancia]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/settings.py
 [administración de proyectos]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/admin.py

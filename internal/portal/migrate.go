@@ -29,6 +29,20 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 			{1, initialSchema}, {2, "ALTER TABLE projects ADD COLUMN webhook_url text NOT NULL DEFAULT ''"},
 			{3, "ALTER TABLE events ADD COLUMN csp_report jsonb"},
 			{4, "ALTER TABLE events ADD COLUMN event_details jsonb"},
+			{5, `
+				CREATE TABLE user_reports (
+					project_id bigint NOT NULL REFERENCES projects (id),
+					event_id text NOT NULL,
+					issue_id bigint,
+					name text NOT NULL,
+					email text NOT NULL,
+					comments text NOT NULL,
+					created_at timestamptz NOT NULL DEFAULT now(),
+					PRIMARY KEY (project_id, event_id),
+					FOREIGN KEY (project_id, issue_id) REFERENCES issues (project_id, id)
+				);
+				CREATE INDEX user_reports_issue ON user_reports (project_id, issue_id, created_at DESC);
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -52,5 +66,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 4").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 5").Scan(&version)
 }

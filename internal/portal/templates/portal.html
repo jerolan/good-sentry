@@ -251,6 +251,20 @@
               </div>
             {{end}}
           </section>
+          {{if .Reports}}
+          <section class="card detail-card" aria-labelledby="reports-heading">
+            <h2 id="reports-heading">User feedback</h2>
+            {{$projectID := .Project.ID}}
+            {{$issueID := .Issue.ID}}
+            {{range .Reports}}
+            <article class="user-report">
+              <p><strong>{{.Name}}</strong> {{.Email}}</p>
+              <p class="message">{{.Comments}}</p>
+              <p><a href="/projects/{{$projectID}}/issues/{{$issueID}}/events/{{.EventID}}">View reported event</a></p>
+            </article>
+            {{end}}
+          </section>
+          {{end}}
         </main>
       </div>
     </div>

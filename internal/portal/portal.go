@@ -98,6 +98,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.ingest(w, r, legacyStoreTransport)
 	})
 	mux.HandleFunc("POST /api/{project}/security/{$}", p.captureCSP)
+	mux.HandleFunc("GET "+feedbackWidgetPath+"{$}", p.embedFeedback)
+	mux.HandleFunc("POST "+feedbackWidgetPath+"{$}", p.embedFeedback)
 	mux.Handle("/", http.NewCrossOriginProtection().Handler(p.authenticate(operator)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -233,11 +235,17 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list occurrences", err)
 		return
 	}
+	reports, err := p.userReports(r.Context(), projectID, issueID)
+	if err != nil {
+		readError(w, r, "read feedback", err)
+		return
+	}
 	render(w, "issue", struct {
 		Project project
 		Issue   issue
 		Events  []event
-	}{selectedProject, selectedIssue, events})
+		Reports []userReport
+	}{selectedProject, selectedIssue, events, reports})
 }
 
 func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {
@@ -299,12 +307,12 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 		return
 	}
 	payload, err := readIngestPayload(w, r)
-	var occurrence event
+	var captured envelopeCapture
 	if err == nil {
 		if transport == legacyStoreTransport {
-			occurrence, err = parseEvent(payload)
+			captured.Event, err = parseEvent(payload)
 		} else {
-			occurrence, err = parseEnvelope(payload)
+			captured, err = parseEnvelope(payload)
 		}
 	}
 	switch {
@@ -314,16 +322,26 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 	case err != nil:
 		http.Error(w, err.Error(), invalidPayload)
-	case occurrence.ID == "":
+	case captured.Event.ID == "" && len(captured.Reports) == 0:
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		issueID, err := p.saveEvent(r.Context(), projectID, occurrence)
-		if err != nil {
-			readError(w, r, "save occurrence", err)
-			return
+		occurrence := captured.Event
+		var issueID int64
+		if occurrence.ID != "" {
+			issueID, err = p.saveEvent(r.Context(), projectID, occurrence)
+			if err != nil {
+				readError(w, r, "save occurrence", err)
+				return
+			}
+			if issueID != 0 && selectedProject.WebhookURL != "" {
+				sendWebhook(selectedProject.WebhookURL, projectID, issueID, occurrence.ID)
+			}
 		}
-		if issueID != 0 && selectedProject.WebhookURL != "" {
-			sendWebhook(selectedProject.WebhookURL, projectID, issueID, occurrence.ID)
+		for _, report := range captured.Reports {
+			if err := p.saveUserReport(r.Context(), projectID, report); err != nil {
+				readError(w, r, "save feedback", err)
+				return
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if transport == legacyStoreTransport {
@@ -335,8 +353,15 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 			w.Write([]byte(`{"event_id":"` + occurrence.ID + `"}`))
 			return
 		}
+		if occurrence.ID != "" {
+			captured.ID = occurrence.ID
+		}
+		if captured.ID == "" {
+			w.Write([]byte(`{"id":null}`))
+			return
+		}
 		// Validation restricts the event ID to hexadecimal characters.
-		w.Write([]byte(`{"id":"` + occurrence.ID + `"}`))
+		w.Write([]byte(`{"id":"` + captured.ID + `"}`))
 	}
 }
 

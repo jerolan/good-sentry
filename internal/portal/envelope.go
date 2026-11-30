@@ -70,17 +70,26 @@ func envelopeReadError(err error) error {
 	return errInvalidEnvelope
 }
 
+type envelopeCapture struct {
+	ID      string
+	Event   event
+	Reports []userReport
+}
+
 // parseEnvelope consumes length-delimited items as bytes; only lengthless items
 // use newlines as payload delimiters.
-func parseEnvelope(payload []byte) (event, error) {
+func parseEnvelope(payload []byte) (envelopeCapture, error) {
 	var header struct {
 		ID string `json:"event_id"`
 	}
 	line, remaining, _ := cutLine(payload)
 	if json.Unmarshal(line, &header) != nil || len(line) == 0 || line[0] != '{' {
-		return event{}, errInvalidEnvelope
+		return envelopeCapture{}, errInvalidEnvelope
 	}
-	var captured event
+	var captured envelopeCapture
+	if validEventID(header.ID) {
+		captured.ID = strings.ToLower(header.ID)
+	}
 	for len(remaining) > 0 {
 		var item struct {
 			Type   string `json:"type"`
@@ -89,7 +98,7 @@ func parseEnvelope(payload []byte) (event, error) {
 		var found bool
 		line, remaining, found = cutLine(remaining)
 		if !found || json.Unmarshal(line, &item) != nil || item.Type == "" {
-			return event{}, errInvalidEnvelope
+			return envelopeCapture{}, errInvalidEnvelope
 		}
 		var content []byte
 		if item.Length == nil {
@@ -97,26 +106,32 @@ func parseEnvelope(payload []byte) (event, error) {
 		} else {
 			n := *item.Length
 			if n < 0 || n > len(remaining) {
-				return event{}, errInvalidEnvelope
+				return envelopeCapture{}, errInvalidEnvelope
 			}
 			content, remaining = remaining[:n], remaining[n:]
 			if len(remaining) > 0 {
 				if remaining[0] != '\n' {
-					return event{}, errInvalidEnvelope
+					return envelopeCapture{}, errInvalidEnvelope
 				}
 				remaining = remaining[1:]
 			}
 		}
-		if item.Type != "event" {
-			continue
-		}
-		if captured.ID != "" {
-			return event{}, errInvalidEnvelope
-		}
-		var err error
-		captured, err = parseEvent(content)
-		if err != nil || (header.ID != "" && strings.ToLower(header.ID) != captured.ID) {
-			return event{}, errInvalidEnvelope
+		switch item.Type {
+		case "feedback", "user_report":
+			report, err := parseUserReport(item.Type, content)
+			if err != nil {
+				return envelopeCapture{}, err
+			}
+			captured.Reports = append(captured.Reports, report)
+		case "event":
+			if captured.Event.ID != "" {
+				return envelopeCapture{}, errInvalidEnvelope
+			}
+			occurrence, err := parseEvent(content)
+			if err != nil || (header.ID != "" && strings.ToLower(header.ID) != occurrence.ID) {
+				return envelopeCapture{}, errInvalidEnvelope
+			}
+			captured.Event = occurrence
 		}
 	}
 	return captured, nil
