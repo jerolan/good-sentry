@@ -30,7 +30,7 @@ class Links(HTMLParser):
                 self.links.append(value)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fixtures"))
-from ingest_wire import send_ingest
+from ingest_wire import COMPRESSION_FORMATS, send_ingest
 
 phase, env_file, fixture, state_file = sys.argv[1:]
 with open(env_file, encoding="utf-8") as f:
@@ -745,34 +745,35 @@ def verify_csp_occurrence(project):
     raise AssertionError("CSP report is missing from the project")
 
 
-def capture_native_deflate(project, security_url):
+def capture_native_compressed(project, security_url):
     fixture = {"dsn": project_dsn(project), "security_url": security_url}
     events = {}
-    for transport in ("envelope", "store", "security"):
-        for encoding in ("zlib", "raw"):
-            marker = "nativedeflate" + transport + encoding
-            event_id, status, _, _ = send_ingest(fixture, transport, marker, encoding)
-            assert 200 <= status < 300, (transport, encoding, status)
-            if transport == "security":
-                event_id = next(
-                    captured for captured, path in inspect(project).items()
-                    if f"https://{marker}.assets.example.test/theme.css" in get(path)
-                )
-            events[marker] = event_id
-        _, status, _, _ = send_ingest(fixture, transport, "nativeinvalid" + transport, "invalid")
-        assert status == 400, (transport, status)
+    for codec, formats in COMPRESSION_FORMATS.items():
+        for transport in ("envelope", "store", "security"):
+            for encoding in formats:
+                marker = "nativewire" + transport + encoding
+                event_id, status, _, _ = send_ingest(fixture, transport, marker, encoding)
+                assert status == (201 if transport == "security" else 200), (transport, encoding, status)
+                if transport == "security":
+                    event_id = next(
+                        captured for captured, path in inspect(project).items()
+                        if f"https://{marker}.assets.example.test/theme.css" in get(path)
+                    )
+                events[marker] = event_id
+            _, status, _, _ = send_ingest(fixture, transport, "nativeinvalid" + transport + codec, "invalid-" + codec)
+            assert status == 400, (transport, codec, status)
     assert "nativeinvalid" not in get(project)
     return events
 
 
-def verify_native_deflate(project, events):
+def verify_native_compressed(project, events):
     occurrences = inspect(project)
     for marker, event_id in events.items():
         page = get(occurrences[event_id])
         expected = (f"https://{marker}.assets.example.test/theme.css"
                     if "security" in marker else "local wire " + marker)
         assert expected in page
-    print("Native envelope, store and CSP captures survived wrapped and raw deflate and restart.")
+    print("Native envelope, store and CSP captures survived wrapped deflate, raw deflate, Brotli, and restart.")
 
 
 def verify_native_frame_search(project, control, ids):
@@ -921,8 +922,8 @@ if phase == "create":
                    env={**os.environ, "CSP_REPORT_URL": reporting_url.group(0),
                         "GOODSENTRY_CSP_POLICY_FIXTURE": "1"}, check=True, timeout=15)
     csp_id = verify_csp_occurrence(stackless_project)
-    deflate_ids = capture_native_deflate(stackless_project, reporting_url.group(0))
-    verify_native_deflate(stackless_project, deflate_ids)
+    compressed_ids = capture_native_compressed(stackless_project, reporting_url.group(0))
+    verify_native_compressed(stackless_project, compressed_ids)
     browser_ids = json.loads(subprocess.check_output(
         ["python3", "-B", legacy_fixture.with_name("browser_sdk.py"), "native"],
         text=True,
@@ -970,7 +971,7 @@ if phase == "create":
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
     state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "named_resolution": named_resolution, "next_resolution": next_resolution, "release": release, "manual_release": manual, "deployment": deployment, "commits": commits, "repository": repository, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
-             "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids, "frame_ids": frame_ids, "frame_search_ids": frame_search_ids, "deflate_ids": deflate_ids}
+             "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids, "frame_ids": frame_ids, "frame_search_ids": frame_search_ids, "compressed_ids": compressed_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
     observe_native_short_id(stackless_project, stackless_id)
@@ -988,7 +989,7 @@ elif phase == "verify":
     verify_browser_occurrences(state["stackless_project"], state["browser_ids"])
     verify_native_frame_scrub(state["stackless_project"], state["frame_ids"])
     verify_native_frame_search(state["stackless_project"], state["projects"][1], state["frame_search_ids"])
-    verify_native_deflate(state["stackless_project"], state["deflate_ids"])
+    verify_native_compressed(state["stackless_project"], state["compressed_ids"])
     verify_native_reports(state["stackless_project"], state["report_ids"])
     verify_native_rotation(state["rotation"])
     verify_native_environment(state["environment"])

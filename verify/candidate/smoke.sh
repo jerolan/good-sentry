@@ -52,6 +52,8 @@ if [[ -z "$fixture" ]]; then
 fi
 [[ -x "$fixture" ]] || { echo "Fixture must be an executable binary" >&2; exit 1; }
 fixture="$(realpath "$fixture")"
+export GOODSENTRY_BROTLI_FIXTURE="$run/brotli"
+(cd "$root" && GOWORK=off go build -mod=readonly -trimpath -o "$GOODSENTRY_BROTLI_FIXTURE" ./verify/fixtures/brotli)
 CGO_ENABLED=0 go build -trimpath -o "$run/receiver" "$root/verify/webhook/receiver.go"
 chmod 755 "$run/receiver"
 printf "services:\n  receiver:\n    image: %s\n    entrypoint: [/receiver]\n    volumes: [\"%s:/receiver:ro\"]\n    ports: [\"127.0.0.1:%s:8090\"]\n" "$image" "$run/receiver" "$(sed -n 's/^RECEIVER_PORT=//p' "$run/env")" > "$run/receiver.yaml"
@@ -69,8 +71,8 @@ compose run --rm --no-deps app migrate
 compose run --rm --no-deps app migrate
 compose up -d --no-deps app receiver
 check_image
-python3 "$here/check.py" create "$run/env" "$fixture" "$run/state.json"
+python3 -B "$here/check.py" create "$run/env" "$fixture" "$run/state.json"
 compose restart app
 check_image
-python3 "$here/check.py" verify "$run/env" "$fixture" "$run/state.json"
+python3 -B "$here/check.py" verify "$run/env" "$fixture" "$run/state.json"
 echo "Candidate public functional smoke passed."

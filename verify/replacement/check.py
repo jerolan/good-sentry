@@ -26,7 +26,7 @@ run = Path(run)
 scratch = Path(scratch)
 repo = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo / "verify/fixtures"))
-from ingest_wire import send_ingest
+from ingest_wire import COMPRESSION_FORMATS, send_ingest
 cookies = CookieJar()
 http = build_opener(ProxyHandler({}), HTTPCookieProcessor(cookies))
 project_name = "Synthetic Backend"
@@ -3531,7 +3531,7 @@ def verify_hard_pause(state, phase):
     print(f"Hard pause preserved prior records and allowed the active control project in {phase}.")
 
 
-def read_deflate_reference(state, fixture, transport, event_id, marker):
+def read_compressed_reference(state, fixture, transport, event_id, marker):
     if transport == "security":
         return read_glitchtip_csp(state, marker, fixture["slug"])
     grouping_reference_event(state, fixture, event_id)
@@ -3542,7 +3542,7 @@ def read_deflate_reference(state, fixture, transport, event_id, marker):
     return event_id
 
 
-def read_deflate_candidate(fixture, transport, event_id, marker):
+def read_compressed_candidate(fixture, transport, event_id, marker):
     root = f"/projects/{fixture['id']}"
     title = csp_title(marker) if transport == "security" else "local wire " + marker
     headers = candidate_authorization()
@@ -3562,49 +3562,62 @@ def read_deflate_candidate(fixture, transport, event_id, marker):
     return ids[0]
 
 
-def verify_deflate_roundtrip(state, phase):
+def verify_compressed_totals(state, fixture, phase):
+    expected = {event_id for _, event_id, _ in fixture["events"]}
+    if phase == "candidate":
+        issues = grouping_candidate_issues(fixture)
+        assert set().union(*issues.values()) == expected
+        return
+    path = f"/api/0/projects/{state['org']}/{fixture['slug']}/issues/"
+    issues = json.loads(request(path, headers=release_bearer(state["token"])))
+    assert len(issues) == len(expected) and all(int(issue["count"]) == 1 for issue in issues)
+
+
+def verify_compressed_roundtrip(state, phase):
+    for codec, formats in COMPRESSION_FORMATS.items():
+        verify_compressed_codec(state, phase, codec, formats)
+
+
+def verify_compressed_codec(state, phase, codec, formats):
     if phase == "reference":
-        state["deflate"] = hard_pause_fixture_project(state["org"], "backend", "deflate-wire")
-        state["deflate"]["formats"] = {}
-        state["deflate"]["events"] = []
-    fixture = state["deflate"]
+        state[codec] = hard_pause_fixture_project(state["org"], "backend", codec + "-wire")
+        state[codec]["statuses"] = {}
+        state[codec]["events"] = []
+    fixture = state[codec]
 
     if phase == "return":
         for transport, event_id, marker in fixture["events"]:
-            assert read_deflate_reference(state, fixture, transport, event_id, marker) == event_id
-        print("GlitchTip read both generations of deflate captures after switching back.")
+            assert read_compressed_reference(state, fixture, transport, event_id, marker) == event_id
+        verify_compressed_totals(state, fixture, phase)
+        print(f"GlitchTip read both generations of {codec} captures after switching back.")
         return
 
     if phase == "candidate":
         for transport, event_id, marker in fixture["events"]:
-            assert read_deflate_candidate(fixture, transport, event_id, marker) == event_id
+            assert read_compressed_candidate(fixture, transport, event_id, marker) == event_id
     statuses = {}
     for transport in ("envelope", "store", "security"):
-        for encoding in ("zlib", "raw", "invalid"):
-            # CSP titles expose marker hostnames and the shared fixture accepts alphabetic markers.
-            marker = "deflate" + phase + transport + encoding
+        for encoding in (*formats, "invalid-" + codec):
+            marker = "wire" + phase + transport + encoding
             event_id, status, _, _ = send_ingest(fixture, transport, marker, encoding)
             statuses[f"{transport}/{encoding}"] = status
             if phase == "reference":
-                print(f"Pinned deflate {transport}/{encoding}: HTTP {status}")
+                print(f"Pinned {codec} {transport}/{encoding}: HTTP {status}")
             if phase == "candidate":
-                assert status == fixture["formats"][f"{transport}/{encoding}"], (transport, encoding, status)
-            if 200 <= status < 300:
-                assert encoding != "invalid"
+                assert status == fixture["statuses"][f"{transport}/{encoding}"], (transport, encoding, status)
+            if encoding in formats:
+                assert status == (201 if transport == "security" else 200), (transport, encoding, status)
                 if phase == "reference":
-                    observed = read_deflate_reference(state, fixture, transport, event_id, marker)
+                    observed = read_compressed_reference(state, fixture, transport, event_id, marker)
                 else:
-                    observed = read_deflate_candidate(fixture, transport, event_id, marker)
+                    observed = read_compressed_candidate(fixture, transport, event_id, marker)
                 fixture["events"].append([transport, observed, marker])
             else:
-                assert encoding != "zlib" and status in (400, 415, 422), (transport, encoding, status)
-                if phase == "candidate":
-                    page = html.unescape(request(f"/projects/{fixture['id']}", headers=candidate_authorization()))
-                    title = csp_title(marker) if transport == "security" else "local wire " + marker
-                    assert title not in page
+                assert status == 400, (transport, encoding, status)
     if phase == "reference":
-        fixture["formats"] = statuses
-    print(f"Deflate wire outcomes in {phase}: {statuses}")
+        fixture["statuses"] = statuses
+    verify_compressed_totals(state, fixture, phase)
+    print(f"{codec} wire outcomes in {phase}: {statuses}")
 
 
 state_path = scratch / "state.json"
@@ -3639,7 +3652,7 @@ if phase == "reference":
     verify_frame_policy_roundtrip(state, "reference")
     verify_frame_search(state, "reference")
     verify_hard_pause(state, "reference")
-    verify_deflate_roundtrip(state, "reference")
+    verify_compressed_roundtrip(state, "reference")
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3694,7 +3707,7 @@ elif phase == "candidate":
     verify_frame_policy_roundtrip(state, "candidate")
     verify_frame_search(state, "candidate")
     verify_hard_pause(state, "candidate")
-    verify_deflate_roundtrip(state, "candidate")
+    verify_compressed_roundtrip(state, "candidate")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
     by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
@@ -3790,7 +3803,7 @@ elif phase == "return":
     verify_frame_policy_roundtrip(state, "return")
     verify_frame_search(state, "return")
     verify_hard_pause(state, "return")
-    verify_deflate_roundtrip(state, "return")
+    verify_compressed_roundtrip(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)

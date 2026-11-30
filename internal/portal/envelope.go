@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/andybalholm/brotli"
 )
 
 const (
@@ -23,6 +25,7 @@ var (
 	errInvalidEnvelope = errors.New("invalid envelope")
 	errEnvelopeTooBig  = errors.New("envelope is too large")
 	errDeflateBody     = errors.New("invalid deflate body")
+	errBrotliBody      = errors.New("invalid Brotli body")
 	errContentEncoding = errors.New("unsupported content encoding")
 )
 
@@ -55,6 +58,15 @@ func readIngestPayload(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 		body = decoded
 	case "deflate":
 		return readDeflatePayload(body)
+	case "br":
+		payload, err := readBoundedPayload(brotli.NewReader(body))
+		if err == nil {
+			return payload, nil
+		}
+		if envelopeReadError(err) == errEnvelopeTooBig {
+			return nil, errEnvelopeTooBig
+		}
+		return nil, errBrotliBody
 	default:
 		return nil, errContentEncoding
 	}

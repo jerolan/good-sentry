@@ -55,7 +55,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Ingesta legacy por store | Recibir excepciones JSON planas y gzip por `store`, devolver el ID y rechazar un reintento duplicado. [ingesta] | JSON y gzip observados con el mismo proyecto y DSN. [Corrida][prueba store] | Ambas variantes verificadas en el reemplazo y JSON plano en base propia. [Corrida][prueba store] |
 | Pausa completa de ingesta | Respetar la pausa de organización o una tasa de 100 en proyecto u organización. [ingesta] · [proyectos] | Envelope, store y CSP retornaron 429 y Retry-After de 600 s. [Corrida][prueba pausa ingesta] | Respuestas, ausencia de nuevas ocurrencias, lecturas anteriores y proyecto de control verificados sobre la misma base. [Corrida][prueba pausa ingesta] · [#75] |
 | Ingesta con deflate | Recibir envelope, store y CSP comprimidos con deflate envuelto en zlib o crudo. [ingesta] | Ambas formas aceptadas, flujos inválidos rechazados con 400. [Corrida][prueba deflate] | Ocurrencias consultadas en nativo y en ambos sentidos sobre la misma base, URL y DSN. [Corrida][prueba deflate] · [#76] |
-| Límites y claves de ingesta | Aplicar cuotas por clave, tasas parciales y límites de cuerpo, incluidas las codificaciones br y zstd que admite la referencia. [ingesta] · [proyectos] | Pendiente | Pendiente |
+| Ingesta con Brotli | Recibir envelope, store y CSP con la codificación HTTP br. [ingesta] | HTTP 200 en envelope y store, 201 en CSP y 400 con un flujo malformado. [Corrida][prueba Brotli] | Las ocurrencias esperadas conservaron su ID tras reiniciar y después de alternar los servicios sobre la misma base, URL y DSN. [Corrida][prueba Brotli] · [#77] |
+| Límites y claves de ingesta | Aplicar cuotas por clave, tasas parciales y límites de cuerpo. Admitir también la codificación zstd de la referencia. [ingesta] · [proyectos] | Pendiente | Pendiente · [#33] |
 | Anonimización y depuración de datos | Aplicar reglas de instancia y proyecto a las demás secciones de la telemetría y consultar el resultado depurado en interfaces autenticadas. [configuración de instancia] · [administración de proyectos] | Pendiente | Pendiente · [#34] |
 | CSP y reportes de seguridad del navegador | Configurar la URL del proyecto en `report-uri` y consultar el informe CSP. [CSP] · [ingesta] | Reporte `application/csp-report` y campos observados por API. [Corrida][prueba CSP] | URL, reporte de Chromium y lectura verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba CSP] |
 | Agrupación de errores Go | Mantener el issue al recibir de nuevo la misma excepción con el mismo DSN, separar una excepción distinta e ignorar el reintento del mismo ID. [Errores] · [eventos] | Agrupación predeterminada y excepción distinta observadas. [Corrida][prueba agrupación] | ID y recuento verificados con cada servicio como primer escritor. [Corrida][prueba agrupación] · [#39] |
@@ -216,6 +217,9 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba búsqueda frames]: ../verify/replacement/issue-frame-search-evidence.md
 [prueba pausa ingesta]: ../verify/replacement/ingest-hard-pause-evidence.md
 [prueba deflate]: ../verify/replacement/ingest-deflate-evidence.md
+[prueba Brotli]: ../verify/replacement/ingest-brotli-evidence.md
+[#77]: https://github.com/jerolan/good-sentry/issues/77
+[#33]: https://github.com/jerolan/good-sentry/issues/33
 [filtros de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/services.py
 [#41]: https://github.com/jerolan/good-sentry/issues/41
 [prueba ID corto]: ../verify/replacement/short-id-evidence.md
