@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -18,9 +20,9 @@ import (
 )
 
 const (
-	maxRequestBytes        = 15 << 20
-	maxDecodedPayloadBytes = 5 << 20
-	maxZstdWindow          = 8 << 20
+	defaultIngestRequestBytes = 15 << 20
+	defaultIngestDecodedBytes = 5 << 20
+	maxZstdWindow             = 8 << 20
 )
 
 var (
@@ -32,6 +34,33 @@ var (
 	errZstdBody             = errors.New("invalid Zstandard body")
 	errContentEncoding      = errors.New("unsupported content encoding")
 )
+
+// IngestLimits bounds request bodies and the output of supported decoders.
+type IngestLimits struct {
+	requestBytes int64
+	decodedBytes int64
+}
+
+// ParseIngestLimits reads the installation's wire and decoded byte limits.
+func ParseIngestLimits(requestValue, decodedValue string) (IngestLimits, error) {
+	limits := IngestLimits{decodedBytes: defaultIngestDecodedBytes}
+	if decodedValue != "" {
+		value, err := strconv.ParseInt(strings.TrimSpace(decodedValue), 10, 64)
+		if err != nil || value < 0 || value > math.MaxInt64-(1<<20) {
+			return IngestLimits{}, errors.New("GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE must be a non-negative byte count within the supported integer range")
+		}
+		limits.decodedBytes = value
+	}
+	limits.requestBytes = max(defaultIngestRequestBytes, limits.decodedBytes+(1<<20))
+	if requestValue != "" {
+		value, err := strconv.ParseInt(strings.TrimSpace(requestValue), 10, 64)
+		if err != nil || value < 0 {
+			return IngestLimits{}, errors.New("DATA_UPLOAD_MAX_MEMORY_SIZE must be a non-negative byte count within the supported integer range")
+		}
+		limits.requestBytes = value
+	}
+	return limits, nil
+}
 
 func ingestKey(r *http.Request) string {
 	if key := r.URL.Query().Get("sentry_key"); key != "" {
@@ -49,12 +78,12 @@ func ingestKey(r *http.Request) string {
 	return ""
 }
 
-func readIngestPayload(w http.ResponseWriter, r *http.Request, transport ingestTransport) ([]byte, error) {
+func (limits IngestLimits) readIngestPayload(w http.ResponseWriter, r *http.Request, transport ingestTransport) ([]byte, error) {
 	encoding := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding")))
 	if encoding == "" || encoding == "identity" {
-		limit := int64(maxRequestBytes)
+		limit := limits.requestBytes
 		if transport == envelopeTransport {
-			limit = maxDecodedPayloadBytes
+			limit = min(limit, limits.decodedBytes)
 		}
 		payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
@@ -63,7 +92,7 @@ func readIngestPayload(w http.ResponseWriter, r *http.Request, transport ingestT
 		return payload, nil
 	}
 
-	var body io.Reader = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+	var body io.Reader = http.MaxBytesReader(w, r.Body, limits.requestBytes)
 	switch encoding {
 	case "gzip":
 		decoded, err := gzip.NewReader(body)
@@ -73,9 +102,9 @@ func readIngestPayload(w http.ResponseWriter, r *http.Request, transport ingestT
 		defer decoded.Close()
 		body = decoded
 	case "deflate":
-		return readDeflatePayload(body)
+		return readDeflatePayload(body, limits.decodedBytes)
 	case "br":
-		payload, err := readBoundedPayload(brotli.NewReader(body))
+		payload, err := readBoundedPayload(brotli.NewReader(body), limits.decodedBytes)
 		return payload, compressedReadError(err, errBrotliBody)
 	case "zstd":
 		decoded, err := zstd.NewReader(body, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxZstdWindow))
@@ -83,19 +112,19 @@ func readIngestPayload(w http.ResponseWriter, r *http.Request, transport ingestT
 			return nil, errZstdBody
 		}
 		defer decoded.Close()
-		payload, err := readBoundedPayload(decoded)
+		payload, err := readBoundedPayload(decoded, limits.decodedBytes)
 		return payload, compressedReadError(err, errZstdBody)
 	default:
 		return nil, errContentEncoding
 	}
-	payload, err := readBoundedPayload(body)
+	payload, err := readBoundedPayload(body, limits.decodedBytes)
 	if err != nil {
 		return nil, envelopeReadError(err)
 	}
 	return payload, nil
 }
 
-func readDeflatePayload(body io.Reader) ([]byte, error) {
+func readDeflatePayload(body io.Reader, decodedLimit int64) ([]byte, error) {
 	// The compressed reader already enforces the request limit. Keep its bytes
 	// to try both wire formats with the same decompressed limit on each attempt.
 	wire, err := io.ReadAll(body)
@@ -104,7 +133,7 @@ func readDeflatePayload(body io.Reader) ([]byte, error) {
 	}
 	wrapped, err := zlib.NewReader(bytes.NewReader(wire))
 	if err == nil {
-		payload, err := readBoundedPayload(wrapped)
+		payload, err := readBoundedPayload(wrapped, decodedLimit)
 		wrapped.Close()
 		if err == nil || errors.Is(err, errDecodedPayloadTooBig) {
 			return payload, err
@@ -112,7 +141,7 @@ func readDeflatePayload(body io.Reader) ([]byte, error) {
 	}
 	raw := flate.NewReader(bytes.NewReader(wire))
 	defer raw.Close()
-	payload, err := readBoundedPayload(raw)
+	payload, err := readBoundedPayload(raw, decodedLimit)
 	if errors.Is(err, errDecodedPayloadTooBig) {
 		return nil, err
 	}
@@ -122,9 +151,9 @@ func readDeflatePayload(body io.Reader) ([]byte, error) {
 	return payload, nil
 }
 
-func readBoundedPayload(body io.Reader) ([]byte, error) {
-	payload, err := io.ReadAll(io.LimitReader(body, maxDecodedPayloadBytes+1))
-	if len(payload) > maxDecodedPayloadBytes {
+func readBoundedPayload(body io.Reader, decodedLimit int64) ([]byte, error) {
+	payload, err := io.ReadAll(io.LimitReader(body, decodedLimit+1))
+	if int64(len(payload)) > decodedLimit {
 		return nil, errDecodedPayloadTooBig
 	}
 	if err != nil {

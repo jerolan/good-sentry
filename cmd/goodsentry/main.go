@@ -120,7 +120,11 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return errors.New("GLITCHTIP_PII_SCRUB_DEFAULT must contain a valid JSON scrubbing policy")
 	}
-	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy)
+	ingestLimits, err := portal.ParseIngestLimits(os.Getenv("DATA_UPLOAD_MAX_MEMORY_SIZE"), os.Getenv("GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE"))
+	if err != nil {
+		return err
+	}
+	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,

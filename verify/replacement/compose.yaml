@@ -5,6 +5,8 @@ services:
       - "127.0.0.1:${REFERENCE_PORT:?Use replacement.sh}:8000"
     environment:
       GLITCHTIP_PII_SCRUB_DEFAULT:
+      GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE:
+      DATA_UPLOAD_MAX_MEMORY_SIZE:
       DATABASE_URL: postgres://postgres:${REFERENCE_DATABASE_PASSWORD:?Use replacement.sh}@postgres:5432/postgres
       GOODSENTRY_STORAGE: glitchtip-v7
       GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL: reference@example.com

@@ -75,17 +75,19 @@ type portal struct {
 	sessions        *sessionRegistry
 	sharedAccounts  *glitchTipV7Store
 	loginTransport  LoginTransport
+	ingestLimits    IngestLimits
 	publicURL       url.URL
 	operator        [32]byte
 	password        [32]byte
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits) http.Handler {
 	p := &portal{
 		db:             db,
 		sessions:       newSessionRegistry(),
 		loginTransport: loginTransport,
+		ingestLimits:   ingestLimits,
 		publicURL:      publicURL,
 		operator:       sha256.Sum256([]byte(user)),
 		password:       sha256.Sum256([]byte(password)),
@@ -592,7 +594,7 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 		writeIngestThrottle(w, transport, retrySeconds)
 		return
 	}
-	payload, err := readIngestPayload(w, r, transport)
+	payload, err := p.ingestLimits.readIngestPayload(w, r, transport)
 	var captured envelopeCapture
 	if err == nil {
 		if transport == legacyStoreTransport {

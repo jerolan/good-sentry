@@ -14,8 +14,10 @@ from uuid import uuid4
 import zlib
 
 
-PLAIN_WIRE_LIMITS = {"envelope": 5 << 20, "store": 15 << 20, "security": 15 << 20}
-GZIP_DECODED_LIMITS = dict.fromkeys(PLAIN_WIRE_LIMITS, 5 << 20)
+DECODED_LIMIT = int(os.environ.get("GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE") or (5 << 20))
+REQUEST_LIMIT = int(os.environ.get("DATA_UPLOAD_MAX_MEMORY_SIZE") or max(15 << 20, DECODED_LIMIT + (1 << 20)))
+PLAIN_WIRE_LIMITS = {"envelope": min(DECODED_LIMIT, REQUEST_LIMIT), "store": REQUEST_LIMIT, "security": REQUEST_LIMIT}
+GZIP_DECODED_LIMITS = dict.fromkeys(PLAIN_WIRE_LIMITS, DECODED_LIMIT)
 COMPRESSION_FORMATS = {"deflate": ("zlib", "raw"), "br": ("br",), "zstd": ("zstd",)}
 
 
@@ -83,7 +85,7 @@ def send_ingest(fixture, transport, marker, encoding="", *, body_size=None):
         headers["Content-Encoding"] = encoding
         payload = gzip.compress(payload, mtime=0)
         if body_size is not None:
-            assert (2 << 20) < len(payload) < body_size
+            assert min(2 << 20, body_size // 2) < len(payload) < body_size
     elif encoding in ("zlib", "raw"):
         headers["Content-Encoding"] = "deflate"
         payload = zlib.compress(payload, wbits=15 if encoding == "zlib" else -15)
