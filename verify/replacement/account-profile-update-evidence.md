@@ -1,0 +1,9 @@
+# Edit the authenticating account profile through REST
+
+GlitchTip v7.0.0 updated an account name and options through `PUT /api/0/users/me/` or the matching numeric ID. A different numeric target returned 404. A valid bearer token took precedence over a browser cookie, even with an empty scope list. Partial options replaced the previous options, omitted fields came back as null, and explicit null options cleared the fields. The reference normalized a numeric string and a false string in the corresponding preferences. The previous GoodSentry revision `dd208d04` returned 403 for profile updates. [Pinned user API](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/users/api.py) · [Pinned user schema](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/users/schema.py)
+
+GoodSentry checks the active credential and optional numeric owner in the same statement that updates the name and options. Its responses retain the reference's profile shape for writes. The replay checked both credential forms, replacement of options, invalid data leaving both profiles intact, and separate ownership. A reference request with a missing or null name produced 500. GoodSentry returns 422 for those inputs. The candidate also rejects cross-origin browser writes.
+
+The full and focused replays used one unchanged PostgreSQL container, URL and SDK DSN. They wrote profile preferences on both services, then checked GoodSentry's updates through GlitchTip. The account ID, email and token digests remained stable. The focused run also preserved two linked identity records on the edited account. The fixtures and evidence publish no credential values.
+
+Go tests, native smoke and the full replay passed. The full candidate image digest was `sha256:e6f60a27a5552fbaef507ab4fd361f89e36730dfd71b87417124c9ea02d68862`. The focused linked-identity candidate image digest was `sha256:f618920eb0f21b73ea4671ee451b876b30653ad3ed505e1cf4c018293aa37583`.

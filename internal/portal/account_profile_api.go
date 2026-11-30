@@ -18,15 +18,16 @@ const accountProfileDateSQL = `to_char(%[1]s AT TIME ZONE 'UTC',
 		ELSE 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
 	END)`
 
-var glitchTipAccountProfileSQL = sharedAccountSessionSQL + fmt.Sprintf(`,
+const sharedAccountAPIAuthSQL = sharedAccountSessionSQL + `,
 authenticated AS (
 	SELECT COALESCE(
 		(SELECT t.user_id FROM api_tokens_apitoken t JOIN users_user owner ON owner.id = t.user_id
 			WHERE t.token = $3 AND owner.is_active),
 		(SELECT id FROM current_account)
 	) AS id
-)
-SELECT jsonb_build_object(
+)`
+
+var accountProfileDocumentSQL = fmt.Sprintf(`jsonb_build_object(
 	'id', u.id::text,
 	'name', u.name,
 	'email', u.email,
@@ -36,7 +37,6 @@ SELECT jsonb_build_object(
 	'hasPasswordAuth', left(u.password, 1) <> '!',
 	'lastLogin', %s,
 	'dateJoined', %s,
-	'chatwootIdentifierHash', NULL,
 	'options', jsonb_build_object(
 		'timezone', u.options -> 'timezone',
 		'stacktraceOrder', COALESCE(u.options -> 'stacktraceOrder', u.options -> 'stacktrace_order'),
@@ -57,15 +57,30 @@ SELECT jsonb_build_object(
 		) ORDER BY s.id)
 		FROM socialaccount_socialaccount s WHERE s.user_id = u.id
 	), '[]'::jsonb)
-)
-FROM authenticated a JOIN users_user u ON u.id = a.id`,
+)`,
 	fmt.Sprintf(accountProfileDateSQL, "u.last_login"), fmt.Sprintf(accountProfileDateSQL, "u.created"),
 	fmt.Sprintf(accountProfileDateSQL, "s.last_login"), fmt.Sprintf(accountProfileDateSQL, "s.date_joined"))
 
+var glitchTipAccountProfileSQL = sharedAccountAPIAuthSQL + `
+SELECT ` + accountProfileDocumentSQL + ` || '{"chatwootIdentifierHash":null}'::jsonb
+FROM authenticated a JOIN users_user u ON u.id = a.id`
+
+func (p *portal) accountAPICredentials(r *http.Request) (browserSession, string) {
+	session, _ := p.sessions.get(sessionToken(r), time.Now())
+	return session, glitchTipAPIToken(r)
+}
+
+func accountProfileTarget(value string) (*int64, bool) {
+	if value == "me" {
+		return nil, true
+	}
+	id, err := strconv.ParseInt(value, 10, 64)
+	return &id, err == nil
+}
+
 func (p *portal) accountProfileAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
-	bearer := glitchTipAPIToken(r)
-	session, _ := p.sessions.get(sessionToken(r), time.Now())
+	session, bearer := p.accountAPICredentials(r)
 	if bearer == "" && session.accountID <= 0 {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
@@ -83,11 +98,9 @@ func (p *portal) accountProfileAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// GlitchTip accepts the "me" alias and numeric selectors, and reads the authenticating account in either form.
-	if requested := r.PathValue("user"); requested != "me" {
-		if _, err := strconv.ParseInt(requested, 10, 64); err != nil {
-			writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
-			return
-		}
+	if _, valid := accountProfileTarget(r.PathValue("user")); !valid {
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
+		return
 	}
 	_ = json.NewEncoder(w).Encode(document)
 }

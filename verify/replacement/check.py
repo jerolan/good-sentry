@@ -5490,11 +5490,11 @@ def verify_account_token_portal_revocation(state, phase):
 
 
 
-def seed_account_profile_details():
+def seed_account_profile_details(prefix="profile"):
     path = "/api/0/users/me/"
     accounts = {}
     for service in ("first", "second"):
-        browser, credentials = session_check.reference_signup(base, f"profile-{service}@example.com")
+        browser, credentials = session_check.reference_signup(base, f"{prefix}-{service}@example.com")
         browser.document("/api/0/api-tokens/", 201, method="POST", payload={
             "label": f"Profile {service} reader", "scopes": [],
         })
@@ -5557,6 +5557,78 @@ def verify_account_profile_details(state, phase):
     public.request(path, 401, headers=invalid)
     assert first.document(path, headers=invalid) == first_doc
     print(f"REST account profile in {phase} preserved profile data and authenticating-account isolation.")
+
+
+
+def verify_account_profile_update(state, phase):
+    root = "/api/0/users/"
+    target = root + "me/"
+    if phase == "reference":
+        state["account_profile_update"] = seed_account_profile_details("profile-edit")
+    fixture = state["account_profile_update"]
+    owner = sign_in_for_account_token_catalog(fixture["first"], phase)
+    other = sign_in_for_account_token_catalog(fixture["second"], phase)
+    public = session_check.Browser(base)
+    if phase != "candidate":
+        public.request(session_check.SESSION_API, 401)
+    if phase == "reference":
+        fixture["expected"] = [account_profile_snapshot(browser.document(target)) for browser in (owner, other)]
+        fixture["tokens"] = [account_token_metadata(browser.document("/api/0/api-tokens/")[0])
+                             for browser in (owner, other)]
+
+    def check_profiles():
+        assert [account_profile_snapshot(browser.document(target)) for browser in (owner, other)] == fixture["expected"]
+        assert [account_token_metadata(browser.document("/api/0/api-tokens/")[0])
+                for browser in (owner, other)] == fixture["tokens"]
+
+    check_profiles()
+    if phase == "return":
+        print("GlitchTip read both updated profiles with unchanged identities and credential digests after switching back.")
+        return
+    previous, independent = fixture["expected"]
+    own_id = root + previous["id"] + "/"
+    other_id = root + independent["id"] + "/"
+    if phase == "reference":
+        name = "Reference profile update"
+        options = {"timezone": "America/Mexico_City", "stacktraceOrder": 0, "language": "es",
+                   "clock24Hours": True, "preferredTheme": "light"}
+        written = owner.document(own_id, method="PUT", payload={"name": name, "options": options})
+    else:
+        name = "Candidate profile update"
+        options = {"timezone": None, "stacktraceOrder": 1, "language": "en", "clock24Hours": False,
+                   "preferredTheme": None}
+        written = owner.document(target, method="PUT", payload={
+            "name": name, "options": {"language": "en", "stacktraceOrder": "1", "clock24Hours": "false",
+                                     "preferredTheme": None, "unused": "ignored"},
+            "email": "unrelated-direct-field@example.com",
+        })
+    assert "chatwootIdentifierHash" not in written
+    fixture["expected"][0] = {**previous, "name": name, "options": options}
+    assert account_profile_snapshot({**written, "chatwootIdentifierHash": None}) == fixture["expected"][0]
+    check_profiles()
+
+    payload = {"name": "Independent profile update", "options": None}
+    owner.request(other_id, 404, method="PUT", payload=payload)
+    public.request(target, 401, method="PUT", payload=payload)
+    owner.request(target, 422, method="PUT", payload={"name": "Missing options"})
+    owner.request(target, 422, method="PUT", payload={"name": "n" * 256, "options": {}})
+    if phase == "candidate":
+        owner.request(target, 422, method="PUT", payload={"name": None, "options": {}})
+        owner.request(target, 422, method="PUT", payload={"options": {}})
+        owner.request(target, 403, method="PUT", payload=payload,
+                      headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+    check_profiles()
+
+    token = other.document("/api/0/api-tokens/")[0]
+    authorization = release_bearer(token["token"])
+    changed = owner.document(other_id, method="PUT", payload=payload, headers=authorization)
+    assert "chatwootIdentifierHash" not in changed
+    assert public.document(target, method="PUT", payload=payload, headers=authorization) == changed
+    fixture["expected"][1] = {**independent, "name": payload["name"],
+                              "options": dict.fromkeys(independent["options"])}
+    assert account_profile_snapshot({**changed, "chatwootIdentifierHash": None}) == fixture["expected"][1]
+    check_profiles()
+    print(f"REST profile update in {phase} preserved account isolation, identity and current credentials.")
 
 
 def assert_team_identities(observed, expected):
@@ -5679,6 +5751,7 @@ if phase == "reference":
     verify_account_token_portal_creation(state, "reference")
     verify_account_token_portal_revocation(state, "reference")
     verify_account_profile_details(state, "reference")
+    verify_account_profile_update(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5781,6 +5854,7 @@ elif phase == "candidate":
     verify_account_token_portal_creation(state, "candidate")
     verify_account_token_portal_revocation(state, "candidate")
     verify_account_profile_details(state, "candidate")
+    verify_account_profile_update(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5873,6 +5947,7 @@ elif phase == "return":
     verify_account_token_portal_creation(state, "return")
     verify_account_token_portal_revocation(state, "return")
     verify_account_profile_details(state, "return")
+    verify_account_profile_update(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

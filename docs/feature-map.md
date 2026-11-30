@@ -28,8 +28,9 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Inicio y cierre de sesión con contraseña | Abrir una sesión con credenciales existentes, consultar los proyectos e issues de las organizaciones de la cuenta y cerrar la sesión. [Inicio] · [rutas web] · [rutas HTTP] | Inicio, cierre, alcance por organización y requisito de segundo factor observados. [Corrida][prueba sesión] | Operador nativo y cuenta compartida de lectura verificados. Las cuentas con MFA conservan su requisito de segundo factor. [Corrida][prueba sesión] · [#42] |
 | Primer acceso y configuración pública | Completar configuración inicial, seleccionar organización y consultar configuración pública. [Inicio] · [rutas web] · [rutas HTTP] | Configuración pública observada. [Corrida][prueba 7] | Pendiente |
 | Alta y recuperación de cuenta | Registrarse cuando está permitido, confirmar correo, recuperar contraseña y aceptar una invitación. [Instalación] · [rutas web] · [rutas HTTP] | Registro de una cuenta local observado. [Corrida][prueba sesión] | Pendiente |
-| Perfil y MFA | Editar perfil y correos, cambiar contraseña, activar MFA, gestionar códigos de recuperación y preferencias de notificación. [rutas web] · [cuentas] | Lectura del perfil por REST observada. [Corrida][prueba perfil REST] | Parcial. Perfil propio por REST verificado abajo. Quedan edición, correo, contraseña, MFA y notificaciones. |
+| Perfil y MFA | Editar perfil y correos, cambiar contraseña, activar MFA, gestionar códigos de recuperación y preferencias de notificación. [rutas web] · [cuentas] | Lectura del perfil por REST observada. [Corrida][prueba perfil REST] | Parcial. Lectura y edición del perfil propio por REST verificadas abajo. Quedan interfaz, correo, contraseña, MFA y notificaciones. |
 | Consultar el perfil de la cuenta por REST | Leer la cuenta autenticada y sus opciones e identidades vinculadas. [cuentas] | GlitchTip devolvió el perfil de la credencial válida y priorizó el token sobre la cookie. [Corrida][prueba perfil REST] | Se verificaron sesiones, tokens, alias, opciones, identidades preexistentes y aislamiento con dos cuentas en la misma base. [Corrida][prueba perfil REST] · [#107] |
+| Editar nombre y opciones de la cuenta por REST | Actualizar el perfil propio por nombre y preferencias, con credencial y selector autorizado. [cuentas] | GlitchTip reemplazó opciones, normalizó valores y devolvió 404 con ID de otra cuenta. [Corrida][prueba edición perfil REST] | Ambos servicios persistieron nombre y preferencias en la misma base y conservaron identidad, correo, vínculos y credenciales. [Corrida][prueba edición perfil REST] · [#108] |
 | Tokens y permisos de API | Crear, listar y revocar tokens con scopes. Ejecutar lecturas autorizadas y comprobar límites de acceso con cuentas y proyectos de prueba. [tokens] · [API] | Creación y scope de lectura de eventos observados. [Corrida][prueba 7] | Alta, lectura, scopes y revocación verificados por REST y portal en el almacenamiento compartido. Evidencia por flujo abajo. |
 | Listar tokens API de la cuenta por REST | Consultar los tokens de la sesión con sus fechas y scopes paginados. [tokens] | Dos cuentas aislaron sus tokens, una tercera devolvió lista vacía y sin sesión se obtuvo 401. [Corrida][prueba catálogo tokens de cuenta] | Se conservaron fechas, scopes, digests y cursores en la misma base en ambos sentidos. Se verificaron aislamiento, cierre de sesión y no-store. [Corrida][prueba catálogo tokens de cuenta] · [#101] |
 | Crear tokens API de la cuenta por REST | La sesión de cuenta emite un token con scopes y etiqueta. [tokens] | GlitchTip devolvió 201 y el token leyó solo su proyecto. Los scopes inválidos y las etiquetas largas devolvieron 422. [Corrida][prueba alta tokens de cuenta] | Ambos servicios emitieron tokens visibles solo para su titular en la misma base. Se verificaron digests, límites de lectura y denegación sin sesión de cuenta. [Corrida][prueba alta tokens de cuenta] · [#102] |
@@ -297,6 +298,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba alta tokens portal]: ../verify/replacement/account-token-portal-create-evidence.md
 [prueba revocación tokens portal]: ../verify/replacement/account-token-portal-revoke-evidence.md
 [prueba perfil REST]: ../verify/replacement/account-profile-read-evidence.md
+[prueba edición perfil REST]: ../verify/replacement/account-profile-update-evidence.md
 [#100]: https://github.com/jerolan/good-sentry/issues/100
 [#101]: https://github.com/jerolan/good-sentry/issues/101
 [#102]: https://github.com/jerolan/good-sentry/issues/102
@@ -305,6 +307,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#105]: https://github.com/jerolan/good-sentry/issues/105
 [#106]: https://github.com/jerolan/good-sentry/issues/106
 [#107]: https://github.com/jerolan/good-sentry/issues/107
+[#108]: https://github.com/jerolan/good-sentry/issues/108
 [#99]: https://github.com/jerolan/good-sentry/issues/99
 [#98]: https://github.com/jerolan/good-sentry/issues/98
 [#97]: https://github.com/jerolan/good-sentry/issues/97
