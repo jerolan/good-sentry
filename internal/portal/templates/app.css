@@ -269,6 +269,18 @@ td:last-child,th:last-child {
   color:#71849a;
   margin:7px 0 0
 }
+.project-key {
+  border-bottom: 1px solid #dfe5ec;
+  margin-bottom: 1rem;
+  padding-bottom: 1rem;
+}
+.project-key h3,.project-key h4 {
+  margin: .75rem 0 .4rem;
+}
+.project-key .key-revoke {
+  margin-top: .8rem;
+}
+
 .dsn {
   display:block;
   padding:12px;

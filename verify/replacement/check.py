@@ -12,6 +12,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+from uuid import uuid4
 
 
 phase, base, run, scratch = sys.argv[1:]
@@ -27,7 +28,7 @@ expected_message = "goodsentry reference: synthetic backend exception"
 expected_frame = "captureSyntheticException"
 
 
-def response(path, *, payload=None, headers=None):
+def response(path, *, payload=None, headers=None, method=None):
     headers = dict(headers or {})
     data = None
     if payload is not None:
@@ -38,7 +39,7 @@ def response(path, *, payload=None, headers=None):
         )
         data = json.dumps(payload).encode()
     try:
-        with http.open(Request(base + path, data=data, headers=headers), timeout=3) as reply:
+        with http.open(Request(base + path, data=data, headers=headers, method=method), timeout=3) as reply:
             return reply.status, reply.read().decode()
     except HTTPError as error:
         return error.code, error.read().decode()
@@ -334,9 +335,105 @@ def read_onboarded_reference(state):
     print(f"GlitchTip read onboarded project {created['id']} in team onboarding")
 
 
+
+def rotation_endpoint(state):
+    return f"/api/0/projects/{state['org']}/key-rotation/keys/"
+
+
+def key_state(state, dsn):
+    return {**state, "dsn": dsn, "projects": {**state["projects"], project_slug: state["rotation_id"]}}
+
+
+def rejected_key(dsn):
+    parsed = urlsplit(dsn)
+    assert parsed.hostname == "127.0.0.1"
+    event_id = uuid4().hex
+    payload = json.dumps({"event_id": event_id, "message": "Revoked test DSN"}).encode()
+    headers = {"Content-Type": "application/json", "X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={parsed.username}"}
+    try:
+        with http.open(Request(base + f"/api{parsed.path}/store/", data=payload, headers=headers), timeout=5) as reply:
+            raise AssertionError(f"A revoked DSN received HTTP {reply.status}")
+    except HTTPError as error:
+        assert error.code in (401, 403), f"A revoked DSN received HTTP {error.code}"
+        print(f"Revoked DSN rejected with HTTP {error.code}")
+    return event_id
+
+
+def seed_rotation(state):
+    result = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+        "name": "Key Rotation", "slug": "key-rotation", "platform": "go",
+    }))
+    state["rotation_id"] = result["id"]
+    endpoint = rotation_endpoint(state)
+    old = json.loads(request(endpoint))[0]
+    second = json.loads(request(endpoint, 201, payload={"name": "Reference overlap"}))
+    disposable = json.loads(request(endpoint, 201, payload={"name": "Reference revoked"}))
+    assert len(json.loads(request(endpoint))) == 3
+    for key in (old, second):
+        event_id = send_exception(key_state(state, key["dsn"]["public"]))
+        read_glitchtip(state, event_id, "key-rotation")
+    bearer = {"Authorization": "Bearer " + state["key_token"]}
+    request(endpoint + disposable["id"] + "/", 204, headers=bearer, method="DELETE")
+    assert len(json.loads(request(endpoint))) == 2
+    revoked_id = rejected_key(disposable["dsn"]["public"])
+    request(f"/api/0/projects/{state['org']}/key-rotation/events/{revoked_id}/", 404, headers=bearer)
+    state["key_initial"] = old["dsn"]["public"]
+    state["key_reference"] = second["dsn"]["public"]
+    state["key_revoked_reference"] = disposable["dsn"]["public"]
+
+
+def rotate_in_candidate(state):
+    path = f"/projects/{state['rotation_id']}"
+    headers = candidate_authorization()
+    detail = html.unescape(request(path, headers=headers))
+    assert state["key_reference"] in detail, "The shared portal did not show a second active project key"
+    assert state["key_initial"] in detail
+    assert state["key_revoked_reference"] not in detail
+    rejected_key(state["key_revoked_reference"])
+
+    with http.open(Request(base + path + "/keys", data=urlencode({"name": "Candidate replacement"}).encode(), headers=headers), timeout=5) as reply:
+        detail = html.unescape(reply.read().decode())
+    dsns = set(re.findall(r"http://[a-f0-9]{32}@127[.]0[.]0[.]1:[0-9]+/" + str(state["rotation_id"]) + r"(?![0-9])", detail))
+    added = dsns - {state["key_initial"], state["key_reference"]}
+    assert len(dsns) == 3 and len(added) == 1
+    state["key_candidate"] = added.pop()
+    for dsn in (state["key_initial"], state["key_candidate"]):
+        project = key_state(state, dsn)
+        read_candidate(project, send_exception(project), name="Key Rotation")
+
+    initial_block = next(block for block in re.findall(r'<div class="project-key">(.*?)</div>', detail, re.S)
+                         if state["key_initial"] in block)
+    removal = re.search(r'action="([^"]+/revoke)"', initial_block).group(1)
+    with http.open(Request(base + removal, data=b"", headers=headers), timeout=5) as reply:
+        detail = html.unescape(reply.read().decode())
+    assert state["key_initial"] not in detail and state["key_reference"] in detail and state["key_candidate"] in detail
+    rejected_key(state["key_initial"])
+    state["key_candidate_event"] = send_exception(key_state(state, state["key_candidate"]))
+    read_candidate(key_state(state, state["key_candidate"]), state["key_candidate_event"], name="Key Rotation")
+
+
+def verify_rotation_on_return(state):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    keys = json.loads(request(rotation_endpoint(state), headers=headers))
+    actual = {key["dsn"]["public"] for key in keys}
+    assert actual == {state["key_reference"], state["key_candidate"]}
+    assert any(key["label"] == "Candidate replacement" for key in keys)
+    revoked_id = rejected_key(state["key_initial"])
+    request(f"/api/0/projects/{state['org']}/key-rotation/events/{revoked_id}/", 404, headers=headers)
+    read_glitchtip(state, state["key_candidate_event"], "key-rotation")
+    read_glitchtip(state, send_exception(key_state(state, state["key_reference"])), "key-rotation")
+    read_glitchtip(state, send_exception(key_state(state, state["key_candidate"])), "key-rotation")
+    print("Key overlap and revocation survived replacement on the same project.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
+    state["key_token"] = json.loads(request("/api/0/api-tokens/", 201, payload={
+        "scopes": ["event:read", "project:admin"],
+        "label": "replacement key verifier",
+    }))["token"]
+    seed_rotation(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -372,6 +469,7 @@ elif phase == "candidate":
             expected = f"goodsentry feedback {label} {mode}"
             read_candidate(state, event_id, report=expected)
     state["onboarded"] = onboard_project(state)
+    rotate_in_candidate(state)
     state_path.write_text(json.dumps(state))
 elif phase == "return":
     state = json.loads(state_path.read_text())
@@ -387,5 +485,6 @@ elif phase == "return":
     read_reference_reports(state, state["reports_before"], "reference")
     read_reference_reports(state, state["reports_after"], "candidate")
     read_onboarded_reference(state)
+    verify_rotation_on_return(state)
 else:
     raise SystemExit("Unknown replacement phase")

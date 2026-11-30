@@ -118,16 +118,37 @@
                 {{if or .Project.Slug .Project.Platform}}<p class="muted">{{.Project.Slug}}{{if .Project.Platform}} · {{.Project.Platform}}{{end}}</p>{{end}}
               </div>
             </div>
-            {{if .DSN}}
             <section class="card dsn-card" aria-labelledby="dsn-heading">
-              <h2 id="dsn-heading">Project DSN</h2>
-              <p class="muted">Use this DSN to configure your application SDK.</p>
-              <code class="dsn">{{.DSN}}</code>
-              <h3>CSP reporting URL</h3>
-              <p class="muted">Use this URL in your policy's report-uri directive.</p>
-              <code class="dsn">{{.SecurityURL}}</code>
+              <h2 id="dsn-heading">Project DSNs</h2>
+              {{range .Keys}}
+              <div class="project-key">
+                <h3>{{if .Name}}{{.Name}}{{else}}Project key{{end}}</h3>
+                {{if .Active}}
+                <code class="dsn">{{.DSN}}</code>
+                <h4>CSP reporting URL</h4>
+                <code class="dsn">{{.SecurityURL}}</code>
+                {{else}}
+                <p class="muted">Inactive</p>
+                {{end}}
+                {{if $.CanManageKeys}}
+                <form action="/projects/{{$.Project.ID}}/keys/{{.ID}}/revoke" method="post">
+                  <button class="key-revoke" type="submit">Revoke key</button>
+                </form>
+                {{end}}
+              </div>
+              {{else}}
+              <p class="muted">This project has no keys.</p>
+              {{end}}
+              {{if .CanManageKeys}}
+              <form action="/projects/{{.Project.ID}}/keys" method="post" class="create-form">
+                <label for="key-name">Key name</label>
+                <div class="form-row">
+                  <input id="key-name" name="name" type="text" maxlength="64">
+                  <button type="submit">Create key</button>
+                </div>
+              </form>
+              {{end}}
             </section>
-            {{end}}
             {{if .ManageProjects}}
             <section class="card" aria-labelledby="webhook-heading">
               <h2 id="webhook-heading">Webhook</h2>

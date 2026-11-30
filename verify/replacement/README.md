@@ -13,3 +13,7 @@ GoodSentry selects the pinned schema with `GOODSENTRY_STORAGE=glitchtip-v7`. In 
 Set `GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL` to enable project creation in shared mode. The configured address must belong to an active GlitchTip account. Organization owners and managers can choose their organization’s teams. Organization admins can choose teams they belong to. The portal rechecks the selected team when it creates the project and its first DSN. The portal uses the configured GoodSentry operator credentials for sign-in.
 
 The runner covers project onboarding and error inspection, ingestion and rollback within the existing event partition window. The GoodSentry operator can see projects across the shared database. GlitchTip provisions the event partitions used by this slice. Use the [feature map](../../docs/feature-map.md) for coverage of account permissions, partition maintenance, grouping, archived data and other workflows.
+
+The shared operator can create and revoke DSNs in organizations where the configured GlitchTip account is an admin, manager or owner. An active DSN remains valid while a replacement is active. Revocation removes the key and leaves existing events available.
+
+The native v6 server accepts one DSN per project. For a rollout from v6 to v7, start using additional keys once all serving instances run v7. A rollback to v6 accepts the one active native key selected as the fallback. Use v7 for projects whose clients depend on multiple concurrent keys.

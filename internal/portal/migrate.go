@@ -69,6 +69,28 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 				);
 				INSERT INTO project_teams (project_id, team_id) SELECT id, 1 FROM projects;
 			`},
+			{7, `
+				CREATE TABLE project_keys (
+					id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					project_id bigint NOT NULL REFERENCES projects (id),
+					public_key text NOT NULL UNIQUE,
+					name text NOT NULL DEFAULT '',
+					revoked_at timestamptz
+				);
+				CREATE INDEX active_project_keys ON project_keys (project_id, id) WHERE revoked_at IS NULL;
+				INSERT INTO project_keys (project_id, public_key) SELECT id, ingest_key FROM projects;
+				ALTER TABLE projects ALTER COLUMN ingest_key DROP NOT NULL;
+
+				-- The previous server may still create a project during pre-deploy.
+				CREATE FUNCTION register_initial_project_key() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					INSERT INTO project_keys (project_id, public_key) VALUES (NEW.id, NEW.ingest_key);
+					RETURN NEW;
+				END
+				$$;
+				CREATE TRIGGER register_initial_project_key AFTER INSERT ON projects
+				FOR EACH ROW EXECUTE FUNCTION register_initial_project_key();
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -92,5 +114,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 6").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 7").Scan(&version)
 }

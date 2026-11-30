@@ -50,6 +50,7 @@ type portal struct {
 	eventStore
 	managedProjects *nativeStore
 	projectManager  projectManager
+	keyManager      projectKeyManager
 	db              *pgxpool.Pool
 	publicURL       url.URL
 	operator        [32]byte
@@ -70,15 +71,21 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.eventStore = shared
 		if shared.operatorEmail != "" {
 			p.projectManager = shared
+			p.keyManager = shared
 		}
 	} else {
 		p.managedProjects = &nativeStore{db: db}
 		p.eventStore = p.managedProjects
 		p.projectManager = p.managedProjects
+		p.keyManager = p.managedProjects
 		operator.HandleFunc("POST /projects/{project}/webhook", p.updateWebhook)
 	}
 	if p.projectManager != nil {
 		operator.HandleFunc("POST /projects", p.addProject)
+	}
+	if p.keyManager != nil {
+		operator.HandleFunc("POST /projects/{project}/keys", p.addProjectKey)
+		operator.HandleFunc("POST /projects/{project}/keys/{key}/revoke", p.revokeProjectKey)
 	}
 	operator.HandleFunc("GET /{$}", p.listProjects)
 	operator.HandleFunc("GET /projects/{project}", p.showProject)
@@ -242,24 +249,30 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list issues", err)
 		return
 	}
-	var dsn, securityURL string
-	if selectedProject.Key != "" {
-		origin := p.publicURL
-		origin.User = url.User(selectedProject.Key)
-		origin.Path = "/" + strconv.FormatInt(selectedProject.ID, 10)
-		dsn = origin.String()
-		reporting := p.publicURL
-		reporting.Path = "/api/" + strconv.FormatInt(selectedProject.ID, 10) + "/security/"
-		reporting.RawQuery = url.Values{"glitchtip_key": {selectedProject.Key}}.Encode()
-		securityURL = reporting.String()
+	keys, err := p.projectKeys(r.Context(), projectID)
+	if err != nil {
+		readError(w, r, "list project keys", err)
+		return
+	}
+	keyViews := make([]projectKeyView, 0, len(keys))
+	for _, key := range keys {
+		keyViews = append(keyViews, p.projectKeyView(projectID, key))
+	}
+	var canManageKeys bool
+	if p.keyManager != nil {
+		canManageKeys, err = p.keyManager.canManageProjectKeys(r.Context(), projectID)
+		if err != nil {
+			readError(w, r, "check project key permissions", err)
+			return
+		}
 	}
 	render(w, "project", struct {
 		Project        project
-		DSN            string
-		SecurityURL    string
+		Keys           []projectKeyView
+		CanManageKeys  bool
 		Issues         []issue
 		ManageProjects bool
-	}{selectedProject, dsn, securityURL, issues, p.managedProjects != nil})
+	}{selectedProject, keyViews, canManageKeys, issues, p.managedProjects != nil})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

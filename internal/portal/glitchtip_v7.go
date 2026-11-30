@@ -64,17 +64,14 @@ func (s *glitchTipV7Store) projects(ctx context.Context) ([]project, error) {
 func (s *glitchTipV7Store) project(ctx context.Context, projectID int64) (project, error) {
 	item := project{ID: projectID}
 	err := s.db.QueryRow(ctx, `
-		SELECT p.name, COALESCE((
-			SELECT replace(k.public_key::text, '-', '') FROM projects_projectkey k
-			WHERE k.project_id = p.id AND k.is_active ORDER BY k.id LIMIT 1
-		), ''), o.name, p.slug, COALESCE(p.platform, ''), COALESCE((
+		SELECT p.name, o.name, p.slug, COALESCE(p.platform, ''), COALESCE((
 			SELECT string_agg(t.slug, ', ' ORDER BY t.slug) FROM teams_team_projects pt
 			JOIN teams_team t ON t.id = pt.team_id WHERE pt.project_id = p.id
 		), '')
 		FROM projects_project p
 		JOIN organizations_ext_organization o ON o.id = p.organization_id
 		WHERE p.id = $1 AND NOT p.is_deleted AND NOT o.is_deleted`, projectID).
-		Scan(&item.Name, &item.Key, &item.Organization, &item.Slug, &item.Platform, &item.TeamNames)
+		Scan(&item.Name, &item.Organization, &item.Slug, &item.Platform, &item.TeamNames)
 	return item, err
 }
 

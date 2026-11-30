@@ -85,13 +85,61 @@ def create_project(name, **fields):
     )
     return location
 
-def project_dsn(location):
-    body = html.unescape(get(location))
+def listed_dsns(body):
     matches = re.findall(r"http://[^\s\"'<>]+", body)
     dsns = [value for value in matches if urlsplit(value).hostname == "127.0.0.1" and
             urlsplit(value).port == int(env["SMOKE_PORT"]) and urlsplit(value).username]
+    return dsns
+
+def project_dsn(location):
+    dsns = listed_dsns(html.unescape(get(location)))
     assert dsns, "Project page did not contain a local DSN"
     return dsns[0]
+
+def reject_revoked_dsn(dsn):
+    parsed = urlsplit(dsn)
+    event_id = uuid4().hex
+    status, _, _ = request(f"/api{parsed.path}/store/", json.dumps({
+        "event_id": event_id, "message": "Revoked test DSN",
+    }).encode(), headers={
+        "Content-Type": "application/json",
+        "X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={parsed.username}",
+    })
+    assert status == 401, f"Native revoked DSN returned HTTP {status}"
+    return event_id
+
+def rotate_native_key():
+    project = create_project("native key rotation")
+    original = project_dsn(project)
+    status, _, _ = request(project + "/keys", urlencode({"name": "Replacement"}).encode())
+    assert status == 303
+    body = html.unescape(get(project))
+    active = listed_dsns(body)
+    assert len(active) == 2 and active[0] == original
+    replacement = active[1]
+    original_row = next(row for row in body.split('<div class="project-key">')[1:] if original in row)
+    removal = re.search(r'action="([^"]+/revoke)"', original_row).group(1)
+
+    # The same installed SDK continues to work throughout the overlap.
+    overlap = [subprocess.check_output([fixture], text=True, timeout=30,
+                                       env={**os.environ, "SENTRY_DSN": dsn}).strip()
+               for dsn in active]
+    status, _, _ = request(removal, b"")
+    assert status == 303
+    assert listed_dsns(html.unescape(get(project))) == [replacement]
+    rejected = reject_revoked_dsn(original)
+    after = subprocess.check_output([fixture], text=True, timeout=30,
+                                    env={**os.environ, "SENTRY_DSN": replacement}).strip()
+    return {"project": project, "original": original, "replacement": replacement,
+            "events": [*overlap, after], "rejected": rejected}
+
+def verify_native_rotation(rotation):
+    assert listed_dsns(html.unescape(get(rotation["project"]))) == [rotation["replacement"]]
+    events = inspect(rotation["project"])
+    assert all(event in events for event in rotation["events"])
+    assert rotation["rejected"] not in events
+    reject_revoked_dsn(rotation["original"])
+    print("Native DSN rotation preserved overlapping and post-rotation SDK events and revoked the original key.")
 
 def send_stackless_occurrence(project):
     dsn = urlsplit(project_dsn(project))
@@ -268,7 +316,9 @@ if phase == "create":
                        check=True, timeout=15, env={**os.environ, "SENTRY_DSN": dsn})
         report_ids[mode] = associated
     verify_native_reports(stackless_project, report_ids)
-    state = {"projects": projects, "ids": ids, "stackless_project": stackless_project,
+    rotation = rotate_native_key()
+    verify_native_rotation(rotation)
+    state = {"rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -284,5 +334,6 @@ elif phase == "verify":
     assert verify_csp_occurrence(state["stackless_project"]) == state["csp_id"]
     verify_browser_occurrences(state["stackless_project"], state["browser_ids"])
     verify_native_reports(state["stackless_project"], state["report_ids"])
+    verify_native_rotation(state["rotation"])
 else:
     raise SystemExit("Unknown phase")

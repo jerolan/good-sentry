@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,7 @@ import (
 type eventStore interface {
 	projects(context.Context) ([]project, error)
 	project(context.Context, int64) (project, error)
+	projectKeys(context.Context, int64) ([]projectKey, error)
 	authenticateProject(context.Context, int64, string) (project, error)
 	issues(context.Context, int64) ([]issue, error)
 	issue(context.Context, int64, int64) (issue, error)
@@ -34,7 +34,6 @@ type nativeStore struct {
 type project struct {
 	ID           int64
 	Name         string
-	Key          string
 	WebhookURL   string
 	Organization string
 	TeamNames    string
@@ -95,22 +94,21 @@ func (s *nativeStore) projects(ctx context.Context) ([]project, error) {
 func (s *nativeStore) project(ctx context.Context, projectID int64) (project, error) {
 	result := project{ID: projectID}
 	err := s.db.QueryRow(ctx, `
-		SELECT p.name, p.ingest_key, p.webhook_url, o.name, p.slug, p.platform, COALESCE((
+		SELECT p.name, p.webhook_url, o.name, p.slug, p.platform, COALESCE((
 			SELECT string_agg(t.slug, ', ' ORDER BY t.slug) FROM project_teams pt
 			JOIN teams t ON t.id = pt.team_id WHERE pt.project_id = p.id
 		), '')
 		FROM projects p JOIN organizations o ON o.id = p.organization_id WHERE p.id = $1`, projectID).
-		Scan(&result.Name, &result.Key, &result.WebhookURL, &result.Organization, &result.Slug, &result.Platform, &result.TeamNames)
+		Scan(&result.Name, &result.WebhookURL, &result.Organization, &result.Slug, &result.Platform, &result.TeamNames)
 	return result, err
 }
 
 func (s *nativeStore) authenticateProject(ctx context.Context, projectID int64, key string) (project, error) {
 	selected := project{ID: projectID}
-	err := s.db.QueryRow(ctx, "SELECT ingest_key, webhook_url FROM projects WHERE id = $1", projectID).
-		Scan(&selected.Key, &selected.WebhookURL)
-	if err == nil && subtle.ConstantTimeCompare([]byte(key), []byte(selected.Key)) != 1 {
-		return project{}, pgx.ErrNoRows
-	}
+	err := s.db.QueryRow(ctx, `
+		SELECT p.webhook_url FROM projects p JOIN project_keys k ON k.project_id = p.id
+		WHERE p.id = $1 AND k.public_key = $2 AND k.revoked_at IS NULL`, projectID, key).
+		Scan(&selected.WebhookURL)
 	return selected, err
 }
 
