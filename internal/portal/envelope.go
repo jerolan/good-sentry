@@ -38,28 +38,28 @@ func ingestKey(r *http.Request) string {
 	return ""
 }
 
-func readEnvelope(w http.ResponseWriter, r *http.Request) (event, error) {
+func readIngestPayload(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	var body io.Reader = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))) {
 	case "", "identity":
 	case "gzip":
 		reader, err := gzip.NewReader(body)
 		if err != nil {
-			return event{}, envelopeReadError(err)
+			return nil, envelopeReadError(err)
 		}
 		defer reader.Close()
 		body = reader
 	default:
-		return event{}, errContentEncoding
+		return nil, errContentEncoding
 	}
 	payload, err := io.ReadAll(io.LimitReader(body, maxEnvelopeBytes+1))
 	if err != nil {
-		return event{}, envelopeReadError(err)
+		return nil, envelopeReadError(err)
 	}
 	if len(payload) > maxEnvelopeBytes {
-		return event{}, errEnvelopeTooBig
+		return nil, errEnvelopeTooBig
 	}
-	return parseEnvelope(payload)
+	return payload, nil
 }
 
 func envelopeReadError(err error) error {

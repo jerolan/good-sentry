@@ -74,7 +74,12 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		http.ServeContent(w, r, "app.css", time.Time{}, bytes.NewReader(stylesheet))
 	})
-	mux.HandleFunc("POST /api/{project}/envelope/{$}", p.ingest)
+	mux.HandleFunc("POST /api/{project}/envelope/{$}", func(w http.ResponseWriter, r *http.Request) {
+		p.ingest(w, r, envelopeTransport)
+	})
+	mux.HandleFunc("POST /api/{project}/store/{$}", func(w http.ResponseWriter, r *http.Request) {
+		p.ingest(w, r, legacyStoreTransport)
+	})
 	mux.Handle("/", http.NewCrossOriginProtection().Handler(p.authenticate(operator)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -241,44 +246,74 @@ func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {
 	}{selectedProject, selectedIssue, selectedEvent})
 }
 
-func (p *portal) ingest(w http.ResponseWriter, r *http.Request) {
+type ingestTransport uint8
+
+const (
+	envelopeTransport ingestTransport = iota
+	legacyStoreTransport
+)
+
+func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingestTransport) {
+	unauthorized := http.StatusForbidden
+	invalidPayload := http.StatusBadRequest
+	if transport == legacyStoreTransport {
+		unauthorized = http.StatusUnauthorized
+		invalidPayload = http.StatusUnprocessableEntity
+	}
 	projectID := positiveID(r.PathValue("project"))
 	key := ingestKey(r)
 	if projectID == 0 || key == "" {
-		http.Error(w, "Invalid project key", http.StatusForbidden)
+		http.Error(w, "Invalid project key", unauthorized)
 		return
 	}
 	selectedProject, err := p.authenticateProject(r.Context(), projectID, key)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "Invalid project key", http.StatusForbidden)
+		http.Error(w, "Invalid project key", unauthorized)
 		return
 	}
 	if err != nil {
 		readError(w, r, "authenticate envelope", err)
 		return
 	}
-	event, err := readEnvelope(w, r)
+	payload, err := readIngestPayload(w, r)
+	var occurrence event
+	if err == nil {
+		if transport == legacyStoreTransport {
+			occurrence, err = parseEvent(payload)
+		} else {
+			occurrence, err = parseEnvelope(payload)
+		}
+	}
 	switch {
 	case errors.Is(err, errContentEncoding):
 		http.Error(w, err.Error(), http.StatusUnsupportedMediaType)
 	case errors.Is(err, errEnvelopeTooBig):
 		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 	case err != nil:
-		http.Error(w, err.Error(), http.StatusBadRequest)
-	case event.ID == "":
+		http.Error(w, err.Error(), invalidPayload)
+	case occurrence.ID == "":
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		issueID, err := p.saveEvent(r.Context(), projectID, event)
+		issueID, err := p.saveEvent(r.Context(), projectID, occurrence)
 		if err != nil {
 			readError(w, r, "save occurrence", err)
 			return
 		}
 		if issueID != 0 && selectedProject.WebhookURL != "" {
-			sendWebhook(selectedProject.WebhookURL, projectID, issueID, event.ID)
+			sendWebhook(selectedProject.WebhookURL, projectID, issueID, occurrence.ID)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		// Validation restricts event.ID to hexadecimal characters.
-		w.Write([]byte(`{"id":"` + event.ID + `"}`))
+		if transport == legacyStoreTransport {
+			if issueID == 0 {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				w.Write([]byte(`{"detail":[{"message":"Duplicate event id"}]}`))
+				return
+			}
+			w.Write([]byte(`{"event_id":"` + occurrence.ID + `"}`))
+			return
+		}
+		// Validation restricts the event ID to hexadecimal characters.
+		w.Write([]byte(`{"id":"` + occurrence.ID + `"}`))
 	}
 }
 

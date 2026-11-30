@@ -42,7 +42,9 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | --- | --- | --- | --- |
 | Error de backend con SDK | Enviar una excepción con un DSN. Localizar el issue y leer el ID, mensaje y stack de la ocurrencia en su proyecto. [Errores] · [ingesta] · [eventos] | Sentry Go v0.50.0 y lectura autenticada observados. [Corrida][prueba 7] | Mismo SDK, URL, DSN y base verificados en ambos sentidos. [Reemplazo][reemplazo SDK] · [#6] histórico. |
 | Errores de navegador y mensajes | Capturar errores del navegador y mensajes del SDK, incluidos datos de contexto y breadcrumbs. [Errores] · [ingesta] · [eventos] | Pendiente | Pendiente |
-| Ingesta Sentry compatible | Recibir errores por envelope y por `store`, asociar el DSN al proyecto correcto y aplicar la política de límites documentada. [ingesta] · [proyectos] | Envelope de excepción Go observado. [Corrida][prueba 7] | Envelope y separación de dos proyectos verificados en base propia. [Corrida][prueba 7] |
+| Ingesta por envelope | Recibir errores mediante envelope y atribuir al proyecto identificado por el DSN. [ingesta] · [proyectos] | Envelope de excepción Go observado. [Corrida][prueba 7] | Envelope y separación de dos proyectos verificados. [Reemplazo][reemplazo SDK] |
+| Ingesta legacy por store | Recibir excepciones JSON planas y gzip por `store`, devolver el ID y rechazar un reintento duplicado. [ingesta] | JSON y gzip observados con el mismo proyecto y DSN. [Corrida][prueba store] | Ambas variantes verificadas en el reemplazo y JSON plano en base propia. [Corrida][prueba store] |
+| Límites y claves de ingesta | Aplicar límites de clave, proyecto y cuerpo, incluidas las codificaciones deflate, br y zstd que admite la referencia. [ingesta] · [proyectos] | Pendiente | Pendiente |
 | CSP y reportes de seguridad del navegador | Configurar el endpoint de reportes y consultar un informe de CSP en el proyecto esperado. [CSP] · [ingesta] | Pendiente | Pendiente |
 | Agrupación, búsqueda y tendencias | Agrupar ocurrencias, buscar por texto o ID corto, filtrar por proyecto, tags, entorno y tiempo, y consultar volumen e historial. [Errores] · [notas] · [eventos] · [estadísticas] | Pendiente | Pendiente |
 | Triaje de issues | Cambiar estado, asignar según roles, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente |
@@ -95,6 +97,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [mapa #3]: https://github.com/jerolan/good-sentry/blob/4943d120d708c92706e0e60b17013c9acfe9be84/docs/feature-map.md
 [prueba 7]: ../verify/reference/v7-evidence.md
 [reemplazo SDK]: ../verify/replacement/evidence.md
+[prueba store]: ../verify/replacement/legacy-store-evidence.md
 [Compose local]: ../verify/reference/compose.yaml
 [release]: https://gitlab.com/glitchtip/glitchtip-backend/-/releases/v7.0.0
 [endpoint de releases]: https://gitlab.com/api/v4/projects/glitchtip%2Fglitchtip-backend/releases/permalink/latest

@@ -94,6 +94,14 @@ def send_exception(state):
     }).strip()
 
 
+def send_legacy_exception(state):
+    return subprocess.check_output(
+        ["python3", repo / "verify/fixtures/legacy_store.py", "--gzip"],
+        text=True,
+        env={**os.environ, "SENTRY_DSN": state["dsn"]},
+    ).strip()
+
+
 def read_glitchtip(state, event_id):
     subprocess.run([
         "python3", repo / "verify/reference/assert-event.py", base,
@@ -142,18 +150,25 @@ if phase == "reference":
     state = seed_state()
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
+    state["legacy_before"] = send_legacy_exception(state)
+    read_glitchtip(state, state["legacy_before"])
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
     wait_for("/healthz", 204)
     read_candidate(state, state["before"])
+    read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)
     read_candidate(state, state["after"])
+    state["legacy_after"] = send_legacy_exception(state)
+    read_candidate(state, state["legacy_after"])
     state_path.write_text(json.dumps(state))
 elif phase == "return":
     state = json.loads(state_path.read_text())
     wait_for("/_health/", 200)
     read_glitchtip(state, state["before"])
     read_glitchtip(state, state["after"])
+    read_glitchtip(state, state["legacy_before"])
+    read_glitchtip(state, state["legacy_after"])
 else:
     raise SystemExit("Unknown replacement phase")

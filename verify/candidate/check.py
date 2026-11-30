@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -115,6 +116,15 @@ def verify_stackless_occurrence(project, event_id):
     assert "No stack trace available" in page
     print(f"Stackless occurrence {event_id}: {events[event_id]}")
 
+def verify_legacy_occurrence(project, event_id):
+    events = inspect(project)
+    assert event_id in events, "Legacy store occurrence is missing from the portal"
+    page = html.unescape(get(events[event_id]))
+    assert "goodsentry reference: synthetic backend exception" in page
+    assert "store_fixture.py" in page and "captureSyntheticException" in page
+    print(f"Legacy store occurrence {event_id}: {events[event_id]}")
+
+
 def receiver_attempts():
     with opener.open("http://127.0.0.1:" + env["RECEIVER_PORT"] + "/inspect", timeout=3) as response:
         return json.load(response) or []
@@ -181,10 +191,18 @@ if phase == "create":
     assert ids[0] != ids[1], "Fixture returned duplicate SDK event IDs"
     stackless_project = create_project("smoke without frames")
     stackless_id = send_stackless_occurrence(stackless_project)
+    legacy_fixture = Path(__file__).resolve().parents[1] / "fixtures/legacy_store.py"
+    legacy_id = subprocess.check_output(
+        ["python3", legacy_fixture],
+        env={**os.environ, "SENTRY_DSN": project_dsn(stackless_project)},
+        text=True,
+        timeout=15,
+    ).strip()
     state = {"projects": projects, "ids": ids, "stackless_project": stackless_project,
-             "stackless_id": stackless_id}
+             "stackless_id": stackless_id, "legacy_id": legacy_id}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
+    verify_legacy_occurrence(stackless_project, legacy_id)
     with open(state_file, "w", encoding="utf-8") as f:
         json.dump(state, f)
 elif phase == "verify":
@@ -192,5 +210,6 @@ elif phase == "verify":
         state = json.load(f)
     verify(state)
     verify_stackless_occurrence(state["stackless_project"], state["stackless_id"])
+    verify_legacy_occurrence(state["stackless_project"], state["legacy_id"])
 else:
     raise SystemExit("Unknown phase")
