@@ -68,6 +68,8 @@ print("""
 from datetime import datetime, timezone
 from apps.organizations_ext.models import Organization, OrganizationUser
 from apps.releases.models import Release
+from apps.files.models import File
+from apps.sourcecode.models import DebugSymbolBundle
 
 # Historical fixture rows with an equal creation timestamp, only on the disposable reference.
 operator = get_user_model().objects.get(email="reference@example.com")
@@ -86,6 +88,9 @@ Release.objects.filter(organization=catalog, version="tied-catalog@002").update(
          "author_name": "Legacy Author", "author_email": "legacy-author@example.test"},
     ],
 })
+protected_release = Release.objects.get(organization=catalog, version="tied-catalog@003")
+artifact = File.objects.create(name="release-only-fixture.js", type="source_map")
+DebugSymbolBundle.objects.create(organization=catalog, release=protected_release, file=artifact)
 
 """)
 PYSETUP

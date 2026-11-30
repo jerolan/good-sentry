@@ -70,6 +70,7 @@ type event struct {
 	Level       string
 	Environment string
 	Release     string
+	ReleaseLink bool
 	GoGrouping  goGroupingHints
 }
 
@@ -182,10 +183,10 @@ func (s *nativeStore) event(ctx context.Context, projectID, issueID int64, id st
 	result := event{ID: id}
 	err := s.db.QueryRow(ctx, `
 		SELECT e.message, e.exception_type, e.frames, e.received_at, e.csp_report, e.event_details,
-			e.environment, COALESCE(r.version, '')
+			e.environment, COALESCE(r.version, ''), r.id IS NOT NULL
 		FROM events e LEFT JOIN releases r ON r.id = e.release_id
 		WHERE e.project_id = $1 AND e.issue_id = $2 AND e.id = $3`, projectID, issueID, id).
-		Scan(&result.Message, &result.Type, &result.Frames, &result.ReceivedAt, &result.CSP, &result.Details, &result.Environment, &result.Release)
+		Scan(&result.Message, &result.Type, &result.Frames, &result.ReceivedAt, &result.CSP, &result.Details, &result.Environment, &result.Release, &result.ReleaseLink)
 	return result, err
 }
 

@@ -1967,6 +1967,152 @@ def verify_candidate_commit_api(state):
     print("GoodSentry REST accepted, cleared and replaced the ordered commit list while retaining its deployment.")
 
 
+def register_delete_fixture(state, label):
+    org = state["org"]
+    slug = f"release-delete-{label}"
+    project = json.loads(request(f"/api/0/teams/{org}/backend/projects/", 201, payload={
+        "name": slug, "slug": slug, "platform": "go",
+    }))
+    keys = json.loads(request(f"/api/0/projects/{org}/{slug}/keys/"))
+    version = slug + "@1"
+    endpoint = deployment_api(state, version)
+    request(f"/api/0/organizations/{org}/releases/", 201, payload={
+        "version": version, "ref": "refs/tags/" + slug, "projects": [slug, "control"],
+    })
+    request(endpoint + "commits/", payload=[{"id": "local-deletion-commit"}])
+    request(endpoint + "deploys/", 201, payload={"environment": "local-deletion-fixture"})
+    fixture = {"version": version, "slug": slug, "id": project["id"], "dsn": keys[0]["dsn"]["public"]}
+    fixture["event"] = send_exception(fixture, release=version)
+    fixture["issue"] = grouping_reference_event(state, fixture, fixture["event"])
+    reference_event_release(state, fixture, fixture["event"], version)
+    resolved = json.loads(request(issue_detail_path(state, fixture["issue"]), method="PUT", payload={
+        "status": "resolved", "statusDetails": {"inRelease": version},
+    }))
+    assert resolved["status"] == "resolved" and resolved["statusDetails"]["inRelease"] == version
+    return fixture
+
+
+def release_delete_paths(state, fixture):
+    version = quote(fixture["version"], safe="")
+    org = state["org"]
+    return (
+        deployment_api(state, fixture["version"]),
+        f"/api/0/projects/{org}/{fixture['slug']}/releases/{version}/",
+        f"/api/0/projects/{org}/control/releases/{version}/",
+    )
+
+
+def exercise_release_delete(state, fixture, use_project, *, reference=False):
+    client = session_check.Browser(base)
+    good = release_bearer(state["token"])
+    paths = release_delete_paths(state, fixture)
+    endpoint = paths[use_project]
+    controls = state["release_api"]
+    no_bearer = (401, 403) if reference else 401
+    for token, status in (("", no_bearer), (controls["revoked"], no_bearer),
+                          (controls["insufficient"], 403), (controls["outsider"], 404)):
+        client.request(endpoint, status, method="DELETE", headers=release_bearer(token))
+    missing_assoc = f"/api/0/projects/{state['org']}/synthetic-backend/releases/{quote(fixture['version'], safe='')}/"
+    client.request(missing_assoc, 404, method="DELETE", headers=good)
+    before = client.document(endpoint, headers=good)
+    assert before["version"] == fixture["version"] and before["commitCount"] == before["deployCount"] == 1
+    status, body = client.request(endpoint, 204, method="DELETE", headers=good)
+    assert body == ""
+    client.request(endpoint, 404, method="DELETE", headers=good)
+    verify_deleted_release_api(state, fixture)
+
+
+def verify_deleted_release_api(state, fixture):
+    client = session_check.Browser(base)
+    auth = release_bearer(state["token"])
+    paths = release_delete_paths(state, fixture)
+    for path in (*paths, paths[0] + "deploys/", paths[0] + "commits/"):
+        client.request(path, 404, headers=auth)
+
+
+def verify_glitchtip_deleted_release(state, fixture):
+    verify_deleted_release_api(state, fixture)
+    assert grouping_reference_event(state, fixture, fixture["event"]) == fixture["issue"]
+    reference_event_release(state, fixture, fixture["event"], fixture["version"])
+    details = reference_status(state, fixture["issue"])
+    assert details["status"] == "resolved"
+    assert details["firstRelease"] is None and details["lastRelease"] is None
+    assert details["statusDetails"] == {}
+    versions = project_release_versions(state, fixture["slug"])
+    assert fixture["version"] not in versions
+
+
+def read_protected_release_artifact(state):
+    endpoint = "/api/0/organizations/tied-catalog/releases/tied-catalog%40003/files/"
+    items = session_check.Browser(base).document(endpoint, headers=release_bearer(state["token"]))
+    assert len(items) == 1 and items[0]["name"] == "release-only-fixture.js"
+    return items[0]["id"]
+
+
+def verify_delete_ingestion_race(state):
+    fixture = state["delete_api_race"]
+    endpoint = release_delete_paths(state, fixture)[0]
+    auth = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        delivery = executor.submit(send_exception, fixture, release=fixture["version"])
+        removal = executor.submit(client.request, endpoint, 204, method="DELETE", headers=auth)
+        event = delivery.result()
+        removal.result()
+    status, body = client.request(endpoint, (200, 404), headers=auth)
+    if status == 200:
+        release = json.loads(body)
+        assert release["ref"] is None and release["commitCount"] == release["deployCount"] == 0
+        assert {project["slug"] for project in release["projects"]} == {fixture["slug"]}
+    headers = candidate_authorization()
+    for event_id in (fixture["event"], event):
+        occurrence = html.unescape(request(f"/projects/{fixture['id']}/issues/{fixture['issue']}/events/{event_id}", headers=headers))
+        assert fixture["version"] in occurrence and expected_message in occurrence
+    fixture.update({"new_event": event, "release_present": status == 200})
+    print("GoodSentry kept both events through concurrent release deletion and SDK delivery.")
+
+
+def seed_release_delete_api(state):
+    state["protected_release_artifact"] = read_protected_release_artifact(state)
+    state["delete_api_race"] = register_delete_fixture(state, "race")
+    for label in ("delete_api_reference", "delete_api_candidate"):
+        state[label] = [register_delete_fixture(state, label.replace("_", "-") + f"-{i}") for i in range(2)]
+    for scope, fixture in enumerate(state["delete_api_reference"]):
+        exercise_release_delete(state, fixture, scope, reference=True)
+        verify_glitchtip_deleted_release(state, fixture)
+    print("GlitchTip deleted two releases and preserved their captured and resolved issues and historical event tags.")
+
+
+def verify_candidate_deleted_release(state, fixture):
+    verify_deleted_release_api(state, fixture)
+    headers = candidate_authorization()
+    issue = f"/projects/{fixture['id']}/issues/{fixture['issue']}"
+    page = request(issue, headers=headers)
+    assert 'data-issue-status="resolved"' in page
+    occurrence = html.unescape(request(issue + "/events/" + fixture["event"], headers=headers))
+    assert fixture["version"] in occurrence and expected_message in occurrence
+    assert "/releases?version=" not in occurrence
+    catalog = html.unescape(request(f"/projects/{fixture['id']}/releases", headers=headers))
+    assert fixture["version"] not in catalog
+
+
+def verify_candidate_release_deletion(state):
+    for fixture in state["delete_api_reference"]:
+        verify_candidate_deleted_release(state, fixture)
+    for scope, fixture in enumerate(state["delete_api_candidate"]):
+        candidate_event_release(fixture, fixture, project_name=fixture["slug"])
+        exercise_release_delete(state, fixture, scope)
+        verify_candidate_deleted_release(state, fixture)
+    print("GoodSentry deleted two releases while preserving their projects, issues and event tags.")
+    protected_route = "/api/0/organizations/tied-catalog/releases/tied-catalog%40003/"
+    client = session_check.Browser(base)
+    auth = release_bearer(state["token"])
+    before = client.document(protected_route, headers=auth)
+    client.request(protected_route, 409, method="DELETE", headers=auth)
+    assert client.document(protected_route, headers=auth) == before
+    verify_delete_ingestion_race(state)
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -1999,6 +2145,7 @@ if phase == "reference":
     seed_release_catalog(state)
     seed_deploy_api(state)
     seed_commit_api(state)
+    seed_release_delete_api(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -2036,6 +2183,7 @@ elif phase == "candidate":
     verify_catalog_tied_timestamps(state)
     verify_candidate_deploy_api(state)
     verify_candidate_commit_api(state)
+    verify_candidate_release_deletion(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -2092,6 +2240,18 @@ elif phase == "return":
     verify_commit_api(state, state["commit_api"]["expected"])
     verify_legacy_commit_api(state)
     print("GlitchTip read the GoodSentry REST commit list and unchanged deployment.")
+    for fixture in state["delete_api_candidate"]:
+        verify_glitchtip_deleted_release(state, fixture)
+    print("GlitchTip observed both GoodSentry deletions and retained their resolved issues and historical events.")
+    assert read_protected_release_artifact(state) == state["protected_release_artifact"]
+    fixture = state["delete_api_race"]
+    for event in (fixture["event"], fixture["new_event"]):
+        assert grouping_reference_event(state, fixture, event) == fixture["issue"]
+        reference_event_release(state, fixture, event, fixture["version"])
+    endpoint = release_delete_paths(state, fixture)[0]
+    session_check.Browser(base).request(endpoint, 200 if fixture["release_present"] else 404,
+                                        headers=release_bearer(state["token"]))
+    print("GlitchTip retained the protected artifact and both events after the delete and ingestion race.")
     verify_manual_release_on_return(state)
     verify_release_deployment_on_return(state)
     verify_release_commits_on_return(state)

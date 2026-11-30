@@ -757,7 +757,7 @@
                 {{if .Event.Release}}
                 <div>
                   <dt>Release</dt>
-                  <dd><a href="/projects/{{.Project.ID}}/releases?version={{urlquery .Event.Release}}">{{.Event.Release}}</a></dd>
+                  <dd>{{if .Event.ReleaseLink}}<a href="/projects/{{.Project.ID}}/releases?version={{urlquery .Event.Release}}">{{.Event.Release}}</a>{{else}}{{.Event.Release}}{{end}}</dd>
                 </div>
                 {{end}}
                 <div class="full">

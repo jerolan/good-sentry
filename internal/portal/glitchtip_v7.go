@@ -45,6 +45,8 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 		  AND to_regclass('issue_events_issuetag') IS NOT NULL
 		  AND to_regclass('mfa_authenticator') IS NOT NULL
 		  AND to_regclass('releases_release_projects') IS NOT NULL
+		  AND to_regclass('releases_releaseproject') IS NOT NULL
+		  AND to_regclass('sourcecode_debugsymbolbundle') IS NOT NULL
 		  AND to_regclass('releases_deploy') IS NOT NULL
 		  AND to_regclass('sourcecode_repository') IS NOT NULL
 		  AND to_regclass('api_tokens_apitoken') IS NOT NULL`).Scan(&ready)
@@ -147,7 +149,9 @@ func scanGlitchTipV7Issue(row pgx.Row) (issue, error) {
 
 const glitchTipV7EventQuery = `
 	SELECT replace(COALESCE(e.event_id, e.id)::text, '-', ''), e.title, e.timestamp, e.data, COALESCE(e.tags->>'environment', ''),
-		COALESCE(r.version, e.tags->>'release', '')
+		COALESCE(r.version, e.tags->>'release', ''), EXISTS (
+			SELECT 1 FROM releases_release_projects rp WHERE rp.release_id = r.id AND rp.project_id = p.id
+		)
 	FROM issue_events_issueevent e
 	JOIN issue_events_issue i ON i.id = e.issue_id
 	JOIN projects_project p ON p.id = i.project_id AND p.organization_id = e.organization_id
@@ -171,7 +175,7 @@ type glitchTipV7Exceptions struct {
 func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 	var item event
 	var raw json.RawMessage
-	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw, &item.Environment, &item.Release); err != nil {
+	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw, &item.Environment, &item.Release, &item.ReleaseLink); err != nil {
 		return event{}, err
 	}
 

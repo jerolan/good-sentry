@@ -1,0 +1,11 @@
+# Remove a release while retaining historical events
+
+GlitchTip v7.0.0 supports DELETE on both release detail routes. The project route also removes the organization release once the requested project association is confirmed. The release associations and deployment records are removed. The issues and SDK events remain usable, with their historical event tags and issue status. [Pinned release routes](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/releases/api.py) · [Pinned issue relationships](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/models.py)
+
+GoodSentry makes the authorized deletion and dependent changes in one transaction. The event-to-release foreign key is cleared by PostgreSQL. The portal shows an event's historical version as text when its release is gone. The organization and project, issue state, event identifiers and other releases stay available.
+
+The pinned artifact model requires a release association or an independent debug ID. GoodSentry returns HTTP 409 and preserves the release when an attached bundle depends exclusively on it. Release file upload and broader artifact handling remain in [#19](https://github.com/jerolan/good-sentry/issues/19). [Pinned bundle constraint](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/sourcecode/models.py)
+
+On 2026-11-30 UTC, the [replacement runner](replacement.sh) observed both deletion routes through GlitchTip and GoodSentry image `sha256:ec8a5eb8d6c9d6322a9f0d02b2e20ca6e5bea6743699b76c870eba2c5118e31d`. Revoked, under-scoped and foreign tokens, and a project without the association, could not delete the release. Each service removed two ordinary fixtures and kept their resolved issues and original SDK events readable. The project route also removed the release from the second linked project.
+
+One additional SDK delivery overlapped a GoodSentry deletion. Both original and new events were readable in GoodSentry and GlitchTip. The release-only bundle prevented its deletion and kept the same artifact ID when GlitchTip resumed. All mutation tests used disposable fixtures. Both services shared the same PostgreSQL container, public URL, and SDK DSN with one active service writing at a time.

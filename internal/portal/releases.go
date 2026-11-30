@@ -2,6 +2,7 @@ package portal
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -98,16 +99,23 @@ func registerGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID, projectID i
 }
 
 func ensureGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID int64, version string, ref *string, date *time.Time, observed time.Time) (int64, error) {
-	_, err := tx.Exec(ctx, `
-		INSERT INTO releases_release (version, organization_id, created, data, commit_count, deploy_count, ref, released)
-		VALUES ($1, $2, $3, '{}'::jsonb, 0, 0, $4, $5) ON CONFLICT (organization_id, version) DO NOTHING`,
-		version, orgID, observed, ref, date)
-	if err != nil {
-		return 0, err
+	for range 2 {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO releases_release (version, organization_id, created, data, commit_count, deploy_count, ref, released)
+			VALUES ($1, $2, $3, '{}'::jsonb, 0, 0, $4, $5) ON CONFLICT (organization_id, version) DO NOTHING`,
+			version, orgID, observed, ref, date); err != nil {
+			return 0, err
+		}
+		var id int64
+		err := tx.QueryRow(ctx, `
+			SELECT id FROM releases_release WHERE organization_id = $1 AND version = $2 FOR KEY SHARE`,
+			orgID, version).Scan(&id)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return id, err
+		}
+		// A concurrent delete can remove the conflicting row before the lookup.
 	}
-	var id int64
-	err = tx.QueryRow(ctx, "SELECT id FROM releases_release WHERE organization_id = $1 AND version = $2", orgID, version).Scan(&id)
-	return id, err
+	return 0, pgx.ErrNoRows
 }
 
 func linkGlitchTipReleaseProjects(ctx context.Context, tx pgx.Tx, releaseID int64, projects []int64) error {

@@ -94,6 +94,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.releaseAPI)
 		mux.HandleFunc("PUT /api/0/organizations/{organization}/releases/{version}/{$}", shared.releaseAPI)
 		mux.HandleFunc("PUT /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.releaseAPI)
+		mux.HandleFunc("DELETE /api/0/organizations/{organization}/releases/{version}/{$}", shared.deleteReleaseAPI)
+		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.deleteReleaseAPI)
 		mux.HandleFunc("POST /api/0/organizations/{organization}/releases/{$}", shared.registerReleaseAPI)
 		mux.HandleFunc("POST /api/0/projects/{organization}/{project}/releases/{$}", shared.registerReleaseAPI)
 		catalog := func(w http.ResponseWriter, r *http.Request) {
