@@ -1,0 +1,9 @@
+# Revoke an API token for the signed-in account
+
+GlitchTip v7.0.0 returned an empty 204 from `DELETE /api/0/api-tokens/{token_id}/` for an owned token. The token disappeared from the owner catalog and its next bearer request returned 401. Another account's session and a repeated deletion each returned 404. An unauthenticated or bearer-only deletion with a reference CSRF cookie received 401. The previous GoodSentry build at `88ba9bc7` returned 403 at the read-only account gate for this new route. [Pinned API](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/api_tokens/api.py) · [Pinned tests](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/api_tokens/tests.py)
+
+GoodSentry deletes the selected row only when the signed-in account still qualifies and owns that row. A foreign session received 404. Anonymous, bearer-only and Basic operator requests received 401, and a cross-origin browser request received 403. Two concurrent requests from the owner produced one empty 204 and one 404.
+
+The replay revoked one disposable token on GlitchTip and one on GoodSentry, alternated one writer on the unchanged PostgreSQL container, URL and SDK DSN, and confirmed that both services rejected the retired credentials at the project API. The owner catalog and unrelated account stayed isolated. A third token with the same scopes kept reading the same project across all stages. The fixture retains synthetic bearer values in private disposable scratch state until cleanup so it can exercise expired credentials after the catalog has stopped returning them. The published evidence contains no token values.
+
+The full replay and native smoke passed. The full replacement candidate image digest was `sha256:ab536e9ea25aec5bdd186033a135a84a3d519951df4a04390fc9729fa2c16b6d` and the focused replay digest was `sha256:6c74842df75b0a33d46aacced56848ad6e0dd229d9d14873ae8b34f8eb228983`.

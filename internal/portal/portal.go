@@ -105,6 +105,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.sharedAccounts = shared
 		operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
 		mux.Handle("POST /api/0/api-tokens/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.createAccountToken), true)))
+		mux.Handle("DELETE /api/0/api-tokens/{token}/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.revokeAccountToken), true)))
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
 		mux.HandleFunc("PUT /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
 		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/{$}", p.deleteProjectAPI)

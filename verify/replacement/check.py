@@ -5270,6 +5270,77 @@ def verify_account_token_creation(state, phase):
     print(f"Account token creation in {phase} preserved ownership, exact digests and scoped project use.")
 
 
+
+def seed_account_token_revocation():
+    owner, credentials = session_check.reference_signup(base, "token-revoke-owner@example.com")
+    org = owner.document("/api/0/organizations/", 201, method="POST",
+                         payload={"name": "Account Token Revocation"})["slug"]
+    owner.document(f"/api/0/organizations/{org}/teams/", 201, method="POST",
+                   payload={"slug": "token-revoke-team"})
+    project = owner.document(f"/api/0/teams/{org}/token-revoke-team/projects/", 201, method="POST",
+                             payload={"name": "Account Token Revocation", "platform": "go"})
+    tokens = {}
+    for target in ("reference", "candidate", "control"):
+        token = owner.document("/api/0/api-tokens/", 201, method="POST",
+                               payload={"label": target + " token", "scopes": ["project:read"]})
+        tokens[target] = {"metadata": account_token_metadata(token), "value": token["token"]}
+    # The disposable scratch state retains synthetic bearer values for later rejection checks.
+    return {"owner": {"credentials": credentials}, "org": org, "project": project, "tokens": tokens}
+
+
+def verify_account_token_revocation(state, phase):
+    root = "/api/0/api-tokens/"
+    if phase == "reference":
+        state["account_token_revocation"] = seed_account_token_revocation()
+    fixture = state["account_token_revocation"]
+    owner = sign_in_for_account_token_catalog(fixture["owner"], phase)
+    observer = sign_in_for_account_token_catalog(state["account_token_catalog"]["empty"], phase)
+    public = session_check.Browser(base)
+    if phase != "candidate":
+        public.request(session_check.SESSION_API, 401)
+    project = fixture["project"]
+    project_path = f"/api/0/projects/{fixture['org']}/{project['slug']}/"
+    tokens = fixture["tokens"]
+
+    def verify(gone):
+        visible, _, hits = read_catalog_page_with(owner.opener, root, {}, no_store=(phase == "candidate"))
+        expected = {record["metadata"]["id"]: record["metadata"]
+                    for target, record in tokens.items() if target not in gone}
+        assert hits == len(expected)
+        assert {row["id"]: account_token_metadata(row) for row in visible} == expected
+        expect_account_token_page(observer, root, [], 0, phase)
+        for target, record in tokens.items():
+            headers = release_bearer(record["value"])
+            if target in gone:
+                public.request(project_path, 401, headers=headers)
+            else:
+                assert str(public.document(project_path, headers=headers)["id"]) == str(project["id"])
+
+    retired = {"reference", "candidate"} if phase == "return" else {"reference"} if phase == "candidate" else set()
+    verify(retired)
+    if phase != "return":
+        token = tokens[phase]
+        path = f"{root}{token['metadata']['id']}/"
+        public.request(path, 401, method="DELETE")
+        public.request(path, 401, method="DELETE", headers=release_bearer(token["value"]))
+        observer.request(path, 404, method="DELETE")
+        if phase == "candidate":
+            public.request(path, 401, method="DELETE", headers=candidate_authorization())
+            owner.request(path, 403, method="DELETE",
+                          headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+        verify(retired)
+        if phase == "candidate":
+            with ThreadPoolExecutor(max_workers=2) as tasks:
+                replies = list(tasks.map(lambda _: owner.request(path, (204, 404), method="DELETE"), range(2)))
+            assert sorted(status for status, _ in replies) == [204, 404]
+            assert all(not body for status, body in replies if status == 204)
+        else:
+            assert owner.request(path, 204, method="DELETE")[1] == ""
+        owner.request(path, 404, method="DELETE")
+        verify(retired | {phase})
+    print(f"Account token revocation in {phase} rejected both retired and unauthorized credentials as applicable.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5386,6 +5457,7 @@ if phase == "reference":
     verify_project_portal_delete(state, "reference")
     verify_account_token_catalog(state, "reference")
     verify_account_token_creation(state, "reference")
+    verify_account_token_revocation(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5483,6 +5555,7 @@ elif phase == "candidate":
     verify_project_portal_delete(state, "candidate")
     verify_account_token_catalog(state, "candidate")
     verify_account_token_creation(state, "candidate")
+    verify_account_token_revocation(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5571,6 +5644,7 @@ elif phase == "return":
     verify_project_portal_delete(state, "return")
     verify_account_token_catalog(state, "return")
     verify_account_token_creation(state, "return")
+    verify_account_token_revocation(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

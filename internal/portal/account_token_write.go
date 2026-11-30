@@ -9,20 +9,35 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 )
 
-const accountTokenCreateSQL = `
-WITH inserted AS (
-	INSERT INTO api_tokens_apitoken (user_id, token, label, scopes, created)
-	SELECT u.id, $3, $4, $5, clock_timestamp()
-	FROM users_user u
+const accountTokenWriteSessionSQL = `
+WITH current_account AS (
+	SELECT u.id FROM users_user u
 	WHERE u.id = $1 AND u.is_active AND sha256(convert_to(u.password, 'UTF8')) = $2
 		AND NOT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = u.id)
+)`
+
+const accountTokenCreateSQL = accountTokenWriteSessionSQL + `,
+inserted AS (
+	INSERT INTO api_tokens_apitoken (user_id, token, label, scopes, created)
+	SELECT id, $3, $4, $5, clock_timestamp()
+	FROM current_account
 	RETURNING id, created
 )
 SELECT t.id, ` + glitchTipAccountTokenDateSQL + ` FROM inserted t`
+
+const accountTokenRevokeSQL = accountTokenWriteSessionSQL + `,
+removed AS (
+	DELETE FROM api_tokens_apitoken AS t
+	USING current_account AS a
+	WHERE t.user_id = a.id AND t.id = $3
+	RETURNING t.id
+)
+SELECT EXISTS (SELECT 1 FROM current_account), EXISTS (SELECT 1 FROM removed)`
 
 type accountTokenDocument struct {
 	ID      int64    `json:"id"`
@@ -84,6 +99,36 @@ func (p *portal) createAccountToken(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(record)
+}
+
+func (p *portal) revokeAccountToken(w http.ResponseWriter, r *http.Request) {
+	setGlitchTipAPIHeaders(w)
+	session, _ := currentBrowserSession(r.Context())
+	if session.accountID <= 0 {
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	tokenID, err := strconv.ParseInt(r.PathValue("token"), 10, 64)
+	if err != nil {
+		writeAccountTokenValidation(w, "msg", "Expected an integer token ID.")
+		return
+	}
+	var authenticated, removed bool
+	err = p.db.QueryRow(r.Context(), accountTokenRevokeSQL, session.accountID,
+		session.passwordVersion[:], tokenID).Scan(&authenticated, &removed)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "account token revocation failed")
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		return
+	}
+	switch {
+	case !authenticated:
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+	case !removed:
+		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func readAccountTokenScopes(raw json.RawMessage) (int64, bool) {
