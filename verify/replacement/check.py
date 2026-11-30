@@ -1870,6 +1870,103 @@ def verify_candidate_deploy_api(state):
     assert len(candidate_deployments(details)) == 4 and f'data-commit-id="{fixture["commit"]}"' in details
 
 
+def verify_commit_api_permissions(state, path, *, reference=False):
+    client = session_check.Browser(base)
+    tokens = state["deploy_api"]["tokens"]
+    fixture = state["release_api"]
+    no_bearer = (401, 403) if reference else 401
+    ordinary = [{"id": "denied-commit", "message": "This commit should never be stored"}]
+    for token, get_status, post_status in (
+        ("", 401, no_bearer), (fixture["revoked"], 401, no_bearer),
+        (fixture["insufficient"], 403, 403), (fixture["outsider"], 404, 404),
+    ):
+        headers = release_bearer(token)
+        client.request(path, get_status, headers=headers)
+        client.request(path, post_status, method="POST", payload=ordinary, headers=headers)
+    tied = "/api/0/organizations/tied-catalog/releases/tied-catalog%40001/commits"
+    member_write = release_bearer(tokens["member-project:write"])
+    client.request(tied, 403, headers=member_write)
+    client.request(tied, 403, method="POST", payload=ordinary, headers=member_write)
+    assert client.document(tied, headers=release_bearer(tokens["member-project:releases"])) == []
+    client.request(path, 422, method="POST", payload=[{"message": "missing ID"}],
+                   headers=release_bearer(tokens["project:write"]))
+    client.request(path, 422, method="POST", payload=[{"id": "not-saved", "authorName": None}],
+                   headers=release_bearer(tokens["project:admin"]))
+
+
+def verify_legacy_commit_api(state):
+    path = "/api/0/organizations/tied-catalog/releases/tied-catalog%40002/commits/"
+    commits = session_check.Browser(base).document(path, headers=release_bearer(state["token"]))
+    assert commits == [
+        {"id": "legacy-absent", "message": "", "dateCreated": None, "authorName": None, "authorEmail": None},
+        {"id": "legacy-null", "message": None, "dateCreated": None, "authorName": None, "authorEmail": None},
+        {"id": "legacy-alias", "message": "", "dateCreated": "2025-01-01T00:00:00Z",
+         "authorName": "Legacy Author", "authorEmail": "legacy-author@example.test"},
+    ]
+
+
+def verify_commit_api(state, expected):
+    sample = state["commit_api"]
+    endpoint = deployment_api(state, sample["version"])
+    client = session_check.Browser(base)
+    auth = release_bearer(state["token"])
+    kept = expected[:1000]
+    for path in (endpoint + "commits/", endpoint + "commits"):
+        results = client.document(path, headers=auth)
+        assert len(results) == len(kept)
+        for found, supplied in zip(results, kept):
+            assert found == {
+                "id": supplied["id"], "message": supplied.get("message", ""),
+                "authorName": supplied.get("authorName", ""), "authorEmail": supplied.get("authorEmail", ""),
+                "dateCreated": None,
+            }
+    detail = client.document(endpoint, headers=auth)
+    assert detail["version"] == sample["version"] and detail["ref"] == sample["ref"]
+    assert detail["deployCount"] == 1 and detail["commitCount"] == len(expected)
+    deploys = client.document(endpoint + "deploys/", headers=auth)
+    assert [str(item["id"]) for item in deploys] == [sample["deploy"]]
+
+
+def write_commit_api(state, label, *, reference=False):
+    client = session_check.Browser(base)
+    endpoint = deployment_api(state, state["commit_api"]["version"])
+    tokens = state["deploy_api"]["tokens"]
+    write = release_bearer(tokens["project:write"])
+    admin = release_bearer(tokens["project:admin"])
+    verify_commit_api_permissions(state, endpoint + "commits/", reference=reference)
+    empty = client.document(endpoint + "commits", method="POST", payload=[], headers=admin)
+    assert empty["commitCount"] == 0 and empty["deployCount"] == 1
+    verify_commit_api(state, [])
+    commits = [{"id": f"{label}-{index:04d}"} for index in range(1001)]
+    commits[0].update({"message": "Initial record", "authorName": "Fixture Author", "authorEmail": "author@example.test"})
+    commits[7].update({"message": "Eighth record"})
+    for path, token in ((endpoint + "commits/", write), (endpoint + "commits", admin)):
+        new = client.document(path, method="POST", payload=commits, headers=token)
+        assert len(new["data"]["commits"]) == 1000 and new["commitCount"] == 1001 and new["deployCount"] == 1
+    verify_commit_api(state, commits)
+    verify_legacy_commit_api(state)
+    return commits
+
+
+def seed_commit_api(state):
+    version = "ordered-rest@1"
+    ref = "refs/tags/ordered-rest-1"
+    project = manual_release_endpoint(state, state["manual_release"])
+    request(project, 201, payload={"version": version, "ref": ref})
+    deploy = json.loads(request(deployment_api(state, version) + "deploys/", 201, payload={
+        "environment": "keep-original-deployment",
+    }))
+    state["commit_api"] = {"version": version, "ref": ref, "deploy": str(deploy["id"])}
+    state["commit_api"]["expected"] = write_commit_api(state, "reference", reference=True)
+    print("GlitchTip REST retained 1000 ordered commits while recording the full count of 1001.")
+
+
+def verify_candidate_commit_api(state):
+    verify_commit_api(state, state["commit_api"]["expected"])
+    state["commit_api"]["expected"] = write_commit_api(state, "candidate")
+    print("GoodSentry REST accepted, cleared and replaced the ordered commit list while retaining its deployment.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -1901,6 +1998,7 @@ if phase == "reference":
     print("GlitchTip registered a release and preserved its metadata through project and organization retries.")
     seed_release_catalog(state)
     seed_deploy_api(state)
+    seed_commit_api(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -1937,6 +2035,7 @@ elif phase == "candidate":
     state["release_catalog"]["candidate"] = catalog_slice(state)
     verify_catalog_tied_timestamps(state)
     verify_candidate_deploy_api(state)
+    verify_candidate_commit_api(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -1990,6 +2089,9 @@ elif phase == "return":
     verify_switched_catalog(state, "candidate")
     observe_deploy_api(state)
     print("GlitchTip read four API deployments with the original release and commit.")
+    verify_commit_api(state, state["commit_api"]["expected"])
+    verify_legacy_commit_api(state)
+    print("GlitchTip read the GoodSentry REST commit list and unchanged deployment.")
     verify_manual_release_on_return(state)
     verify_release_deployment_on_return(state)
     verify_release_commits_on_return(state)

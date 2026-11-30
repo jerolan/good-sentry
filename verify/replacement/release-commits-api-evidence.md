@@ -1,0 +1,9 @@
+# List and replace release commits through REST
+
+GlitchTip v7.0.0 accepts GET and POST at `/api/0/organizations/{organization}/releases/{version}/commits`, with or without a trailing slash. An accepted POST replaces the ordered list, counts all supplied commits, and retains the first 1,000. A commit needs an ID. Message and author fields default to empty strings. An empty array clears the list. [Pinned commit routes](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/releases/api.py) · [Pinned commit schema](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/releases/schema.py)
+
+GoodSentry enables these routes in shared storage. Deployments and commits use the same token and organization role checks. A replacement writes the commit list and count together and keeps the remaining release metadata and deployment records. The request limit is 2 MiB, with a maximum count of 32,767 from the pinned database column.
+
+On 2026-11-30 UTC, the [replacement runner](replacement.sh) used the same token, PostgreSQL, and public URL with GlitchTip and GoodSentry image `sha256:e577cace189e820777f8bea2a175748aac0de5df1ca96a1a29e1665011269e7a`. Each service cleared the list, submitted 1,001 commits, and retried through the second URL form. Each returned the same 1,000 entries in order with the original message and author values and the full count of 1,001. Both services rejected foreign membership, insufficient scope, and malformed commit records.
+
+A separate historical fixture exercised absent and null author fields and older field aliases. Both services returned the matching nulls and author data. GlitchTip then read the commit list written by GoodSentry with the original release reference and deployment ID. The PostgreSQL container and SDK DSN were unchanged, with one active service writing at a time.

@@ -78,6 +78,15 @@ Release.objects.bulk_create([
     Release(organization=catalog, version=f"tied-catalog@{index:03d}") for index in range(205)
 ])
 Release.objects.filter(organization=catalog).update(created=datetime(2026, 11, 30, 7, 0, tzinfo=timezone.utc))
+Release.objects.filter(organization=catalog, version="tied-catalog@002").update(commit_count=3, data={
+    "commits": [
+        {"id": "legacy-absent"},
+        {"id": "legacy-null", "message": None, "authorName": None, "authorEmail": None},
+        {"id": "legacy-alias", "date_created": "2025-01-01T00:00:00Z",
+         "author_name": "Legacy Author", "author_email": "legacy-author@example.test"},
+    ],
+})
+
 """)
 PYSETUP
 
