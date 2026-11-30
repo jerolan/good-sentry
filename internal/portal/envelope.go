@@ -281,12 +281,11 @@ func parseEvent(content []byte) (event, error) {
 	_ = json.Unmarshal(body.Fingerprint, &customFingerprint)
 	usesDefault := len(customFingerprint) == 0 ||
 		(len(customFingerprint) == 1 && customFingerprint[0] == "{{ default }}")
-	message, _ := sentryMessageText(body.Message)
-	if message == "" {
-		message, _ = sentryMessageText(body.Logentry)
-	}
+	source := sdkMessageSource{message: body.Message, logentry: body.Logentry}
+	message := source.text()
 	captured := event{
 		ID: strings.ToLower(body.ID), Level: level, LogMessage: message,
+		sdkMessage:  source,
 		Details:     decodeEventDetails(body.Contexts, body.Breadcrumbs),
 		Environment: eventLabel(body.Environment),
 		Release:     eventLabel(body.Release),

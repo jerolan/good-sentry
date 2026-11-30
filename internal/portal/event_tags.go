@@ -74,7 +74,7 @@ func (policy EventScrubPolicy) eventTags(item event) map[string]string {
 	slices.Sort(rawKeys)
 	for _, rawKey := range rawKeys {
 		key := limitEventTag(rawKey)
-		value := limitEventTag(policy.scrubTagValue(rawKey, item.Tags[rawKey]))
+		value := limitEventTag(policy.scrubStringField(rawKey, item.Tags[rawKey]))
 		if key != "" && value != "" {
 			tags[key] = value
 		}

@@ -745,7 +745,7 @@ def verify_browser_occurrences(project, ids):
     for kind, event_id in ids.items():
         assert event_id in events, f"Browser SDK {kind} missing from {project}"
         detail = html.unescape(get(events[event_id]))
-        assert f"goodsentry browser {kind} native" in detail
+        assert f"goodsentry browser {kind} native [Filtered]" in detail
         assert "parity_fixture" in detail and "browser capture" in detail
         assert "before browser capture [Filtered]" in detail
         assert "sample-visible" in detail and "sample-route" in detail

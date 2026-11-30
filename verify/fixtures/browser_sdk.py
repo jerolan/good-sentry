@@ -27,7 +27,7 @@ assert sha256(sdk).hexdigest() == SDK_SHA256, "Browser SDK bundle digest changed
 
 fixture = """
 let exception;
-const errorMessage = "goodsentry browser exception " + %s;
+const errorMessage = "goodsentry browser exception " + %s + " é@exemple.test";
 Sentry.init({
   dsn: %s,
   autoSessionTracking: false,
@@ -54,7 +54,7 @@ Sentry.addBreadcrumb({
 function captureBrowserFixtureException() {
   throw new Error(errorMessage);
 }
-const message = Sentry.captureMessage("goodsentry browser message " + %s);
+const message = Sentry.captureMessage("goodsentry browser message " + %s + " é@exemple.test");
 setTimeout(captureBrowserFixtureException, 0);
 function finish() {
   if (!exception) {

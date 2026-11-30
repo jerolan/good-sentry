@@ -94,6 +94,9 @@ func run(dsn string) error {
 	case "search":
 		message = "goodsentry reference: blackcurrant checksum mismatch"
 	}
+	if text := os.Getenv("GOODSENTRY_FIXTURE_TEXT_PROBE"); text != "" {
+		message = "fixture orchard diagnostic " + text
+	}
 	id := captureSyntheticException(message)
 	if id == nil {
 		return errors.New("the SDK did not capture an event")

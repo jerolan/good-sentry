@@ -146,7 +146,7 @@ func (policy EventScrubPolicy) sensitiveKey(key string) bool {
 	return false
 }
 
-func (policy EventScrubPolicy) scrubTagValue(key, value string) string {
+func (policy EventScrubPolicy) scrubStringField(key, value string) string {
 	if !policy.enabled {
 		return value
 	}

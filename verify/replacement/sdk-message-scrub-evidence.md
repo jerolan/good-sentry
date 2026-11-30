@@ -1,0 +1,9 @@
+# Scrub SDK diagnostic text before grouping and indexing
+
+GlitchTip v7.0.0 applies the effective policy to exception details, SDK messages and log entries before it assigns a title or stores an occurrence. This increment covers the exception's type and value and the captured message or log entry that GoodSentry uses as its text. [Pinned ingest](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/event_ingest/views.py) · [Pinned policy](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/event_ingest/pii_scrubber.py)
+
+The browser fixture verifies an exception and a message with the global policy enabled and with a project opt-out. The Go SDK fixture sends exception text containing different synthetic email addresses. The stored values, issue title, grouping, event IDs, and text search show whether redaction happened before the service grouped and indexed the issue. A separate project policy selects the exception type for filtering. Additional stack-frame fields remain in [#34](https://github.com/jerolan/good-sentry/issues/34).
+
+On November 30, 2026, GlitchTip created one issue from two Go SDK exceptions with different email values. GoodSentry preserved both and grouped a third SDK exception into the same issue. The shared search returned that issue with all three occurrences, and the raw email words yielded no hits. GlitchTip found the same event IDs, issue ID and safe text after it resumed on the same PostgreSQL 18.7 container, public URL and SDK DSN. The same replay checked the Chromium message and exception under global and project policies and checked redaction of the exception type. The native browser smoke confirmed the result before and after restart. The storage layout is unchanged.
+
+The shared replacement candidate image digest was `sha256:fcac2d8e45608e16d220cdfa5a1cacf8cbda6ffd113d8f2aa170c446b7d684ae`.

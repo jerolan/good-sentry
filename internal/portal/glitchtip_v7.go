@@ -248,13 +248,12 @@ func (s *glitchTipV7Store) event(ctx context.Context, projectID, issueID int64, 
 		ORDER BY e.id DESC LIMIT 1`, projectID, issueID, id))
 }
 
-func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
+func glitchTipV7EventData(item event) (glitchTipV7Data, glitchTipV7IssueAttributes, string) {
 	data := glitchTipV7Data{CSP: item.CSP, Environment: item.Environment, Release: item.Release}
 	if item.LogMessage != "" {
 		data.Message = item.LogMessage
 		data.Logentry = &sentryMessage{Formatted: item.LogMessage}
 	}
-	level := glitchTipV7Level(item.Level)
 	issueAttributes := glitchTipV7IssueAttributes{
 		kind: glitchTipV7Error, title: item.Message, metadata: map[string]string{},
 	}
@@ -285,6 +284,10 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 	if item.GoGrouping.Default && issueAttributes.kind == glitchTipV7Error && item.Type != "" {
 		issueAttributes.title, issueAttributes.transaction, hash = glitchTipGoGrouping(item)
 	}
+	return data, issueAttributes, hash
+}
+
+func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
 	var issueID int64
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// Serialize GoodSentry writes in this project before checking for an SDK retry.
@@ -308,15 +311,19 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		}
 
 		scrubPolicy := s.scrubPolicy
-		if (len(item.Tags) > 0 || item.Details != nil) && len(projectScrub) > 0 && string(projectScrub) != "null" {
+		if len(projectScrub) > 0 && string(projectScrub) != "null" {
 			scrubPolicy, err = ParseEventScrubPolicy(string(projectScrub))
 			if err != nil {
 				// Keep the occurrence and withhold fields that need a valid policy.
 				item.Tags = nil
 				item.Details = nil
+				item = item.withFilteredText()
 			}
 		}
+		item = scrubPolicy.eventText(item)
 		tags := scrubPolicy.eventTags(item)
+		data, issueAttributes, hash := glitchTipV7EventData(item)
+		level := glitchTipV7Level(item.Level)
 		if details := scrubPolicy.eventDetails(item.Details); details != nil {
 			data.eventDetails = *details
 		}

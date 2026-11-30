@@ -104,7 +104,7 @@ def seed_state():
     }
 
 
-def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release="", feature_tag="", tags=None, verify_receipt=False):
+def send_exception(state, environment="reference-test", *, variant="", retry="", explicit_default=False, release="", feature_tag="", tags=None, verify_receipt=False, text_probe=""):
     return subprocess.check_output([scratch / "fixture"], text=True, env={
         **os.environ,
         "SENTRY_DSN": state["dsn"],
@@ -116,6 +116,7 @@ def send_exception(state, environment="reference-test", *, variant="", retry="",
         "GOODSENTRY_FIXTURE_FEATURE_TAG": feature_tag,
         "GOODSENTRY_FIXTURE_TAGS": json.dumps(tags or {}),
         "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1" if verify_receipt else "",
+        "GOODSENTRY_FIXTURE_TEXT_PROBE": text_probe,
         "GOODSENTRY_FIXTURE_NO_RELEASE": "1" if release is None else "",
 
     }).strip()
@@ -183,13 +184,14 @@ def read_browser_reference(state, ids, marker, slug=project_slug, scrubbed=True)
         detail = json.loads(body)
         assert detail["eventID"] == event_id
         entries = {entry["type"]: entry["data"] for entry in detail["entries"]}
+        text = f"goodsentry browser {kind} {marker} " + ("[Filtered]" if scrubbed else "é@exemple.test")
         if kind == "exception":
             exceptions = entries["exception"]["values"]
-            value = next(item for item in exceptions if item["value"] == f"goodsentry browser exception {marker}")
+            value = next(item for item in exceptions if item["value"] == text)
             assert any("captureBrowserFixtureException" in (frame.get("function") or "")
                        for frame in value["stacktrace"]["frames"])
         else:
-            assert entries["message"]["formatted"] == f"goodsentry browser message {marker}"
+            assert entries["message"]["formatted"] == text
         crumb = next(item for item in entries["breadcrumbs"]["values"] if item["category"] == "parity")
         expect_browser_context(detail["contexts"]["parity_fixture"], crumb["message"], crumb["data"], scrubbed)
         request(f"/api/0/projects/{org}/control/events/{event_id}/", 404, headers=headers)
@@ -317,7 +319,7 @@ def read_candidate(state, event_id=None, csp_marker=None, browser_kind=None, bro
             assert f"https://{csp_marker}.assets.example.test/theme.css" in event_page
             assert "style-src-elem" in event_page and "report" in event_page
         elif browser_kind:
-            assert f"goodsentry browser {browser_kind} {browser_marker}" in event_page
+            assert f"goodsentry browser {browser_kind} {browser_marker} [Filtered]" in event_page
             assert "parity_fixture" in event_page and "browser capture" in event_page
             read_browser_context_html(event_page, scrubbed=True)
             if browser_kind == "exception":
@@ -3104,6 +3106,10 @@ def check_reference_sdk_event_tags(state, fixture, event_id, count):
     path = f"/api/0/projects/{state['org']}/{fixture['slug']}/events/{event_id}/"
     headers = release_bearer(state["token"])
     event = json.loads(request(path, headers=headers))
+    if fixture["slug"] == "tag-override":
+        entries = {entry["type"]: entry["data"] for entry in event["entries"]}
+        assert entries["exception"]["values"][-1]["type"] == "[Hidden]"
+        assert "[Hidden]" in event["title"]
     observed = {tag["key"]: tag["value"] for tag in event["tags"]}
     client = session_check.Browser(base)
     summary = issue_tag_document(client, issue_tags_path(state, issue_id), headers)
@@ -3120,7 +3126,7 @@ def seed_sdk_tag_roundtrip(state):
                                "billing_marker": "[Filtered]", "pem_marker": "[Filtered]"}),
         ("tag-opt-out", {"enabled": False}, {}),
         ("tag-empty-policy", {}, {}),
-        ("tag-override", {"enabled": True, "scrub_defaults": False, "sensitive_keys": ["tenant_code"],
+        ("tag-override", {"enabled": True, "scrub_defaults": False, "sensitive_keys": ["tenant_code", "type"],
                           "safe_keys": ["authToken"], "placeholder": "[Hidden]"},
          {"tenant_code": "[Hidden]", "billing_marker": "[Hidden]", "pem_marker": "[Hidden]"}),
     )
@@ -3153,6 +3159,9 @@ def verify_candidate_sdk_tag_roundtrip(state):
         assert event_id in issue_events[issue_id], (fixture["slug"], event_id, issue_id, issue_events)
         summary = issue_tag_document(client, issue_tags_path(state, issue_id), headers)
         event = request(path + f"/events/{event_id}", headers=candidate_authorization())
+        if fixture["slug"] == "tag-override":
+            assert re.search(r'<dt>Type</dt>\s*<dd>\s*\[Hidden\]\s*</dd>', event)
+            assert "errors.errorString" not in event
         panel = re.search(r'<section[^>]+aria-labelledby="event-tags-heading"[^>]*>(.*?)</section>', event, re.S)
         assert panel, "GoodSentry occurrence did not show the captured SDK tags"
         for key, expected in fixture["tags"].items():
@@ -3171,6 +3180,61 @@ def verify_sdk_tag_roundtrip_on_return(state):
         for origin in ("reference_event", "candidate_event"):
             assert check_reference_sdk_event_tags(state, fixture, fixture[origin], 2) == fixture["issue"]
     print("GlitchTip found both origins and the exact scrubbed tag aggregates after switching back.")
+
+
+def scrubbed_sdk_reference(state, group, event_id):
+    issue_id = grouping_reference_event(state, group, event_id)
+    path = f"/api/0/projects/{state['org']}/{group['slug']}/events/{event_id}/"
+    headers = release_bearer(state["token"])
+    event = json.loads(request(path, headers=headers))
+    entries = {entry["type"]: entry["data"] for entry in event["entries"]}
+    assert entries["exception"]["values"][-1]["value"] == "fixture orchard diagnostic [Filtered]"
+    assert "fixture orchard diagnostic [Filtered]" in event["title"]
+    return issue_id
+
+
+def seed_sdk_text_scrub(state):
+    group = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-default")
+    fixture = {"project": group["id"], "slug": group["slug"], "dsn": group["dsn"]}
+    probes = ["pearpilot@example.test", "quincepilot@example.test"]
+    fixture["reference_events"] = [send_exception(fixture, "text-scrub", text_probe=probe) for probe in probes]
+    issues = {scrubbed_sdk_reference(state, fixture, event_id) for event_id in fixture["reference_events"]}
+    assert len(issues) == 1
+    fixture["issue"] = next(iter(issues))
+    assert search_reference_issues(state, fixture["project"], "orchard diagnostic") == {fixture["issue"]: 2}
+    for word in ("pearpilot", "quincepilot"):
+        assert search_reference_issues(state, fixture["project"], word) == {}
+    state["sdk_text_scrub"] = fixture
+    print("GlitchTip grouped both SDK exceptions by their redacted title and omitted the raw text from search.")
+
+
+def verify_candidate_sdk_text_scrub(state):
+    fixture = state["sdk_text_scrub"]
+    group = {"id": fixture["project"], **fixture}
+    project = f"/projects/{group['id']}"
+    issue = project + f"/issues/{fixture['issue']}"
+    headers = candidate_authorization()
+    event_id = send_exception(group, "text-scrub", text_probe="plumpilot@example.test", verify_receipt=True)
+    ids = [*fixture["reference_events"], event_id]
+    detail = html.unescape(request(issue, headers=headers))
+    for item in ids:
+        assert f"{issue}/events/{item}" in detail
+        page = html.unescape(request(issue + f"/events/{item}", headers=headers))
+        assert "fixture orchard diagnostic [Filtered]" in page
+    assert search_candidate_issues(group["id"], "orchard diagnostic") == {fixture["issue"]: 3}
+    for word in ("pearpilot", "quincepilot", "plumpilot"):
+        assert word not in detail and search_candidate_issues(group["id"], word) == {}
+    fixture["candidate_event"] = event_id
+    print("GoodSentry kept all three SDK occurrences in one scrubbed issue and its safe title remained searchable.")
+
+
+def verify_sdk_text_scrub_on_return(state):
+    fixture = state["sdk_text_scrub"]
+    for event_id in (*fixture["reference_events"], fixture["candidate_event"]):
+        assert scrubbed_sdk_reference(state, fixture, event_id) == fixture["issue"]
+    assert search_reference_issues(state, fixture["project"], "orchard diagnostic") == {fixture["issue"]: 3}
+    assert search_reference_issues(state, fixture["project"], "plumpilot") == {}
+    print("GlitchTip read the new exception with redacted text under the original issue ID.")
 
 
 state_path = scratch / "state.json"
@@ -3200,6 +3264,7 @@ if phase == "reference":
     seed_release_api(state)
     seed_issue_tag_api(state)
     seed_sdk_tag_roundtrip(state)
+    seed_sdk_text_scrub(state)
     latest = state["release_metadata"]["reference"]
     exercise_release_metadata_api(state, latest, latest, reference=True)
     print("GlitchTip release PUT updated explicit, null and omitted metadata through both scopes.")
@@ -3249,13 +3314,15 @@ elif phase == "candidate":
     verify_portal_issue_tags(state, recurred=True)
     verify_candidate_tag_filters(state, recurred=True)
     verify_candidate_sdk_tag_roundtrip(state)
+    verify_candidate_sdk_text_scrub(state)
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_after"] = send_browser_events(opt_out, "policyafter")
     by_event = {event_id: issue for issue, values in grouping_candidate_issues(opt_out).items() for event_id in values}
-    for batch in ("browser_before", "browser_after"):
-        for event_id in opt_out[batch].values():
+    for batch, marker in (("browser_before", "policyoff"), ("browser_after", "policyafter")):
+        for kind, event_id in opt_out[batch].items():
             path = f"/projects/{opt_out['id']}/issues/{by_event[event_id]}/events/{event_id}"
             page = html.unescape(request(path, headers=candidate_authorization()))
+            assert f"goodsentry browser {kind} {marker} é@exemple.test" in page
             read_browser_context_html(page, scrubbed=False)
     verify_candidate_status_filters_after_event(state)
     verify_issue_order(state, candidate=True, recurred=True)
@@ -3338,6 +3405,7 @@ elif phase == "return":
     verify_issue_search_on_return(state)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
+    verify_sdk_text_scrub_on_return(state)
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_named_resolution_on_return(state)
