@@ -39,6 +39,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Claves y DSN | Listar claves, consultar cada DSN, crear una clave adicional y revocar la anterior después de una transición con ambas activas. [proyectos] | Listado, solapamiento y revocación observados. [Corrida][prueba claves] | Rotación verificada en modo nativo y sobre la misma base. GlitchTip leyó las claves activas y las ocurrencias tras el regreso. [Corrida][prueba claves] · [#36] |
 | Detalle REST de clave de proyecto | Consultar el DSN, URL CSP, UUID y rateLimit de una clave existente con un token de proyecto. [proyectos] | Se observaron metadatos guardados, valor nulo y el alcance combinado del token y el rol. [Corrida][prueba detalle clave] | Ambos servicios devolvieron el mismo documento sobre la misma base. Se verificó separación de proyecto y organización y el rechazo por alcance. [Corrida][prueba detalle clave] · [#83] |
 | Alta REST de clave de proyecto | Crear una clave con alcance de escritura y guardar los metadatos opcionales de cuota. Usar su DSN para recibir una ocurrencia. [proyectos] · [ingesta] | Se observó la creación con cuota y con valor nulo. La referencia admitió tres capturas con un recuento guardado de dos. [Corrida][prueba alta clave REST] | Ambos servicios leyeron las claves y capturas sobre la misma base. Se verificaron el recuento exacto y el rechazo de permisos insuficientes. [Corrida][prueba alta clave REST] · [#84] |
+| Catálogo REST de claves de proyecto | Enumerar claves por fecha de creación con alcance de organización y proyecto y navegar con cursores. [proyectos] | Orden, total, parámetros y enlaces en ambos sentidos observados. [Corrida][prueba catálogo de claves] | Ambos servicios devolvieron los mismos documentos y continuaron los cursores del otro para fechas distintas. [Corrida][prueba catálogo de claves] · [#85] |
 | Entornos de proyecto | Registrar el entorno recibido del SDK, consultarlo en el evento y gestionar las vistas visible, oculta y completa del proyecto. [entornos] · [notas] | Entorno del SDK, vistas y cambio de visibilidad observados. [Corrida][prueba entornos] | Verificado en modo nativo y en ambos sentidos sobre la misma base, con un segundo proyecto como control. [Corrida][prueba entornos] · [#38] |
 | Entornos de organización | Consultar el catálogo y su visibilidad en la organización. [entornos] | Pendiente | Pendiente · [#35] |
 
@@ -251,6 +252,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba claves]: ../verify/replacement/key-rotation-evidence.md
 [prueba detalle clave]: ../verify/replacement/project-key-detail-evidence.md
 [prueba alta clave REST]: ../verify/replacement/project-key-create-evidence.md
+[prueba catálogo de claves]: ../verify/replacement/project-key-catalog-evidence.md
+[#85]: https://github.com/jerolan/good-sentry/issues/85
 [#84]: https://github.com/jerolan/good-sentry/issues/84
 [#83]: https://github.com/jerolan/good-sentry/issues/83
 [prueba alta]: ../verify/replacement/onboarding-evidence.md

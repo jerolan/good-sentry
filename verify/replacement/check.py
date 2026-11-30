@@ -3720,6 +3720,11 @@ def seed_project_key_detail(state):
 
 def read_project_key_detail(path, token, expected):
     observed = json.loads(request(path, headers=release_bearer(token)))
+    assert_project_key_document(observed, expected)
+
+
+def assert_project_key_document(observed, expected):
+    observed = dict(observed)
     expected = dict(expected)
     # Both APIs serialize UTC timestamps. Compare their instants across JSON encoders.
     observed["dateCreated"] = datetime.fromisoformat(observed["dateCreated"].replace("Z", "+00:00"))
@@ -3823,6 +3828,52 @@ def verify_project_key_create(state, phase):
     print(f"REST key creation in {phase} persisted quota metadata and all three ordinary captures.")
 
 
+def expect_project_key_catalog(path, token, documents, count):
+    page, links, hits = read_catalog_page(path, token)
+    assert hits == count and len(page) == len(documents), (path, hits, len(page), count, len(documents))
+    for observed, expected in zip(page, documents):
+        assert_project_key_document(observed, expected)
+    return links
+
+
+def verify_project_key_catalog(state, phase):
+    detail = state["key_detail_api"]
+    root = detail["root"]
+    token = state["token"]
+    tokens = state["deploy_api"]["tokens"]
+    documents = list(reversed(state["key_create_api"]["keys"]))
+    count = len(documents)
+    if phase in ("candidate-swap", "return"):
+        producer = "reference" if phase == "candidate-swap" else "candidate"
+        link = state["key_catalog_api"][producer]
+        links = expect_project_key_catalog(link, token, documents[2:4], count)
+        expect_project_key_catalog(links["previous"], token, documents[:2], count)
+        print(f"Project key catalogue resumed the {producer} cursor in {phase}.")
+        return
+    if phase == "reference":
+        state["key_catalog_api"] = {}
+    first = expect_project_key_catalog(root + "?limit=2&status=active", token, documents[:2], count)
+    assert first["previous"] is None and first["next"]
+    query = parse_qs(urlsplit(first["next"]).query)
+    assert query["limit"] == ["2"] and query["status"] == ["active"]
+    second = expect_project_key_catalog(first["next"], token, documents[2:4], count)
+    expect_project_key_catalog(second["previous"], token, documents[:2], count)
+    if count > 4:
+        expect_project_key_catalog(second["next"], token, documents[4:], count)
+    else:
+        assert second["next"] is None
+    state["key_catalog_api"][phase] = first["next"]
+
+    for allowed in (tokens["project:write"], tokens["project:admin"], detail["member_read"]):
+        expect_project_key_catalog(detail["numeric_root"], allowed, documents, count)
+    read_catalog_page(root, tokens["member-project:releases"], 403)
+    expect_project_key_catalog(root, tokens["member-project:write"], [], 0)
+    expect_project_key_catalog(root.replace("/client-key-detail/", "/missing-project/"), token, [], 0)
+    unrelated = detail["unrelated"].rsplit("/", 2)[0] + "/"
+    expect_project_key_catalog(unrelated, detail["member_read"], [], 0)
+    print(f"Project key catalogue in {phase} verified documents, total, scope, and both cursor directions.")
+
+
 def verify_compressed_roundtrip(state, phase):
     for codec, formats in COMPRESSION_FORMATS.items():
         verify_compressed_codec(state, phase, codec, formats)
@@ -3917,6 +3968,7 @@ if phase == "reference":
     seed_deploy_api(state)
     verify_project_key_detail(state, "reference")
     verify_project_key_create(state, "reference")
+    verify_project_key_catalog(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -3994,7 +4046,9 @@ elif phase == "candidate":
     verify_catalog_tied_timestamps(state)
     verify_candidate_deploy_api(state)
     verify_project_key_detail(state, "candidate")
+    verify_project_key_catalog(state, "candidate-swap")
     verify_project_key_create(state, "candidate")
+    verify_project_key_catalog(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -4065,6 +4119,7 @@ elif phase == "return":
     verify_partial_throttle(state, "return")
     verify_project_key_detail(state, "return")
     verify_project_key_create(state, "return")
+    verify_project_key_catalog(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

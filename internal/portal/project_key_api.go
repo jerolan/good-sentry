@@ -52,11 +52,12 @@ func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var authenticated, scoped, member, permitted bool
-	var projectID int64
-	var publicID, name string
+	var record projectKeyAPIRecord
 	var created *time.Time
-	var rateLimit json.RawMessage
-	err := p.db.QueryRow(r.Context(), query, params...).Scan(&authenticated, &scoped, &member, &permitted, &projectID, &publicID, &name, &created, &rateLimit)
+	err := p.db.QueryRow(r.Context(), query, params...).Scan(
+		&authenticated, &scoped, &member, &permitted,
+		&record.ProjectID, &record.PublicID, &record.Name, &created, &record.RateLimit,
+	)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project key API database operation failed")
 		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
@@ -74,21 +75,32 @@ func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !permitted:
 		writeGlitchTipAPIError(w, http.StatusForbidden, "The project scope exceeds the organization's role.")
-	case projectID == 0 || created == nil:
+	case record.ProjectID == 0 || created == nil:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		if creating {
 			w.WriteHeader(http.StatusCreated)
 		}
-		view := p.projectKeyView(projectID, projectKey{PublicKey: strings.ReplaceAll(publicID, "-", "")})
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": publicID, "public": publicID, "projectID": projectID,
-			"label": name, "name": name, "dateCreated": created.UTC().Truncate(time.Millisecond),
-			"rateLimit": rateLimit,
-			"dsn": map[string]string{
-				"public": view.DSN, "secret": view.DSN, "security": view.SecurityURL,
-			},
-		})
+		_ = json.NewEncoder(w).Encode(p.projectKeyDocument(record, *created))
+	}
+}
+
+type projectKeyAPIRecord struct {
+	ProjectID int64           `json:"projectID"`
+	PublicID  string          `json:"publicID"`
+	Name      string          `json:"name"`
+	RateLimit json.RawMessage `json:"rateLimit"`
+}
+
+func (p *portal) projectKeyDocument(record projectKeyAPIRecord, created time.Time) map[string]any {
+	view := p.projectKeyView(record.ProjectID, projectKey{PublicKey: strings.ReplaceAll(record.PublicID, "-", "")})
+	return map[string]any{
+		"id": record.PublicID, "public": record.PublicID, "projectID": record.ProjectID,
+		"label": record.Name, "name": record.Name, "dateCreated": created.UTC().Truncate(time.Millisecond),
+		"rateLimit": record.RateLimit,
+		"dsn": map[string]string{
+			"public": view.DSN, "secret": view.DSN, "security": view.SecurityURL,
+		},
 	}
 }
 
@@ -134,11 +146,13 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM membership),
 	EXISTS (SELECT 1 FROM membership WHERE permitted),
 	COALESCE(k.project_id, 0), COALESCE(k.public_key::text, ''), COALESCE(k.name, ''), k.created,
-	CASE WHEN k.rate_limit_count > 0 AND k.rate_limit_window IS NOT NULL THEN
-		jsonb_build_object('count', k.rate_limit_count, 'window', k.rate_limit_window)
-	END
+	` + projectKeyRateLimitJSON + `
 FROM (VALUES (1)) AS result(singleton)
 LEFT JOIN key_result k ON true`
+
+const projectKeyRateLimitJSON = `CASE WHEN k.rate_limit_count > 0 AND k.rate_limit_window IS NOT NULL THEN
+	jsonb_build_object('count', k.rate_limit_count, 'window', k.rate_limit_window)
+END`
 
 type projectKeyCreation struct {
 	name   string
