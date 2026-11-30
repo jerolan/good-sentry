@@ -39,6 +39,11 @@ func run(dsn string) error {
 	if environment == "" {
 		environment = "reference-test"
 	}
+	release := os.Getenv("GOODSENTRY_FIXTURE_RELEASE")
+	if release == "" {
+		release = "goodsentry-reference-fixture@1"
+	}
+	omitRelease := os.Getenv("GOODSENTRY_FIXTURE_NO_RELEASE") == "1"
 	retryID := os.Getenv("GOODSENTRY_FIXTURE_EVENT_ID")
 	if retryID != "" {
 		if _, err := hex.DecodeString(retryID); err != nil || len(retryID) != 32 {
@@ -48,10 +53,13 @@ func run(dsn string) error {
 	if err := sentry.Init(sentry.ClientOptions{
 		Dsn:         dsn,
 		Environment: environment,
-		Release:     "goodsentry-reference-fixture@1",
+		Release:     release,
 		ServerName:  "synthetic-backend",
 		HTTPClient:  client,
 		BeforeSend: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+			if omitRelease {
+				event.Release = ""
+			}
 			if os.Getenv("GOODSENTRY_FIXTURE_DEFAULT_FINGERPRINT") == "1" {
 				event.Fingerprint = []string{"{{ default }}"}
 			}

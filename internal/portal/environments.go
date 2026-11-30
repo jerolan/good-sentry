@@ -2,12 +2,9 @@ package portal
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -24,14 +21,6 @@ type projectEnvironment struct {
 	ID     int64
 	Name   string
 	Hidden bool
-}
-
-func eventEnvironment(raw json.RawMessage) string {
-	var name string
-	if json.Unmarshal(raw, &name) != nil || utf8.RuneCountInString(name) > 255 || strings.ContainsRune(name, 0) {
-		return ""
-	}
-	return name
 }
 
 func (s *nativeStore) projectEnvironments(ctx context.Context, projectID int64, visibility environmentVisibility) ([]projectEnvironment, error) {
@@ -87,26 +76,6 @@ func registerGlitchTipEnvironment(ctx context.Context, tx pgx.Tx, orgID, project
 		INSERT INTO environments_environmentproject (project_id, environment_id, created, is_hidden)
 		SELECT $3, id, $4, false FROM environments_environment WHERE organization_id = $1 AND name = $2
 		ON CONFLICT (project_id, environment_id) DO NOTHING`, orgID, name, projectID, now)
-	return err
-}
-
-func indexGlitchTipEnvironment(ctx context.Context, tx pgx.Tx, organizationID, issueID int64, name string, received time.Time) error {
-	if name == "" {
-		return nil
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO issue_events_tagkey (key) VALUES ('environment') ON CONFLICT (key) DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO issue_events_tagvalue (value) VALUES ($1) ON CONFLICT (value) DO NOTHING`, name); err != nil {
-		return err
-	}
-	day := received.UTC().Truncate(24 * time.Hour)
-	_, err := tx.Exec(ctx, `
-		INSERT INTO issue_events_issuetag (date, issue_id, organization_id, tag_key_id, tag_value_id, count)
-		SELECT $1, $2, $3, k.id, v.id, 1 FROM issue_events_tagkey k CROSS JOIN issue_events_tagvalue v
-		WHERE k.key = 'environment' AND v.value = $4
-		ON CONFLICT (issue_id, organization_id, tag_key_id, tag_value_id, date)
-		DO UPDATE SET count = issue_events_issuetag.count + 1`, day, issueID, organizationID, name)
 	return err
 }
 

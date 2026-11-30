@@ -61,7 +61,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Feedback | Enviar `user_report` o `feedback` y consultar el reporte asociado a una ocurrencia reciente. [ingesta] · [eventos] | Ambos formatos y asociación observados por API. [Corrida][prueba feedback] | Ambos formatos y el SDK moderno verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba feedback] |
 | Source maps y artefactos de navegador | Subir archivos de release o un artifact bundle y comprobar que un error identifica la ubicación original. [CLI] · [archivos] · [notas] | Pendiente | Pendiente |
 | Minidump y símbolos nativos | Enviar un minidump por endpoint o envelope, subir archivos de depuración admitidos y examinar un stack simbolizado. [notas] · [ingesta] · [símbolos] | Pendiente | Pendiente |
-| Releases | Crear, consultar y gestionar releases por proyecto u organización, asociar commits y repositorios, registrar deploys y navegar al error correspondiente. [CLI] · [releases] · [repositorios] | Pendiente | Pendiente |
+| Releases registradas por el SDK | Registrar la versión del evento, consultarla en el catálogo del proyecto y abrirla desde el evento. Conservar la primera y última release del issue y respetar su condición de reapertura. [releases] · [eventos] | Registro, catálogo y condición de resolución observados. [Corrida][prueba release SDK] | Portal nativo y compartido verificados. La referencia leyó la nueva versión, sus eventos y la proyección del issue. [Corrida][prueba release SDK] · [#44] |
+| Administración de releases | Crear y editar por proyecto u organización, asociar commits y repositorios y registrar deploys. [CLI] · [releases] · [repositorios] | Pendiente | Pendiente · [#18] |
 
 ## Rendimiento, logs y disponibilidad
 
@@ -109,6 +110,9 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba release SDK]: ../verify/replacement/sdk-release-evidence.md
+[#44]: https://github.com/jerolan/good-sentry/issues/44
+[#18]: https://github.com/jerolan/good-sentry/issues/18
 [prueba estado]: ../verify/replacement/issue-status-evidence.md
 [estado de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/api/issues.py
 [#43]: https://github.com/jerolan/good-sentry/issues/43

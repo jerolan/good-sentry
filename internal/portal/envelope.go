@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -239,6 +240,14 @@ func sentryMessageText(raw []byte) (string, error) {
 	return formatted.text(), err
 }
 
+func eventLabel(raw json.RawMessage) string {
+	var name string
+	if json.Unmarshal(raw, &name) != nil || utf8.RuneCountInString(name) > 255 || strings.ContainsRune(name, 0) {
+		return ""
+	}
+	return name
+}
+
 func parseEvent(content []byte) (event, error) {
 	var body struct {
 		ID          string          `json:"event_id"`
@@ -249,6 +258,7 @@ func parseEvent(content []byte) (event, error) {
 		Contexts    json.RawMessage `json:"contexts"`
 		Breadcrumbs json.RawMessage `json:"breadcrumbs"`
 		Environment json.RawMessage `json:"environment"`
+		Release     json.RawMessage `json:"release"`
 		Platform    json.RawMessage `json:"platform"`
 		Transaction json.RawMessage `json:"transaction"`
 		Culprit     json.RawMessage `json:"culprit"`
@@ -277,7 +287,8 @@ func parseEvent(content []byte) (event, error) {
 	captured := event{
 		ID: strings.ToLower(body.ID), Level: level, LogMessage: message,
 		Details:     decodeEventDetails(body.Contexts, body.Breadcrumbs),
-		Environment: eventEnvironment(body.Environment),
+		Environment: eventLabel(body.Environment),
+		Release:     eventLabel(body.Release),
 		GoGrouping: goGroupingHints{
 			Default:  platform == "go" && usesDefault,
 			Location: location,

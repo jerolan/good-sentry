@@ -167,7 +167,10 @@
                 {{if or .Project.Slug .Project.Platform}}<p class="muted">{{.Project.Slug}}{{if .Project.Platform}} · {{.Project.Platform}}{{end}}</p>{{end}}
               </div>
             </div>
-            <p class="project-settings"><a href="/projects/{{.Project.ID}}/environments">Environments</a></p>
+            <nav class="project-settings" aria-label="Project settings">
+              <a href="/projects/{{.Project.ID}}/environments">Environments</a>
+              <a href="/projects/{{.Project.ID}}/releases">Releases</a>
+            </nav>
             <section class="card dsn-card" aria-labelledby="dsn-heading">
               <h2 id="dsn-heading">Project DSNs</h2>
               {{range .Keys}}
@@ -347,6 +350,59 @@
     </body>
   </html>
 {{end}}
+{{define "releases"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Releases · {{.Project.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <div class="layout">
+        <aside class="sidebar">
+          <a class="brand" href="/">
+            <span class="brand-mark">G</span>GoodSentry</a>
+          <div class="sidebar-label">WORKSPACE</div>
+          <nav aria-label="Main navigation">
+            <a class="nav-link active" href="/">▦ <span>Projects</span></a>
+          </nav>
+        </aside>
+        <div class="workspace">
+          <header class="topbar">
+            <a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / Releases
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <h1>{{if .Version}}{{.Version}}{{else}}Releases{{end}}</h1>
+              {{if .Version}}<a href="/projects/{{.Project.ID}}/releases">All releases</a>{{end}}
+            </div>
+            <section class="card">
+              {{if .Items}}
+                <div class="table-wrap">
+                  <table aria-label="Project releases">
+                    <thead><tr><th scope="col">Version</th><th scope="col">Added</th></tr></thead>
+                    <tbody>
+                    {{range .Items}}
+                      <tr>
+                        <td><a class="table-link" href="/projects/{{$.Project.ID}}/releases?version={{urlquery .Version}}">{{.Version}}</a></td>
+                        <td>{{.CreatedAt.Format "Jan 2, 2006 15:04 MST"}}</td>
+                      </tr>
+                    {{end}}
+                    </tbody>
+                  </table>
+                </div>
+              {{else}}
+                <p class="muted">No releases recorded for this project.</p>
+              {{end}}
+            </section>
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
+{{end}}
 {{define "issue"}}
   <!doctype html>
   <html lang="en">
@@ -517,6 +573,12 @@
                 <div>
                   <dt>Environment</dt>
                   <dd>{{.Event.Environment}}</dd>
+                </div>
+                {{end}}
+                {{if .Event.Release}}
+                <div>
+                  <dt>Release</dt>
+                  <dd><a href="/projects/{{.Project.ID}}/releases?version={{urlquery .Event.Release}}">{{.Event.Release}}</a></dd>
                 </div>
                 {{end}}
                 <div class="full">

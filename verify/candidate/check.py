@@ -256,6 +256,25 @@ def verify_native_issue_status(state):
     assert all(event in body for event in state["events"])
     print("Native issue kept its ID, occurrences and ignored status.")
 
+def observe_native_release(control):
+    project = create_project("native SDK release")
+    version = "native-sdk@1.0.0"
+    event = subprocess.check_output([fixture], text=True, timeout=30, env={
+        **os.environ, "SENTRY_DSN": project_dsn(project), "GOODSENTRY_FIXTURE_RELEASE": version,
+    }).strip()
+    state = {"project": project, "event": event, "version": version, "control": control}
+    verify_native_release(state)
+    return state
+
+def verify_native_release(state):
+    project, version = state["project"], state["version"]
+    body = html.unescape(get(inspect(project)[state["event"]]))
+    target = re.search(r'<a href="([^"]+/releases\?version=[^"]+)">' + re.escape(version) + r"</a>", body).group(1)
+    assert version in get(target)
+    assert version in get(project + "/releases")
+    get(state["control"] + "/releases?" + urlencode({"version": version}), 404)
+    print(f"Native SDK release {version} matched its event and project catalog.")
+
 def send_stackless_occurrence(project):
     dsn = urlsplit(project_dsn(project))
     event_id = uuid4().hex
@@ -448,9 +467,10 @@ if phase == "create":
     environment = observe_native_environment(stackless_project, projects[1])
     issue_filter = observe_native_issue_filter()
     triage = observe_native_issue_status()
+    release = observe_native_release(projects[1])
     rotation = rotate_native_key()
     verify_native_rotation(rotation)
-    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
+    state = {"environment": environment, "issue_filter": issue_filter, "triage": triage, "release": release, "rotation": rotation, "projects": projects, "ids": ids, "stackless_project": stackless_project,
              "stackless_id": stackless_id, "legacy_id": legacy_id, "csp_id": csp_id, "browser_ids": browser_ids, "report_ids": report_ids}
     verify(state)
     verify_stackless_occurrence(stackless_project, stackless_id)
@@ -472,5 +492,6 @@ elif phase == "verify":
     verify_native_environment(state["environment"])
     verify_native_issue_filter(state["issue_filter"])
     verify_native_issue_status(state["triage"])
+    verify_native_release(state["release"])
 else:
     raise SystemExit("Unknown phase")

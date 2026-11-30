@@ -43,7 +43,8 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 		  AND to_regclass('issue_events_tagkey') IS NOT NULL
 		  AND to_regclass('issue_events_tagvalue') IS NOT NULL
 		  AND to_regclass('issue_events_issuetag') IS NOT NULL
-		  AND to_regclass('mfa_authenticator') IS NOT NULL`).Scan(&ready)
+		  AND to_regclass('mfa_authenticator') IS NOT NULL
+		  AND to_regclass('releases_release_projects') IS NOT NULL`).Scan(&ready)
 	if err != nil {
 		return err
 	}
@@ -142,10 +143,12 @@ func scanGlitchTipV7Issue(row pgx.Row) (issue, error) {
 }
 
 const glitchTipV7EventQuery = `
-	SELECT replace(COALESCE(e.event_id, e.id)::text, '-', ''), e.title, e.timestamp, e.data, COALESCE(e.tags->>'environment', '')
+	SELECT replace(COALESCE(e.event_id, e.id)::text, '-', ''), e.title, e.timestamp, e.data, COALESCE(e.tags->>'environment', ''),
+		COALESCE(r.version, e.tags->>'release', '')
 	FROM issue_events_issueevent e
 	JOIN issue_events_issue i ON i.id = e.issue_id
 	JOIN projects_project p ON p.id = i.project_id AND p.organization_id = e.organization_id
+	LEFT JOIN releases_release r ON r.id = e.release_id AND r.organization_id = e.organization_id
 	WHERE p.id = $1 AND i.id = $2 AND NOT p.is_deleted AND NOT i.is_deleted`
 
 type glitchTipV7Data struct {
@@ -155,6 +158,7 @@ type glitchTipV7Data struct {
 	Exception   *glitchTipV7Exceptions `json:"exception,omitempty"`
 	CSP         *cspReport             `json:"csp,omitempty"`
 	Environment string                 `json:"environment,omitempty"`
+	Release     string                 `json:"release,omitempty"`
 }
 
 type glitchTipV7Exceptions struct {
@@ -164,7 +168,7 @@ type glitchTipV7Exceptions struct {
 func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 	var item event
 	var raw json.RawMessage
-	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw, &item.Environment); err != nil {
+	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw, &item.Environment, &item.Release); err != nil {
 		return event{}, err
 	}
 
@@ -176,7 +180,7 @@ func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 	}
 	item.Details = decodeEventDetails(fields["contexts"], fields["breadcrumbs"])
 	if item.Environment == "" {
-		item.Environment = eventEnvironment(fields["environment"])
+		item.Environment = eventLabel(fields["environment"])
 	}
 	var report *cspReport
 	if json.Unmarshal(fields["csp"], &report) == nil && report != nil {
@@ -219,10 +223,13 @@ func (s *glitchTipV7Store) event(ctx context.Context, projectID, issueID int64, 
 }
 
 func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
-	data := glitchTipV7Data{CSP: item.CSP, Environment: item.Environment}
+	data := glitchTipV7Data{CSP: item.CSP, Environment: item.Environment, Release: item.Release}
 	tags := map[string]string{}
 	if item.Environment != "" {
 		tags["environment"] = item.Environment
+	}
+	if item.Release != "" {
+		tags["release"] = item.Release
 	}
 	if item.Details != nil {
 		data.eventDetails = *item.Details
@@ -287,32 +294,44 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		if err := registerGlitchTipEnvironment(ctx, tx, orgID, projectID, item.Environment, now); err != nil {
 			return err
 		}
-		issueID, err = glitchTipV7Issue(ctx, tx, projectID, hash, now, issueAttributes)
+		releaseID, err := registerGlitchTipRelease(ctx, tx, orgID, projectID, item.Release, now)
+		if err != nil {
+			return err
+		}
+		issueID, err = glitchTipV7Issue(ctx, tx, projectID, hash, now, issueAttributes, releaseID)
 		if err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
 			INSERT INTO issue_events_issueevent (id, event_id, timestamp, issue_id, organization_id,
-				type, level, title, transaction, data, tags, hashes)
-			VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, ARRAY[$12]::text[])`,
-			occurrenceID(now), item.ID, now, issueID, orgID, issueAttributes.kind, level, issueAttributes.title, issueAttributes.transaction, data, tags, hash)
+				type, level, title, transaction, data, tags, hashes, release_id)
+			VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, ARRAY[$12]::text[], NULLIF($13::bigint, 0))`,
+			occurrenceID(now), item.ID, now, issueID, orgID, issueAttributes.kind, level, issueAttributes.title, issueAttributes.transaction, data, tags, hash, releaseID)
 		if err != nil {
 			return err
 		}
-		if err := indexGlitchTipEnvironment(ctx, tx, orgID, issueID, item.Environment, now); err != nil {
+		if err := indexGlitchTipTags(ctx, tx, orgID, issueID, tags, now); err != nil {
 			return err
 		}
 		searchText := strings.Join([]string{issueAttributes.title, item.ID}, " ")
 		_, err = tx.Exec(ctx, `
-			INSERT INTO issue_events_issueindex (issue_id, organization_id, last_seen, fts_document, level)
-			VALUES ($1, $2, $3, to_tsvector('english', $4), $5)
-			ON CONFLICT (issue_id, organization_id) DO UPDATE
-			SET count = issue_events_issueindex.count + 1,
-				last_seen = GREATEST(issue_events_issueindex.last_seen, EXCLUDED.last_seen),
-				status = CASE WHEN issue_events_issueindex.status = $6 AND EXISTS (
-					SELECT 1 FROM issue_events_issue WHERE id = $1 AND resolved_in_release_id IS NULL
-				) THEN $7 ELSE issue_events_issueindex.status END`,
-			issueID, orgID, now, searchText, level, issueResolved, issueUnresolved)
+			WITH refreshed AS (
+				INSERT INTO issue_events_issueindex (issue_id, organization_id, last_seen, fts_document, level, last_release_id)
+				VALUES ($1, $2, $3, to_tsvector('english', $4), $5, NULLIF($8::bigint, 0))
+				ON CONFLICT (issue_id, organization_id) DO UPDATE
+				SET count = issue_events_issueindex.count + 1,
+					last_seen = GREATEST(issue_events_issueindex.last_seen, EXCLUDED.last_seen),
+					last_release_id = COALESCE(EXCLUDED.last_release_id, issue_events_issueindex.last_release_id),
+					status = CASE WHEN issue_events_issueindex.status = $6 AND EXISTS (
+						SELECT 1 FROM issue_events_issue WHERE id = $1 AND (
+							resolved_in_release_id IS NULL OR ($8 <> 0 AND resolved_in_release_id <> $8)
+						)
+					) THEN $7 ELSE issue_events_issueindex.status END
+				RETURNING status
+			)
+			UPDATE issue_events_issue i SET resolved_in_release_id = NULL
+			FROM refreshed WHERE i.id = $1 AND i.resolved_in_release_id IS NOT NULL AND refreshed.status = $7`,
+			issueID, orgID, now, searchText, level, issueResolved, issueUnresolved, releaseID)
 		if err != nil {
 			return err
 		}
@@ -324,13 +343,49 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 	return issueID, err
 }
 
+func indexGlitchTipTags(ctx context.Context, tx pgx.Tx, organizationID, issueID int64, tags map[string]string, received time.Time) error {
+	if len(tags) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(tags))
+	values := make([]string, 0, len(tags))
+	for key, value := range tags {
+		keys = append(keys, key)
+		values = append(values, value)
+	}
+
+	// Concurrent projects may introduce the same tag values under different keys.
+	// Reserve each dictionary in a consistent order before updating issue counts.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO issue_events_tagkey (key)
+		SELECT key FROM unnest($1::text[]) AS names(key) ORDER BY key
+		ON CONFLICT (key) DO NOTHING`, keys); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO issue_events_tagvalue (value)
+		SELECT DISTINCT value FROM unnest($1::text[]) AS names(value) ORDER BY value
+		ON CONFLICT (value) DO NOTHING`, values); err != nil {
+		return err
+	}
+	day := received.UTC().Truncate(24 * time.Hour)
+	_, err := tx.Exec(ctx, `
+		INSERT INTO issue_events_issuetag (date, issue_id, organization_id, tag_key_id, tag_value_id, count)
+		SELECT $1, $2, $3, k.id, v.id, 1 FROM unnest($4::text[], $5::text[]) AS tags(key, value)
+		JOIN issue_events_tagkey k ON k.key = tags.key
+		JOIN issue_events_tagvalue v ON v.value = tags.value
+		ON CONFLICT (issue_id, organization_id, tag_key_id, tag_value_id, date)
+		DO UPDATE SET count = issue_events_issuetag.count + 1`, day, issueID, organizationID, keys, values)
+	return err
+}
+
 type glitchTipV7IssueAttributes struct {
 	kind               int
 	title, transaction string
 	metadata           map[string]string
 }
 
-func glitchTipV7Issue(ctx context.Context, tx pgx.Tx, projectID int64, hash string, now time.Time, attributes glitchTipV7IssueAttributes) (int64, error) {
+func glitchTipV7Issue(ctx context.Context, tx pgx.Tx, projectID int64, hash string, now time.Time, attributes glitchTipV7IssueAttributes, releaseID int64) (int64, error) {
 	var issueID int64
 	err := tx.QueryRow(ctx, `
 		SELECT issue_id FROM issue_events_issuehash
@@ -348,9 +403,9 @@ func glitchTipV7Issue(ctx context.Context, tx pgx.Tx, projectID int64, hash stri
 		return 0, err
 	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO issue_events_issue (project_id, type, title, metadata, first_seen, short_id, is_public, is_deleted)
-		VALUES ($1, $2, $3, $4, $5, $6, false, false) RETURNING id`,
-		projectID, attributes.kind, attributes.title, attributes.metadata, now, shortID).Scan(&issueID)
+		INSERT INTO issue_events_issue (project_id, type, title, metadata, first_seen, short_id, is_public, is_deleted, first_release_id)
+		VALUES ($1, $2, $3, $4, $5, $6, false, false, NULLIF($7::bigint, 0)) RETURNING id`,
+		projectID, attributes.kind, attributes.title, attributes.metadata, now, shortID, releaseID).Scan(&issueID)
 	if err != nil {
 		return 0, err
 	}

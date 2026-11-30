@@ -17,6 +17,7 @@ type eventStore interface {
 	projects(context.Context) ([]project, error)
 	project(context.Context, int64) (project, error)
 	projectKeys(context.Context, int64) ([]projectKey, error)
+	projectReleases(context.Context, int64, string) ([]projectRelease, error)
 	projectEnvironments(context.Context, int64, environmentVisibility) ([]projectEnvironment, error)
 	issueOrganizations(context.Context) ([]issueOrganization, error)
 	lookupIssue(context.Context, string, string, int64) (issueLocation, error)
@@ -65,6 +66,7 @@ type event struct {
 	LogMessage  string
 	Level       string
 	Environment string
+	Release     string
 	GoGrouping  goGroupingHints
 }
 
@@ -176,9 +178,11 @@ func (s *nativeStore) events(ctx context.Context, projectID, issueID int64) ([]e
 func (s *nativeStore) event(ctx context.Context, projectID, issueID int64, id string) (event, error) {
 	result := event{ID: id}
 	err := s.db.QueryRow(ctx, `
-		SELECT message, exception_type, frames, received_at, csp_report, event_details, environment FROM events
-		WHERE project_id = $1 AND issue_id = $2 AND id = $3`, projectID, issueID, id).
-		Scan(&result.Message, &result.Type, &result.Frames, &result.ReceivedAt, &result.CSP, &result.Details, &result.Environment)
+		SELECT e.message, e.exception_type, e.frames, e.received_at, e.csp_report, e.event_details,
+			e.environment, COALESCE(r.version, '')
+		FROM events e LEFT JOIN releases r ON r.id = e.release_id
+		WHERE e.project_id = $1 AND e.issue_id = $2 AND e.id = $3`, projectID, issueID, id).
+		Scan(&result.Message, &result.Type, &result.Frames, &result.ReceivedAt, &result.CSP, &result.Details, &result.Environment, &result.Release)
 	return result, err
 }
 
@@ -201,10 +205,14 @@ func (s *nativeStore) saveEvent(ctx context.Context, projectID int64, item event
 		if err != nil {
 			return err
 		}
+		releaseID, err := registerNativeRelease(ctx, tx, projectID, item.Release)
+		if err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `
-			INSERT INTO events (project_id, issue_id, id, message, exception_type, frames, csp_report, event_details, environment)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-			ON CONFLICT (project_id, id) DO NOTHING`, projectID, issueID, item.ID, item.Message, item.Type, item.Frames, item.CSP, item.Details, item.Environment)
+			INSERT INTO events (project_id, issue_id, id, message, exception_type, frames, csp_report, event_details, environment, release_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10::bigint, 0))
+			ON CONFLICT (project_id, id) DO NOTHING`, projectID, issueID, item.ID, item.Message, item.Type, item.Frames, item.CSP, item.Details, item.Environment, releaseID)
 		if err != nil {
 			return err
 		}

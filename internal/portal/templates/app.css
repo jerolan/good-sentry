@@ -269,6 +269,12 @@ td:last-child,th:last-child {
   color:#71849a;
   margin:7px 0 0
 }
+.project-settings {
+  display:flex;
+  flex-wrap:wrap;
+  gap:1rem;
+  margin:0 0 1rem;
+}
 .project-settings a,.environment-filters a {
   color:#235db8;
   text-decoration:underline;

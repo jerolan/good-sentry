@@ -115,6 +115,21 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 				CREATE TRIGGER reopen_resolved_issue AFTER INSERT ON events
 				FOR EACH ROW EXECUTE FUNCTION reopen_resolved_issue();
 			`},
+			{10, `
+				CREATE TABLE releases (
+					id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+					organization_id bigint NOT NULL REFERENCES organizations (id),
+					version text NOT NULL,
+					created_at timestamptz NOT NULL DEFAULT now(),
+					UNIQUE (organization_id, version)
+				);
+				CREATE TABLE release_projects (
+					project_id bigint NOT NULL REFERENCES projects (id),
+					release_id bigint NOT NULL REFERENCES releases (id),
+					PRIMARY KEY (project_id, release_id)
+				);
+				ALTER TABLE events ADD COLUMN release_id bigint REFERENCES releases (id);
+			`},
 		} {
 			var version int
 			err := tx.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = $1", migration.version).Scan(&version)
@@ -138,5 +153,5 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 // CheckSchema reports whether the serve command can use the migrated schema.
 func CheckSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var version int
-	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 9").Scan(&version)
+	return db.QueryRow(ctx, "SELECT version FROM goodsentry_migrations WHERE version = 10").Scan(&version)
 }

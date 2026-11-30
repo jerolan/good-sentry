@@ -132,7 +132,7 @@ def verify_candidate(base, state):
     assert "captureSyntheticException" in browser.request(issue_path + "/events/" + event_id)[1]
 
     control = f"/projects/{state['projects']['synthetic-backend']}"
-    for path in (control, control + "/environments"):
+    for path in (control, control + "/environments", control + "/releases"):
         browser.request(path, 404)
     other = state["grouping"]["reference"]
     browser.request(f"/projects/{other['id']}/issues/{other['issue_id']}", 404)

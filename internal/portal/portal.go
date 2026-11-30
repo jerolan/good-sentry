@@ -107,6 +107,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	operator.HandleFunc("GET /issues/lookup", p.lookupShortID)
 	operator.HandleFunc("GET /projects/{project}", p.showProject)
 	operator.HandleFunc("GET /projects/{project}/environments", p.showEnvironments)
+	operator.HandleFunc("GET /projects/{project}/releases", p.showReleases)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)
 

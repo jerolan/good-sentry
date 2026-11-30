@@ -87,7 +87,7 @@ def seed_state():
     dsn = keys[0]["dsn"]["public"]
     assert urlsplit(dsn).path == "/" + str(projects[project_slug])
     token = json.loads(request("/api/0/api-tokens/", 201, payload={
-        "scopes": ["event:read", "project:read", "team:read"],
+        "scopes": ["event:read", "project:read", "project:releases", "team:read"],
         "label": "replacement verifier",
     }))["token"]
     return {
@@ -97,7 +97,7 @@ def seed_state():
     }
 
 
-def send_exception(state, environment="reference-test", *, alternate=False, retry="", explicit_default=False):
+def send_exception(state, environment="reference-test", *, alternate=False, retry="", explicit_default=False, release=""):
     return subprocess.check_output([scratch / "fixture"], text=True, env={
         **os.environ,
         "SENTRY_DSN": state["dsn"],
@@ -105,6 +105,9 @@ def send_exception(state, environment="reference-test", *, alternate=False, retr
         "GOODSENTRY_FIXTURE_VARIANT": "alternate" if alternate else "",
         "GOODSENTRY_FIXTURE_EVENT_ID": retry,
         "GOODSENTRY_FIXTURE_DEFAULT_FINGERPRINT": "1" if explicit_default else "",
+        "GOODSENTRY_FIXTURE_RELEASE": release or "",
+        "GOODSENTRY_FIXTURE_NO_RELEASE": "1" if release is None else "",
+
     }).strip()
 
 
@@ -848,6 +851,107 @@ def verify_issue_status_on_return(state):
     print(f"GlitchTip preserved issue {issue_id} and reopened it with SDK event {repeated}")
 
 
+
+def project_release_versions(state, slug):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    response = json.loads(request(f"/api/0/projects/{state['org']}/{slug}/releases/", headers=headers))
+    return {item["version"]: {project["slug"] for project in item["projects"]} for item in response}
+
+
+def reference_event_release(state, group, event_id, version):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    path = f"/api/0/projects/{state['org']}/{group['slug']}/events/{event_id}/"
+    details = json.loads(request(path, headers=headers))
+    assert {"key": "release", "value": version} in details["tags"]
+
+
+def seed_sdk_release(state):
+    project = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+        "name": "SDK Release", "slug": "sdk-release", "platform": "go",
+    }))
+    keys = json.loads(request(f"/api/0/projects/{state['org']}/{project['slug']}/keys/"))
+    assert keys
+    group = {"id": project["id"], "slug": project["slug"], "dsn": keys[0]["dsn"]["public"]}
+    version = "sdk-proof@1.0.0"
+    event_id = send_exception(group, release=version)
+    group["issue"] = grouping_reference_event(state, group, event_id)
+    reference_event_release(state, group, event_id, version)
+    assert project_release_versions(state, group["slug"])[version] == {group["slug"]}
+    assert version not in project_release_versions(state, "control")
+    resolved = json.loads(request(issue_detail_path(state, group["issue"]), method="PUT", payload={
+        "status": "resolved", "statusDetails": {"inRelease": version},
+    }))
+    assert resolved["status"] == "resolved" and resolved["statusDetails"]["inRelease"] == version
+    group["reference"] = {"version": version, "event": event_id}
+    state["sdk_release"] = group
+    print(f"GlitchTip registered release {version} from SDK event {event_id}")
+
+
+def candidate_event_release(group, sample):
+    path = f"/projects/{group['id']}/issues/{group['issue']}/events/{sample['event']}"
+    headers = candidate_authorization()
+    body = html.unescape(request(path, headers=headers))
+    match = re.search(r'<a href="([^"]+/releases\?version=[^"]+)">' + re.escape(sample["version"]) + r"</a>", body)
+    assert match, "The event did not link to its SDK release"
+    target = html.unescape(request(match.group(1), headers=headers))
+    assert sample["version"] in target, "The event link did not resolve to the same release"
+    assert "SDK Release" in target
+
+
+def verify_candidate_sdk_release(state):
+    group = state["sdk_release"]
+    candidate_event_release(group, group["reference"])
+    path = f"/projects/{group['id']}/releases"
+    first = group["reference"]["version"]
+    assert first in html.unescape(request(path, headers=candidate_authorization()))
+    candidate_status_page(group, "resolved", 1)
+    same_release = send_exception(group, release=first)
+    candidate_event_release(group, {"version": first, "event": same_release})
+    candidate_status_page(group, "resolved", 2)
+    no_release = send_exception(group, release=None)
+    event_page = request(f"/projects/{group['id']}/issues/{group['issue']}/events/{no_release}",
+                         headers=candidate_authorization())
+    assert "<dt>Release</dt>" not in event_page
+    candidate_status_page(group, "resolved", 3)
+    version = "sdk-proof@1.1.0"
+    event_id = send_exception(group, release=version)
+    group["candidate"] = {"version": version, "event": event_id}
+    candidate_event_release(group, group["candidate"])
+    candidate_status_page(group, "unresolved", 4)
+    separate = send_exception(group, alternate=True, release=version)
+    issues = grouping_candidate_issues(group)
+    separate_issue = next(issue_id for issue_id, events in issues.items() if separate in events)
+    assert separate_issue != group["issue"]
+    group["candidate_separate"] = {"event": separate, "issue": separate_issue}
+    candidate_event_release({**group, "issue": separate_issue}, {"version": version, "event": separate})
+    listing = html.unescape(request(path, headers=candidate_authorization()))
+    assert all(group[label]["version"] in listing for label in ("reference", "candidate"))
+    control = f"/projects/{state['projects']['control']}/releases"
+    other = html.unescape(request(control, headers=candidate_authorization()))
+    assert version not in other and group["reference"]["version"] not in other
+
+
+def verify_sdk_release_on_return(state):
+    group = state["sdk_release"]
+    catalog = project_release_versions(state, group["slug"])
+    for label in ("reference", "candidate"):
+        sample = group[label]
+        assert grouping_reference_event(state, group, sample["event"]) == group["issue"]
+        reference_event_release(state, group, sample["event"], sample["version"])
+        assert catalog[sample["version"]] == {group["slug"]}
+    detail = reference_status(state, group["issue"])
+    assert detail["firstRelease"]["version"] == group["reference"]["version"]
+    assert detail["lastRelease"]["version"] == group["candidate"]["version"]
+    assert detail["status"] == "unresolved" and detail["statusDetails"] == {}
+
+    separate = group["candidate_separate"]
+    assert grouping_reference_event(state, group, separate["event"]) == separate["issue"]
+    separate_detail = reference_status(state, separate["issue"])
+    assert separate_detail["firstRelease"]["version"] == group["candidate"]["version"]
+    assert group["candidate"]["version"] not in project_release_versions(state, "control")
+    print(f"GlitchTip found candidate release {group['candidate']['version']} and its event {group['candidate']['event']}")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -861,6 +965,7 @@ if phase == "reference":
     seed_short_id(state)
     seed_environment_filter(state)
     seed_issue_status(state)
+    seed_sdk_release(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
@@ -881,6 +986,7 @@ elif phase == "candidate":
     verify_candidate_short_id(state)
     verify_candidate_environment_filter(state)
     verify_candidate_issue_status(state)
+    verify_candidate_sdk_release(state)
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
@@ -925,6 +1031,7 @@ elif phase == "return":
     verify_short_ids_on_return(state)
     verify_environment_filter_on_return(state)
     verify_issue_status_on_return(state)
+    verify_sdk_release_on_return(state)
     session_check.verify_reference_return(base, state["session_fixture"])
 else:
     raise SystemExit("Unknown replacement phase")
