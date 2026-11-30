@@ -1,0 +1,9 @@
+# List and record release deployments through REST
+
+GlitchTip v7.0.0 accepts GET and POST at `/api/0/organizations/{organization}/releases/{version}/deploys`, with or without a trailing slash. A bearer must grant at least one of `project:releases`, `project:write`, and `project:admin` that its organization role also grants. Each accepted POST records the environment and supplied URL and dates, returns the new deployment, and increments the release count. [Pinned deployment routes](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/releases/api.py) · [Pinned roles](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/organizations_ext/constants.py)
+
+GoodSentry enables these routes in shared storage. One scoped database statement inserts the deployment and increments the counter. A member's token with only `project:write` has insufficient permission, while the same member can read with `project:releases`. The rejection proof checks status and absence of a new record. GoodSentry uses HTTP 401 on requests without a valid bearer. GlitchTip can apply its browser-session fallback on POST.
+
+On 2026-11-30 UTC, the [replacement runner](replacement.sh) used the same release token and PostgreSQL with GlitchTip and GoodSentry image `sha256:b36eec7138b6b52551cebfa1a0682e9aa5210444395c1beef997fda134355109`. Each service accepted two concurrent deployment reports for `deployment-records@1`. One included a URL and timestamps. The other left all optional fields unset. Each report received a distinct ID. Requests with missing or invalid fields were rejected.
+
+GoodSentry displayed all four deployments in its portal. After the switch back, GlitchTip listed the same IDs, environments, URLs and timestamps and showed a deployment count of four. The release's reference and existing commit remained intact. Both services used the same PostgreSQL container, public URL and client DSN, with one active service writing at a time.

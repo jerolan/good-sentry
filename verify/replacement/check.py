@@ -1746,6 +1746,130 @@ def verify_switched_catalog(state, producer):
     print(f"Release catalog resumed both cursors issued by {producer}.")
 
 
+def issue_deploy_tokens():
+    member = session_check.Browser(base)
+    member.request(session_check.SESSION_API, 401)
+    member.request(session_check.ACCOUNT_API + "/login", method="POST", payload={
+        "email": "deployment-member@example.com",
+        "password": (scratch / "deploy-member-password").read_text().strip(),
+    })
+    issued = {}
+    for scope in ("project:write", "project:admin"):
+        issued[scope] = json.loads(request("/api/0/api-tokens/", 201, payload={
+            "scopes": [scope], "label": "deployment API verifier",
+        }))["token"]
+    for scope in ("project:write", "project:releases"):
+        issued["member-" + scope] = member.document("/api/0/api-tokens/", 201, method="POST", payload={
+            "scopes": [scope], "label": "deployment role verifier",
+        })["token"]
+    return issued
+
+
+def verify_deploy_api_permissions(state, path, *, reference=False):
+    client = session_check.Browser(base)
+    tokens = state["deploy_api"]["tokens"]
+    fixture = state["release_api"]
+    reference_no_bearer = (401, 403) if reference else 401
+    for token, get_status, post_status in (
+        ("", 401, reference_no_bearer),
+        (fixture["revoked"], 401, reference_no_bearer),
+        (fixture["insufficient"], 403, 403),
+        (fixture["outsider"], 404, 404),
+    ):
+        headers = release_bearer(token)
+        client.request(path, get_status, headers=headers)
+        client.request(path, post_status, method="POST", payload={"environment": "rejected"}, headers=headers)
+    member_path = "/api/0/organizations/tied-catalog/releases/tied-catalog%40001/deploys"
+    forbidden = release_bearer(tokens["member-project:write"])
+    client.request(member_path, 403, headers=forbidden)
+    client.request(member_path, 403, method="POST", payload={"environment": "rejected"}, headers=forbidden)
+    allowed = release_bearer(tokens["member-project:releases"])
+    assert client.document(member_path, headers=allowed) == []
+    for scope in ("project:write", "project:admin"):
+        client.request(path, headers=release_bearer(tokens[scope]))
+    valid_bearer = release_bearer(tokens["project:write"])
+    client.request(path, 422, method="POST", payload={"dateStarted": "2026-11-30T06:00:00Z"}, headers=valid_bearer)
+    client.request(path, 422, method="POST", payload={"environment": "rejected", "dateFinished": "invalid"},
+                   headers=valid_bearer)
+
+
+def create_deploy_api_records(state, path, phase):
+    tokens = state["deploy_api"]["tokens"]
+    first = {
+        "environment": phase + "-prepare", "url": "https://deploy.example.test/" + phase,
+        "dateStarted": "2026-11-30T06:25:33.125Z", "dateFinished": "2026-11-30T06:27:00Z",
+    }
+    second = {"environment": phase + "-optional"}
+    def send(target, payload, scope):
+        return session_check.Browser(base).document(target, 201, method="POST", payload=payload,
+                                                    headers=release_bearer(tokens[scope]))
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        with_dates = executor.submit(send, path.rstrip("/"), first, "project:write")
+        without_dates = executor.submit(send, path, second, "project:admin")
+        explicit, optional = with_dates.result(), without_dates.result()
+    assert explicit["id"] != optional["id"]
+    assert set(explicit) == set(optional) == {"id", "environment", "url", "dateStarted", "dateFinished", "dateCreated"}
+    assert explicit["environment"] == first["environment"] and explicit["url"] == first["url"]
+    for key in ("dateStarted", "dateFinished"):
+        expect_same_release_date(datetime.fromisoformat(explicit[key]), datetime.fromisoformat(first[key]))
+    assert optional["environment"] == second["environment"] and optional["url"] == ""
+    assert optional["dateStarted"] is None and optional["dateFinished"] is None
+    return explicit, optional
+
+
+def observe_deploy_api(state):
+    fixture = state["deploy_api"]
+    endpoint = deployment_api(state, fixture["version"])
+    client = session_check.Browser(base)
+    token = release_bearer(state["token"])
+    for path in (endpoint + "deploys/", endpoint + "deploys"):
+        actual = {str(item["id"]): item for item in client.document(path, headers=token)}
+        assert len(actual) == len(fixture["deploys"])
+        for item in fixture["deploys"]:
+            read = actual[str(item["id"])]
+            assert set(item) == set(read) and type(item["id"]) is type(read["id"])
+            for field in ("environment", "url"):
+                assert read[field] == item[field]
+            for field in ("dateCreated", "dateStarted", "dateFinished"):
+                if item[field] is None:
+                    assert read[field] is None
+                else:
+                    expect_same_release_date(datetime.fromisoformat(read[field]), datetime.fromisoformat(item[field]))
+    release = client.document(endpoint, headers=token)
+    assert release["ref"] == fixture["ref"] and release["deployCount"] == len(fixture["deploys"])
+    assert release["commitCount"] == 1 and release["data"]["commits"][0]["id"] == fixture["commit"]
+
+
+def seed_deploy_api(state):
+    version = "deployment-records@1"
+    ref = "refs/tags/deployment-records-1"
+    group = state["manual_release"]
+    endpoint = deployment_api(state, version)
+    request(manual_release_endpoint(state, group), 201, payload={"version": version, "ref": ref})
+    commit = "f" * 40
+    request(endpoint + "commits/", payload=[{"id": commit, "message": "Preserve deployment fixture commit"}])
+    state["deploy_api"] = {"version": version, "ref": ref, "commit": commit,
+                           "tokens": issue_deploy_tokens(), "deploys": []}
+    verify_deploy_api_permissions(state, endpoint + "deploys/", reference=True)
+    state["deploy_api"]["deploys"] = list(create_deploy_api_records(state, endpoint + "deploys/", "reference"))
+    observe_deploy_api(state)
+    print("GlitchTip created and listed API deployments with and without a trailing slash.")
+
+
+def verify_candidate_deploy_api(state):
+    fixture = state["deploy_api"]
+    path = deployment_api(state, fixture["version"]) + "deploys/"
+    observe_deploy_api(state)
+    verify_deploy_api_permissions(state, path)
+    fixture["deploys"].extend(create_deploy_api_records(state, path, "candidate"))
+    observe_deploy_api(state)
+    details = html.unescape(request(f"/projects/{state['manual_release']['id']}/releases?" + urlencode({
+        "version": fixture["version"],
+    }), headers=candidate_authorization()))
+    assert len(candidate_deployments(details)) == 4 and f'data-commit-id="{fixture["commit"]}"' in details
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -1776,6 +1900,7 @@ if phase == "reference":
     }
     print("GlitchTip registered a release and preserved its metadata through project and organization retries.")
     seed_release_catalog(state)
+    seed_deploy_api(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -1811,6 +1936,7 @@ elif phase == "candidate":
     verify_switched_catalog(state, "reference")
     state["release_catalog"]["candidate"] = catalog_slice(state)
     verify_catalog_tied_timestamps(state)
+    verify_candidate_deploy_api(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -1862,6 +1988,8 @@ elif phase == "return":
     verify_release_api_document(state, state["release_metadata"]["candidate"])
     verify_registered_release_on_return(state)
     verify_switched_catalog(state, "candidate")
+    observe_deploy_api(state)
+    print("GlitchTip read four API deployments with the original release and commit.")
     verify_manual_release_on_return(state)
     verify_release_deployment_on_return(state)
     verify_release_commits_on_return(state)

@@ -71,6 +71,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Edición REST de una release | Cambiar referencia y fecha de lanzamiento por proyecto y organización con un token existente. [releases] | PUT autenticado con fechas explícitas, nulos y valor predeterminado observado. [Corrida][prueba PUT release] | Escritura compartida verificada. El PUT sin credencial válida devuelve HTTP 401 en GoodSentry y devolvió 403 en la referencia. [Corrida][prueba PUT release] · [#51] |
 | Registro REST de releases | Registrar por proyecto u organización con token existente, reintentar y ampliar las asociaciones. [releases] | POST y reintentos secuenciales y concurrentes observados. [Corrida][prueba registro REST] | Reemplazo compartido verificado. Se conservaron los metadatos originales y GlitchTip leyó los proyectos y el vínculo SDK. [Corrida][prueba registro REST] · [#52] |
 | Catálogos REST de releases | Listar por organización y proyecto con token existente, totales y enlaces de paginación. [releases] | Catálogos, conteos, estados vacíos y navegación en ambos sentidos observados. [Corrida][prueba catálogo REST] | Cursores con fechas distintas intercambiados en ambos sentidos. GoodSentry recorrió 205 fechas empatadas. El intercambio dentro de empates grandes queda sujeto al límite de GlitchTip. [Corrida][prueba catálogo REST] · [#53] |
+| Deploys de release por REST | Registrar y listar despliegues mediante la API con token y rol aplicables. [releases] | GET y POST con o sin barra final, fechas opcionales y alta concurrente observados. [Corrida][prueba deploy REST] | Reemplazo compartido verificado. GlitchTip leyó cuatro despliegues, su contador y el commit original. [Corrida][prueba deploy REST] · [#54] |
 | Administración de releases | Eliminar releases por REST y asociar repositorios en almacenamiento compartido. [CLI] · [releases] · [repositorios] | El detalle REST de una release vinculada devolvió HTTP 500 en la referencia. [Corrida][prueba repositorios] | Pendientes eliminación REST y asociación compartida que conserve las lecturas públicas. [#18] |
 
 ## Rendimiento, logs y disponibilidad
@@ -119,6 +120,8 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba store]: ../verify/replacement/legacy-store-evidence.md
 [prueba CSP]: ../verify/replacement/csp-evidence.md
 [prueba navegador]: ../verify/replacement/browser-sdk-evidence.md
+[prueba deploy REST]: ../verify/replacement/release-deployment-api-evidence.md
+[#54]: https://github.com/jerolan/good-sentry/issues/54
 [prueba catálogo REST]: ../verify/replacement/release-catalog-api-evidence.md
 [#53]: https://github.com/jerolan/good-sentry/issues/53
 [prueba registro REST]: ../verify/replacement/release-registration-api-evidence.md

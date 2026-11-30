@@ -101,6 +101,11 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		}
 		mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{$}", catalog)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{$}", catalog)
+		deployPath := "/api/0/organizations/{organization}/releases/{version}/deploys"
+		for _, path := range []string{deployPath, deployPath + "/{$}"} {
+			mux.HandleFunc("GET "+path, shared.releaseDeploymentAPI)
+			mux.HandleFunc("POST "+path, shared.releaseDeploymentAPI)
+		}
 		if shared.operatorEmail != "" {
 			p.projectManager = shared
 			p.projectEditor = shared

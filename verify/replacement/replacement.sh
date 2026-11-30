@@ -29,7 +29,7 @@ cleanup() {
     bash "$reference" stop "$run" || { (( status != 0 )) || status=1; }
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password"
+  rm -f -- "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password" "$scratch/deploy-member-password"
   rmdir -- "$scratch"
   exit "$status"
 }
@@ -50,7 +50,8 @@ db_container="$(compose ps -q postgres)"
 [[ -n "$db_container" ]]
 
 openssl rand -hex 24 > "$scratch/mfa-password"
-python3 - "$scratch/mfa-password" <<'PYSETUP' | compose exec -T web ./manage.py shell >/dev/null
+openssl rand -hex 24 > "$scratch/deploy-member-password"
+python3 - "$scratch/mfa-password" "$scratch/deploy-member-password" <<'PYSETUP' | compose exec -T web ./manage.py shell >/dev/null
 from pathlib import Path
 import sys
 
@@ -61,6 +62,8 @@ print("from base64 import b32encode")
 print("from secrets import token_bytes")
 print("user = get_user_model().objects.create_user('scoped-mfa@example.com', " + repr(password) + ")")
 print("Authenticator.objects.create(user=user, type='totp', data={'secret': b32encode(token_bytes(20)).decode()})")
+member_password = Path(sys.argv[2]).read_text().strip()
+print("release_member = get_user_model().objects.create_user('deployment-member@example.com', " + repr(member_password) + ")")
 print("""
 from datetime import datetime, timezone
 from apps.organizations_ext.models import Organization, OrganizationUser
@@ -70,6 +73,7 @@ from apps.releases.models import Release
 operator = get_user_model().objects.get(email="reference@example.com")
 catalog = Organization.objects.create(name="Tied Catalog", slug="tied-catalog")
 OrganizationUser.objects.create(organization=catalog, user=operator, role=3)
+OrganizationUser.objects.create(organization=catalog, user=release_member, role=0)
 Release.objects.bulk_create([
     Release(organization=catalog, version=f"tied-catalog@{index:03d}") for index in range(205)
 ])

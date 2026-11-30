@@ -62,7 +62,7 @@ func (s *glitchTipV7Store) releaseAPI(w http.ResponseWriter, r *http.Request) {
 
 const glitchTipReleaseAPICredential = `
 WITH credential AS (
-	SELECT t.user_id, (t.scopes & $2::bigint) <> 0 AS allowed
+	SELECT t.user_id, t.scopes, (t.scopes & $2::bigint) <> 0 AS allowed
 	FROM api_tokens_apitoken t JOIN users_user u ON u.id = t.user_id
 	WHERE t.token = $1 AND u.is_active
 )
