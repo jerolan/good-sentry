@@ -140,6 +140,7 @@ def verify_candidate(base, state):
     browser.request(project + "/keys", 403, method="POST", form={"name": "Local scope check"})
     browser.request(issue_path + "/status", 403, method="POST", form={"status": "resolved"})
     browser.request(issue_path + "/assignment", 403, method="POST", form={"team_id": ""})
+    browser.request(issue_path + "/assignment/person", 403, method="POST", form={"person_id": "1"})
     browser.request(issue_path + "/resolve-in-release", 403, method="POST", form={"version": "local-only"})
     browser.request(issue_path + "/resolve-in-next-release", 403, method="POST", form={})
     browser.request(issue_path + "/comments", 403, method="POST", form={"text": "Read-only fixture"})

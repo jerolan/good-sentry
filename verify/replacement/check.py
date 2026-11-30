@@ -2197,7 +2197,7 @@ def verify_candidate_team_assignment(state):
             assert error.code == 400
     assert f'>{person["name"]}</strong>' in html.unescape(request(issue, headers=headers))
     with http.open(Request(base + issue + "/assignment", data=b"team_id=unassigned", headers=headers), timeout=5) as reply:
-        assert 'data-assigned-team-id="0">Unassigned</strong>' in html.unescape(reply.read().decode())
+        assert 'data-assigned-person-id="0">Unassigned</strong>' in html.unescape(reply.read().decode())
     print("GoodSentry changed one team assignment and cleared the other while retaining issue state and events.")
 
 
@@ -2635,6 +2635,87 @@ def verify_next_resolution_on_return(state):
     print("GlitchTip read both automatic resolutions and reopened the original issues after the next SDK release.")
 
 
+def seed_person_assignment(state):
+    account = state["session_fixture"]["account"]
+    foreign = session_check.Browser(base)
+    foreign.request(session_check.SESSION_API, 401)
+    identity = foreign.document(session_check.ACCOUNT_API + "/login", method="POST", payload=account["credentials"])
+    foreign_id = str(identity["data"]["user"]["id"])
+    fixtures = []
+    for sample in state["comment_moderation"]:
+        scoped = {**state, "org": sample["org"]}
+        issue = sample["issue"]
+        operator = sample["samples"]["operator-edit"]["user"]
+        other = sample["samples"]["other-edit"]["user"]
+        initial = other["email"] if sample["scope"] == "member" else "team:moderation"
+        result = update_reference_assignment(scoped, issue, initial)
+        assert result["status"] == "unresolved"
+        assert result["assignedTo"]["type"] == ("user" if sample["scope"] == "member" else "team")
+        if sample["scope"] == "member":
+            assert result["assignedTo"]["id"] == other["id"]
+        update_reference_assignment(scoped, issue, "user:" + foreign_id, 404)
+        chosen = operator if sample["scope"] == "member" else other
+        fixtures.append({
+            "org": sample["org"], "project": sample["group"]["id"], "issue": issue,
+            "event": sample["event"], "initial": result["assignedTo"], "chosen": chosen,
+            "people": [operator, other], "foreign_email": account["credentials"]["email"], "foreign_id": foreign_id,
+        })
+    state["person_assignments"] = fixtures
+    print("GlitchTip assigned a current member and rejected a person outside the organization.")
+
+
+def update_candidate_person(path, user_id, expected=200):
+    data = urlencode({"person_id": user_id}).encode()
+    headers = candidate_authorization()
+    try:
+        with http.open(Request(base + path + "/assignment/person", data=data, headers=headers), timeout=5) as reply:
+            assert reply.status == expected
+            return html.unescape(reply.read().decode())
+    except HTTPError as error:
+        assert error.code == expected
+        return ""
+
+
+def verify_candidate_person_assignment(state):
+    for fixture in state["person_assignments"]:
+        path = f"/projects/{fixture['project']}/issues/{fixture['issue']}"
+        page = html.unescape(request(path, headers=candidate_authorization()))
+        assert 'id="assigned-person"' in page, "GoodSentry did not offer organization members as assignees"
+        initial = fixture["initial"]
+        key = "person" if initial["type"] == "user" else "team"
+        assert f'data-assigned-{key}-id="{initial["id"]}"' in page
+        options = re.search(r'<select id="assigned-person"[^>]*>(.*?)</select>', page, re.S).group(1)
+        for person in fixture["people"]:
+            assert f'value="{person["id"]}"' in options and person["email"] in options
+        assert f'value="{fixture["foreign_id"]}"' not in options and fixture["foreign_email"] not in options
+        update_candidate_person(path, fixture["foreign_id"], 404)
+        update_candidate_person(path, "", 400)
+        assert f'data-assigned-{key}-id="{initial["id"]}"' in request(path, headers=candidate_authorization())
+
+        chosen = fixture["chosen"]
+        page = update_candidate_person(path, chosen["id"])
+        assert f'data-assigned-person-id="{chosen["id"]}"' in page and 'data-assigned-team-id="0"' in page
+        assert fixture["event"] in page and 'data-issue-status="unresolved"' in page
+        if key == "team":
+            submit_comment_moderation(path, "assignment", b"team_id=unassigned")
+            page = request(path, headers=candidate_authorization())
+            assert 'data-assigned-person-id="0"' in page and 'data-assigned-team-id="0"' in page
+            update_candidate_person(path, chosen["id"])
+    print("GoodSentry assigned existing people, retained issue events, and denied a foreign account.")
+
+
+def verify_person_assignment_on_return(state):
+    for fixture in state["person_assignments"]:
+        scoped = {**state, "org": fixture["org"]}
+        result = reference_status(scoped, fixture["issue"])
+        assert result["status"] == "unresolved" and result["assignedTo"]["type"] == "user"
+        assert result["assignedTo"]["id"] == fixture["chosen"]["id"]
+        assert result["assignedTo"]["email"] == fixture["chosen"]["email"]
+        group = next(sample["group"] for sample in state["comment_moderation"] if sample["org"] == fixture["org"])
+        assert grouping_reference_event(scoped, group, fixture["event"]) == fixture["issue"]
+    print("GlitchTip read the same user IDs assigned by GoodSentry on the original issues.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -2673,6 +2754,7 @@ if phase == "reference":
     seed_issue_comments(state)
     seed_comment_moderation(state)
     seed_next_release_resolution(state)
+    seed_person_assignment(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
     state["legacy_before"] = send_legacy_exception(state)
@@ -2716,6 +2798,7 @@ elif phase == "candidate":
     verify_candidate_issue_comments(state)
     verify_candidate_comment_moderation(state)
     verify_candidate_next_resolution(state)
+    verify_candidate_person_assignment(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     read_candidate(state, state["before"])
@@ -2766,6 +2849,7 @@ elif phase == "return":
     verify_issue_comments_on_return(state)
     verify_comment_moderation_on_return(state)
     verify_next_resolution_on_return(state)
+    verify_person_assignment_on_return(state)
     verify_sdk_release_on_return(state)
     verify_release_repository_on_return(state)
     verify_release_metadata_on_return(state)

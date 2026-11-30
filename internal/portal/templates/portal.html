@@ -655,7 +655,7 @@
             <section class="card issue-status" aria-labelledby="issue-assignment-heading">
               <div>
                 <h2 id="issue-assignment-heading">Assignment</h2>
-                <strong data-assigned-team-id="{{.Assignment.TeamID}}">{{.Assignment.Label}}</strong>
+                <strong data-assigned-team-id="{{.Assignment.TeamID}}" data-assigned-person-id="{{.Assignment.PersonID}}">{{.Assignment.Label}}</strong>
               </div>
               {{if .CanTriage}}
               <form action="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/assignment" method="post">
@@ -669,6 +669,18 @@
                 </select>
                 <button type="submit">Save assignment</button>
               </form>
+              {{with .Assignment.People}}
+              <form action="/projects/{{$.Project.ID}}/issues/{{$.Issue.ID}}/assignment/person" method="post">
+                <label for="assigned-person">Person</label>
+                <select id="assigned-person" name="person_id" required>
+                  <option value=""{{if eq $.Assignment.PersonID 0}} selected{{end}} disabled>Select a person</option>
+                  {{range .}}
+                  <option value="{{.ID}}"{{if eq .ID $.Assignment.PersonID}} selected{{end}}>{{.Name}}{{if ne .Name .Email}} ({{.Email}}){{end}}</option>
+                  {{end}}
+                </select>
+                <button type="submit">Assign person</button>
+              </form>
+              {{end}}
               {{end}}
             </section>
             <section class="card" aria-labelledby="events-heading">
