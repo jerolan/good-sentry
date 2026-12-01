@@ -1,0 +1,13 @@
+# Sign in with an existing authenticator app
+
+Pinned GlitchTip v7.0.0 challenged an enrolled account after accepting its password. The profile stayed inaccessible until Chromium submitted a valid six-digit code by keyboard. The public API returned a pending MFA stage after password entry, an incorrect-code response for an invalid entry and the password and MFA methods after success. The pinned image accepts a 30-second TOTP period with a one-step tolerance. [Pinned sign-in form](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/login/login-totp/login-totp.component.html) · [Pinned backend settings](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/glitchtip/settings.py)
+
+The focused replay enrolled a disposable account via GlitchTip and created its project. Baseline revision `7d92f3a6` did not offer the second-factor step. GoodSentry then read the existing enrollment on the same PostgreSQL. Chromium verified password entry with the primary address and a verified alias, an incorrect code, cancellation, keyboard completion and sign-out with JavaScript disabled at 320 and 1280 pixels. The challenge cookie could not open the profile or project catalog. Completing the challenge opened the same account profile and its existing project.
+
+Both services refused a code already accepted by the other while the corresponding shared cache entry was active. Two concurrent GoodSentry sign-ins with separate pending challenges accepted the same fresh code exactly once. After the switch back, GlitchTip signed in the same account with a fresh code and returned its original project. The focused candidate image was `sha256:0656d1aa4dc4a284bd60aeb47cf749670779a93c4e5b7617dd1a1919608c4e62`. The runner kept one PostgreSQL container, public URL and SDK DSN and stopped each app before starting the other.
+
+GoodSentry binds pending and established sessions to the password and enrolled TOTP record. It claims the pinned PostgreSQL cache entry and updates the authenticator's last-used timestamp in one transaction. This proof uses the pinned database-cache configuration. The setup, removal, other factors and password changes for enrolled accounts remain separate flows.
+
+Go tests, Go vet and the native public functional smoke passed. The [full replacement runner](replacement.sh) includes the [existing enrolled account and scoped session checks](session_check.py).
+
+The full replay passed with candidate image sha256:1d93991ff8c951a301cdfd319b154c989c4445c03f80a12df0c4ec1dd402724a. Both apps signed in the same existing TOTP account. The replay also verified the password-only account, prior and new SDK events, and unchanged PostgreSQL, URL and DSN.

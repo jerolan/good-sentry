@@ -1,0 +1,270 @@
+package portal
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base32"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	totpSignInPath  = "/login/totp"
+	totpCookieName  = "goodsentry_totp"
+	totpSignInTTL   = 15 * time.Minute
+	totpPeriod      = 30 * time.Second
+	totpMaxAttempts = 5
+)
+
+type totpChallenge struct {
+	actor         browserIdentity
+	loginIdentity [sha256.Size]byte
+	destination   string
+	expires       time.Time
+}
+
+func (s *sessionRegistry) openTOTP(prior string, pending totpChallenge, now time.Time) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepExpired(now)
+	delete(s.totpChallenges, prior)
+	if len(s.totpChallenges) >= maxBrowserSessions {
+		return ""
+	}
+	token := base64.RawURLEncoding.EncodeToString(randomBytes(32))
+	s.totpChallenges[token] = pending
+	return token
+}
+
+func (s *sessionRegistry) getTOTP(token string, now time.Time) (totpChallenge, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pending, found := s.totpChallenges[token]
+	return pending, found && now.Before(pending.expires)
+}
+
+func (s *sessionRegistry) allowTOTP(accountID int64, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepExpired(now)
+	attempt := s.totpAttempts[accountID]
+	if !now.Before(attempt.expires) {
+		if attempt.expires.IsZero() && len(s.totpAttempts) >= maxLoginIdentities {
+			return false
+		}
+		attempt = attemptWindow{expires: now.Add(loginAttemptWindow)}
+	}
+	if attempt.count >= totpMaxAttempts {
+		return false
+	}
+	attempt.count++
+	s.totpAttempts[accountID] = attempt
+	return true
+}
+
+func (s *sessionRegistry) closeTOTP(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.totpChallenges, token)
+}
+
+func (s *sessionRegistry) finishTOTP(token, priorSession string, now time.Time) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pending, found := s.totpChallenges[token]
+	delete(s.totpChallenges, token)
+	if !found || !now.Before(pending.expires) {
+		return "", false
+	}
+	replacement := s.createLocked(pending.actor, pending.loginIdentity, priorSession, now)
+	if replacement != "" {
+		delete(s.totpAttempts, pending.actor.accountID)
+	}
+	return replacement, true
+}
+
+func totpChallengeToken(r *http.Request) string {
+	cookie, err := r.Cookie(totpCookieName)
+	if err != nil || len(cookie.Value) != base64.RawURLEncoding.EncodedLen(32) {
+		return ""
+	}
+	return cookie.Value
+}
+
+func (p *portal) totpCookie(value string, maxAge int) *http.Cookie {
+	cookie := p.browserCookie(value, maxAge)
+	cookie.Name = totpCookieName
+	return cookie
+}
+
+func (p *portal) clearTOTPSignIn(w http.ResponseWriter, r *http.Request) {
+	if token := totpChallengeToken(r); token != "" {
+		p.sessions.closeTOTP(token)
+		http.SetCookie(w, p.totpCookie("", -1))
+	}
+}
+
+func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, actor browserIdentity, loginIdentity [sha256.Size]byte, destination string) {
+	now := time.Now()
+	pending := totpChallenge{actor: actor, loginIdentity: loginIdentity, destination: destination, expires: now.Add(totpSignInTTL)}
+	token := p.sessions.openTOTP(totpChallengeToken(r), pending, now)
+	if token == "" {
+		http.Error(w, "Try signing in again shortly", http.StatusTooManyRequests)
+		return
+	}
+	if prior := sessionToken(r); prior != "" {
+		p.sessions.remove(prior)
+		http.SetCookie(w, p.browserCookie("", -1))
+	}
+	http.SetCookie(w, p.totpCookie(token, int(totpSignInTTL/time.Second)))
+	http.Redirect(w, r, totpSignInPath, http.StatusSeeOther)
+}
+
+func (p *portal) requireTOTPSignIn(w http.ResponseWriter, r *http.Request) (totpChallenge, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !p.loginTransportAllowed(r) {
+		http.Error(w, "Sign-in requires HTTPS", http.StatusForbidden)
+		return totpChallenge{}, false
+	}
+	pending, found := p.sessions.getTOTP(totpChallengeToken(r), time.Now())
+	if !found {
+		p.clearTOTPSignIn(w, r)
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+	}
+	return pending, found
+}
+
+func (p *portal) showTOTPSignIn(w http.ResponseWriter, r *http.Request) {
+	if _, found := p.requireTOTPSignIn(w, r); found {
+		render(w, "signin-totp", "")
+	}
+}
+
+func (p *portal) submitTOTPSignIn(w http.ResponseWriter, r *http.Request) {
+	pending, found := p.requireTOTPSignIn(w, r)
+	if !found {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 256)
+	if r.ParseForm() != nil {
+		http.Error(w, "Invalid sign-in form", http.StatusBadRequest)
+		return
+	}
+	if r.PostForm.Get("cancel") == "yes" {
+		p.clearTOTPSignIn(w, r)
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if !p.sessions.allowTOTP(pending.actor.accountID, time.Now()) {
+		renderStatus(w, http.StatusTooManyRequests, "signin-totp", "Too many attempts. Try again shortly.")
+		return
+	}
+	err := p.sharedAccounts.authenticateTOTP(r.Context(), pending.actor, strings.TrimSpace(r.PostForm.Get("code")))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		p.clearTOTPSignIn(w, r)
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	case errors.Is(err, errIncorrectTOTP):
+		renderStatus(w, http.StatusBadRequest, "signin-totp", "Verification code is incorrect or has expired.")
+		return
+	case err != nil:
+		readError(w, r, "verify TOTP", err)
+		return
+	}
+	token, current := p.sessions.finishTOTP(totpChallengeToken(r), sessionToken(r), time.Now())
+	http.SetCookie(w, p.totpCookie("", -1))
+	if !current {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if token == "" {
+		http.Error(w, "Try signing in again shortly", http.StatusTooManyRequests)
+		return
+	}
+	http.SetCookie(w, p.browserCookie(token, int(browserSessionTTL/time.Second)))
+	http.Redirect(w, r, pending.destination, http.StatusSeeOther)
+}
+
+var errIncorrectTOTP = errors.New("incorrect verification code")
+
+func (s *glitchTipV7Store) authenticateTOTP(ctx context.Context, actor browserIdentity, code string) error {
+	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
+		return errIncorrectTOTP
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var id int64
+	var seed string
+	err = tx.QueryRow(ctx, `
+		SELECT m.id, m.data->>'secret'
+		FROM users_user u JOIN mfa_authenticator m ON m.user_id = u.id AND m.type = 'totp'
+		WHERE u.id = $1 AND u.is_active AND `+accountTOTPVersionSQL+` = $2
+		FOR NO KEY UPDATE OF u, m`, actor.accountID, actor.passwordVersion[:]).Scan(&id, &seed)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if !matchesTOTP(seed, code, now) {
+		return errIncorrectTOTP
+	}
+
+	// GlitchTip v7.0.0 uses Django's version-1 cache key and a base64
+	// protocol-5 pickle of "y" for a used code with a 30-second lifetime.
+	const used = "gAWVBQAAAAAAAACMAXmULg=="
+	key := ":1:allauth.mfa.totp.used?user=" + strconv.FormatInt(actor.accountID, 10) + "&code=" + code
+	claim, err := tx.Exec(ctx, `
+		INSERT INTO django_cache AS existing (cache_key, value, expires) VALUES ($1, $2, $3)
+		ON CONFLICT (cache_key) DO UPDATE SET value = EXCLUDED.value, expires = EXCLUDED.expires
+		WHERE existing.expires <= $4 OR existing.value IS DISTINCT FROM EXCLUDED.value`,
+		key, used, now.Add(totpPeriod).Truncate(time.Second), now)
+	if err != nil {
+		return err
+	}
+	if claim.RowsAffected() == 0 {
+		return errIncorrectTOTP
+	}
+	if _, err = tx.Exec(ctx, ` UPDATE mfa_authenticator SET last_used_at = $2 WHERE id = $1 `, id, now); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func matchesTOTP(seed, code string, now time.Time) bool {
+	if len(seed) > 128 {
+		return false
+	}
+	key, err := base32.StdEncoding.DecodeString(strings.ToUpper(seed))
+	if err != nil || len(key) == 0 {
+		return false
+	}
+	counter := now.Unix() / int64(totpPeriod/time.Second)
+	for _, step := range []int64{-1, 0, 1} {
+		var input [8]byte
+		binary.BigEndian.PutUint64(input[:], uint64(counter+step))
+		mac := hmac.New(sha1.New, key)
+		mac.Write(input[:])
+		sum := mac.Sum(nil)
+		offset := sum[len(sum)-1] & 15
+		value := binary.BigEndian.Uint32(sum[offset:offset+4]) & 0x7fffffff
+		if subtle.ConstantTimeCompare([]byte(fmt.Sprintf("%06d", value%1000000)), []byte(code)) == 1 {
+			return true
+		}
+	}
+	return false
+}

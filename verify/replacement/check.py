@@ -7057,14 +7057,19 @@ def verify_registered_email_signin(state, phase, owner, observer, credentials):
     assert not second[shared]["isVerified"]
     assert first[shared]["isVerified"] == (phase == "return")
     if phase == "candidate":
-        def login(email, password, user_id=None):
+        def login(email, password, user_id=None, *, second_factor=False):
             browser = session_check.Browser(base)
-            browser.request("/login", 200 if user_id else 401, method="POST", form={"identity": email, "password": password})
+            _, page = browser.request("/login", 200 if user_id or second_factor else 401,
+                                      method="POST", form={"identity": email, "password": password})
             if user_id:
                 assert browser.document(profile)["id"] == user_id
             else:
                 browser.request(profile, 401)
-                assert not list(browser.cookies)
+                assert not any(cookie.name == "goodsentry_session" for cookie in browser.cookies)
+                if second_factor:
+                    assert "Verification code" in page and [cookie.name for cookie in browser.cookies] == ["goodsentry_totp"]
+                else:
+                    assert not list(browser.cookies)
 
         login(pending, credentials[0]["password"], owner_id)
         login(verified.upper(), credentials[0]["password"], owner_id)
@@ -7078,7 +7083,7 @@ def verify_registered_email_signin(state, phase, owner, observer, credentials):
         login(shared, credentials[1]["password"])
         login(credentials[1]["email"], credentials[1]["password"], observer_id)
         if "session_fixture" in state:
-            login("scoped-mfa-alias@example.com", state["session_fixture"]["mfa"]["password"])
+            login("scoped-mfa-alias@example.com", state["session_fixture"]["mfa"]["credentials"]["password"], second_factor=True)
         assert rows(owner) == {**first, shared: {**first[shared], "isVerified": True}}
         assert rows(observer) == second
 
@@ -7324,7 +7329,9 @@ if phase == "reference":
     seed_release_commits(state)
     seed_release_repository(state)
     seed_release_metadata(state)
-    state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture", (scratch / "mfa-password").read_text().strip())
+    state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture",
+                                                         (scratch / "mfa-password").read_text().strip(),
+                                                         (scratch / "mfa-seed").read_text())
     seed_release_api(state)
     seed_issue_tag_api(state)
     seed_sdk_tag_roundtrip(state)

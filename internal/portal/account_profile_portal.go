@@ -48,7 +48,7 @@ type accountProfilePageData struct {
 	EmailInputInvalid bool
 	EmailResendError  string
 	PrimaryEmail      string
-	HasPassword       bool
+	CanChangePassword bool
 	PasswordErrors    profilePasswordErrors
 }
 
@@ -133,9 +133,9 @@ func (p *portal) updateAccountProfileTimeZone(w http.ResponseWriter, r *http.Req
 func (p *portal) renderAccountProfilePage(w http.ResponseWriter, r *http.Request, accountID int64, status int, page accountProfilePageData) {
 	var name, zone, theme string
 	err := p.db.QueryRow(r.Context(), `
-		SELECT name, COALESCE(options ->> 'timezone', ''), `+accountProfileThemeSQL+`, `+accountEmailPortalDocumentSQL+`, left(u.password, 1) <> '!'
+		SELECT name, COALESCE(options ->> 'timezone', ''), `+accountProfileThemeSQL+`, `+accountEmailPortalDocumentSQL+`, left(u.password, 1) <> '!' AND `+accountWithoutMFASQL+`
 		FROM users_user u WHERE id = $1`, accountID,
-	).Scan(&name, &zone, &theme, &page.Addresses, &page.HasPassword)
+	).Scan(&name, &zone, &theme, &page.Addresses, &page.CanChangePassword)
 	if err != nil {
 		readError(w, r, "read account profile", err)
 		return

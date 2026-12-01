@@ -20,12 +20,13 @@ const accountPasswordIterations = 1_500_000
 const maxBrowserPasswordBytes = 4096
 
 const accountPasswordForChangeSQL = sharedAccountSessionSQL + `
-SELECT u.email, u.password FROM current_account a JOIN users_user u ON u.id = a.id`
+SELECT u.email, u.password FROM current_account a JOIN users_user u ON u.id = a.id
+WHERE ` + accountWithoutMFASQL
 
 const changeAccountPasswordSQL = `
 UPDATE users_user u SET password = $3
 WHERE u.id = $1 AND u.password = $2 AND u.is_active
-	AND NOT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = u.id)
+	AND ` + accountWithoutMFASQL + `
 RETURNING ` + accountAuthenticationUserSQL
 
 type accountPasswordChangeInput struct {

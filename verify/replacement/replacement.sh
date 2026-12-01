@@ -31,7 +31,7 @@ cleanup() {
     bash "$reference" stop "$run" || { (( status != 0 )) || status=1; }
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password" "$scratch/deploy-member-password"
+  rm -f -- "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password"
   rmdir -- "$scratch"
   exit "$status"
 }
@@ -55,7 +55,7 @@ db_container="$(compose ps -q postgres)"
 
 openssl rand -hex 24 > "$scratch/mfa-password"
 openssl rand -hex 24 > "$scratch/deploy-member-password"
-python3 - "$scratch/mfa-password" "$scratch/deploy-member-password" <<'PYSETUP' | compose exec -T web ./manage.py shell >/dev/null
+python3 - "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" <<'PYSETUP' | compose exec -T web ./manage.py shell >/dev/null
 from pathlib import Path
 import sys
 
@@ -63,12 +63,15 @@ password = Path(sys.argv[1]).read_text().strip()
 print("from django.contrib.auth import get_user_model")
 print("from allauth.mfa.models import Authenticator")
 print("from allauth.account.models import EmailAddress")
-print("from base64 import b32encode")
-print("from secrets import token_bytes")
+from base64 import b32encode
+from secrets import token_bytes
+
+seed = b32encode(token_bytes(20)).decode()
+Path(sys.argv[2]).write_text(seed)
 print("user = get_user_model().objects.create_user('scoped-mfa@example.com', " + repr(password) + ")")
-print("Authenticator.objects.create(user=user, type='totp', data={'secret': b32encode(token_bytes(20)).decode()})")
+print("Authenticator.objects.create(user=user, type='totp', data={'secret': " + repr(seed) + "})")
 print("EmailAddress.objects.create(user=user, email='scoped-mfa-alias@example.com', verified=True)")
-member_password = Path(sys.argv[2]).read_text().strip()
+member_password = Path(sys.argv[3]).read_text().strip()
 print("release_member = get_user_model().objects.create_user('deployment-member@example.com', " + repr(member_password) + ")")
 print("""
 from datetime import datetime, timezone

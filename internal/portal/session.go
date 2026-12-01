@@ -37,7 +37,7 @@ type LoginTransport struct {
 
 type browserIdentity struct {
 	accountID       int64
-	passwordVersion [sha256.Size]byte
+	passwordVersion [sha256.Size]byte // Also binds the enrolled TOTP factor when present.
 }
 
 type browserSession struct {
@@ -55,6 +55,8 @@ type sessionRegistry struct {
 	sessions        map[string]browserSession
 	attempts        map[[sha256.Size]byte]attemptWindow
 	passwordChanges map[int64]attemptWindow
+	totpChallenges  map[string]totpChallenge
+	totpAttempts    map[int64]attemptWindow
 	workers         chan struct{}
 	global          attemptWindow
 	sweepAt         time.Time
@@ -77,6 +79,8 @@ func newSessionRegistry() *sessionRegistry {
 		sessions:        make(map[string]browserSession),
 		attempts:        make(map[[sha256.Size]byte]attemptWindow),
 		passwordChanges: make(map[int64]attemptWindow),
+		totpChallenges:  make(map[string]totpChallenge),
+		totpAttempts:    make(map[int64]attemptWindow),
 		workers:         make(chan struct{}, 3),
 	}
 }
@@ -145,12 +149,26 @@ func (s *sessionRegistry) sweepExpired(now time.Time) {
 			delete(s.sessions, key)
 		}
 	}
+	for token, challenge := range s.totpChallenges {
+		if !now.Before(challenge.expires) {
+			delete(s.totpChallenges, token)
+		}
+	}
+	for accountID, attempt := range s.totpAttempts {
+		if !now.Before(attempt.expires) {
+			delete(s.totpAttempts, accountID)
+		}
+	}
 	s.sweepAt = now.Add(time.Minute)
 }
 
 func (s *sessionRegistry) create(actor browserIdentity, identity [sha256.Size]byte, prior string, now time.Time) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.createLocked(actor, identity, prior, now)
+}
+
+func (s *sessionRegistry) createLocked(actor browserIdentity, identity [sha256.Size]byte, prior string, now time.Time) string {
 	delete(s.attempts, identity)
 	delete(s.sessions, prior)
 	if len(s.sessions) >= maxBrowserSessions {
@@ -208,6 +226,19 @@ func (p *portal) operatorCredentials(user, password string) bool {
 		subtle.ConstantTimeCompare(passwordHash[:], p.password[:])) == 1
 }
 
+const accountTOTPJoinSQL = `
+	LEFT JOIN mfa_authenticator m ON m.user_id = u.id AND m.type = 'totp'`
+
+const accountTOTPVersionSQL = `sha256(convert_to(u.password || ':' || m.id::text || ':' || (m.data->>'secret'), 'UTF8'))`
+
+const accountWithoutMFASQL = "NOT EXISTS (SELECT 1 FROM mfa_authenticator a WHERE a.user_id = u.id)"
+
+const accountSessionVersionSQL = `CASE
+	WHEN m.id IS NOT NULL THEN ` + accountTOTPVersionSQL + `
+	WHEN ` + accountWithoutMFASQL + `
+	THEN sha256(convert_to(u.password, 'UTF8'))
+END `
+
 const passwordLoginCandidatesSQL = `
 WITH registered AS (
 	SELECT user_id, verified FROM account_emailaddress WHERE email = $2
@@ -218,11 +249,10 @@ matching_accounts AS (
 	SELECT user_id FROM registered
 	WHERE verified OR NOT EXISTS (SELECT 1 FROM registered WHERE verified)
 )
-SELECT u.id, u.password, u.email IN ($1, $2) AS canonical
-FROM matching_accounts m JOIN users_user u ON u.id = m.id
-WHERE u.is_active AND NOT EXISTS (
-	SELECT 1 FROM mfa_authenticator a WHERE a.user_id = u.id
-)
+SELECT u.id, u.password, u.email IN ($1, $2) AS canonical, m.id IS NOT NULL,
+	` + accountSessionVersionSQL + `
+FROM matching_accounts matched JOIN users_user u ON u.id = matched.id ` + accountTOTPJoinSQL + `
+WHERE u.is_active AND (` + accountSessionVersionSQL + `) IS NOT NULL
 ORDER BY (u.email = $1) DESC, canonical DESC, u.id
 LIMIT $3`
 
@@ -230,32 +260,39 @@ type passwordLoginCandidate struct {
 	ID        int64
 	Password  string
 	Canonical bool
+	TOTP      bool
+	Version   []byte
 }
 
-func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password string) (browserIdentity, error) {
+type browserAccountLogin struct {
+	browserIdentity
+	TOTP bool
+}
+
+func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password string) (browserAccountLogin, error) {
 	rows, err := s.db.Query(ctx, passwordLoginCandidatesSQL, email, strings.ToLower(email), maxAliasLoginCandidates+1)
 	if err != nil {
-		return browserIdentity{}, err
+		return browserAccountLogin{}, err
 	}
 	candidates, err := pgx.CollectRows(rows, pgx.RowToStructByPos[passwordLoginCandidate])
 	if err != nil {
-		return browserIdentity{}, err
+		return browserAccountLogin{}, err
 	}
 
 	const dummyPassword = "pbkdf2_sha256$1200000$goodsentry-password-check$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 	if len(candidates) == 0 {
 		verifyReferencePassword(password, dummyPassword)
-		return browserIdentity{}, pgx.ErrNoRows
+		return browserAccountLogin{}, pgx.ErrNoRows
 	}
 	passwordForms := []string{password}
 	if normalized := trimAccountPassword(password); normalized != password && normalized != "" {
 		passwordForms = append(passwordForms, normalized)
 	}
 	for _, form := range passwordForms {
-		var matched browserIdentity
+		var matched browserAccountLogin
 		for _, candidate := range candidates {
 			if err := ctx.Err(); err != nil {
-				return browserIdentity{}, err
+				return browserAccountLogin{}, err
 			}
 			if !candidate.Canonical && len(candidates) > maxAliasLoginCandidates {
 				verifyReferencePassword(form, dummyPassword)
@@ -264,12 +301,15 @@ func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password st
 			if !verifyReferencePassword(form, candidate.Password) {
 				continue
 			}
-			actor := browserIdentity{accountID: candidate.ID, passwordVersion: sha256.Sum256([]byte(candidate.Password))}
+			actor := browserAccountLogin{
+				browserIdentity: browserIdentity{accountID: candidate.ID, passwordVersion: [sha256.Size]byte(candidate.Version)},
+				TOTP:            candidate.TOTP,
+			}
 			if candidate.Canonical {
 				return actor, nil
 			}
 			if matched.accountID != 0 {
-				return browserIdentity{}, pgx.ErrNoRows
+				return browserAccountLogin{}, pgx.ErrNoRows
 			}
 			matched = actor
 		}
@@ -277,7 +317,7 @@ func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password st
 			return matched, nil
 		}
 	}
-	return browserIdentity{}, pgx.ErrNoRows
+	return browserAccountLogin{}, pgx.ErrNoRows
 }
 
 func verifyReferencePassword(password, encoded string) bool {
@@ -299,25 +339,15 @@ func verifyReferencePassword(password, encoded string) bool {
 
 const sharedAccountSessionSQL = `
 WITH current_account AS (
-	SELECT u.id FROM users_user u
-	WHERE u.id = $1 AND u.is_active AND sha256(convert_to(u.password, 'UTF8')) = $2
-		AND NOT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = u.id)
+	SELECT u.id FROM users_user u ` + accountTOTPJoinSQL + `
+	WHERE u.id = $1 AND u.is_active AND (` + accountSessionVersionSQL + `) = $2
 )`
 
 func (s *glitchTipV7Store) browserAccountCurrent(ctx context.Context, identity browserIdentity) (bool, error) {
-	var encoded string
-	err := s.db.QueryRow(ctx, `
-		SELECT u.password FROM users_user u WHERE u.id = $1 AND u.is_active AND NOT EXISTS (
-			SELECT 1 FROM mfa_authenticator m WHERE m.user_id = u.id
-		)`, identity.accountID).Scan(&encoded)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	version := sha256.Sum256([]byte(encoded))
-	return subtle.ConstantTimeCompare(version[:], identity.passwordVersion[:]) == 1, nil
+	var active bool
+	err := s.db.QueryRow(ctx, sharedAccountSessionSQL+` SELECT EXISTS (SELECT 1 FROM current_account)`,
+		identity.accountID, identity.passwordVersion[:]).Scan(&active)
+	return active, err
 }
 
 func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
@@ -396,7 +426,11 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var actor browserIdentity
+	destination := "/"
+	if p.sharedAccounts != nil && r.PostForm.Get("resume_email_confirmation") == "yes" {
+		destination = accountProfileEmailConfirmationPath
+	}
+	var actor browserAccountLogin
 	if p.sharedAccounts != nil {
 		var err error
 		actor, err = p.sharedAccounts.signInAccount(r.Context(), user, password)
@@ -413,22 +447,24 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token := p.sessions.create(actor, identity, sessionToken(r), time.Now())
+	if actor.TOTP {
+		p.beginTOTPSignIn(w, r, actor.browserIdentity, identity, destination)
+		return
+	}
+	token := p.sessions.create(actor.browserIdentity, identity, sessionToken(r), time.Now())
 	if token == "" {
 		http.Error(w, "Try signing in again shortly", http.StatusTooManyRequests)
 		return
 	}
 	http.SetCookie(w, p.browserCookie(token, int(browserSessionTTL/time.Second)))
-	destination := "/"
-	if p.sharedAccounts != nil && r.PostForm.Get("resume_email_confirmation") == "yes" {
-		destination = accountProfileEmailConfirmationPath
-	}
+	p.clearTOTPSignIn(w, r)
 	http.Redirect(w, r, destination, http.StatusSeeOther)
 }
 
 func (p *portal) signOut(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	p.sessions.remove(sessionToken(r))
+	p.clearTOTPSignIn(w, r)
 	http.SetCookie(w, p.browserCookie("", -1))
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }

@@ -1,4 +1,6 @@
 """Verify isolated browser accounts on the same disposable database."""
+import base64
+import hmac
 from http.cookiejar import CookieJar
 import json
 import os
@@ -61,7 +63,41 @@ def reference_logout(browser):
     browser.request(SESSION_API, 401)
 
 
-def seed_reference(base, state, sdk, mfa_password):
+def totp_code(seed, counter):
+    key = base64.b32decode(seed)
+    digest = hmac.digest(key, counter.to_bytes(8, "big"), "sha1")
+    offset = digest[-1] & 15
+    value = int.from_bytes(digest[offset:offset+4], "big") & 0x7fffffff
+    return f"{value % 1000000:06d}"
+
+
+def next_totp(mfa):
+    # Each application needs a fresh code. Large replays usually already moved
+    # beyond the preceding step, but a fast developer run can finish sooner.
+    now = time.time()
+    counter = int(now) // 30
+    if counter <= mfa.get("counter", -1):
+        time.sleep((mfa["counter"] + 1) * 30 + .25 - now)
+        counter = int(time.time()) // 30
+    mfa["counter"] = counter
+    return totp_code(mfa["seed"], counter)
+
+
+def reference_totp_sign_in(base, mfa, email):
+    browser = Browser(base)
+    browser.request(SESSION_API, 401)
+    pending = browser.document(ACCOUNT_API + "/login", 401, method="POST",
+                               payload={**mfa["credentials"], "email": email})
+    assert any(flow["id"] == "mfa_authenticate" for flow in pending["data"]["flows"])
+    browser.request("/api/0/users/me/", (401, 403))
+    enrolled = browser.document(ACCOUNT_API + "/2fa/authenticate", method="POST", payload={"code": next_totp(mfa)})
+    user_id = str(enrolled["data"]["user"]["id"])
+    assert browser.document("/api/0/users/me/")["id"] == user_id
+    reference_logout(browser)
+    return user_id
+
+
+def seed_reference(base, state, sdk, mfa_password, mfa_seed):
     browser, credentials = reference_signup(base, "scoped-login@example.com")
     reference_logout(browser)
     browser.request(ACCOUNT_API + "/login", (400, 401), method="POST", payload={
@@ -90,14 +126,10 @@ def seed_reference(base, state, sdk, mfa_password):
     assert status == 404 or json.loads(body) == []
     reference_logout(browser)
 
-    mfa_browser = Browser(base)
-    mfa_browser.request(SESSION_API, 401)
-    mfa_credentials = {"email": "scoped-mfa@example.com", "password": mfa_password}
-    limited = mfa_browser.document(ACCOUNT_API + "/login", 401, method="POST",
-                                   payload={**mfa_credentials, "email": "scoped-mfa-alias@example.com"})
-    assert any(flow["id"] == "mfa_authenticate" for flow in limited["data"]["flows"])
+    mfa = {"credentials": {"email": "scoped-mfa@example.com", "password": mfa_password}, "seed": mfa_seed}
+    mfa["id"] = reference_totp_sign_in(base, mfa, "scoped-mfa-alias@example.com")
     print("GlitchTip verified signed-in organization scope and required the enrolled second factor.")
-    return {"account": account, "mfa": mfa_credentials}
+    return {"account": account, "mfa": mfa}
 
 
 def observe_reference_event(browser, state):
@@ -166,8 +198,21 @@ def verify_candidate(base, state):
     Browser(base).request("/", 401, headers={"Cookie": f"{session.name}={session.value}"})
 
     mfa = state["session_fixture"]["mfa"]
-    Browser(base).request("/login", 401, method="POST",
-                          form={"identity": mfa["email"], "password": mfa["password"]})
+    candidate = Browser(base)
+    credentials = {"identity": mfa["credentials"]["email"], "password": mfa["credentials"]["password"]}
+    _, page = candidate.request("/login", method="POST", form=credentials)
+    assert "Verification code" in page
+    assert [cookie.name for cookie in candidate.cookies] == ["goodsentry_totp"]
+    candidate.request("/api/0/users/me/", 401)
+    candidate.request("/", 401)
+    candidate.request("/login/totp", method="POST", form={"cancel": "yes"})
+    assert not list(candidate.cookies)
+    candidate.request("/login", method="POST", form=credentials)
+    candidate.request("/login/totp", method="POST", form={"code": next_totp(mfa)})
+    assert candidate.document("/api/0/users/me/")["id"] == mfa["id"]
+    assert [cookie.name for cookie in candidate.cookies] == ["goodsentry_session"]
+    candidate.request("/logout", method="POST", form={})
+    candidate.request("/api/0/users/me/", 401)
     print(f"GoodSentry verified scoped sign-in and logout for existing event {event_id}.")
 
 
@@ -179,4 +224,6 @@ def verify_reference_return(base, fixture):
     assert {item["slug"] for item in browser.document(ORGANIZATIONS)} == {account["org"]}
     observe_reference_event(browser, account)
     reference_logout(browser)
-    print("GlitchTip accepted the same scoped account after returning on the same database.")
+    mfa = fixture["mfa"]
+    assert reference_totp_sign_in(base, mfa, mfa["credentials"]["email"]) == mfa["id"]
+    print("GlitchTip accepted the same password and TOTP accounts after returning on the same database.")
