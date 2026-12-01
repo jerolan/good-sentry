@@ -5745,6 +5745,48 @@ def verify_account_profile_portal_theme(state, phase):
             assert ("color-scheme:dark" in styles) == (choice != "light")
         assert "@media (prefers-color-scheme: dark)" in other.request("/app.css")[1]
     print(f"Profile theme in {phase} preserved both accounts and their credentials.")
+    return owner, other
+
+
+
+def verify_account_email_addresses(state, phase, first, second):
+    profile = "/api/0/users/me/"
+    root = "/api/0/users/"
+    path = profile + "emails/"
+    public = session_check.Browser(base)
+    first_profile, second_profile = first.document(profile), second.document(profile)
+    if phase == "reference":
+        alias = first.document(path, 201, method="POST", payload={"email": "profile-email-alias@example.com"})
+        assert alias == {"email": "profile-email-alias@example.com", "isPrimary": False, "isVerified": False}
+        state["account_email_addresses"] = [first.document(path), second.document(path)]
+        assert alias in state["account_email_addresses"][0]
+    def ordered(rows):
+        return sorted(rows, key=lambda row: row["email"])
+
+    first_expected, second_expected = (ordered(rows) for rows in state["account_email_addresses"])
+    for expected, owner in ((first_expected, first_profile), (second_expected, second_profile)):
+        assert any(row["email"] == owner["email"] and row["isPrimary"] for row in expected)
+        assert all(set(row) == {"email", "isPrimary", "isVerified"} for row in expected)
+    assert ordered(first.document(path + "?limit=1")) == first_expected
+    assert ordered(second.document(path)) == second_expected
+
+    own = root + first_profile["id"] + "/emails/"
+    other = root + second_profile["id"] + "/emails/"
+    assert ordered(first.document(own)) == first_expected
+    first.request(other, 404)
+    first.request(root + "unknown/emails/", 422)
+    public.request(path, 401)
+
+    token = second.document("/api/0/api-tokens/")[0]
+    assert token["scopes"] == []
+    headers = release_bearer(token["token"])
+    assert ordered(public.document(path, headers=headers)) == second_expected
+    assert ordered(first.document(path, headers=headers)) == second_expected
+    first.request(own, 404, headers=headers)
+    if phase == "candidate":
+        with first.opener.open(base + path, timeout=5) as response:
+            assert "no-store" in response.headers.get("Cache-Control", "")
+    print(f"REST account email addresses in {phase} preserved address flags and authenticating-account isolation.")
 
 
 def assert_team_identities(observed, expected):
@@ -5870,7 +5912,8 @@ if phase == "reference":
     verify_account_profile_update(state, "reference")
     verify_account_profile_portal_name(state, "reference")
     verify_account_profile_portal_time_zone(state, "reference")
-    verify_account_profile_portal_theme(state, "reference")
+    profile_browsers = verify_account_profile_portal_theme(state, "reference")
+    verify_account_email_addresses(state, "reference", *profile_browsers)
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5976,7 +6019,8 @@ elif phase == "candidate":
     verify_account_profile_update(state, "candidate")
     verify_account_profile_portal_name(state, "candidate")
     verify_account_profile_portal_time_zone(state, "candidate")
-    verify_account_profile_portal_theme(state, "candidate")
+    profile_browsers = verify_account_profile_portal_theme(state, "candidate")
+    verify_account_email_addresses(state, "candidate", *profile_browsers)
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6072,7 +6116,8 @@ elif phase == "return":
     verify_account_profile_update(state, "return")
     verify_account_profile_portal_name(state, "return")
     verify_account_profile_portal_time_zone(state, "return")
-    verify_account_profile_portal_theme(state, "return")
+    profile_browsers = verify_account_profile_portal_theme(state, "return")
+    verify_account_email_addresses(state, "return", *profile_browsers)
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

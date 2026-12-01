@@ -1,0 +1,9 @@
+# List the authenticating account's registered email addresses
+
+GlitchTip v7.0.0 served `GET /api/0/users/me/emails/` and the matching numeric form for an authenticated account. Each item contained `email`, `isPrimary`, and `isVerified`. A different numeric account ID returned 404. A valid bearer took precedence over a browser cookie, including a token with no scopes. Anonymous requests returned 401. The previous GoodSentry revision `1959847c` returned 404 for the signed-in catalogue. [Pinned account email API](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/users/api.py) · [Pinned email schema](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/users/schema.py)
+
+The ordinary replay compared two independent accounts and checked the primary address and a pending alias through both services. GoodSentry uses `Cache-Control: no-store` and projects only the three public address fields. The replay checked the `me` alias, matching and different numeric IDs, invalid selector, both credential forms and initial login with the other account. It used the local reference's console mail backend to seed the pending alias. The evidence includes no confirmation values.
+
+The focused replay added more than 200 historical rows to the disposable account. Both services returned the same 200 addresses for the ordered fixture and retained a verified non-primary address. The reference query has no sort contract. GoodSentry provides a stable email order. Both ignored the caller's limit parameter. The replay reused one unchanged PostgreSQL container, URL and SDK DSN and kept the other account at its single original address.
+
+Go tests, native smoke and the full replacement replay passed. The full candidate image digest was `sha256:fd5edd2224216078962e2fe03681eedb6d1f4fc7127cfdb923e63f21d0a31396` and the focused capped replay candidate digest was `sha256:b8263eb24c31f32787e88f2cbb6dc85f4785baed28cb763078cc724b2b71b623`.

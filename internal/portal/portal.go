@@ -108,6 +108,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.sharedAccounts = shared
 		operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
 		mux.HandleFunc("GET /api/0/users/{user}/{$}", p.accountProfileAPI)
+		mux.HandleFunc("GET /api/0/users/{user}/emails/{$}", p.accountEmailAddressesAPI)
 		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
 		mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))
 		mux.Handle("POST "+accountProfileTimeZonePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTimeZone), true)))
