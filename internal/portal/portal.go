@@ -110,6 +110,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.sharedAccounts = shared
 		mux.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)
 		mux.Handle("POST "+totpSignInPath, crossOrigin.Handler(http.HandlerFunc(p.submitTOTPSignIn)))
+		mux.HandleFunc("GET "+accountAuthenticatorsPath, p.accountAuthenticators)
 		if accountEmail.SigningSecret != "" {
 			key := sha256.Sum256([]byte("accountsigner" + accountEmail.SigningSecret))
 			p.emailConfirmKey = &key

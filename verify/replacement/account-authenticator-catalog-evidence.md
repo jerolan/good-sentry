@@ -1,0 +1,9 @@
+# List an account's enrolled authenticators
+
+Pinned GlitchTip v7.0.0 returned a catalog from its browser account API. An empty account received an empty array. An enrolled account received TOTP creation and last-use timestamps, recovery-code counts, and the name, identifier and timestamps of a WebAuthn key registered through Chromium. The response contains public metadata only. A pending second factor and a valid bearer token without a browser session both received 401. [Pinned API schema](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/api/allauth-schema.d.ts)
+
+Baseline GoodSentry `e3896198` signed in the enrolled owner and returned 404 for the catalog. The candidate returned the same TOTP creation date, recovery count and security-key metadata on the unchanged database. Recovery sign-in in GlitchTip had reduced the number of unused codes by one. A separate historical migrated recovery row returned its remaining count in both services. An independent owner received an empty list, including when its request carried the enrolled owner's bearer token.
+
+After switching back, GlitchTip read the TOTP last-use timestamp written by GoodSentry and the same security key. A second ordinary reference recovery sign-in reduced the unused count again. The focused runner used a single PostgreSQL container and public loopback URL, with one service running as writer at a time. The full replay also checked the password-only empty catalog, second-factor access before and after sign-in, and the prior and new SDK records under the original DSN.
+
+Go tests, Go vet and the native public functional smoke passed. The focused candidate was sha256:0db7468526e6e89d3b04d7f0571572f827cd18078f49df3e30312add9e9da0e6. The [full replacement runner](replacement.sh) passed with sha256:235ab7f69ace367f85e878c4a81466f0796a036b272a7ea2136ceaf6309b3ce9.

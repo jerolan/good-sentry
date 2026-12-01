@@ -16,6 +16,7 @@ from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_ope
 ACCOUNT_API = "/_allauth/browser/v1/auth"
 SESSION_API = ACCOUNT_API + "/session"
 ORGANIZATIONS = "/api/0/organizations/"
+AUTHENTICATORS = "/_allauth/browser/v1/account/authenticators"
 
 
 class Browser:
@@ -83,6 +84,12 @@ def next_totp(mfa):
     return totp_code(mfa["seed"], counter)
 
 
+def authenticator_metadata(browser):
+    response = browser.document(AUTHENTICATORS)
+    assert set(response) == {"status", "data"} and response["status"] == 200
+    return response["data"]
+
+
 def reference_totp_sign_in(base, mfa, email):
     browser = Browser(base)
     browser.request(SESSION_API, 401)
@@ -93,8 +100,10 @@ def reference_totp_sign_in(base, mfa, email):
     enrolled = browser.document(ACCOUNT_API + "/2fa/authenticate", method="POST", payload={"code": next_totp(mfa)})
     user_id = str(enrolled["data"]["user"]["id"])
     assert browser.document("/api/0/users/me/")["id"] == user_id
+    metadata = authenticator_metadata(browser)
+    assert len(metadata) == 1 and metadata[0]["type"] == "totp"
     reference_logout(browser)
-    return user_id
+    return user_id, metadata[0]
 
 
 def seed_reference(base, state, sdk, mfa_password, mfa_seed):
@@ -127,7 +136,7 @@ def seed_reference(base, state, sdk, mfa_password, mfa_seed):
     reference_logout(browser)
 
     mfa = {"credentials": {"email": "scoped-mfa@example.com", "password": mfa_password}, "seed": mfa_seed}
-    mfa["id"] = reference_totp_sign_in(base, mfa, "scoped-mfa-alias@example.com")
+    mfa["id"], mfa["metadata"] = reference_totp_sign_in(base, mfa, "scoped-mfa-alias@example.com")
     print("GlitchTip verified signed-in organization scope and required the enrolled second factor.")
     return {"account": account, "mfa": mfa}
 
@@ -193,8 +202,10 @@ def verify_candidate(base, state):
     assert 'id="repository-name"' not in catalog
     browser.request(project + "/repositories", 403, method="POST", form={"name": "Local scope check"})
     browser.request(project + "/releases/repository", 403, method="POST", form={"version": "local-only"})
+    assert authenticator_metadata(browser) == []
     browser.request("/logout", method="POST", form={})
     browser.request("/", 401)
+    assert not browser.document(AUTHENTICATORS, 401)["meta"]["is_authenticated"]
     Browser(base).request("/", 401, headers={"Cookie": f"{session.name}={session.value}"})
 
     mfa = state["session_fixture"]["mfa"]
@@ -205,11 +216,17 @@ def verify_candidate(base, state):
     assert [cookie.name for cookie in candidate.cookies] == ["goodsentry_totp"]
     candidate.request("/api/0/users/me/", 401)
     candidate.request("/", 401)
+    assert not candidate.document(AUTHENTICATORS, 401)["meta"]["is_authenticated"]
     candidate.request("/login/totp", method="POST", form={"cancel": "yes"})
     assert not list(candidate.cookies)
     candidate.request("/login", method="POST", form=credentials)
     candidate.request("/login/totp", method="POST", form={"code": next_totp(mfa)})
     assert candidate.document("/api/0/users/me/")["id"] == mfa["id"]
+    rows = authenticator_metadata(candidate)
+    assert len(rows) == 1 and set(rows[0]) == {"type", "created_at", "last_used_at"}
+    assert rows[0]["type"] == "totp" and rows[0]["created_at"] == mfa["metadata"]["created_at"]
+    assert rows[0]["last_used_at"] >= mfa["metadata"]["last_used_at"]
+    mfa["candidate_last_used_at"] = rows[0]["last_used_at"]
     assert [cookie.name for cookie in candidate.cookies] == ["goodsentry_session"]
     candidate.request("/logout", method="POST", form={})
     candidate.request("/api/0/users/me/", 401)
@@ -225,5 +242,7 @@ def verify_reference_return(base, fixture):
     observe_reference_event(browser, account)
     reference_logout(browser)
     mfa = fixture["mfa"]
-    assert reference_totp_sign_in(base, mfa, mfa["credentials"]["email"]) == mfa["id"]
+    actor, metadata = reference_totp_sign_in(base, mfa, mfa["credentials"]["email"])
+    assert actor == mfa["id"] and metadata["created_at"] == mfa["metadata"]["created_at"]
+    assert metadata["last_used_at"] >= mfa["candidate_last_used_at"]
     print("GlitchTip accepted the same password and TOTP accounts after returning on the same database.")
