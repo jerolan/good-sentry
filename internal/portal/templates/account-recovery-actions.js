@@ -54,3 +54,51 @@
 
   actions.hidden = false;
 }
+
+{
+  const removal = document.getElementById("mfa-removal");
+  if (removal) {
+    const open = removal.querySelector("[data-removal-open]");
+    const dialog = removal.querySelector("dialog");
+    const cancel = dialog.querySelector("button[type=submit]");
+    const confirm = dialog.querySelector("[data-removal-confirm]");
+    const error = dialog.querySelector("[data-removal-error]");
+
+    open.addEventListener("click", () => {
+      error.textContent = "";
+      dialog.showModal();
+    });
+    dialog.addEventListener("cancel", event => {
+      if (confirm.disabled) event.preventDefault();
+    });
+    dialog.addEventListener("close", () => open.focus());
+    confirm.addEventListener("click", async () => {
+      cancel.disabled = true;
+      confirm.disabled = true;
+      error.textContent = "";
+      try {
+        const response = await fetch("/_allauth/browser/v1/account/authenticators/totp", {
+          method: "DELETE",
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (response.ok) {
+          location.reload();
+          return;
+        }
+        if (response.status === 409) {
+          error.textContent = "Other sign-in factors are registered. Close this confirmation and refresh your settings.";
+        } else {
+          throw new Error("Authenticator app removal failed");
+        }
+      } catch {
+        error.textContent = "Could not turn off the authenticator app. Try again.";
+      }
+      cancel.disabled = false;
+      confirm.disabled = false;
+      confirm.focus();
+    });
+
+    if (typeof dialog.showModal === "function") removal.hidden = false;
+  }
+}

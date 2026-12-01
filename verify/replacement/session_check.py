@@ -281,6 +281,7 @@ def verify_candidate(base, state):
     _, mfa_profile = candidate.request(MFA_PROFILE)
     assert "Authenticator app" in mfa_profile and "Enabled" in mfa_profile and "No backup codes" in mfa_profile
     assert 'id="backup-code-actions"' in mfa_profile and 'src="/account-recovery-actions.js"' in mfa_profile
+    assert 'Turn off authenticator app' in mfa_profile and 'aria-labelledby="mfa-removal-title"' in mfa_profile
     assert authenticator_metadata(candidate) == rows
     assert [cookie.name for cookie in candidate.cookies] == ["goodsentry_session"]
     candidate.request("/logout", method="POST", form={})

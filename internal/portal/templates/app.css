@@ -804,3 +804,35 @@ dd {
 .mfa-setup [data-setup-cancel] {
   margin-top:.75rem
 }
+
+
+.mfa-removal {
+  margin-top:.75rem
+}
+.mfa-removal-dialog {
+  width:min(26rem,calc(100% - 2rem));
+  padding:1.25rem;
+  color:inherit;
+  border:1px solid #dfe5ec;
+  border-radius:6px
+}
+.mfa-removal-dialog::backdrop {
+  background:#14273d66
+}
+.mfa-removal-dialog h3 {
+  margin:0
+}
+.mfa-removal-error:empty {
+  margin:0
+}
+.mfa-removal-confirm {
+  border-color:#9a2030;
+  background:#9a2030
+}
+.mfa-removal-confirm:hover {
+  background:#7c1826
+}
+.mfa-removal-dialog button:disabled {
+  opacity:.65;
+  cursor:default
+}
