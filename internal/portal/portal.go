@@ -122,6 +122,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET /account-email-confirmation.js", serveAccountEmailConfirmationScript)
 		operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
 		mux.HandleFunc("GET /api/0/users/{user}/{$}", p.accountProfileAPI)
+		mux.HandleFunc("GET "+accountNotificationDefaultPath, p.accountNotificationDefaultAPI)
+		mux.Handle("PUT "+accountNotificationDefaultPath, crossOrigin.Handler(http.HandlerFunc(p.accountNotificationDefaultAPI)))
 		mux.HandleFunc("GET /api/0/users/{user}/emails/{$}", p.accountEmailAddressesAPI)
 		mux.Handle("POST /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.addAccountEmailAPI)))
 		mux.Handle("PUT /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.setPrimaryAccountEmailAPI)))

@@ -110,14 +110,7 @@ func decodeAccountProfileOption(field string, raw json.RawMessage) (any, bool) {
 		}
 		return int64(0), string(raw) == "false"
 	case "clock24Hours":
-		switch strings.ToLower(text) {
-		case "1", "true", "t", "y", "yes", "on":
-			return true, true
-		case "0", "false", "f", "n", "no", "off":
-			return false, true
-		default:
-			return nil, false
-		}
+		return parseGlitchTipBoolean(text)
 	default:
 		return text, raw[0] == '"'
 	}

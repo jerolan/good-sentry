@@ -6760,6 +6760,70 @@ def verify_account_profile_password(state, phase, owner, credentials, other):
     print(f"Profile password change in {phase} preserved identity and the account API token.")
 
 
+def verify_account_notification_default(state, phase, owner, other):
+    profile = "/api/0/users/me/"
+    route = profile + "notifications/"
+    snapshots = [account_profile_snapshot(account.document(profile)) for account in (owner, other)]
+    assert snapshots[0]["id"] != snapshots[1]["id"]
+    other_path = f"/api/0/users/{snapshots[1]['id']}/notifications/"
+    public = session_check.Browser(base)
+    if phase != "candidate":
+        public.request(session_check.SESSION_API, 401)
+
+    def observed():
+        return [account.document(route) for account in (owner, other)]
+
+    def preference(value):
+        return {"subscribeByDefault": value}
+
+    true, false = preference(True), preference(False)
+    if phase == "reference":
+        assert observed() == [true, true]
+        assert owner.document(other_path, method="PUT", payload=false) == false
+        assert observed() == [false, true]
+        state["account_notification_default"] = {"profiles": snapshots}
+    assert snapshots == state["account_notification_default"]["profiles"]
+    public.request(route, 401)
+    public.request(route, 401, method="PUT", payload=false)
+    assert owner.document(other_path) == owner.document(route)
+    owner.request("/api/0/users/unknown/notifications/", 422)
+    owner.request("/api/0/users/unknown/notifications/", 422, method="PUT", payload=true)
+
+    if phase == "candidate":
+        assert observed() == [false, true]
+        public.request(route, 401, method="PUT", payload=true, headers=candidate_authorization())
+        owner.request(route, 403, method="PUT", payload=true, headers={
+            "Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site",
+        })
+        for malformed, expected in ((None, "bool_type"), ("bad", "bool_parsing"), (3, "bool_parsing"), ([], "bool_type")):
+            error = owner.document(route, 422, method="PUT", payload=preference(malformed))["detail"][0]
+            assert error["type"] == expected and error["loc"] == ["body", "payload", "subscribeByDefault"]
+        missing = owner.document(route, 422, method="PUT")["detail"][0]
+        assert missing["type"] == "missing" and missing["loc"] == ["body", "payload"]
+        assert observed() == [false, true]
+        assert owner.document(route, method="PUT", payload={}) == true
+        assert owner.document(route, method="PUT", payload={"subscribe_by_default": False}) == false
+        assert owner.document(route, method="PUT", payload=[]) == true
+        assert owner.document(route, method="PUT", payload=preference(0.0)) == false
+        assert owner.document(other_path, method="PUT", payload={
+            "subscribeByDefault": "YES", "subscribe_by_default": False, "name": "ignored",
+        }) == true
+        assert observed() == [true, true]
+
+        token = other.document("/api/0/api-tokens/")[0]["token"]
+        headers = release_bearer(token)
+        assert owner.document(route, method="PUT", payload=preference(0), headers=headers) == false
+        assert owner.document(route, headers=headers) == false
+        assert public.document(route, headers=headers) == false
+        assert observed() == [true, false]
+        with owner.opener.open(base + route, timeout=5) as response:
+            assert "no-store" in response.headers.get("Cache-Control", "")
+    if phase == "return":
+        assert observed() == [true, false]
+    assert [account_profile_snapshot(account.document(profile)) for account in (owner, other)] == snapshots
+    print(f"Default account notifications in {phase} preserved the acting account, its other profile fields, and the other account's preference.")
+
+
 def verify_registered_email_signin(state, phase, owner, observer, credentials):
     profile = "/api/0/users/me/"
     emails = profile + "emails/"
@@ -7137,6 +7201,7 @@ if phase == "reference":
         state, "reference", profile_edit_other,
         state["account_profile_update"]["second"]["credentials"], profile_details[1],
     )
+    verify_account_notification_default(state, "reference", *profile_details)
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -7273,6 +7338,7 @@ elif phase == "candidate":
         state, "candidate", profile_edit_other,
         state["account_profile_update"]["second"]["credentials"], profile_details[1],
     )
+    verify_account_notification_default(state, "candidate", *profile_details)
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -7401,6 +7467,7 @@ elif phase == "return":
         state, "return", profile_edit_other,
         state["account_profile_update"]["second"]["credentials"], profile_details[1],
     )
+    verify_account_notification_default(state, "return", *profile_details)
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

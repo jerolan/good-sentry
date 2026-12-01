@@ -110,6 +110,17 @@ func validGlitchTipAPIText(name string, limit int) bool {
 	return !strings.ContainsRune(name, 0) && utf8.RuneCountInString(name) <= limit
 }
 
+func parseGlitchTipBoolean(text string) (bool, bool) {
+	switch strings.ToLower(text) {
+	case "1", "true", "t", "y", "yes", "on":
+		return true, true
+	case "0", "false", "f", "n", "no", "off":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
 func glitchTipAPINonnegativeInt16(number json.Number) (int16, bool) {
 	value, err := number.Float64()
 	if err != nil || value < 0 || value > math.MaxInt16 || math.Trunc(value) != value {
