@@ -4599,6 +4599,40 @@ def verify_account_project_catalog(state, phase):
     print(f"REST account project catalog in {phase} preserved organization documents, isolation and cursors.")
 
 
+def verify_account_project_alert_preferences(state, phase):
+    route = "/api/0/users/me/notifications/alerts/"
+    profile = "/api/0/users/me/"
+    catalog = state["account_project_catalog_api"]
+    client = session_check.Browser(base)
+    owner_headers = release_bearer(catalog["token"])
+    other_headers = release_bearer(catalog["outsider"])
+    owner, other = (client.document(profile, headers=headers) for headers in (owner_headers, other_headers))
+    own_route = f"/api/0/users/{owner['id']}/notifications/alerts/"
+    outside_route = f"/api/0/users/{other['id']}/notifications/alerts/"
+    on, off, inherited = [project["id"] for project in catalog["projects"]]
+    assert owner["id"] != other["id"] and len({on, off, inherited}) == 3
+
+    if phase == "reference":
+        assert client.document(route, headers=owner_headers) == {}
+        for project, value in ((on, 1), (off, 0)):
+            assert client.request(route, 204, method="PUT", payload={project: value}, headers=owner_headers)[1] == ""
+        state["account_project_alert_preferences"] = {"owner": owner["id"], "other": other["id"]}
+    assert state["account_project_alert_preferences"] == {"owner": owner["id"], "other": other["id"]}
+
+    assert client.document(route, headers=owner_headers) == {on: 1, off: 0}
+    assert client.document(own_route, headers=owner_headers) == {on: 1, off: 0}
+    assert client.document(route, headers=other_headers) == {}
+    assert client.document(outside_route, headers=other_headers) == {}
+    client.request(own_route, 404, headers=other_headers)
+    client.request(outside_route, 404, headers=owner_headers)
+    client.request("/api/0/users/unknown/notifications/alerts/", 422, headers=owner_headers)
+    client.request(route, 401)
+    if phase == "candidate":
+        with client.opener.open(Request(base + route, headers=owner_headers), timeout=5) as response:
+            assert "no-store" in response.headers.get("Cache-Control", "")
+    print(f"Project alert overrides in {phase} preserved explicit On and Off, omitted the inherited default and isolated accounts.")
+
+
 def scoped_created_project(state, root, org, team, payload, write_token, expected_slug, member, rate):
     client = session_check.Browser(base)
     document = client.document(root, 201, method="POST", payload=payload, headers=release_bearer(write_token))
@@ -7213,6 +7247,7 @@ if phase == "reference":
     verify_team_project_catalog(state, "reference")
     verify_org_project_catalog(state, "reference")
     verify_account_project_catalog(state, "reference")
+    verify_account_project_alert_preferences(state, "reference")
     verify_team_project_create(state, "reference")
     verify_project_delete(state, "reference")
     verify_project_portal_metadata(state, "reference")
@@ -7350,6 +7385,7 @@ elif phase == "candidate":
     verify_team_project_catalog(state, "candidate")
     verify_org_project_catalog(state, "candidate")
     verify_account_project_catalog(state, "candidate")
+    verify_account_project_alert_preferences(state, "candidate")
     verify_team_project_create(state, "candidate")
     verify_project_delete(state, "candidate")
     verify_project_portal_metadata(state, "candidate")
@@ -7479,6 +7515,7 @@ elif phase == "return":
     verify_team_project_catalog(state, "return")
     verify_org_project_catalog(state, "return")
     verify_account_project_catalog(state, "return")
+    verify_account_project_alert_preferences(state, "return")
     verify_team_project_create(state, "return")
     verify_project_delete(state, "return")
     verify_project_portal_metadata(state, "return")
