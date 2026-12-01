@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,6 +46,11 @@ func (e recoveryEnrollment) availableCodes() ([]string, int, bool) {
 	return codes, len(values), true
 }
 
+func lockRecoveryAccount(ctx context.Context, tx pgx.Tx, accountID int64) error {
+	var locked int64
+	return tx.QueryRow(ctx, ` SELECT id FROM users_user WHERE id = $1 FOR NO KEY UPDATE `, accountID).Scan(&locked)
+}
+
 func (p *portal) accountRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, _ := p.sessions.get(sessionToken(r), time.Now())
@@ -60,6 +66,17 @@ func (p *portal) accountRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
+
+	// A fresh read after the account lock sees a complete rotation even
+	// when the first request began while the previous row was being replaced.
+	if err := lockRecoveryAccount(ctx, tx, session.accountID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeAccountUnauthenticated(w, http.StatusUnauthorized)
+		} else {
+			readError(w, r, "lock account for recovery-code read", err)
+		}
+		return
+	}
 
 	var id int64
 	var stored, metadata json.RawMessage
@@ -87,23 +104,15 @@ func (p *portal) accountRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var enrollment recoveryEnrollment
-	var response accountRecoveryCodeData
 	if err := json.Unmarshal(stored, &enrollment); err != nil {
 		readError(w, r, "read recovery data format", err)
 		return
 	}
-	if err := json.Unmarshal(metadata, &response); err != nil {
-		readError(w, r, "read recovery metadata format", err)
+	response, err := recoveryCodeResponse(enrollment, metadata)
+	if err != nil {
+		readError(w, r, "read recovery response", err)
 		return
 	}
-	codes, total, valid := enrollment.availableCodes()
-	if !valid {
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Could not read backup codes")
-		return
-	}
-	response.TotalCodeCount = total
-	response.UnusedCodeCount = len(codes)
-	response.UnusedCodes = codes
 
 	if !viewed {
 		seconds := float64(time.Now().UnixNano()) / float64(time.Second)
@@ -119,5 +128,24 @@ func (p *portal) accountRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "finish recovery-code read", err)
 		return
 	}
+	writeRecoveryCodeResponse(w, response)
+}
+
+func recoveryCodeResponse(enrollment recoveryEnrollment, metadata json.RawMessage) (accountRecoveryCodeData, error) {
+	var response accountRecoveryCodeData
+	if err := json.Unmarshal(metadata, &response); err != nil {
+		return response, err
+	}
+	codes, total, valid := enrollment.availableCodes()
+	if !valid {
+		return response, errors.New("unsupported recovery data")
+	}
+	response.TotalCodeCount = total
+	response.UnusedCodeCount = len(codes)
+	response.UnusedCodes = codes
+	return response, nil
+}
+
+func writeRecoveryCodeResponse(w http.ResponseWriter, response accountRecoveryCodeData) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"status": http.StatusOK, "data": response})
 }

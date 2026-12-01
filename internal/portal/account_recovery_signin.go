@@ -124,6 +124,9 @@ type recoveryEnrollment struct {
 }
 
 func consumeRecoveryCode(ctx context.Context, tx pgx.Tx, actor browserIdentity, code string) error {
+	if err := lockRecoveryAccount(ctx, tx, actor.accountID); err != nil {
+		return err
+	}
 	var id int64
 	var stored json.RawMessage
 	err := tx.QueryRow(ctx, `
@@ -131,7 +134,7 @@ func consumeRecoveryCode(ctx context.Context, tx pgx.Tx, actor browserIdentity, 
 		JOIN mfa_authenticator m ON m.user_id = u.id AND m.type = 'totp'
 		JOIN mfa_authenticator r ON r.user_id = u.id AND r.type = 'recovery_codes'
 		WHERE u.id = $1 AND u.is_active AND `+accountTOTPVersionSQL+` = $2
-		FOR NO KEY UPDATE OF u, m, r`, actor.accountID, actor.passwordVersion[:]).Scan(&id, &stored)
+		FOR NO KEY UPDATE OF m, r`, actor.accountID, actor.passwordVersion[:]).Scan(&id, &stored)
 	if err != nil {
 		return err
 	}

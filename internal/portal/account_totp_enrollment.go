@@ -152,7 +152,7 @@ func writeTOTPEnrollment(w http.ResponseWriter, data json.RawMessage) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"status": http.StatusOK, "data": data})
 }
 
-func writeTOTPEnrollmentError(w http.ResponseWriter, status int, code, message, field string) {
+func writeAuthenticatorError(w http.ResponseWriter, status int, code, message, field string) {
 	issue := map[string]string{"code": code, "message": message}
 	if field != "" {
 		issue["param"] = field
@@ -183,7 +183,7 @@ func (p *portal) inspectTOTPEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !state.eligible {
-		writeTOTPEnrollmentError(w, http.StatusConflict, "unverified_email", "Verify your email addresses before enabling an authenticator.", "")
+		writeAuthenticatorError(w, http.StatusConflict, "unverified_email", "Verify your email addresses before enabling an authenticator.", "")
 		return
 	}
 	secret := p.sessions.replaceTOTPPreview(token, session.browserIdentity, time.Now())
@@ -217,12 +217,12 @@ func (p *portal) activateAccountTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	decoder := json.NewDecoder(r.Body)
 	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
-		writeTOTPEnrollmentError(w, http.StatusBadRequest, "invalid", "Invalid activation request.", "code")
+		writeAuthenticatorError(w, http.StatusBadRequest, "invalid", "Invalid activation request.", "code")
 		return
 	}
 	code := strings.TrimSpace(input.Code)
 	if code == "" {
-		writeTOTPEnrollmentError(w, http.StatusBadRequest, "required", "This field is required.", "code")
+		writeAuthenticatorError(w, http.StatusBadRequest, "required", "This field is required.", "code")
 		return
 	}
 
@@ -262,18 +262,18 @@ func (p *portal) activateAccountTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !state.eligible {
-		writeTOTPEnrollmentError(w, http.StatusBadRequest, "unverified_email", "Verify your email addresses before enabling an authenticator.", "code")
+		writeAuthenticatorError(w, http.StatusBadRequest, "unverified_email", "Verify your email addresses before enabling an authenticator.", "code")
 		return
 	}
 	preview := p.sessions.getTOTPPreview(token)
 	now := time.Now()
 	if state.enrolled || preview == "" || !matchesTOTP(preview, code, now) {
-		writeTOTPEnrollmentError(w, http.StatusBadRequest, "incorrect_code", "The code is incorrect.", "code")
+		writeAuthenticatorError(w, http.StatusBadRequest, "incorrect_code", "The code is incorrect.", "code")
 		return
 	}
 	preexisting, claimed := p.sessions.claimTOTPPreview(token, session.browserIdentity, preview, now)
 	if !claimed {
-		writeTOTPEnrollmentError(w, http.StatusBadRequest, "incorrect_code", "The code is incorrect.", "code")
+		writeAuthenticatorError(w, http.StatusBadRequest, "incorrect_code", "The code is incorrect.", "code")
 		return
 	}
 

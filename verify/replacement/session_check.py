@@ -231,6 +231,8 @@ def verify_candidate(base, state):
     browser.request(project + "/releases/repository", 403, method="POST", form={"version": "local-only"})
     assert authenticator_metadata(browser) == []
     assert browser.document(RECOVERY_CODES, 404) == {"status": 404}
+    rejected = browser.document(RECOVERY_CODES, 400, method="POST", payload={})
+    assert rejected["errors"][0]["code"] == "cannot_generate_recovery_codes"
     assert f'href="{MFA_PROFILE}"' in browser.request("/profile")[1]
     assert "No security keys" in browser.request(MFA_PROFILE)[1]
     browser.request("/logout", method="POST", form={})
@@ -272,6 +274,7 @@ def verify_candidate(base, state):
                                 form={"identity": recovery["email"], "password": recovery["password"]})
     assert "Use a backup code" in methods
     assert not backup.document(RECOVERY_CODES, 401)["meta"]["is_authenticated"]
+    assert not backup.document(RECOVERY_CODES, 401, method="POST")["meta"]["is_authenticated"]
     _, prompt = backup.request("/login/totp?method=recovery")
     assert "Backup code" in prompt
     backup.request("/login/totp", 400, method="POST", form={"factor": "recovery", "code": recovery["codes"][0]})
