@@ -692,6 +692,19 @@ dd {
   border-color:#078875
 }
 
+.profile-alert-project-row {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:.65rem 1rem;
+  overflow-wrap:anywhere;
+  padding:14px 18px
+}
+.profile-alert-project-row form {
+  min-width:0
+}
+
 .profile-email-row {
   display:flex;
   align-items:baseline;

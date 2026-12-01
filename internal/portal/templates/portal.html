@@ -1431,6 +1431,37 @@
                 {{if .Saved}}<p role="status">Notification preference saved.</p>{{end}}
               </form>
             </section>
+            {{if .ProjectSaved}}<p role="status">Project alert preference saved.</p>{{end}}
+            {{if .InvalidProjectChoice}}<p class="profile-name-error" role="alert">Select Default, On or Off.</p>{{end}}
+            {{range .ProjectGroups}}
+              <section class="card" aria-labelledby="profile-alert-organization-{{.ID}}">
+                <div class="card-heading">
+                  <h2 id="profile-alert-organization-{{.ID}}">{{.Name}}</h2>
+                </div>
+                <ul class="item-list">
+                  {{range .Projects}}
+                    <li class="profile-alert-project-row" id="profile-alert-project-{{.ID}}">
+                      <a href="/projects/{{.ID}}">{{.Name}}</a>
+                      <form action="/profile/notifications/projects" method="post">
+                        <input type="hidden" name="project_id" value="{{.ID}}">
+                        <div class="profile-theme-actions" role="group" aria-label="Alerts for {{.Name}}">
+                          <button class="profile-theme-choice" type="submit" name="preference" value="-1" aria-pressed="{{eq .Preference -1}}">Default ({{if $.SubscribeByDefault}}On{{else}}Off{{end}})</button>
+                          <button class="profile-theme-choice" type="submit" name="preference" value="1" aria-pressed="{{eq .Preference 1}}">On</button>
+                          <button class="profile-theme-choice" type="submit" name="preference" value="0" aria-pressed="{{eq .Preference 0}}">Off</button>
+                        </div>
+                      </form>
+                    </li>
+                  {{end}}
+                </ul>
+              </section>
+            {{else}}
+              <section class="card" aria-labelledby="profile-alert-empty-heading">
+                <div class="card-heading">
+                  <h2 id="profile-alert-empty-heading">By project</h2>
+                </div>
+                <p class="empty">No projects</p>
+              </section>
+            {{end}}
           </main>
         </div>
       </div>

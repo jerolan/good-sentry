@@ -134,6 +134,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
 		operator.HandleFunc("GET "+accountNotificationsPortalPath, p.accountNotificationsPage)
 		mux.Handle("POST "+accountNotificationsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountNotificationsPage), true)))
+		mux.Handle("POST "+accountProjectAlertsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.changeAccountProjectAlertPreferencePortal), true)))
 		mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))
 		mux.Handle("POST "+accountProfileTimeZonePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTimeZone), true)))
 		mux.Handle("POST "+accountProfileThemePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTheme), true)))

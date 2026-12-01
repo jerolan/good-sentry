@@ -10,9 +10,12 @@ import (
 const accountNotificationsPortalPath = accountProfilePortalPath + "/notifications"
 
 type accountNotificationsPageData struct {
-	SubscribeByDefault bool
-	Saved              bool
-	InvalidChoice      bool
+	SubscribeByDefault   bool
+	Saved                bool
+	InvalidChoice        bool
+	ProjectGroups        []accountAlertProjectGroup
+	ProjectSaved         bool
+	InvalidProjectChoice bool
 }
 
 func (p *portal) accountNotificationsPage(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +59,7 @@ func (p *portal) accountNotificationsPage(w http.ResponseWriter, r *http.Request
 		page.InvalidChoice = true
 	} else {
 		page.Saved = r.URL.Query().Get("saved") == "default"
+		page.ProjectSaved = r.URL.Query().Get("saved") == "project"
 	}
-	renderStatus(w, status, "account-notifications", page)
+	p.renderAccountNotificationsPage(w, r, session, status, page)
 }
