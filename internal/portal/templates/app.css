@@ -1,4 +1,5 @@
 :root {
+  color-scheme:light;
   font-family:Arial,Helvetica,sans-serif;
   color:#14273d;
   background:#f4f6f9;
@@ -658,4 +659,35 @@ dd {
 }
 .profile-clear-button:hover {
   background:#f4f6f9
+}
+
+.profile-theme-group {
+  border:0;
+  min-width:0;
+  padding:0;
+  margin:0
+}
+.profile-theme-group legend {
+  font-size:12px;
+  font-weight:700;
+  margin-bottom:.5rem;
+  padding:0
+}
+.profile-theme-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:.65rem
+}
+.profile-theme-choice {
+  color:#405672;
+  background:#fff;
+  border-color:#cbd5e1
+}
+.profile-theme-choice:hover {
+  background:#f4f6f9
+}
+.profile-theme-choice[aria-pressed="true"] {
+  color:#00695a;
+  background:#e6f5ef;
+  border-color:#078875
 }

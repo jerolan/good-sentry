@@ -1415,6 +1415,19 @@
               </form>
               {{if eq .Saved "time-zone"}}<p role="status">Time zone saved.</p>{{end}}
             </section>
+            <section class="card create-card">
+              <form action="/profile/theme" method="post">
+                <fieldset class="profile-theme-group"{{if .ThemeError}} aria-describedby="profile-theme-error"{{end}}>
+                  <legend>Theme</legend>
+                  <div class="profile-theme-actions">
+                    <button class="profile-theme-choice" type="submit" name="theme" value="system" aria-pressed="{{eq .Theme "system"}}">System</button>
+                    <button class="profile-theme-choice" type="submit" name="theme" value="light" aria-pressed="{{eq .Theme "light"}}">Light</button>
+                    <button class="profile-theme-choice" type="submit" name="theme" value="dark" aria-pressed="{{eq .Theme "dark"}}">Dark</button>
+                  </div>
+                  {{if .ThemeError}}<p id="profile-theme-error" class="profile-name-error" role="alert">{{.ThemeError}}</p>{{end}}
+                </fieldset>
+              </form>
+            </section>
           </main>
         </div>
       </div>

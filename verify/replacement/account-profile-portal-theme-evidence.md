@@ -1,0 +1,9 @@
+# Choose the signed-in account theme in the portal
+
+Chromium on GlitchTip v7.0.0 selected Dark, System and Light from Profile using the keyboard. The appearance applied on selection and survived reload. System followed changes to the browser's color preference. The account's time zone stayed the same. The previous GoodSentry build `89b0bc26` had no theme selector. [Pinned preferences view](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/v7.0.0/src/app/profile/preferences/preferences.component.html) · [Pinned theme selection](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/v7.0.0/src/app/shared/shared.utils.ts)
+
+GoodSentry stores one theme preference and applies the corresponding palette across authenticated pages. Choosing System follows the browser through a CSS media query. Shared-mode stylesheet responses vary by session cookie and use private, no-store caching. Native mode serves the base palette. Chromium verified keyboard operation, the stored choice after navigation and reload, the actual computed scheme and background, and the second account's theme after switching sessions in the same browser. The layout was checked at 320, 768, 1024, and 1440 pixels.
+
+Both browsers wrote preferences on the same PostgreSQL container, public URL and SDK DSN. GlitchTip applied the last theme saved by GoodSentry after switching back. The time zone, name, other preferences, second account and token digests remained stable on GoodSentry. The reference form's visible preference behavior was checked before restoring REST-only options for the handoff. The screenshot uses a fictional profile.
+
+Go tests, native smoke and the full replacement passed. The full candidate image digest was `sha256:bcf43cbdde8ae6703b423764e3074275d97ef3a9b63735f4459856abc756dc14`. The focused Chromium candidate image digest was `sha256:a5f158365a512d99ca1f1b21e4fc41c9706dd5d49ad2b4774eb5db1ef4181ef6`.

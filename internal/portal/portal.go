@@ -111,6 +111,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
 		mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))
 		mux.Handle("POST "+accountProfileTimeZonePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTimeZone), true)))
+		mux.Handle("POST "+accountProfileThemePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTheme), true)))
 		mux.HandleFunc("GET /account-profile-time-zone.js", serveAccountProfileTimeZoneScript)
 		mux.Handle("PUT /api/0/users/{user}/{$}", crossOrigin.Handler(http.HandlerFunc(p.updateAccountProfileAPI)))
 		operator.HandleFunc("GET "+accountTokenPortalPath, p.accountTokensPage)
@@ -211,10 +212,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)
 
 	mux.HandleFunc("GET /healthz", p.health)
-	mux.HandleFunc("GET /app.css", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		http.ServeContent(w, r, "app.css", time.Time{}, bytes.NewReader(stylesheet))
-	})
+	mux.HandleFunc("GET /app.css", p.appStylesheet)
 	mux.HandleFunc("POST /api/{project}/envelope/{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Expose-Headers", "Retry-After, X-Sentry-Rate-Limits")

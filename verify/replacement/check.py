@@ -5709,6 +5709,44 @@ def verify_account_profile_portal_time_zone(state, phase):
     print(f"Profile time zone in {phase} preserved both account profiles.")
 
 
+
+def verify_account_profile_portal_theme(state, phase):
+    profile = "/profile"
+    form = profile + "/theme"
+    api = "/api/0/users/me/"
+    if phase == "reference":
+        state["account_profile_portal_theme"] = seed_account_profile_details("profile-theme")
+    fixture = state["account_profile_portal_theme"]
+    owner = sign_in_for_account_token_catalog(fixture["first"], phase)
+    other = sign_in_for_account_token_catalog(fixture["second"], phase)
+    if phase == "reference":
+        fixture["expected"] = [account_profile_snapshot(account.document(api)) for account in (owner, other)]
+        fixture["token_digests"] = [account_token_metadata(account.document("/api/0/api-tokens/")[0])
+                                    for account in (owner, other)]
+
+    def verify():
+        assert [account_profile_snapshot(account.document(api)) for account in (owner, other)] == fixture["expected"]
+        assert [account_token_metadata(account.document("/api/0/api-tokens/")[0])
+                for account in (owner, other)] == fixture["token_digests"]
+
+    verify()
+    if phase == "candidate":
+        _, page = owner.request(profile)
+        assert 'name="theme"' in page and all(text in page for text in ("System", "Light", "Dark"))
+        assert "Select System, Light or Dark" in owner.request(form, 422, method="POST", form={"theme": "invalid"})[1]
+        verify()
+        for choice in ("light", "system", "dark"):
+            _, current = owner.request(form, method="POST", form={"theme": choice})
+            assert re.search(rf'value="{choice}"[^>]+aria-pressed="true"', current)
+            fixture["expected"][0]["options"]["preferredTheme"] = choice
+            verify()
+            _, styles = owner.request("/app.css")
+            assert ("@media (prefers-color-scheme: dark)" in styles) == (choice == "system")
+            assert ("color-scheme:dark" in styles) == (choice != "light")
+        assert "@media (prefers-color-scheme: dark)" in other.request("/app.css")[1]
+    print(f"Profile theme in {phase} preserved both accounts and their credentials.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5832,6 +5870,7 @@ if phase == "reference":
     verify_account_profile_update(state, "reference")
     verify_account_profile_portal_name(state, "reference")
     verify_account_profile_portal_time_zone(state, "reference")
+    verify_account_profile_portal_theme(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5937,6 +5976,7 @@ elif phase == "candidate":
     verify_account_profile_update(state, "candidate")
     verify_account_profile_portal_name(state, "candidate")
     verify_account_profile_portal_time_zone(state, "candidate")
+    verify_account_profile_portal_theme(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6032,6 +6072,7 @@ elif phase == "return":
     verify_account_profile_update(state, "return")
     verify_account_profile_portal_name(state, "return")
     verify_account_profile_portal_time_zone(state, "return")
+    verify_account_profile_portal_theme(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

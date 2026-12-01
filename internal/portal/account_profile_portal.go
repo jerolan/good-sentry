@@ -36,6 +36,8 @@ type accountProfilePageData struct {
 	TimeZone       string
 	TimeZoneError  string
 	StoredTimeZone string
+	Theme          string
+	ThemeError     string
 	Saved          string
 	Integrity      string
 }
@@ -118,10 +120,11 @@ func (p *portal) updateAccountProfileTimeZone(w http.ResponseWriter, r *http.Req
 }
 
 func (p *portal) renderAccountProfilePage(w http.ResponseWriter, r *http.Request, accountID int64, status int, page accountProfilePageData) {
-	var name, zone string
+	var name, zone, theme string
 	err := p.db.QueryRow(r.Context(), `
-		SELECT name, COALESCE(options ->> 'timezone', '') FROM users_user WHERE id = $1`, accountID,
-	).Scan(&name, &zone)
+		SELECT name, COALESCE(options ->> 'timezone', ''), `+accountProfileThemeSQL+`
+		FROM users_user u WHERE id = $1`, accountID,
+	).Scan(&name, &zone, &theme)
 	if err != nil {
 		readError(w, r, "read account profile", err)
 		return
@@ -136,6 +139,7 @@ func (p *portal) renderAccountProfilePage(w http.ResponseWriter, r *http.Request
 		page.TimeZone = defaultAccountTimeZone
 	}
 	page.StoredTimeZone = zone
+	page.Theme = usableAccountTheme(theme)
 	page.Integrity = setPortalScriptPolicy(w, accountProfileTimeZoneScript)
 	renderStatus(w, status, "account-profile", page)
 }

@@ -1,0 +1,74 @@
+:root {
+  color-scheme:dark;
+  color:#e0e9f3;
+  background:#111a24
+}
+.sidebar,.topbar,.card {
+  background:#192635;
+  border-color:#33465a
+}
+.card {
+  box-shadow:0 1px 2px #050c1480
+}
+.card-heading,.item-list li+li,th,td,.frames li,.release-commit-list li,.project-key {
+  border-color:#33465a
+}
+.sidebar-label,.eyebrow,.topbar,.subtitle,.muted,.item-link small,.event-id,.arrow,
+.empty,.empty p,dt,.frames code,.account-token-copy-status {
+  color:#a9bacd
+}
+.topbar strong,.table-link {
+  color:#e0e9f3
+}
+.nav-link {
+  color:#bacbdd
+}
+.nav-link.active,.item-icon {
+  color:#90eee0;
+  background:#153a3b
+}
+.nav-link.active {
+  border-color:#315b5e
+}
+.item-link:hover,th,.dsn {
+  background:#213345
+}
+th,.dsn {
+  color:#bdcde0
+}
+.dsn,.account-token-form fieldset {
+  border-color:#33465a
+}
+input,select,.commit-form textarea {
+  background:#111a24;
+  border-color:#4c6178
+}
+input[type="checkbox"] {
+  accent-color:#5bd2c0
+}
+.project-settings a,.environment-filters a {
+  color:#a3d0ff
+}
+.project-delete-link,.account-token-revoke-link,.account-token-form-error,.profile-name-error {
+  color:#ffabb8
+}
+.account-token-revoke-button,.project-delete-button {
+  background:#a13647;
+  border-color:#df7789
+}
+.account-token-revoke-button:hover,.project-delete-button:hover {
+  background:#8c2a3b
+}
+.profile-clear-button,.profile-theme-choice {
+  color:#d6e5f5;
+  background:#213345;
+  border-color:#4c6178
+}
+.profile-clear-button:hover,.profile-theme-choice:hover {
+  background:#2b435a
+}
+.profile-theme-choice[aria-pressed="true"] {
+  color:#90eee0;
+  background:#153a3b;
+  border-color:#5bd2c0
+}
