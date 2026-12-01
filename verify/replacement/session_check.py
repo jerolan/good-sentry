@@ -266,6 +266,7 @@ def verify_candidate(base, state):
     assert not candidate.document(AUTHENTICATORS, 401)["meta"]["is_authenticated"]
     candidate.request(MFA_PROFILE, 401)
     assert not candidate.document(MFA_PROFILE + "/setup-preview", 401)["meta"]["is_authenticated"]
+    assert not candidate.document(ACCOUNT_API + "/webauthn/authenticate", 401)["meta"]["is_authenticated"]
     assert not candidate.document(AUTHENTICATORS + "/totp", 401, method="DELETE")["meta"]["is_authenticated"]
     candidate.request("/login/totp", method="POST", form={"cancel": "yes"})
     assert not list(candidate.cookies)

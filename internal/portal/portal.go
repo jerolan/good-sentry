@@ -26,7 +26,7 @@ import (
 
 const portalContentSecurityPolicy = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
-//go:embed templates/portal.html templates/signin-totp.html
+//go:embed templates/portal.html templates/signin-totp.html templates/signin-security-key.html
 var templateFiles embed.FS
 
 //go:embed templates/app.css
@@ -40,7 +40,7 @@ var views = template.Must(template.New("portal").Funcs(template.FuncMap{
 		}
 		return string(data)
 	},
-}).ParseFS(templateFiles, "templates/portal.html", "templates/signin-totp.html"))
+}).ParseFS(templateFiles, "templates/portal.html", "templates/signin-totp.html", "templates/signin-security-key.html"))
 
 // StorageMode identifies the schema that holds projects and events.
 type StorageMode string
@@ -110,6 +110,9 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.sharedAccounts = shared
 		mux.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)
 		mux.Handle("POST "+totpSignInPath, crossOrigin.Handler(http.HandlerFunc(p.submitTOTPSignIn)))
+		mux.HandleFunc("GET "+accountWebAuthnSignInPath, p.beginSecurityKeyChallenge)
+		mux.Handle("POST "+accountWebAuthnSignInPath, crossOrigin.Handler(http.HandlerFunc(p.completeSecurityKeyChallenge)))
+		mux.HandleFunc("GET /account-webauthn-signin.js", serveSecurityKeySignInScript)
 		mux.HandleFunc("GET "+accountAuthenticatorsPath, p.accountAuthenticators)
 		mux.HandleFunc("GET "+accountRecoveryCodesPath, p.accountRecoveryCodes)
 		mux.Handle("POST "+accountRecoveryCodesPath, crossOrigin.Handler(http.HandlerFunc(p.rotateAccountRecoveryCodes)))

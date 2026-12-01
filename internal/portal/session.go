@@ -246,10 +246,15 @@ const accountWithoutMFASQL = "NOT EXISTS (SELECT 1 FROM mfa_authenticator a WHER
 // An account can save backup codes before enrolling its first primary factor.
 const accountWithoutPrimaryFactorSQL = "NOT EXISTS (SELECT 1 FROM mfa_authenticator a WHERE a.user_id = u.id AND a.type <> 'recovery_codes')"
 
+const accountWebAuthnKeysSQL = `(SELECT string_agg(key.id::text, ',' ORDER BY key.id)
+	FROM mfa_authenticator key WHERE key.user_id = u.id AND key.type = 'webauthn')`
+
 const accountSessionVersionSQL = `CASE
 	WHEN m.id IS NOT NULL THEN ` + accountTOTPVersionSQL + `
 	WHEN ` + accountWithoutPrimaryFactorSQL + `
 	THEN sha256(convert_to(u.password, 'UTF8'))
+	WHEN NOT EXISTS (SELECT 1 FROM mfa_authenticator a WHERE a.user_id = u.id AND a.type NOT IN ('webauthn', 'recovery_codes'))
+	THEN sha256(convert_to(u.password || ':webauthn:' || ` + accountWebAuthnKeysSQL + `, 'UTF8'))
 END `
 
 const passwordLoginCandidatesSQL = `
@@ -264,6 +269,7 @@ matching_accounts AS (
 )
 SELECT u.id, u.password, u.email IN ($1, $2) AS canonical, m.id IS NOT NULL,
 	EXISTS (SELECT 1 FROM mfa_authenticator r WHERE r.user_id = u.id AND r.type = 'recovery_codes'),
+	EXISTS (SELECT 1 FROM mfa_authenticator k WHERE k.user_id = u.id AND k.type = 'webauthn'),
 	` + accountSessionVersionSQL + `
 FROM matching_accounts matched JOIN users_user u ON u.id = matched.id ` + accountTOTPJoinSQL + `
 WHERE u.is_active AND (` + accountSessionVersionSQL + `) IS NOT NULL
@@ -276,6 +282,7 @@ type passwordLoginCandidate struct {
 	Canonical bool
 	TOTP      bool
 	Recovery  bool
+	WebAuthn  bool
 	Version   []byte
 }
 
@@ -283,6 +290,7 @@ type browserAccountLogin struct {
 	browserIdentity
 	TOTP     bool
 	Recovery bool
+	WebAuthn bool
 }
 
 func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password string) (browserAccountLogin, error) {
@@ -321,6 +329,7 @@ func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password st
 				browserIdentity: browserIdentity{accountID: candidate.ID, passwordVersion: [sha256.Size]byte(candidate.Version)},
 				TOTP:            candidate.TOTP,
 				Recovery:        candidate.Recovery,
+				WebAuthn:        candidate.WebAuthn,
 			}
 			if candidate.Canonical {
 				return actor, nil
@@ -466,7 +475,7 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if actor.TOTP {
+	if actor.TOTP || actor.WebAuthn {
 		p.beginTOTPSignIn(w, r, actor, identity, destination)
 		return
 	}

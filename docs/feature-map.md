@@ -32,6 +32,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Primer acceso y configuración pública | Completar configuración inicial, seleccionar organización y consultar configuración pública. [Inicio] · [rutas web] · [rutas HTTP] | Configuración pública observada. [Corrida][prueba 7] | Pendiente |
 | Alta y recuperación de cuenta | Registrarse cuando está permitido, confirmar correo, recuperar contraseña y aceptar una invitación. [Instalación] · [rutas web] · [rutas HTTP] | Registro de una cuenta local observado. [Corrida][prueba sesión] | Pendiente |
 | Perfil y MFA | Editar perfil y correos, cambiar contraseña, activar MFA, gestionar códigos de recuperación y preferencias de notificación. [rutas web] · [cuentas] | Lectura del perfil por REST observada. [Corrida][prueba perfil REST] | Parcial. Lectura y edición del perfil propio por REST verificadas abajo. Nombre, zona horaria y tema editables en el portal. Verificados el listado, alta y retiro de correos secundarios, confirmación, reenvío y selección de la principal. Cambio de contraseña existente por REST y desde el perfil verificado. Suscripción predeterminada de notificaciones verificada por REST y en el perfil. Excepciones por proyecto verificadas por REST y en el perfil. Inicio con TOTP o código de respaldo existente y consulta de autenticadores por REST y en el perfil verificados. Alta TOTP y consulta y regeneración de respaldo por REST verificadas. Regeneración, copia y descarga desde el perfil verificadas. El asistente de alta del primer TOTP está verificado. El retiro del último TOTP por REST y desde el perfil está verificado. La combinación con llaves y los demás métodos MFA siguen pendientes. |
+| Iniciar sesión con una llave de seguridad WebAuthn existente | Completar MFA con la contraseña y una llave no descubrible ya registrada por el dueño. [rutas web] · [inicio WebAuthn] | Chromium registró una llave USB virtual, completó el flujo con la misma cuenta y observó el uso de la credencial vigente. [Corrida][prueba inicio WebAuthn] | Un solo autenticador de Chromium permaneció activo al alternar entre GlitchTip y GoodSentry sobre una PostgreSQL. Cada servicio abrió la misma cuenta y leyó el último uso de la misma llave. [Corrida][prueba inicio WebAuthn] · [#147] |
 | Consultar autenticadores de la cuenta por REST | Leer metadatos TOTP, recuento de códigos de recuperación y llaves de seguridad con una sesión de navegador. [API de autenticadores] | Se observaron el catálogo vacío, los tres tipos, el recuento tras usar un código y el 401 antes del segundo factor o con solo token. [Corrida][prueba catálogo autenticadores] | Ambas aplicaciones leyeron los metadatos sobre la misma PostgreSQL. Se verificaron códigos migrados, fecha de último uso y aislamiento entre dos cuentas. [Corrida][prueba catálogo autenticadores] · [#135] |
 | Consultar códigos de respaldo disponibles por REST | Obtener los códigos vigentes y metadatos de la cuenta mediante una sesión de navegador. [API de autenticadores] | Se observaron los formatos generado y migrado, marca de primera lectura y alcance de cuenta. [Corrida][prueba códigos disponibles] | Ambos servicios devolvieron los códigos restantes sobre una PostgreSQL. Se verificaron aislamiento, consumo, marca estable y respuesta sin caché. [Corrida][prueba códigos disponibles] · [#139] |
 | Regenerar códigos de respaldo por REST | Obtener un juego nuevo de respaldo para una cuenta con un factor inscrito. [API de autenticadores] | Se observaron diez códigos, nueva marca de lectura, rechazo sin factor y aceptación con un alias pendiente. [Corrida][prueba regeneración respaldo REST] | Ambos servicios leyeron y usaron el juego del otro sobre una PostgreSQL. Verificados el reemplazo de un juego migrado, el rechazo de un código anterior y una consulta que conservó un juego completo mientras ocurría la rotación. [Corrida][prueba regeneración respaldo REST] · [#140] |
@@ -278,6 +279,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba asistente TOTP]: ../verify/replacement/account-recovery-wizard-evidence.md
 [prueba retiro TOTP REST]: ../verify/replacement/account-totp-removal-evidence.md
 [prueba retiro TOTP perfil]: ../verify/replacement/account-totp-removal-portal-evidence.md
+[prueba inicio WebAuthn]: ../verify/replacement/account-webauthn-signin-evidence.md
 [prueba perfil MFA]: ../verify/replacement/account-authenticator-portal-evidence.md
 [prueba catálogo autenticadores]: ../verify/replacement/account-authenticator-catalog-evidence.md
 [prueba inicio respaldo]: ../verify/replacement/account-recovery-signin-evidence.md
@@ -422,6 +424,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#144]: https://github.com/jerolan/good-sentry/issues/144
 [#145]: https://github.com/jerolan/good-sentry/issues/145
 [#146]: https://github.com/jerolan/good-sentry/issues/146
+[#147]: https://github.com/jerolan/good-sentry/issues/147
 [#99]: https://github.com/jerolan/good-sentry/issues/99
 [#98]: https://github.com/jerolan/good-sentry/issues/98
 [#97]: https://github.com/jerolan/good-sentry/issues/97
@@ -459,6 +462,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [pantalla MFA]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/profile/multi-factor-auth/multi-factor-auth.component.html
 [configuración de respaldo]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/users/api.py#L258
 [asistente TOTP]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/profile/multi-factor-auth/totp/totp.component.html
+[inicio WebAuthn]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/api/allauth/authentication.service.ts
 [API de autenticadores]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/api/allauth-schema.d.ts
 [formulario TOTP]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/login/login-totp/login-totp.component.html
 [cuentas]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/users

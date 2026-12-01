@@ -34,7 +34,7 @@ func TestRecoverySessionKeepsCapacityUntilCommit(t *testing.T) {
 	if err := registry.reserveRecoverySession(token, func() {}, now); !errors.Is(err, errSignInCapacity) {
 		t.Fatalf("second completion of the same challenge returned %v", err)
 	}
-	issued, active := registry.finishRecoverySession(token, "", true, now)
+	issued, active := registry.finishFactorSession(token, "", true, now)
 	if session, found := registry.get(issued, now); !active || !found || session.accountID != pending.actor.accountID {
 		t.Fatal("committed recovery did not issue the reserved session")
 	}
@@ -48,7 +48,7 @@ func TestRecoveryRollbackReleasesSessionCapacity(t *testing.T) {
 	if err := registry.reserveRecoverySession(token, func() {}, now); err != nil {
 		t.Fatal(err)
 	}
-	if issued, _ := registry.finishRecoverySession(token, "", false, now); issued != "" {
+	if issued, _ := registry.finishFactorSession(token, "", false, now); issued != "" {
 		t.Fatal("failed commit issued a browser session")
 	}
 	if registry.reservedSessions != 0 {
@@ -72,7 +72,7 @@ func TestCancellingRecoveryPreventsSessionAfterCommit(t *testing.T) {
 	if !cancelled {
 		t.Fatal("cancelling the challenge left its database operation running")
 	}
-	if issued, active := registry.finishRecoverySession(token, "", true, now); issued != "" || active {
+	if issued, active := registry.finishFactorSession(token, "", true, now); issued != "" || active {
 		t.Fatal("cancelled recovery issued a browser session")
 	}
 	if registry.reservedSessions != 0 {
@@ -88,7 +88,7 @@ func TestExpiredRecoveryPreventsSessionAfterCommit(t *testing.T) {
 	if err := registry.reserveRecoverySession(token, func() {}, now); err != nil {
 		t.Fatal(err)
 	}
-	if issued, active := registry.finishRecoverySession(token, "", true, pending.expires); issued != "" || active {
+	if issued, active := registry.finishFactorSession(token, "", true, pending.expires); issued != "" || active {
 		t.Fatal("expired recovery issued a browser session")
 	}
 	if registry.reservedSessions != 0 {

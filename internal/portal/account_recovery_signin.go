@@ -31,6 +31,10 @@ func (s *sessionRegistry) reserveRecoverySession(token string, cancel context.Ca
 	if !present || !now.Before(pending.expires) {
 		return errFactorChallengeGone
 	}
+	return s.reserveFactorSessionLocked(token, pending, cancel)
+}
+
+func (s *sessionRegistry) reserveFactorSessionLocked(token string, pending totpChallenge, cancel context.CancelFunc) error {
 	if pending.cancelRecovery != nil || len(s.sessions)+s.reservedSessions >= maxBrowserSessions {
 		return errSignInCapacity
 	}
@@ -40,7 +44,7 @@ func (s *sessionRegistry) reserveRecoverySession(token string, cancel context.Ca
 	return nil
 }
 
-func (s *sessionRegistry) finishRecoverySession(challenge, prior string, committed bool, now time.Time) (string, bool) {
+func (s *sessionRegistry) finishFactorSession(challenge, prior string, committed bool, now time.Time) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reservedSessions--
@@ -98,7 +102,7 @@ func (p *portal) submitRecoverySignIn(w http.ResponseWriter, r *http.Request, pe
 	}
 
 	err = tx.Commit(ctx)
-	token, active := p.sessions.finishRecoverySession(challenge, sessionToken(r), err == nil, time.Now())
+	token, active := p.sessions.finishFactorSession(challenge, sessionToken(r), err == nil, time.Now())
 	http.SetCookie(w, p.totpCookie("", -1))
 	if !active {
 		destination := "/login"

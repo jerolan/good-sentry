@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -32,6 +33,8 @@ type totpChallenge struct {
 	loginIdentity  [sha256.Size]byte
 	destination    string
 	recovery       bool
+	webAuthn       bool
+	keyCeremony    *webauthn.SessionData
 	cancelRecovery context.CancelFunc
 	expires        time.Time
 }
@@ -129,7 +132,7 @@ func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, account
 	now := time.Now()
 	pending := totpChallenge{
 		actor: account.browserIdentity, loginIdentity: loginIdentity, destination: destination,
-		recovery: account.Recovery, expires: now.Add(totpSignInTTL),
+		recovery: account.Recovery, webAuthn: account.WebAuthn && !account.TOTP, expires: now.Add(totpSignInTTL),
 	}
 	token := p.sessions.openTOTP(totpChallengeToken(r), pending, now)
 	if token == "" {
@@ -166,6 +169,10 @@ type factorPrompt struct {
 
 func (p *portal) showTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 	if pending, found := p.requireTOTPSignIn(w, r); found {
+		if pending.webAuthn {
+			showSecurityKeySignIn(w)
+			return
+		}
 		render(w, "signin-totp", factorPrompt{
 			RecoveryAvailable: pending.recovery,
 			UsingRecovery:     pending.recovery && r.URL.Query().Get("method") == "recovery",
@@ -186,6 +193,10 @@ func (p *portal) submitTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 	if r.PostForm.Get("cancel") == "yes" {
 		p.clearTOTPSignIn(w, r)
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if pending.webAuthn {
+		http.Redirect(w, r, totpSignInPath, http.StatusSeeOther)
 		return
 	}
 	prompt := factorPrompt{
