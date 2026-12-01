@@ -229,7 +229,8 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign-in requires HTTPS", http.StatusForbidden)
 		return
 	}
-	render(w, "signin", nil)
+	resumeEmailConfirmation := p.sharedAccounts != nil && r.URL.Query().Get("continue") == "email-confirmation"
+	render(w, "signin", resumeEmailConfirmation)
 }
 
 func (p *portal) loginTransportAllowed(r *http.Request) bool {
@@ -312,7 +313,11 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, p.browserCookie(token, int(browserSessionTTL/time.Second)))
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	destination := "/"
+	if p.sharedAccounts != nil && r.PostForm.Get("resume_email_confirmation") == "yes" {
+		destination = accountProfileEmailConfirmationPath
+	}
+	http.Redirect(w, r, destination, http.StatusSeeOther)
 }
 
 func (p *portal) signOut(w http.ResponseWriter, r *http.Request) {

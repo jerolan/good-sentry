@@ -6070,6 +6070,65 @@ with patch('django.core.signing.time.time', return_value=time() - 4 * 24 * 60 * 
     print(f"Delivered secondary email verification in {phase} preserved the primary and the signed-in identity.")
 
 
+def verify_secondary_email_confirmation_portal(state, phase, owner, credentials):
+    emails = "/api/0/users/me/emails/"
+    action = "/profile/confirm-email"
+    reference_email = "browser-confirmed-in-reference@example.com"
+    candidate_email = "browser-confirmed-in-candidate@example.com"
+    primary = credentials["email"]
+    fixture_name = "secondary_email_confirmation_portal"
+    if phase == "reference":
+        reference_key = delivered_account_email_key(owner, reference_email)
+        candidate_key = delivered_account_email_key(owner, candidate_email)
+        assert owner.document(session_check.ACCOUNT_API + "/email/verify", method="POST",
+                              payload={"key": reference_key})["meta"]["is_authenticated"] is True
+        state[fixture_name] = {"key": candidate_key}
+
+    def addresses():
+        return {row["email"]: row for row in owner.document(emails)}
+
+    candidate_key = state[fixture_name]["key"]
+    encoded = quote(candidate_key, safe="")
+    if phase == "candidate":
+        public = session_check.Browser(base)
+        try:
+            _, signin = public.request(f"{action}/{encoded}/")
+        except AssertionError as error:
+            raise AssertionError(str(error).replace(encoded, "[redacted]").replace(candidate_key, "[redacted]")) from None
+        assert 'name="identity"' in signin and 'name="resume_email_confirmation"' in signin
+        assert candidate_key not in signin and encoded not in signin
+        assert not addresses()[candidate_email]["isVerified"]
+        login_form = {"identity": primary, "password": credentials["password"], "resume_email_confirmation": "yes"}
+        public.request("/login", 401, method="POST", form={**login_form, "password": "invalid-password"})
+        assert not addresses()[candidate_email]["isVerified"]
+        _, resumed = public.request("/login", method="POST", form=login_form)
+        assert "Confirm email address" in resumed and f'action="{action}"' in resumed
+        assert not addresses()[candidate_email]["isVerified"], "The link GET must not confirm"
+        public.request("/logout", method="POST", form={})
+        _, relogin = public.request(action, method="POST", form={"key": candidate_key})
+        assert 'name="resume_email_confirmation"' in relogin
+        assert not addresses()[candidate_email]["isVerified"], "A stale form must wait for sign-in"
+        _, resumed = public.request("/login", method="POST", form=login_form)
+        assert "Confirm email address" in resumed, "Sign-in should resume a link after the session ends"
+        public.request(action, 403, method="POST", form={"key": candidate_key},
+                       headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+        assert not addresses()[candidate_email]["isVerified"]
+        _, confirmed = public.request(action, method="POST", form={"key": candidate_key})
+        assert "Email address verified." in confirmed
+        assert public.document("/api/0/users/me/")["email"] == primary
+        _, repeated = public.request(action, method="POST", form={"key": candidate_key})
+        assert "This email confirmation link is invalid or expired." in repeated
+        stranger = session_check.Browser(base)
+        stranger.request(action, method="POST", form={"key": "ordinary-invalid-confirmation"})
+        stranger.request(emails, 401)
+
+    final = addresses()
+    assert final[primary]["isPrimary"]
+    assert final[reference_email]["isVerified"]
+    assert final[candidate_email]["isVerified"] == (phase != "reference")
+    print(f"Browser confirmation link in {phase} preserved the primary address and account identity.")
+
+
 def verify_account_email_portal_list(client, expected):
     _, page = client.request("/profile")
     region = re.search(r'<section[^>]+aria-labelledby="profile-email-heading">(.*?)</section>', page, re.S)
@@ -6212,6 +6271,8 @@ if phase == "reference":
     verify_account_email_removal(state, "reference", profile_browsers[1])
     verify_account_email_portal_removal(state, "reference", profile_browsers[1])
     verify_secondary_email_confirmation(state, "reference", profile_name_owner, profile_browsers[1])
+    verify_secondary_email_confirmation_portal(state, "reference", profile_name_owner,
+                                            state["account_profile_portal_name"]["first"]["credentials"])
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -6322,6 +6383,8 @@ elif phase == "candidate":
     verify_account_email_removal(state, "candidate", profile_browsers[1])
     verify_account_email_portal_removal(state, "candidate", profile_browsers[1])
     verify_secondary_email_confirmation(state, "candidate", profile_name_owner, profile_browsers[1])
+    verify_secondary_email_confirmation_portal(state, "candidate", profile_name_owner,
+                                            state["account_profile_portal_name"]["first"]["credentials"])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6422,6 +6485,8 @@ elif phase == "return":
     verify_account_email_removal(state, "return", profile_browsers[1])
     verify_account_email_portal_removal(state, "return", profile_browsers[1])
     verify_secondary_email_confirmation(state, "return", profile_name_owner, profile_browsers[1])
+    verify_secondary_email_confirmation_portal(state, "return", profile_name_owner,
+                                            state["account_profile_portal_name"]["first"]["credentials"])
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

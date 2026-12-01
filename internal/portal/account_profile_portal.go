@@ -31,17 +31,18 @@ updated AS (
 SELECT EXISTS (SELECT 1 FROM current_account), EXISTS (SELECT 1 FROM updated)`
 
 type accountProfilePageData struct {
-	Name           string
-	NameError      string
-	TimeZone       string
-	TimeZoneError  string
-	StoredTimeZone string
-	Theme          string
-	ThemeError     string
-	Saved          string
-	Integrity      string
-	Addresses      []accountEmailAddress
-	EmailToRemove  string
+	Name              string
+	NameError         string
+	TimeZone          string
+	TimeZoneError     string
+	StoredTimeZone    string
+	Theme             string
+	ThemeError        string
+	Saved             string
+	Integrity         string
+	Addresses         []accountEmailAddress
+	EmailToRemove     string
+	EmailConfirmation string
 }
 
 func (p *portal) accountProfilePage(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +53,8 @@ func (p *portal) accountProfilePage(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		p.renderAccountProfilePage(w, r, session.accountID, http.StatusOK, accountProfilePageData{
-			Saved: r.URL.Query().Get("saved"),
+			Saved:             r.URL.Query().Get("saved"),
+			EmailConfirmation: r.URL.Query().Get("email-confirmation"),
 		})
 		return
 	}

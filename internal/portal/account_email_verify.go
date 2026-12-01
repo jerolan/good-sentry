@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -33,6 +34,7 @@ const verifySecondaryEmailSQL = sharedAccountSessionSQL + `,
 verified AS (
 	UPDATE account_emailaddress SET verified = true
 	WHERE id = $3 AND NOT "primary" AND NOT verified
+		AND (NOT $4::boolean OR EXISTS (SELECT 1 FROM current_account))
 	RETURNING id
 )
 SELECT EXISTS (SELECT 1 FROM verified),
@@ -81,13 +83,9 @@ func (p *portal) verifySecondaryEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, _ := p.sessions.get(sessionToken(r), now)
-	var verified bool
-	var user json.RawMessage
-	err := p.db.QueryRow(r.Context(), verifySecondaryEmailSQL, session.accountID,
-		session.passwordVersion[:], id).Scan(&verified, &user)
+	verified, user, err := p.applySecondaryEmailVerification(r.Context(), session, id, false)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "unique_verified_email" {
+		if verifiedEmailConflict(err) {
 			writeEmailVerificationError(w, "email_taken", "This email address is already associated with another account.")
 			return
 		}
@@ -117,6 +115,19 @@ func (p *portal) verifySecondaryEmail(w http.ResponseWriter, r *http.Request) {
 		},
 		"meta": map[string]bool{"is_authenticated": true},
 	})
+}
+
+func (p *portal) applySecondaryEmailVerification(ctx context.Context, session browserSession, id int64, requireSession bool) (bool, json.RawMessage, error) {
+	var verified bool
+	var user json.RawMessage
+	err := p.db.QueryRow(ctx, verifySecondaryEmailSQL, session.accountID,
+		session.passwordVersion[:], id, requireSession).Scan(&verified, &user)
+	return verified, user, err
+}
+
+func verifiedEmailConflict(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "unique_verified_email"
 }
 
 // Allauth signs the address ID with Django's timestamped account signer.

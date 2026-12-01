@@ -13,11 +13,35 @@
           <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
           <h1 id="signin-heading">Sign in</h1>
           <form action="/login" method="post" class="signin-form">
+            {{if .}}<input type="hidden" name="resume_email_confirmation" value="yes">{{end}}
             <label for="identity">Email or operator name</label>
             <input id="identity" name="identity" type="text" autocomplete="username" required maxlength="254">
             <label for="password">Password</label>
             <input id="password" name="password" type="password" autocomplete="current-password" required>
             <button type="submit">Sign in</button>
+          </form>
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "account-email-confirmation"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Confirm email address · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+      <script src="/account-email-confirmation.js" integrity="{{.Integrity}}" defer></script>
+    </head>
+    <body>
+      <main class="signin-page">
+        <section class="card signin-card" aria-labelledby="email-confirmation-heading">
+          <h1 id="email-confirmation-heading">Confirm email address</h1>
+          <form id="account-email-confirmation" action="/profile/confirm-email" method="post" class="signin-form">
+            <input type="hidden" name="key" value="{{.Key}}">
+            <button type="submit">Confirm email address</button>
           </form>
         </section>
       </main>
@@ -1433,6 +1457,9 @@
                 <h2 id="profile-email-heading">Email addresses</h2>
               </div>
               {{if eq .Saved "email-removed"}}<p class="profile-email-status" role="status">Email address removed.</p>{{end}}
+              {{if eq .EmailConfirmation "verified"}}<p class="profile-email-status" role="status">Email address verified.</p>{{end}}
+              {{if eq .EmailConfirmation "invalid"}}<p class="profile-email-status profile-name-error" role="alert">This email confirmation link is invalid or expired.</p>{{end}}
+              {{if eq .EmailConfirmation "taken"}}<p class="profile-email-status profile-name-error" role="alert">This email address is associated with another account.</p>{{end}}
               {{if .EmailToRemove}}
                 <div class="profile-email-review" role="region" aria-labelledby="profile-email-review-heading">
                   <h3 id="profile-email-review-heading">Remove {{.EmailToRemove}}?</h3>
