@@ -8,12 +8,13 @@ from http.cookiejar import CookieJar
 import json
 import os
 from pathlib import Path
+from quopri import decodestring
 import re
 import subprocess
 import sys
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
@@ -5672,6 +5673,7 @@ def verify_account_profile_portal_name(state, phase):
             fixture["expected"][0]["name"] = name
             verify()
     print(f"Profile Name form in {phase} preserved account options, identities and credentials.")
+    return owner
 
 
 
@@ -5956,6 +5958,118 @@ def verify_account_email_portal_removal(state, phase, observer):
     print(f"Profile secondary email removal in {phase} preserved the primary, control address and other account.")
 
 
+def delivered_account_email_key(owner, address):
+    started = datetime.now(timezone.utc).isoformat()
+    pending = owner.document("/api/0/users/me/emails/", 201, method="POST", payload={"email": address})
+    assert pending == {"email": address, "isPrimary": False, "isVerified": False}
+    container = "goodsentry-ref-" + run.name.rsplit(".", 1)[-1].lower() + "-web-1"
+    for _ in range(30):
+        output = subprocess.check_output(["docker", "logs", "--since", started, container],
+                                         stderr=subprocess.STDOUT, timeout=10)
+        mail = decodestring(output).decode(errors="replace")
+        keys = {unquote(key) for key in re.findall(r'/profile/confirm-email/([^/\s"<>]+)/', mail)}
+        if len(keys) == 1:
+            return keys.pop()
+        time.sleep(.2)
+    raise AssertionError("The pinned console mail did not deliver one confirmation link")
+
+
+def verify_secondary_email_confirmation(state, phase, owner, observer):
+    fixture_name = "secondary_email_confirmation"
+    aliases = {
+        "reference": "confirm-in-reference@example.com",
+        "anonymous": "confirm-in-candidate-anonymous@example.com",
+        "session": "confirm-in-candidate-session@example.com",
+    }
+    path = session_check.ACCOUNT_API + "/email/verify"
+    emails = "/api/0/users/me/emails/"
+    anonymous = session_check.Browser(base)
+    if phase != "candidate":
+        anonymous.request(session_check.SESSION_API, 401)
+
+    profile = owner.document("/api/0/users/me/")
+    primary = profile["email"]
+    if phase == "reference":
+        keys = {name: delivered_account_email_key(owner, email) for name, email in aliases.items()}
+        expired_email = "confirm-expired-candidate@example.com"
+        delivered_account_email_key(owner, expired_email)
+        stack = "goodsentry-ref-" + run.name.rsplit(".", 1)[-1].lower()
+        expired = subprocess.check_output(["docker", "exec", "-i", stack + "-web-1", "./manage.py", "shell"],
+                                          input=f"""
+from time import time
+from unittest.mock import patch
+from allauth.account.models import EmailAddress, EmailConfirmationHMAC
+address = EmailAddress.objects.get(user__email={primary!r}, email={expired_email!r})
+with patch('django.core.signing.time.time', return_value=time() - 4 * 24 * 60 * 60):
+    print('EXPIRED_FIXTURE=' + EmailConfirmationHMAC(address).key)
+""", text=True, timeout=15)
+        keys["expired"] = next(line.split("=", 1)[1] for line in expired.splitlines() if line.startswith("EXPIRED_FIXTURE="))
+        state[fixture_name] = {"keys": keys, "id": profile["id"]}
+        inspection = anonymous.document(path, headers={"X-Email-Verification-Key": keys["reference"]})
+        assert inspection["data"]["email"] == aliases["reference"]
+        assert str(inspection["data"]["user"]["id"]) == profile["id"]
+        confirmed = owner.document(path, method="POST", payload={"key": keys["reference"]})
+        assert confirmed["meta"]["is_authenticated"] is True
+        assert str(confirmed["data"]["user"]["id"]) == profile["id"]
+
+    fixture = state[fixture_name]
+    keys = fixture["keys"]
+
+    def read_addresses():
+        return {row["email"]: row for row in owner.document(emails)}
+
+    def error_code(client, key, code):
+        data = client.document(path, 400, method="POST", payload=key)
+        assert data["status"] == 400
+        assert any(item["code"] == code for item in data["errors"])
+
+    initial = read_addresses()
+    assert initial[primary]["isPrimary"]
+    assert all(not initial[email]["isPrimary"] for email in aliases.values())
+    assert initial[aliases["reference"]]["isVerified"]
+    if phase == "candidate":
+        for name in ("anonymous", "session"):
+            inspected = anonymous.document(path, headers={"X-Email-Verification-Key": keys[name]})
+            assert inspected["status"] == 200
+            assert inspected["data"]["email"] == aliases[name]
+            assert str(inspected["data"]["user"]["id"]) == fixture["id"]
+            assert inspected["meta"]["is_authenticating"] is False
+        assert read_addresses() == initial
+        assert all(not initial[aliases[name]]["isVerified"] for name in ("anonymous", "session"))
+        error_code(anonymous, {}, "required")
+        error_code(anonymous, {"key": "invalid-confirmation"}, "invalid_or_expired_key")
+        error_code(anonymous, {"key": keys["expired"]}, "invalid_or_expired_key")
+        error_code(anonymous, {"key": keys["reference"]}, "invalid_or_expired_key")
+        anonymous.request(path, 403, method="POST", payload={"key": keys["anonymous"]},
+                          headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+        assert read_addresses() == initial
+
+        confirmed = anonymous.document(path, 401, method="POST", payload={"key": keys["anonymous"]})
+        assert confirmed["meta"]["is_authenticated"] is False
+        assert "login" in {flow["id"] for flow in confirmed["data"]["flows"]}
+        assert not list(anonymous.cookies), "Confirmation must not start a browser session"
+        anonymous.request(emails, 401)
+
+        other_profile = observer.document("/api/0/users/me/")
+        other_addresses = observer.document(emails)
+        confirmed = observer.document(path, method="POST", payload={"key": keys["session"]})
+        assert confirmed["meta"]["is_authenticated"] is True
+        assert str(confirmed["data"]["user"]["id"]) == other_profile["id"] != fixture["id"]
+        assert observer.document(emails) == other_addresses
+        for name in ("anonymous", "session"):
+            error_code(anonymous, {"key": keys[name]}, "invalid_or_expired_key")
+
+    final = read_addresses()
+    expected = {aliases["reference"]} if phase == "reference" else set(aliases.values())
+    assert {email for email in aliases.values() if final[email]["isVerified"]} == expected
+    assert final[primary] == initial[primary]
+    assert final["confirm-expired-candidate@example.com"]["isVerified"] is False
+    if phase == "return":
+        for key in keys.values():
+            error_code(anonymous, {"key": key}, "invalid_or_expired_key")
+    print(f"Delivered secondary email verification in {phase} preserved the primary and the signed-in identity.")
+
+
 def verify_account_email_portal_list(client, expected):
     _, page = client.request("/profile")
     region = re.search(r'<section[^>]+aria-labelledby="profile-email-heading">(.*?)</section>', page, re.S)
@@ -6091,12 +6205,13 @@ if phase == "reference":
     verify_account_token_portal_revocation(state, "reference")
     verify_account_profile_details(state, "reference")
     verify_account_profile_update(state, "reference")
-    verify_account_profile_portal_name(state, "reference")
+    profile_name_owner = verify_account_profile_portal_name(state, "reference")
     verify_account_profile_portal_time_zone(state, "reference")
     profile_browsers = verify_account_profile_portal_theme(state, "reference")
     verify_account_email_addresses(state, "reference", *profile_browsers)
     verify_account_email_removal(state, "reference", profile_browsers[1])
     verify_account_email_portal_removal(state, "reference", profile_browsers[1])
+    verify_secondary_email_confirmation(state, "reference", profile_name_owner, profile_browsers[1])
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -6200,12 +6315,13 @@ elif phase == "candidate":
     verify_account_token_portal_revocation(state, "candidate")
     verify_account_profile_details(state, "candidate")
     verify_account_profile_update(state, "candidate")
-    verify_account_profile_portal_name(state, "candidate")
+    profile_name_owner = verify_account_profile_portal_name(state, "candidate")
     verify_account_profile_portal_time_zone(state, "candidate")
     profile_browsers = verify_account_profile_portal_theme(state, "candidate")
     verify_account_email_addresses(state, "candidate", *profile_browsers)
     verify_account_email_removal(state, "candidate", profile_browsers[1])
     verify_account_email_portal_removal(state, "candidate", profile_browsers[1])
+    verify_secondary_email_confirmation(state, "candidate", profile_name_owner, profile_browsers[1])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6299,12 +6415,13 @@ elif phase == "return":
     verify_account_token_portal_revocation(state, "return")
     verify_account_profile_details(state, "return")
     verify_account_profile_update(state, "return")
-    verify_account_profile_portal_name(state, "return")
+    profile_name_owner = verify_account_profile_portal_name(state, "return")
     verify_account_profile_portal_time_zone(state, "return")
     profile_browsers = verify_account_profile_portal_theme(state, "return")
     verify_account_email_addresses(state, "return", *profile_browsers)
     verify_account_email_removal(state, "return", profile_browsers[1])
     verify_account_email_portal_removal(state, "return", profile_browsers[1])
+    verify_secondary_email_confirmation(state, "return", profile_name_owner, profile_browsers[1])
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

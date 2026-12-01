@@ -9,6 +9,7 @@ services:
       DATA_UPLOAD_MAX_MEMORY_SIZE:
       DATABASE_URL: postgres://postgres:${REFERENCE_DATABASE_PASSWORD:?Use replacement.sh}@postgres:5432/postgres
       GOODSENTRY_STORAGE: glitchtip-v7
+      GOODSENTRY_GLITCHTIP_SECRET_KEY: ${REFERENCE_SECRET_KEY:?Use replacement.sh}
       GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL: reference@example.com
       PORT: "8000"
       PORTAL_USER: replacement

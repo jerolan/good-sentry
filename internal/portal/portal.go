@@ -82,6 +82,7 @@ type portal struct {
 	sessions        *sessionRegistry
 	sharedAccounts  *glitchTipV7Store
 	loginTransport  LoginTransport
+	emailConfirmKey *[sha256.Size]byte
 	ingestLimits    IngestLimits
 	publicURL       url.URL
 	operator        [32]byte
@@ -89,7 +90,7 @@ type portal struct {
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, emailConfirmationSecret string) http.Handler {
 	p := &portal{
 		db:             db,
 		sessions:       newSessionRegistry(),
@@ -106,6 +107,12 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
 		p.eventStore = shared
 		p.sharedAccounts = shared
+		if emailConfirmationSecret != "" {
+			key := sha256.Sum256([]byte("accountsigner" + emailConfirmationSecret))
+			p.emailConfirmKey = &key
+		}
+		mux.HandleFunc("GET "+secondaryEmailVerificationPath, p.inspectSecondaryEmailVerification)
+		mux.Handle("POST "+secondaryEmailVerificationPath, crossOrigin.Handler(http.HandlerFunc(p.verifySecondaryEmail)))
 		operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
 		mux.HandleFunc("GET /api/0/users/{user}/{$}", p.accountProfileAPI)
 		mux.HandleFunc("GET /api/0/users/{user}/emails/{$}", p.accountEmailAddressesAPI)

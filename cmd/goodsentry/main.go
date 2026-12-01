@@ -124,7 +124,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits)
+	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, os.Getenv("GOODSENTRY_GLITCHTIP_SECRET_KEY"))
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,
