@@ -4,21 +4,33 @@
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
-      <title>Sign in with your authenticator · GoodSentry</title>
+      <title>{{if .UsingRecovery}}Sign in with a backup code{{else}}Sign in with your authenticator{{end}} · GoodSentry</title>
       <link rel="stylesheet" href="/app.css">
     </head>
     <body>
       <main class="signin-page">
         <section class="card signin-card" aria-labelledby="signin-heading">
           <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
-          <h1 id="signin-heading">Sign in with your authenticator</h1>
-          {{if .}}<p role="alert">{{.}}</p>{{end}}
+          <h1 id="signin-heading">{{if .UsingRecovery}}Sign in with a backup code{{else}}Sign in with your authenticator{{end}}</h1>
+          {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
           <form action="/login/totp" method="post" class="signin-form">
-            <label for="code">Verification code</label>
-            <input id="code" name="code" type="text" autocomplete="one-time-code" inputmode="numeric"
-                   minlength="6" maxlength="6" pattern="[0-9]{6}" required autofocus>
+            {{if .UsingRecovery}}
+              <input type="hidden" name="factor" value="recovery">
+              <label for="code">Backup code</label>
+              <input id="code" name="code" type="text" autocomplete="one-time-code" spellcheck="false"
+                     minlength="8" maxlength="16" pattern="[0-9]{8}|.{16}" required autofocus>
+            {{else}}
+              <label for="code">Verification code</label>
+              <input id="code" name="code" type="text" autocomplete="one-time-code" inputmode="numeric"
+                     minlength="6" maxlength="6" pattern="[0-9]{6}" required autofocus>
+            {{end}}
             <button type="submit">Sign in</button>
           </form>
+          {{if .UsingRecovery}}
+            <p><a class="signin-method" href="/login/totp">Use your authenticator app</a></p>
+          {{else if .RecoveryAvailable}}
+            <p><a class="signin-method" href="/login/totp?method=recovery">Use a backup code</a></p>
+          {{end}}
           <form action="/login/totp" method="post" class="signin-form">
             <button type="submit" name="cancel" value="yes">Return to sign in</button>
           </form>

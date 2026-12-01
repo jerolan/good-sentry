@@ -746,7 +746,7 @@ dd {
   gap:.8rem
 }
 
-.profile-mfa-email-link {
+.profile-mfa-email-link,.signin-method {
   color:#235db8;
   text-decoration:underline
 }

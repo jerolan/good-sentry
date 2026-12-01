@@ -51,15 +51,16 @@ type attemptWindow struct {
 }
 
 type sessionRegistry struct {
-	mu              sync.Mutex
-	sessions        map[string]browserSession
-	attempts        map[[sha256.Size]byte]attemptWindow
-	passwordChanges map[int64]attemptWindow
-	totpChallenges  map[string]totpChallenge
-	totpAttempts    map[int64]attemptWindow
-	workers         chan struct{}
-	global          attemptWindow
-	sweepAt         time.Time
+	mu               sync.Mutex
+	sessions         map[string]browserSession
+	reservedSessions int
+	attempts         map[[sha256.Size]byte]attemptWindow
+	passwordChanges  map[int64]attemptWindow
+	totpChallenges   map[string]totpChallenge
+	totpAttempts     map[int64]attemptWindow
+	workers          chan struct{}
+	global           attemptWindow
+	sweepAt          time.Time
 }
 
 type browserSessionKey struct{}
@@ -151,7 +152,7 @@ func (s *sessionRegistry) sweepExpired(now time.Time) {
 	}
 	for token, challenge := range s.totpChallenges {
 		if !now.Before(challenge.expires) {
-			delete(s.totpChallenges, token)
+			s.cancelTOTPLocked(token)
 		}
 	}
 	for accountID, attempt := range s.totpAttempts {
@@ -171,7 +172,7 @@ func (s *sessionRegistry) create(actor browserIdentity, identity [sha256.Size]by
 func (s *sessionRegistry) createLocked(actor browserIdentity, identity [sha256.Size]byte, prior string, now time.Time) string {
 	delete(s.attempts, identity)
 	delete(s.sessions, prior)
-	if len(s.sessions) >= maxBrowserSessions {
+	if len(s.sessions)+s.reservedSessions >= maxBrowserSessions {
 		return ""
 	}
 	token := base64.RawURLEncoding.EncodeToString(randomBytes(32))
@@ -250,6 +251,7 @@ matching_accounts AS (
 	WHERE verified OR NOT EXISTS (SELECT 1 FROM registered WHERE verified)
 )
 SELECT u.id, u.password, u.email IN ($1, $2) AS canonical, m.id IS NOT NULL,
+	EXISTS (SELECT 1 FROM mfa_authenticator r WHERE r.user_id = u.id AND r.type = 'recovery_codes'),
 	` + accountSessionVersionSQL + `
 FROM matching_accounts matched JOIN users_user u ON u.id = matched.id ` + accountTOTPJoinSQL + `
 WHERE u.is_active AND (` + accountSessionVersionSQL + `) IS NOT NULL
@@ -261,12 +263,14 @@ type passwordLoginCandidate struct {
 	Password  string
 	Canonical bool
 	TOTP      bool
+	Recovery  bool
 	Version   []byte
 }
 
 type browserAccountLogin struct {
 	browserIdentity
-	TOTP bool
+	TOTP     bool
+	Recovery bool
 }
 
 func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password string) (browserAccountLogin, error) {
@@ -304,6 +308,7 @@ func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password st
 			actor := browserAccountLogin{
 				browserIdentity: browserIdentity{accountID: candidate.ID, passwordVersion: [sha256.Size]byte(candidate.Version)},
 				TOTP:            candidate.TOTP,
+				Recovery:        candidate.Recovery,
 			}
 			if candidate.Canonical {
 				return actor, nil
@@ -359,9 +364,11 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 	render(w, "signin", struct {
 		ResumeEmailConfirmation bool
 		PasswordChanged         bool
+		BackupCodeUsed          bool
 	}{
 		ResumeEmailConfirmation: p.sharedAccounts != nil && r.URL.Query().Get("continue") == "email-confirmation",
 		PasswordChanged:         p.sharedAccounts != nil && r.URL.Query().Get("password") == "changed",
+		BackupCodeUsed:          p.sharedAccounts != nil && r.URL.Query().Get("backup") == "used",
 	})
 }
 
@@ -448,7 +455,7 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if actor.TOTP {
-		p.beginTOTPSignIn(w, r, actor.browserIdentity, identity, destination)
+		p.beginTOTPSignIn(w, r, actor, identity, destination)
 		return
 	}
 	token := p.sessions.create(actor.browserIdentity, identity, sessionToken(r), time.Now())

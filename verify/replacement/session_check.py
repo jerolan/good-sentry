@@ -107,7 +107,29 @@ def reference_totp_sign_in(base, mfa, email):
     return user_id, metadata[0]
 
 
-def seed_reference(base, state, sdk, mfa_password, mfa_seed):
+def recovery_metadata(browser):
+    return next(row for row in authenticator_metadata(browser) if row["type"] == "recovery_codes")
+
+
+def reference_recovery_sign_in(base, fixture, *, use, already_used=None):
+    browser = Browser(base)
+    browser.request(SESSION_API, 401)
+    pending = browser.document(ACCOUNT_API + "/login", 401, method="POST",
+                               payload={"email": fixture["email"], "password": fixture["password"]})
+    assert any(flow["id"] == "mfa_authenticate" for flow in pending["data"]["flows"])
+    browser.request("/api/0/users/me/", (401, 403))
+    if already_used is not None:
+        browser.request(ACCOUNT_API + "/2fa/authenticate", 400, method="POST",
+                        payload={"code": fixture["codes"][already_used]})
+        browser.request("/api/0/users/me/", (401, 403))
+    browser.request(ACCOUNT_API + "/2fa/authenticate", method="POST", payload={"code": fixture["codes"][use]})
+    actor = browser.document("/api/0/users/me/")["id"]
+    row = recovery_metadata(browser)
+    reference_logout(browser)
+    return actor, row
+
+
+def seed_reference(base, state, sdk, mfa_password, mfa_seed, recovery):
     browser, credentials = reference_signup(base, "scoped-login@example.com")
     reference_logout(browser)
     browser.request(ACCOUNT_API + "/login", (400, 401), method="POST", payload={
@@ -139,7 +161,10 @@ def seed_reference(base, state, sdk, mfa_password, mfa_seed):
     mfa = {"credentials": {"email": "scoped-mfa@example.com", "password": mfa_password}, "seed": mfa_seed}
     mfa["id"], mfa["metadata"] = reference_totp_sign_in(base, mfa, "scoped-mfa-alias@example.com")
     print("GlitchTip verified signed-in organization scope and required the enrolled second factor.")
-    return {"account": account, "mfa": mfa}
+    recovery["id"], before = reference_recovery_sign_in(base, recovery, use=0)
+    assert before["total_code_count"] == before["unused_code_count"] == 2
+    recovery["last_used_at"] = before["last_used_at"]
+    return {"account": account, "mfa": mfa, "recovery": recovery}
 
 
 def observe_reference_event(browser, state):
@@ -215,7 +240,7 @@ def verify_candidate(base, state):
     candidate = Browser(base)
     credentials = {"identity": mfa["credentials"]["email"], "password": mfa["credentials"]["password"]}
     _, page = candidate.request("/login", method="POST", form=credentials)
-    assert "Verification code" in page
+    assert "Verification code" in page and "Use a backup code" not in page
     assert [cookie.name for cookie in candidate.cookies] == ["goodsentry_totp"]
     candidate.request("/api/0/users/me/", 401)
     candidate.request("/", 401)
@@ -237,6 +262,22 @@ def verify_candidate(base, state):
     assert [cookie.name for cookie in candidate.cookies] == ["goodsentry_session"]
     candidate.request("/logout", method="POST", form={})
     candidate.request("/api/0/users/me/", 401)
+    recovery = state["session_fixture"]["recovery"]
+    backup = Browser(base)
+    _, methods = backup.request("/login", method="POST",
+                                form={"identity": recovery["email"], "password": recovery["password"]})
+    assert "Use a backup code" in methods
+    _, prompt = backup.request("/login/totp?method=recovery")
+    assert "Backup code" in prompt
+    backup.request("/login/totp", 400, method="POST", form={"factor": "recovery", "code": recovery["codes"][0]})
+    backup.request("/api/0/users/me/", 401)
+    backup.request("/login/totp", method="POST", form={"factor": "recovery", "code": recovery["codes"][1]})
+    assert backup.document("/api/0/users/me/")["id"] == recovery["id"]
+    recorded = recovery_metadata(backup)
+    assert recorded["total_code_count"] == recorded["unused_code_count"] == 1
+    assert recorded["last_used_at"] >= recovery["last_used_at"]
+    recovery["last_used_at"] = recorded["last_used_at"]
+    backup.request("/logout", method="POST", form={})
     print(f"GoodSentry verified scoped sign-in and logout for existing event {event_id}.")
 
 
@@ -252,4 +293,9 @@ def verify_reference_return(base, fixture):
     actor, metadata = reference_totp_sign_in(base, mfa, mfa["credentials"]["email"])
     assert actor == mfa["id"] and metadata["created_at"] == mfa["metadata"]["created_at"]
     assert metadata["last_used_at"] >= mfa["candidate_last_used_at"]
-    print("GlitchTip accepted the same password and TOTP accounts after returning on the same database.")
+    recovery = fixture["recovery"]
+    actor, row = reference_recovery_sign_in(base, recovery, use=2, already_used=1)
+    assert actor == recovery["id"]
+    assert row["total_code_count"] == row["unused_code_count"] == 0
+    assert row["last_used_at"] >= recovery["last_used_at"]
+    print("GlitchTip accepted the same password and TOTP accounts and preserved used backup codes after returning.")

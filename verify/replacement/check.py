@@ -7331,7 +7331,8 @@ if phase == "reference":
     seed_release_metadata(state)
     state["session_fixture"] = session_check.seed_reference(base, state, scratch / "fixture",
                                                          (scratch / "mfa-password").read_text().strip(),
-                                                         (scratch / "mfa-seed").read_text())
+                                                         (scratch / "mfa-seed").read_text(),
+                                                         json.loads((scratch / "recovery-fixture").read_text()))
     seed_release_api(state)
     seed_issue_tag_api(state)
     seed_sdk_tag_roundtrip(state)

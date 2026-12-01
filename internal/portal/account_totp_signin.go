@@ -28,17 +28,19 @@ const (
 )
 
 type totpChallenge struct {
-	actor         browserIdentity
-	loginIdentity [sha256.Size]byte
-	destination   string
-	expires       time.Time
+	actor          browserIdentity
+	loginIdentity  [sha256.Size]byte
+	destination    string
+	recovery       bool
+	cancelRecovery context.CancelFunc
+	expires        time.Time
 }
 
 func (s *sessionRegistry) openTOTP(prior string, pending totpChallenge, now time.Time) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepExpired(now)
-	delete(s.totpChallenges, prior)
+	s.cancelTOTPLocked(prior)
 	if len(s.totpChallenges) >= maxBrowserSessions {
 		return ""
 	}
@@ -76,17 +78,25 @@ func (s *sessionRegistry) allowTOTP(accountID int64, now time.Time) bool {
 func (s *sessionRegistry) closeTOTP(token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.cancelTOTPLocked(token)
+}
+
+func (s *sessionRegistry) cancelTOTPLocked(token string) {
+	pending := s.totpChallenges[token]
 	delete(s.totpChallenges, token)
+	if pending.cancelRecovery != nil {
+		pending.cancelRecovery()
+	}
 }
 
 func (s *sessionRegistry) finishTOTP(token, priorSession string, now time.Time) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pending, found := s.totpChallenges[token]
-	delete(s.totpChallenges, token)
-	if !found || !now.Before(pending.expires) {
+	if !found || pending.cancelRecovery != nil || !now.Before(pending.expires) {
 		return "", false
 	}
+	delete(s.totpChallenges, token)
 	replacement := s.createLocked(pending.actor, pending.loginIdentity, priorSession, now)
 	if replacement != "" {
 		delete(s.totpAttempts, pending.actor.accountID)
@@ -115,9 +125,12 @@ func (p *portal) clearTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, actor browserIdentity, loginIdentity [sha256.Size]byte, destination string) {
+func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, account browserAccountLogin, loginIdentity [sha256.Size]byte, destination string) {
 	now := time.Now()
-	pending := totpChallenge{actor: actor, loginIdentity: loginIdentity, destination: destination, expires: now.Add(totpSignInTTL)}
+	pending := totpChallenge{
+		actor: account.browserIdentity, loginIdentity: loginIdentity, destination: destination,
+		recovery: account.Recovery, expires: now.Add(totpSignInTTL),
+	}
 	token := p.sessions.openTOTP(totpChallengeToken(r), pending, now)
 	if token == "" {
 		http.Error(w, "Try signing in again shortly", http.StatusTooManyRequests)
@@ -145,9 +158,18 @@ func (p *portal) requireTOTPSignIn(w http.ResponseWriter, r *http.Request) (totp
 	return pending, found
 }
 
+type factorPrompt struct {
+	RecoveryAvailable bool
+	UsingRecovery     bool
+	Error             string
+}
+
 func (p *portal) showTOTPSignIn(w http.ResponseWriter, r *http.Request) {
-	if _, found := p.requireTOTPSignIn(w, r); found {
-		render(w, "signin-totp", "")
+	if pending, found := p.requireTOTPSignIn(w, r); found {
+		render(w, "signin-totp", factorPrompt{
+			RecoveryAvailable: pending.recovery,
+			UsingRecovery:     pending.recovery && r.URL.Query().Get("method") == "recovery",
+		})
 	}
 }
 
@@ -166,18 +188,29 @@ func (p *portal) submitTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
+	prompt := factorPrompt{
+		RecoveryAvailable: pending.recovery,
+		UsingRecovery:     pending.recovery && r.PostForm.Get("factor") == "recovery",
+	}
 	if !p.sessions.allowTOTP(pending.actor.accountID, time.Now()) {
-		renderStatus(w, http.StatusTooManyRequests, "signin-totp", "Too many attempts. Try again shortly.")
+		prompt.Error = "Too many attempts. Try again shortly."
+		renderStatus(w, http.StatusTooManyRequests, "signin-totp", prompt)
 		return
 	}
-	err := p.sharedAccounts.authenticateTOTP(r.Context(), pending.actor, strings.TrimSpace(r.PostForm.Get("code")))
+	code := strings.TrimSpace(r.PostForm.Get("code"))
+	if prompt.UsingRecovery {
+		p.submitRecoverySignIn(w, r, pending, prompt, code)
+		return
+	}
+	err := p.sharedAccounts.authenticateTOTP(r.Context(), pending.actor, code)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		p.clearTOTPSignIn(w, r)
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	case errors.Is(err, errIncorrectTOTP):
-		renderStatus(w, http.StatusBadRequest, "signin-totp", "Verification code is incorrect or has expired.")
+		prompt.Error = "Verification code is incorrect or has expired."
+		renderStatus(w, http.StatusBadRequest, "signin-totp", prompt)
 		return
 	case err != nil:
 		readError(w, r, "verify TOTP", err)
@@ -193,8 +226,12 @@ func (p *portal) submitTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Try signing in again shortly", http.StatusTooManyRequests)
 		return
 	}
+	p.redirectAfterFactor(w, r, token, pending.destination)
+}
+
+func (p *portal) redirectAfterFactor(w http.ResponseWriter, r *http.Request, token, destination string) {
 	http.SetCookie(w, p.browserCookie(token, int(browserSessionTTL/time.Second)))
-	http.Redirect(w, r, pending.destination, http.StatusSeeOther)
+	http.Redirect(w, r, destination, http.StatusSeeOther)
 }
 
 var errIncorrectTOTP = errors.New("incorrect verification code")

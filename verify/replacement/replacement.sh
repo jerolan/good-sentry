@@ -31,7 +31,7 @@ cleanup() {
     bash "$reference" stop "$run" || { (( status != 0 )) || status=1; }
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password"
+  rm -f -- "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture"
   rmdir -- "$scratch"
   exit "$status"
 }
@@ -55,22 +55,30 @@ db_container="$(compose ps -q postgres)"
 
 openssl rand -hex 24 > "$scratch/mfa-password"
 openssl rand -hex 24 > "$scratch/deploy-member-password"
-python3 - "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" <<'PYSETUP' | compose exec -T web ./manage.py shell >/dev/null
+python3 - "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" <<'PYSETUP' | compose exec -T web ./manage.py shell >/dev/null
+import json
+from base64 import b32encode
 from pathlib import Path
+from secrets import token_bytes, token_hex
 import sys
 
 password = Path(sys.argv[1]).read_text().strip()
 print("from django.contrib.auth import get_user_model")
 print("from allauth.mfa.models import Authenticator")
 print("from allauth.account.models import EmailAddress")
-from base64 import b32encode
-from secrets import token_bytes
-
 seed = b32encode(token_bytes(20)).decode()
 Path(sys.argv[2]).write_text(seed)
 print("user = get_user_model().objects.create_user('scoped-mfa@example.com', " + repr(password) + ")")
 print("Authenticator.objects.create(user=user, type='totp', data={'secret': " + repr(seed) + "})")
 print("EmailAddress.objects.create(user=user, email='scoped-mfa-alias@example.com', verified=True)")
+recovery = {"email": "scoped-recovery@example.com", "password": token_hex(24),
+            "codes": [token_hex(8) for _ in range(3)]}
+Path(sys.argv[4]).write_text(json.dumps(recovery))
+print(f"recovery_user = get_user_model().objects.create_user({recovery['email']!r}, {recovery['password']!r})")
+print("Authenticator.objects.create(user=recovery_user, type='totp', data={'secret': "
+      + repr(b32encode(token_bytes(20)).decode()) + "})")
+print("Authenticator.objects.create(user=recovery_user, type='recovery_codes', data={'migrated_codes': "
+      + repr(recovery["codes"]) + "})")
 member_password = Path(sys.argv[3]).read_text().strip()
 print("release_member = get_user_model().objects.create_user('deployment-member@example.com', " + repr(member_password) + ")")
 print("""

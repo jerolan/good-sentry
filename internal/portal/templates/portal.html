@@ -13,6 +13,7 @@
           <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
           <h1 id="signin-heading">Sign in</h1>
           {{if .PasswordChanged}}<p role="status">Your password changed. Sign in with your new password.</p>{{end}}
+          {{if .BackupCodeUsed}}<p role="status">The backup code was used. Sign in with another code or your authenticator app.</p>{{end}}
           <form action="/login" method="post" class="signin-form">
             {{if .ResumeEmailConfirmation}}<input type="hidden" name="resume_email_confirmation" value="yes">{{end}}
             <label for="identity">Email or operator name</label>
