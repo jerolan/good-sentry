@@ -639,3 +639,23 @@ dd {
 .profile-name-error {
   color:#9a2030
 }
+
+.profile-name-form .profile-zone-hint {
+  margin:0
+}
+.profile-zone-control {
+  display:flex;
+  flex-wrap:wrap;
+  gap:.65rem
+}
+.profile-zone-control input {
+  flex:1 1 13rem
+}
+.profile-clear-button {
+  border-color:#cbd5e1;
+  background:#fff;
+  color:#405672
+}
+.profile-clear-button:hover {
+  background:#f4f6f9
+}

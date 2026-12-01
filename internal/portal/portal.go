@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -109,6 +110,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET /api/0/users/{user}/{$}", p.accountProfileAPI)
 		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
 		mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))
+		mux.Handle("POST "+accountProfileTimeZonePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTimeZone), true)))
+		mux.HandleFunc("GET /account-profile-time-zone.js", serveAccountProfileTimeZoneScript)
 		mux.Handle("PUT /api/0/users/{user}/{$}", crossOrigin.Handler(http.HandlerFunc(p.updateAccountProfileAPI)))
 		operator.HandleFunc("GET "+accountTokenPortalPath, p.accountTokensPage)
 		operator.HandleFunc("GET "+accountTokenPortalPath+"/{token}", p.accountTokenValuePage)
@@ -705,6 +708,13 @@ func positiveID(raw string) int64 {
 		return 0
 	}
 	return id
+}
+
+func setPortalScriptPolicy(w http.ResponseWriter, body []byte) string {
+	digest := sha256.Sum256(body)
+	integrity := "sha256-" + base64.StdEncoding.EncodeToString(digest[:])
+	w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy+"; script-src '"+integrity+"'")
+	return integrity
 }
 
 func render(w http.ResponseWriter, name string, data any) {

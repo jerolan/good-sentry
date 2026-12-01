@@ -1365,6 +1365,7 @@
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title>Profile · GoodSentry</title>
       <link rel="stylesheet" href="/app.css">
+      <script src="/account-profile-time-zone.js" integrity="{{.Integrity}}" defer></script>
     </head>
     <body>
       <div class="layout">
@@ -1391,11 +1392,28 @@
             <section class="card create-card">
               <form class="project-create-form profile-name-form" action="/profile" method="post">
                 <label for="profile-name">Name</label>
-                <input id="profile-name" type="text" name="name" maxlength="255" autocomplete="name" value="{{.Name}}"{{if .Error}} aria-invalid="true" aria-describedby="profile-name-error" autofocus{{end}}>
-                {{if .Error}}<p id="profile-name-error" class="profile-name-error" role="alert">{{.Error}}</p>{{end}}
+                <input id="profile-name" type="text" name="name" maxlength="255" autocomplete="name" value="{{.Name}}"{{if .NameError}} aria-invalid="true" aria-describedby="profile-name-error" autofocus{{end}}>
+                {{if .NameError}}<p id="profile-name-error" class="profile-name-error" role="alert">{{.NameError}}</p>{{end}}
                 <button type="submit">Save name</button>
               </form>
-              {{if .Saved}}<p role="status">Name saved.</p>{{end}}
+              {{if eq .Saved "name"}}<p role="status">Name saved.</p>{{end}}
+            </section>
+            <section class="card create-card">
+              <form class="project-create-form profile-name-form" action="/profile/time-zone" method="post">
+                <label for="profile-time-zone">Time zone</label>
+                <p id="profile-browser-time-zone" class="muted profile-zone-hint" hidden></p>
+                <div class="profile-zone-control">
+                  <input id="profile-time-zone" type="text" name="timezone" list="profile-time-zones" maxlength="255" autocomplete="off" value="{{.TimeZone}}"{{if .TimeZoneError}} aria-invalid="true" aria-describedby="profile-zone-error" autofocus{{end}}>
+                  <button id="profile-clear-time-zone" class="profile-clear-button" type="button" hidden>Clear time zone</button>
+                </div>
+                <datalist id="profile-time-zones">
+                  <option value="Default (UTC)"></option>
+                  {{if and .StoredTimeZone (ne .StoredTimeZone "Default (UTC)")}}<option value="{{.StoredTimeZone}}"></option>{{end}}
+                </datalist>
+                {{if .TimeZoneError}}<p id="profile-zone-error" class="profile-name-error" role="alert">{{.TimeZoneError}}</p>{{end}}
+                <button type="submit">Save time zone</button>
+              </form>
+              {{if eq .Saved "time-zone"}}<p role="status">Time zone saved.</p>{{end}}
             </section>
           </main>
         </div>

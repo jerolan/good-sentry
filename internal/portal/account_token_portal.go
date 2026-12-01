@@ -1,9 +1,7 @@
 package portal
 
 import (
-	"crypto/sha256"
 	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -80,7 +78,7 @@ func (p *portal) accountTokenValuePage(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "read selected account token", err)
 		return
 	}
-	integrity := setAccountTokenScriptPolicy(w)
+	integrity := setPortalScriptPolicy(w, accountTokenActionsScript)
 	render(w, "account-tokens", accountTokenPortalPage{Selected: &token, Integrity: integrity})
 }
 
@@ -130,13 +128,6 @@ func accountTokenPortalLink(cursor *catalogCursor[time.Time], limit int) string 
 		"limit":  {strconv.Itoa(limit)},
 	}
 	return accountTokenPortalPath + "?" + query.Encode()
-}
-
-func setAccountTokenScriptPolicy(w http.ResponseWriter) string {
-	digest := sha256.Sum256(accountTokenActionsScript)
-	integrity := "sha256-" + base64.StdEncoding.EncodeToString(digest[:])
-	w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy+"; script-src '"+integrity+"'")
-	return integrity
 }
 
 func serveAccountTokenActionsScript(w http.ResponseWriter, _ *http.Request) {

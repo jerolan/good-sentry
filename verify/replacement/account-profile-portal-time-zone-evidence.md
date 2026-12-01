@@ -1,0 +1,9 @@
+# Set the signed-in account time zone in the portal
+
+Chromium on GlitchTip v7.0.0 displayed the browser's time zone, rejected an invalid choice, and saved an IANA time zone with the keyboard. Choosing Default (UTC) stored an empty preference. The previous GoodSentry build `7cdd33a0` displayed the Name form without a time zone control. [Pinned profile controls](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/v7.0.0/src/app/profile/preferences/preferences.component.html) · [Pinned save behavior](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/v7.0.0/src/app/profile/preferences/preferences.component.ts)
+
+GoodSentry displays the saved or default zone alongside the browser's local zone. It offers zone suggestions through the browser and validates selections using the embedded IANA data. Clear time zone selects Default (UTC) for the next save. The time zone form changes only that preference for the signed-in account. Chromium checked invalid selection feedback, keyboard save, reset and reload, account isolation, and layout at 320, 768, 1024, and 1440 pixels.
+
+The browser replay wrote different zones on the two services and read the last value through GlitchTip after switching back. The same PostgreSQL container, public URL and SDK DSN stayed in use. The name, other stored preferences, second account and token digests stayed stable on GoodSentry. The reference form's documented preservation of visible preferences was checked before the replay restored REST-only options for the handoff. The screenshot uses a fictional profile and conveys no credential values.
+
+Go tests, native smoke and the full shared replacement passed. The full candidate image digest was `sha256:557a6f42f6ad0fd7a30746255cb46c09059810c8b32a160aadfa5472244c15b3`. The focused Chromium candidate image digest was `sha256:3e18eba4f6616ae1bba7551c5a5925652ec37b82690f98db906c2bbcadc4f7be`.

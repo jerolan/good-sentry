@@ -69,6 +69,6 @@ func (p *portal) accountTokenCreateForm(w http.ResponseWriter, r *http.Request) 
 		status = http.StatusUnprocessableEntity
 	}
 	renderStatus(w, status, "account-tokens", accountTokenPortalPage{
-		Form: &form, Integrity: setAccountTokenScriptPolicy(w),
+		Form: &form, Integrity: setPortalScriptPolicy(w, accountTokenActionsScript),
 	})
 }

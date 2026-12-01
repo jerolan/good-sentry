@@ -5677,6 +5677,38 @@ def verify_account_profile_portal_name(state, phase):
     print(f"Profile Name form in {phase} preserved account options, identities and credentials.")
 
 
+
+def verify_account_profile_portal_time_zone(state, phase):
+    profile = "/profile"
+    form = profile + "/time-zone"
+    api = "/api/0/users/me/"
+    if phase == "reference":
+        state["account_profile_portal_time_zone"] = seed_account_profile_details("profile-zone")
+    fixture = state["account_profile_portal_time_zone"]
+    owner = sign_in_for_account_token_catalog(fixture["first"], phase)
+    other = sign_in_for_account_token_catalog(fixture["second"], phase)
+    if phase == "reference":
+        fixture["expected"] = [account_profile_snapshot(account.document(api)) for account in (owner, other)]
+
+    def verify_profiles():
+        assert [account_profile_snapshot(account.document(api)) for account in (owner, other)] == fixture["expected"]
+
+    verify_profiles()
+    if phase == "candidate":
+        _, page = owner.request(profile)
+        assert 'name="timezone"' in page and "Save time zone" in page
+        assert fixture["expected"][0]["options"]["timezone"] in page
+        _, invalid = owner.request(form, 422, method="POST", form={"timezone": "Invalid zone"})
+        assert "Select a valid time zone" in invalid
+        verify_profiles()
+        for label, value in (("Default (UTC)", ""), ("Europe/Paris", "Europe/Paris")):
+            _, result = owner.request(form, method="POST", form={"timezone": label})
+            assert f'value="{label}"' in result and "Time zone saved." in result
+            fixture["expected"][0]["options"]["timezone"] = value
+            verify_profiles()
+    print(f"Profile time zone in {phase} preserved both account profiles.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5799,6 +5831,7 @@ if phase == "reference":
     verify_account_profile_details(state, "reference")
     verify_account_profile_update(state, "reference")
     verify_account_profile_portal_name(state, "reference")
+    verify_account_profile_portal_time_zone(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5903,6 +5936,7 @@ elif phase == "candidate":
     verify_account_profile_details(state, "candidate")
     verify_account_profile_update(state, "candidate")
     verify_account_profile_portal_name(state, "candidate")
+    verify_account_profile_portal_time_zone(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5997,6 +6031,7 @@ elif phase == "return":
     verify_account_profile_details(state, "return")
     verify_account_profile_update(state, "return")
     verify_account_profile_portal_name(state, "return")
+    verify_account_profile_portal_time_zone(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
