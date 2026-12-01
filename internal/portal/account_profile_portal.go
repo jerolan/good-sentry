@@ -47,6 +47,7 @@ type accountProfilePageData struct {
 	EmailAddError     string
 	EmailInputInvalid bool
 	EmailResendError  string
+	PrimaryEmail      string
 }
 
 func (p *portal) accountProfilePage(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +131,7 @@ func (p *portal) updateAccountProfileTimeZone(w http.ResponseWriter, r *http.Req
 func (p *portal) renderAccountProfilePage(w http.ResponseWriter, r *http.Request, accountID int64, status int, page accountProfilePageData) {
 	var name, zone, theme string
 	err := p.db.QueryRow(r.Context(), `
-		SELECT name, COALESCE(options ->> 'timezone', ''), `+accountProfileThemeSQL+`, `+accountEmailDocumentSQL+`
+		SELECT name, COALESCE(options ->> 'timezone', ''), `+accountProfileThemeSQL+`, `+accountEmailPortalDocumentSQL+`
 		FROM users_user u WHERE id = $1`, accountID,
 	).Scan(&name, &zone, &theme, &page.Addresses)
 	if err != nil {
@@ -148,6 +149,9 @@ func (p *portal) renderAccountProfilePage(w http.ResponseWriter, r *http.Request
 	}
 	page.StoredTimeZone = zone
 	page.Theme = usableAccountTheme(theme)
+	if len(page.Addresses) > 0 && page.Addresses[0].IsPrimary {
+		page.PrimaryEmail = page.Addresses[0].Email
+	}
 	page.Integrity = setPortalScriptPolicy(w, accountProfileTimeZoneScript)
 	renderStatus(w, status, "account-profile", page)
 }

@@ -1468,6 +1468,9 @@
                 <h2 id="profile-email-heading">Email addresses</h2>
               </div>
               {{if eq .Saved "email-added"}}<p class="profile-email-status" role="status">Email address added.</p>{{end}}
+              {{if and (eq .Saved "email-primary") .PrimaryEmail}}
+                <p class="profile-email-status" role="status">{{.PrimaryEmail}} is now your primary email address.</p>
+              {{end}}
               {{if eq .Saved "email-removed"}}<p class="profile-email-status" role="status">Email address removed.</p>{{end}}
               {{if eq .Saved "email-resend-sent"}}<p class="profile-email-status" role="status">Confirmation email sent.</p>{{end}}
               {{if eq .Saved "email-resend-disabled"}}<p class="profile-email-status" role="status">Email delivery is disabled.</p>{{end}}
@@ -1498,7 +1501,12 @@
                       {{if not .IsPrimary}}
                         <details class="profile-email-actions">
                           <summary aria-label="Actions for {{.Email}}">Actions</summary>
-                          {{if not .IsVerified}}
+                          {{if .IsVerified}}
+                            <form action="/profile/emails/primary" method="post">
+                              <input type="hidden" name="email" value="{{.Email}}">
+                              <button type="submit">Make primary</button>
+                            </form>
+                          {{else}}
                             <form action="/profile/emails/resend" method="post">
                               <input type="hidden" name="email" value="{{.Email}}">
                               <button type="submit">Resend confirmation</button>

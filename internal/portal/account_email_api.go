@@ -2,6 +2,7 @@ package portal
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 )
@@ -12,22 +13,27 @@ type accountEmailAddress struct {
 	IsVerified bool   `json:"isVerified"`
 }
 
-const accountEmailDocumentSQL = `COALESCE((
+const accountEmailDocumentTemplateSQL = `COALESCE((
 	SELECT jsonb_agg(jsonb_build_object(
 		'email', e.email,
 		'isPrimary', e."primary",
 		'isVerified', e.verified
-	) ORDER BY e.email, e.id)
+	) ORDER BY %[1]s)
 	FROM (
 		SELECT id, email, "primary", verified
 		FROM account_emailaddress
 		WHERE user_id = u.id
-		ORDER BY email, id
+		ORDER BY %[1]s
 		LIMIT 200
 	) e
 ), '[]'::jsonb)`
 
-const accountEmailAddressesSQL = sharedAccountAPIAuthSQL + `
+var (
+	accountEmailDocumentSQL       = fmt.Sprintf(accountEmailDocumentTemplateSQL, "email, id")
+	accountEmailPortalDocumentSQL = fmt.Sprintf(accountEmailDocumentTemplateSQL, `"primary" DESC, email, id`)
+)
+
+var accountEmailAddressesSQL = sharedAccountAPIAuthSQL + `
 SELECT EXISTS (SELECT 1 FROM authenticated WHERE id IS NOT NULL),
 	(
 		SELECT ` + accountEmailDocumentSQL + `
