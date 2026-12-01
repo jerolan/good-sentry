@@ -5792,6 +5792,99 @@ def verify_account_email_addresses(state, phase, first, second):
 
 
 
+def verify_account_email_removal(state, phase, outsider=None):
+    path = "/api/0/users/me/emails/"
+    first = "remove-email-first@example.com"
+    second = "remove-email-second@bücher.de"
+    preserved = "remove-email-preserved@example.com"
+    primary = "email-removal-owner@example.com"
+    fixture_key = "account_email_removal"
+    stack = f"goodsentry-ref-{run.name.rsplit('.', 1)[-1].lower()}"
+    if phase == "reference":
+        owner, credentials = session_check.reference_signup(base, primary)
+        for email in (first, second, preserved):
+            assert owner.document(path, 201, method="POST", payload={"email": email}) == {
+                "email": email, "isPrimary": False, "isVerified": False,
+            }
+        token = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
+            "label": "Email removal proof", "scopes": ["event:read"],
+        })
+        subprocess.run(
+            ["docker", "exec", "-i", stack + "-web-1", "./manage.py", "shell"],
+            input=f"""from allauth.account.models import EmailAddress, EmailConfirmation
+from secrets import token_hex
+addresses = EmailAddress.objects.filter(user__email={primary!r}, primary=False)
+assert addresses.count() == 3
+addresses.filter(email={second!r}).update(verified=True)
+for address in addresses:
+    EmailConfirmation.objects.create(email_address=address, key=token_hex(16))
+""",
+            text=True, check=True, stdout=subprocess.DEVNULL, timeout=20,
+        )
+        state[fixture_key] = {"credentials": credentials, "rows": owner.document(path), "token": token["token"]}
+    else:
+        owner = sign_in_for_account_token_catalog(state[fixture_key], phase)
+
+    own_id = owner.document("/api/0/users/me/")["id"]
+    own_path = f"/api/0/users/{own_id}/emails/"
+    rows = state[fixture_key]["rows"]
+    public = session_check.Browser(base)
+
+    def remove(client, email, expected, target=path, headers=None):
+        _, response = client.request(target, expected, method="DELETE", payload={"email": email}, headers=headers)
+        if expected == 204:
+            assert response == ""
+
+    if outsider is not None:
+        outsider_rows = outsider.document(path)
+        foreign = next(row["email"] for row in outsider_rows if row["isPrimary"])
+        outsider_id = outsider.document("/api/0/users/me/")["id"]
+        remove(outsider, second, 404, own_path)
+        remove(owner, foreign, 404, f"/api/0/users/{outsider_id}/emails/")
+        assert outsider.document(path) == outsider_rows
+    public.request(path, 401 if phase == "candidate" else 403, method="DELETE", payload={"email": preserved})
+    remove(owner, primary, 404)
+    remove(owner, "missing-email-address@example.com", 404)
+    remove(owner, "not an email", 422)
+    owner.request(path, 422, method="DELETE", payload={})
+    remove(owner, preserved, 422, "/api/0/users/unknown/emails/")
+
+    if phase == "reference":
+        remove(owner, "Removal fixture <remove-email-first@EXAMPLE.COM>", 204)
+    elif phase == "candidate":
+        remove(owner, first, 404)
+        headers = release_bearer(state[fixture_key]["token"])
+        def concurrent_remove(_):
+            return session_check.Browser(base).request(
+                own_path, (204, 404), method="DELETE", payload={"email": "remove-email-second@XN--BCHER-KVA.DE"}, headers=headers,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            responses = list(workers.map(concurrent_remove, range(2)))
+        assert sorted(status for status, _ in responses) == [204, 404]
+        assert all(not body for status, body in responses if status == 204)
+    remove(owner, first, 404)
+    if phase != "reference":
+        remove(owner, second, 404)
+
+    removed = {first} if phase == "reference" else {first, second}
+    assert {row["email"]: row for row in owner.document(path)} == {
+        row["email"]: row for row in rows if row["email"] not in removed
+    }
+    confirmations = subprocess.check_output(
+        ["docker", "exec", stack + "-postgres-1", "psql", "-U", "postgres", "-d", "postgres",
+         "-v", "ON_ERROR_STOP=1", "-Atc", f"""
+        SELECT e.email FROM account_emailconfirmation c
+        JOIN account_emailaddress e ON e.id = c.email_address_id
+        JOIN users_user u ON u.id = e.user_id
+        WHERE u.email = '{primary}'
+        """],
+        text=True, timeout=10,
+    ).splitlines()
+    assert sorted(confirmations) == sorted({first, second, preserved} - removed)
+    print(f"REST email removal in {phase} preserved primary and unrelated addresses, history and account boundaries.")
+
+
 def verify_account_email_portal_list(client, expected):
     _, page = client.request("/profile")
     region = re.search(r'<section[^>]+aria-labelledby="profile-email-heading">(.*?)</section>', page, re.S)
@@ -5931,6 +6024,7 @@ if phase == "reference":
     verify_account_profile_portal_time_zone(state, "reference")
     profile_browsers = verify_account_profile_portal_theme(state, "reference")
     verify_account_email_addresses(state, "reference", *profile_browsers)
+    verify_account_email_removal(state, "reference", profile_browsers[1])
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -6038,6 +6132,7 @@ elif phase == "candidate":
     verify_account_profile_portal_time_zone(state, "candidate")
     profile_browsers = verify_account_profile_portal_theme(state, "candidate")
     verify_account_email_addresses(state, "candidate", *profile_browsers)
+    verify_account_email_removal(state, "candidate", profile_browsers[1])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6135,6 +6230,7 @@ elif phase == "return":
     verify_account_profile_portal_time_zone(state, "return")
     profile_browsers = verify_account_profile_portal_theme(state, "return")
     verify_account_email_addresses(state, "return", *profile_browsers)
+    verify_account_email_removal(state, "return", profile_browsers[1])
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
