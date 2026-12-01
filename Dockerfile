@@ -9,6 +9,8 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/goodsentry ./cmd/g
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /out/goodsentry /goodsentry
+COPY --from=build /src/internal/portal/passworddata/LICENSE /licenses/django-common-passwords.txt
+COPY --from=build /go/pkg/mod/github.com/pmezard/go-difflib@v1.0.0/LICENSE /licenses/go-difflib.txt
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/goodsentry"]

@@ -45,18 +45,19 @@ type browserSession struct {
 	expires time.Time
 }
 
-type loginAttempts struct {
+type attemptWindow struct {
 	count   int
 	expires time.Time
 }
 
 type sessionRegistry struct {
-	mu       sync.Mutex
-	sessions map[string]browserSession
-	attempts map[[sha256.Size]byte]loginAttempts
-	workers  chan struct{}
-	global   loginAttempts
-	sweepAt  time.Time
+	mu              sync.Mutex
+	sessions        map[string]browserSession
+	attempts        map[[sha256.Size]byte]attemptWindow
+	passwordChanges map[int64]attemptWindow
+	workers         chan struct{}
+	global          attemptWindow
+	sweepAt         time.Time
 }
 
 type browserSessionKey struct{}
@@ -73,9 +74,10 @@ func currentAccountID(ctx context.Context) int64 {
 
 func newSessionRegistry() *sessionRegistry {
 	return &sessionRegistry{
-		sessions: make(map[string]browserSession),
-		attempts: make(map[[sha256.Size]byte]loginAttempts),
-		workers:  make(chan struct{}, 3),
+		sessions:        make(map[string]browserSession),
+		attempts:        make(map[[sha256.Size]byte]attemptWindow),
+		passwordChanges: make(map[int64]attemptWindow),
+		workers:         make(chan struct{}, 3),
 	}
 }
 
@@ -83,21 +85,9 @@ func (s *sessionRegistry) allowLogin(identity [sha256.Size]byte, now time.Time) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if !now.Before(s.sweepAt) {
-		for key, attempt := range s.attempts {
-			if !now.Before(attempt.expires) {
-				delete(s.attempts, key)
-			}
-		}
-		for key, session := range s.sessions {
-			if !now.Before(session.expires) {
-				delete(s.sessions, key)
-			}
-		}
-		s.sweepAt = now.Add(time.Minute)
-	}
+	s.sweepExpired(now)
 	if !now.Before(s.global.expires) {
-		s.global = loginAttempts{expires: now.Add(time.Minute)}
+		s.global = attemptWindow{expires: now.Add(time.Minute)}
 	}
 	if s.global.count >= maxGlobalLoginAttempts {
 		return false
@@ -107,7 +97,7 @@ func (s *sessionRegistry) allowLogin(identity [sha256.Size]byte, now time.Time) 
 		return false
 	}
 	if !now.Before(attempt.expires) {
-		attempt = loginAttempts{expires: now.Add(loginAttemptWindow)}
+		attempt = attemptWindow{expires: now.Add(loginAttemptWindow)}
 	}
 	if attempt.count >= maxLoginAttempts {
 		return false
@@ -116,6 +106,46 @@ func (s *sessionRegistry) allowLogin(identity [sha256.Size]byte, now time.Time) 
 	s.attempts[identity] = attempt
 	s.global.count++
 	return true
+}
+
+func (s *sessionRegistry) allowPasswordChange(accountID int64, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepExpired(now)
+
+	const maxAttempts = 5
+	attempt := s.passwordChanges[accountID]
+	if !now.Before(attempt.expires) {
+		attempt = attemptWindow{expires: now.Add(time.Minute)}
+	}
+	if attempt.count >= maxAttempts {
+		return false
+	}
+	attempt.count++
+	s.passwordChanges[accountID] = attempt
+	return true
+}
+
+func (s *sessionRegistry) sweepExpired(now time.Time) {
+	if now.Before(s.sweepAt) {
+		return
+	}
+	for key, attempt := range s.attempts {
+		if !now.Before(attempt.expires) {
+			delete(s.attempts, key)
+		}
+	}
+	for accountID, attempt := range s.passwordChanges {
+		if !now.Before(attempt.expires) {
+			delete(s.passwordChanges, accountID)
+		}
+	}
+	for key, session := range s.sessions {
+		if !now.Before(session.expires) {
+			delete(s.sessions, key)
+		}
+	}
+	s.sweepAt = now.Add(time.Minute)
 }
 
 func (s *sessionRegistry) create(actor browserIdentity, identity [sha256.Size]byte, prior string, now time.Time) string {
@@ -140,6 +170,21 @@ func (s *sessionRegistry) get(token string, now time.Time) (browserSession, bool
 		return browserSession{}, false
 	}
 	return session, ok
+}
+
+func (s *sessionRegistry) rotatePassword(token string, previous browserIdentity, version [sha256.Size]byte, now time.Time) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	session, found := s.sessions[token]
+	if !found || session.browserIdentity != previous || !now.Before(session.expires) {
+		return ""
+	}
+	replacement := base64.RawURLEncoding.EncodeToString(randomBytes(32))
+	session.passwordVersion = version
+	delete(s.sessions, token)
+	s.sessions[replacement] = session
+	return replacement
 }
 
 func (s *sessionRegistry) remove(token string) {
@@ -202,31 +247,37 @@ func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password st
 		verifyReferencePassword(password, dummyPassword)
 		return browserIdentity{}, pgx.ErrNoRows
 	}
-	var matched browserIdentity
-	for _, candidate := range candidates {
-		if err := ctx.Err(); err != nil {
-			return browserIdentity{}, err
-		}
-		if !candidate.Canonical && len(candidates) > maxAliasLoginCandidates {
-			verifyReferencePassword(password, dummyPassword)
-			return browserIdentity{}, pgx.ErrNoRows
-		}
-		if !verifyReferencePassword(password, candidate.Password) {
-			continue
-		}
-		actor := browserIdentity{accountID: candidate.ID, passwordVersion: sha256.Sum256([]byte(candidate.Password))}
-		if candidate.Canonical {
-			return actor, nil
+	passwordForms := []string{password}
+	if normalized := trimAccountPassword(password); normalized != password && normalized != "" {
+		passwordForms = append(passwordForms, normalized)
+	}
+	for _, form := range passwordForms {
+		var matched browserIdentity
+		for _, candidate := range candidates {
+			if err := ctx.Err(); err != nil {
+				return browserIdentity{}, err
+			}
+			if !candidate.Canonical && len(candidates) > maxAliasLoginCandidates {
+				verifyReferencePassword(form, dummyPassword)
+				break
+			}
+			if !verifyReferencePassword(form, candidate.Password) {
+				continue
+			}
+			actor := browserIdentity{accountID: candidate.ID, passwordVersion: sha256.Sum256([]byte(candidate.Password))}
+			if candidate.Canonical {
+				return actor, nil
+			}
+			if matched.accountID != 0 {
+				return browserIdentity{}, pgx.ErrNoRows
+			}
+			matched = actor
 		}
 		if matched.accountID != 0 {
-			return browserIdentity{}, pgx.ErrNoRows
+			return matched, nil
 		}
-		matched = actor
 	}
-	if matched.accountID == 0 {
-		return browserIdentity{}, pgx.ErrNoRows
-	}
-	return matched, nil
+	return browserIdentity{}, pgx.ErrNoRows
 }
 
 func verifyReferencePassword(password, encoded string) bool {
@@ -307,7 +358,11 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign-in requires HTTPS", http.StatusForbidden)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	formLimit := int64(8192)
+	if p.sharedAccounts != nil {
+		formLimit = 3*(maxBrowserPasswordBytes+254) + 64
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
 	if r.ParseForm() != nil {
 		http.Error(w, "Invalid sign-in form", http.StatusBadRequest)
 		return
@@ -317,7 +372,7 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		user = strings.TrimSpace(user)
 	}
 	password := r.PostForm.Get("password")
-	if user == "" || len(user) > 254 || strings.ContainsRune(user, 0) || password == "" || len(password) > 4096 {
+	if user == "" || len(user) > 254 || strings.ContainsRune(user, 0) || password == "" || len(password) > maxBrowserPasswordBytes {
 		http.Error(w, "Invalid sign-in credentials", http.StatusUnauthorized)
 		return
 	}

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from quopri import decodestring
 import re
+from secrets import token_urlsafe
 import subprocess
 import sys
 import time
@@ -6639,6 +6640,70 @@ def verify_primary_email_resend(state, phase, reference_owner, api_owner, profil
     print(f"Primary confirmation resend in {phase} preserved address rows until redemption and kept account identity.")
 
 
+def verify_account_password_change(state, phase, owner, credentials, other):
+    profile = "/api/0/users/me/"
+    tokens = "/api/0/api-tokens/"
+    action = "/_allauth/browser/v1/account/password/change"
+    state_key = "existing_account_password_change"
+    observed = account_profile_snapshot(owner.document(profile))
+    outside = account_profile_snapshot(other.document(profile))
+    token = owner.document(tokens)[0]
+    assert observed["id"] != outside["id"]
+    if phase == "reference":
+        state[state_key] = {"profile": observed, "other": outside, "token": token}
+    fixture = state[state_key]
+    assert observed == fixture["profile"] and outside == fixture["other"]
+    assert token == fixture["token"]
+
+    public = session_check.Browser(base)
+    if phase != "candidate":
+        public.request(session_check.SESSION_API, 401)
+    bearer = release_bearer(token["token"])
+
+    if phase != "return":
+        previous = credentials["password"]
+        replacement = token_urlsafe(32)
+        fields = {"current_password": " " + previous + " ", "new_password": " " + replacement + " "}
+        for headers in ({}, bearer):
+            signed_out = public.document(action, 401, method="POST", payload=fields, headers=headers)
+            assert not signed_out["meta"]["is_authenticated"]
+            assert "login" in {flow["id"] for flow in signed_out["data"]["flows"]}
+        if phase == "candidate":
+            owner.request(action, 403, method="POST", payload=fields,
+                          headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+        wrong = owner.document(action, 400, method="POST",
+                               payload={**fields, "current_password": "ordinary-incorrect-password"})
+        assert [(issue["param"], issue["code"]) for issue in wrong["errors"]] == [
+            ("current_password", "enter_current_password"),
+        ]
+        missing = owner.document(action, 400, method="POST", payload={})
+        assert [(issue["param"], issue["code"]) for issue in missing["errors"]] == [
+            ("current_password", "required"), ("new_password", "required"),
+        ]
+
+        cookie_name = "goodsentry_session" if phase == "candidate" else "sessionid"
+        prior = next(cookie.value for cookie in owner.cookies if cookie.name == cookie_name)
+        done = owner.document(action, method="POST", payload=fields)
+        new_cookie = next(cookie.value for cookie in owner.cookies if cookie.name == cookie_name)
+        assert prior != new_cookie
+        assert done["status"] == 200 and done["meta"]["is_authenticated"]
+        user = done["data"]["user"]
+        assert str(user["id"]) == observed["id"] and user["email"] == observed["email"]
+        assert user["has_usable_password"] is True
+        assert any(method["method"] == "password" and isinstance(method["at"], (float, int))
+                   for method in done["data"]["methods"])
+
+        credentials["password"] = replacement
+        if phase == "candidate":
+            public.request("/login", 401, method="POST", form={"identity": credentials["email"], "password": previous})
+
+    assert account_profile_snapshot(owner.document(profile)) == observed
+    assert account_profile_snapshot(other.document(profile)) == outside
+    assert owner.document(tokens) == [token]
+    assert account_profile_snapshot(public.document(profile, headers=bearer)) == observed
+    print(f"Password change in {phase} preserved account identity, profile, API token and the other account.")
+
+
 def verify_registered_email_signin(state, phase, owner, observer, credentials):
     profile = "/api/0/users/me/"
     emails = profile + "emails/"
@@ -7008,6 +7073,10 @@ if phase == "reference":
         state["account_profile_portal_time_zone"]["second"]["credentials"],
     )
     verify_primary_email_resend(state, "reference", profile_edit_other, *profile_browsers, profile_details[0])
+    verify_account_password_change(
+        state, "reference", profile_details[0],
+        state["account_profile_details"]["first"]["credentials"], profile_details[1],
+    )
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -7136,6 +7205,10 @@ elif phase == "candidate":
         state["account_profile_portal_time_zone"]["second"]["credentials"],
     )
     verify_primary_email_resend(state, "candidate", profile_edit_other, *profile_browsers, profile_details[0])
+    verify_account_password_change(
+        state, "candidate", profile_details[0],
+        state["account_profile_details"]["first"]["credentials"], profile_details[1],
+    )
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -7256,6 +7329,10 @@ elif phase == "return":
         state["account_profile_portal_time_zone"]["second"]["credentials"],
     )
     verify_primary_email_resend(state, "return", profile_edit_other, *profile_browsers, profile_details[0])
+    verify_account_password_change(
+        state, "return", profile_details[0],
+        state["account_profile_details"]["first"]["credentials"], profile_details[1],
+    )
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

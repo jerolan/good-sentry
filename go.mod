@@ -6,6 +6,7 @@ require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/klauspost/compress v1.20.5
+	github.com/pmezard/go-difflib v1.0.0
 	golang.org/x/net v0.62.0
 	golang.org/x/text v0.43.0
 )

@@ -21,12 +21,8 @@ const emailVerificationPath = "/_allauth/browser/v1/auth/email/verify"
 const emailConfirmationMaxAge = 3 * 24 * time.Hour
 const emailConfirmationAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
-const emailVerificationUserSQL = `jsonb_build_object(
-	'id', u.id::text, 'display', u.email, 'email', u.email, 'has_usable_password', left(u.password, 1) <> '!'
-)`
-
 const inspectEmailVerificationSQL = `
-SELECT e.email, ` + emailVerificationUserSQL + `,
+SELECT e.email, ` + accountAuthenticationUserSQL + `,
 	EXISTS (SELECT 1 FROM account_emailaddress existing WHERE existing.email = e.email AND existing.verified)
 FROM account_emailaddress e JOIN users_user u ON u.id = e.user_id
 WHERE e.id = $1 AND NOT e.verified`
@@ -39,7 +35,7 @@ verified AS (
 	RETURNING id
 )
 SELECT EXISTS (SELECT 1 FROM verified),
-	(SELECT ` + emailVerificationUserSQL + ` FROM current_account a JOIN users_user u ON u.id = a.id)`
+	(SELECT ` + accountAuthenticationUserSQL + ` FROM current_account a JOIN users_user u ON u.id = a.id)`
 
 func (p *portal) inspectEmailVerification(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
@@ -97,25 +93,7 @@ func (p *portal) verifyEmail(w http.ResponseWriter, r *http.Request) {
 		writeEmailVerificationError(w, "invalid_or_expired_key", "Invalid or expired key.")
 		return
 	}
-	if user == nil {
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": http.StatusUnauthorized,
-			"data":   map[string]any{"flows": []map[string]string{{"id": "login"}}},
-			"meta":   map[string]bool{"is_authenticated": false},
-		})
-		return
-	}
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status": http.StatusOK,
-		"data": map[string]any{
-			"user": user,
-			"methods": []map[string]any{
-				{"method": "password", "at": session.expires.Add(-browserSessionTTL).Unix()},
-			},
-		},
-		"meta": map[string]bool{"is_authenticated": true},
-	})
+	writeAccountAuthentication(w, user, session)
 }
 
 func (p *portal) applyEmailVerification(ctx context.Context, session browserSession, id int64, requireSession bool) (bool, json.RawMessage, error) {
@@ -181,11 +159,7 @@ func (p *portal) emailConfirmationSignature(value string) []byte {
 }
 
 func writeEmailVerificationError(w http.ResponseWriter, code, message string) {
-	w.WriteHeader(http.StatusBadRequest)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status": http.StatusBadRequest,
-		"errors": []map[string]string{{"code": code, "message": message, "param": "key"}},
-	})
+	writeAccountFieldErrors(w, accountFieldError{code, message, "key"})
 }
 
 func writeEmailVerificationFailure(w http.ResponseWriter, r *http.Request) {

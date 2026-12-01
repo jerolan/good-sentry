@@ -115,6 +115,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.accountEmailSMTP = accountEmail.SMTP
 		mux.HandleFunc("GET "+emailVerificationPath, p.inspectEmailVerification)
 		mux.Handle("POST "+emailVerificationPath, crossOrigin.Handler(http.HandlerFunc(p.verifyEmail)))
+		mux.Handle("POST "+accountPasswordChangePath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountPasswordAPI)))
 		mux.HandleFunc("GET "+accountProfileEmailConfirmationPath+"/{key}/{$}", p.showAccountEmailConfirmation)
 		mux.HandleFunc("GET "+accountProfileEmailConfirmationPath, p.showAccountEmailConfirmation)
 		mux.Handle("POST "+accountProfileEmailConfirmationPath, crossOrigin.Handler(http.HandlerFunc(p.confirmAccountProfileEmail)))
