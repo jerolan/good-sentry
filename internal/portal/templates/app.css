@@ -691,3 +691,18 @@ dd {
   background:#e6f5ef;
   border-color:#078875
 }
+
+.profile-email-row {
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:.25rem .9rem;
+  overflow-wrap:anywhere;
+  padding:14px 18px
+}
+.profile-email-flags {
+  display:flex;
+  flex-wrap:wrap;
+  gap:.6rem;
+  font-size:12px
+}

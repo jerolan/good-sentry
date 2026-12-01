@@ -1428,6 +1428,26 @@
                 </fieldset>
               </form>
             </section>
+            <section class="card" aria-labelledby="profile-email-heading">
+              <div class="card-heading">
+                <h2 id="profile-email-heading">Email addresses</h2>
+              </div>
+              {{if .Addresses}}
+                <ul class="item-list">
+                  {{range .Addresses}}
+                    <li class="profile-email-row">
+                      <strong>{{.Email}}</strong>
+                      <span class="profile-email-flags muted">
+                        {{if .IsPrimary}}<span>Primary</span>{{end}}
+                        {{if .IsVerified}}<span>Verified</span>{{else}}<span>Unverified</span>{{end}}
+                      </span>
+                    </li>
+                  {{end}}
+                </ul>
+              {{else}}
+                <p class="empty">No registered email addresses</p>
+              {{end}}
+            </section>
           </main>
         </div>
       </div>

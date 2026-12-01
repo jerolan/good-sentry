@@ -6,25 +6,33 @@ import (
 	"net/http"
 )
 
+type accountEmailAddress struct {
+	Email      string `json:"email"`
+	IsPrimary  bool   `json:"isPrimary"`
+	IsVerified bool   `json:"isVerified"`
+}
+
+const accountEmailDocumentSQL = `COALESCE((
+	SELECT jsonb_agg(jsonb_build_object(
+		'email', e.email,
+		'isPrimary', e."primary",
+		'isVerified', e.verified
+	) ORDER BY e.email, e.id)
+	FROM (
+		SELECT id, email, "primary", verified
+		FROM account_emailaddress
+		WHERE user_id = u.id
+		ORDER BY email, id
+		LIMIT 200
+	) e
+), '[]'::jsonb)`
+
 const accountEmailAddressesSQL = sharedAccountAPIAuthSQL + `
 SELECT EXISTS (SELECT 1 FROM authenticated WHERE id IS NOT NULL),
 	(
-		SELECT COALESCE((
-			SELECT jsonb_agg(jsonb_build_object(
-				'email', e.email,
-				'isPrimary', e."primary",
-				'isVerified', e.verified
-			) ORDER BY e.email, e.id)
-			FROM (
-				SELECT id, email, "primary", verified
-				FROM account_emailaddress
-				WHERE user_id = a.id
-				ORDER BY email, id
-				LIMIT 200
-			) e
-		), '[]'::jsonb)
-		FROM authenticated a
-		WHERE a.id IS NOT NULL AND $5::boolean AND ($4::bigint IS NULL OR a.id = $4)
+		SELECT ` + accountEmailDocumentSQL + `
+		FROM authenticated a JOIN users_user u ON u.id = a.id
+		WHERE $5::boolean AND ($4::bigint IS NULL OR a.id = $4)
 	)`
 
 func (p *portal) accountEmailAddressesAPI(w http.ResponseWriter, r *http.Request) {

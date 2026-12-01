@@ -40,6 +40,7 @@ type accountProfilePageData struct {
 	ThemeError     string
 	Saved          string
 	Integrity      string
+	Addresses      []accountEmailAddress
 }
 
 func (p *portal) accountProfilePage(w http.ResponseWriter, r *http.Request) {
@@ -122,9 +123,9 @@ func (p *portal) updateAccountProfileTimeZone(w http.ResponseWriter, r *http.Req
 func (p *portal) renderAccountProfilePage(w http.ResponseWriter, r *http.Request, accountID int64, status int, page accountProfilePageData) {
 	var name, zone, theme string
 	err := p.db.QueryRow(r.Context(), `
-		SELECT name, COALESCE(options ->> 'timezone', ''), `+accountProfileThemeSQL+`
+		SELECT name, COALESCE(options ->> 'timezone', ''), `+accountProfileThemeSQL+`, `+accountEmailDocumentSQL+`
 		FROM users_user u WHERE id = $1`, accountID,
-	).Scan(&name, &zone, &theme)
+	).Scan(&name, &zone, &theme, &page.Addresses)
 	if err != nil {
 		readError(w, r, "read account profile", err)
 		return

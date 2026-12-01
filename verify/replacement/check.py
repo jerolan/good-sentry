@@ -5786,7 +5786,24 @@ def verify_account_email_addresses(state, phase, first, second):
     if phase == "candidate":
         with first.opener.open(base + path, timeout=5) as response:
             assert "no-store" in response.headers.get("Cache-Control", "")
+        verify_account_email_portal_list(first, first_expected)
+        verify_account_email_portal_list(second, second_expected)
     print(f"REST account email addresses in {phase} preserved address flags and authenticating-account isolation.")
+
+
+
+def verify_account_email_portal_list(client, expected):
+    _, page = client.request("/profile")
+    region = re.search(r'<section[^>]+aria-labelledby="profile-email-heading">(.*?)</section>', page, re.S)
+    assert region is not None, "Profile email address section is missing"
+    assert "Email addresses" in region[1]
+    rows = re.findall(r'<li class="profile-email-row">(.*?)</li>', region[1], re.S)
+    assert len(rows) == len(expected)
+    for row, address in zip(rows, expected):
+        assert html.escape(address["email"]) in row
+        assert ("Primary" in row) == address["isPrimary"]
+        status = "Verified" if address["isVerified"] else "Unverified"
+        assert f">{status}<" in row
 
 
 def assert_team_identities(observed, expected):
