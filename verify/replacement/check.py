@@ -5555,6 +5555,7 @@ def verify_account_profile_details(state, phase):
     public.request(path, 401, headers=invalid)
     assert first.document(path, headers=invalid) == first_doc
     print(f"REST account profile in {phase} preserved profile data and authenticating-account isolation.")
+    return first, second
 
 
 
@@ -6077,6 +6078,104 @@ with patch('django.core.signing.time.time', return_value=time() - 4 * 24 * 60 * 
         for key in keys.values():
             error_code(anonymous, {"key": key}, "invalid_or_expired_key")
     print(f"Delivered secondary email verification in {phase} preserved the primary and the signed-in identity.")
+
+
+def verify_primary_email_confirmation(state, phase, reference_owner, rest_owner, browser_owner, browser_credentials):
+    accounts = (reference_owner, rest_owner, browser_owner)
+    fixture_name = "primary_email_confirmation"
+    emails = "/api/0/users/me/emails/"
+    profile = "/api/0/users/me/"
+    verify = session_check.ACCOUNT_API + "/email/verify"
+    action = "/profile/confirm-email"
+    anonymous = session_check.Browser(base)
+    if phase != "candidate":
+        anonymous.request(session_check.SESSION_API, 401)
+    identities = [account.document(profile) for account in accounts]
+    account_ids = [identity["id"] for identity in identities]
+    addresses = [identity["email"] for identity in identities]
+    assert len(set(addresses)) == len(accounts)
+
+    def rows():
+        return [sorted(account.document(emails), key=lambda row: row["email"]) for account in accounts]
+
+    before = rows()
+
+    def with_verified(snapshot, index):
+        return [[{**row, "isVerified": True} if i == index and row["isPrimary"] else row
+                 for row in entries] for i, entries in enumerate(snapshot)]
+
+    for address, entries in zip(addresses, before):
+        primary, = (row for row in entries if row["isPrimary"])
+        assert primary["email"] == address
+
+    if phase == "reference":
+        keys = []
+        for account, address in zip(accounts, addresses):
+            started = datetime.now(timezone.utc).isoformat()
+            account.request(emails + "confirm/", 204, method="POST", payload={"email": address})
+            keys.append(reference_email_confirmation_key_since(started))
+        state[fixture_name] = {"keys": keys, "initial": before, "account_ids": account_ids}
+    fixture = state[fixture_name]
+    reference_key, rest_key, browser_key = fixture["keys"]
+    assert account_ids == fixture["account_ids"]
+    initial = fixture["initial"]
+    assert all(not next(row["isVerified"] for row in entries if row["isPrimary"]) for entries in initial)
+    reference_only = with_verified(initial, 0)
+    all_verified = with_verified(with_verified(reference_only, 1), 2)
+
+    def inspect(key, index):
+        response = anonymous.document(verify, headers={"X-Email-Verification-Key": key})
+        assert response["data"]["email"] == addresses[index]
+        assert str(response["data"]["user"]["id"]) == account_ids[index]
+        assert response["meta"]["is_authenticating"] is False
+
+    if phase == "reference":
+        inspect(reference_key, 0)
+        assert rows() == initial
+        confirmed = reference_owner.document(verify, method="POST", payload={"key": reference_key})
+        assert confirmed["meta"]["is_authenticated"] is True
+        assert str(confirmed["data"]["user"]["id"]) == account_ids[0]
+        assert rows() == reference_only
+
+    if phase == "candidate":
+        assert before == reference_only
+        inspect(rest_key, 1)
+        inspect(browser_key, 2)
+        assert rows() == before
+        anonymous.request(verify, 403, method="POST", payload={"key": rest_key},
+                          headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+        assert rows() == before
+        confirmed = anonymous.document(verify, 401, method="POST", payload={"key": rest_key})
+        assert confirmed["meta"]["is_authenticated"] is False
+        assert not list(anonymous.cookies)
+        anonymous.request(emails, 401)
+        assert rows() == with_verified(before, 1)
+
+        encoded = quote(browser_key, safe="")
+        try:
+            _, signin = anonymous.request(f"{action}/{encoded}/")
+        except AssertionError as error:
+            raise AssertionError(str(error).replace(encoded, "[redacted]").replace(browser_key, "[redacted]")) from None
+        assert 'name="resume_email_confirmation"' in signin
+        assert browser_key not in signin and encoded not in signin
+        form = {"identity": browser_credentials["email"], "password": browser_credentials["password"],
+                "resume_email_confirmation": "yes"}
+        _, resumed = anonymous.request("/login", method="POST", form=form)
+        assert "Confirm email address" in resumed
+        assert rows() == with_verified(before, 1)
+        _, confirmation = anonymous.request(action, method="POST", form={"key": browser_key})
+        assert "Email address verified." in confirmation
+        assert anonymous.document(profile)["id"] == account_ids[2]
+        assert rows() == all_verified
+
+    if phase == "return":
+        assert before == all_verified
+        for key in fixture["keys"]:
+            result = anonymous.document(verify, 400, method="POST", payload={"key": key})
+            assert result["errors"][0]["code"] == "invalid_or_expired_key"
+
+    assert [(account.document(profile)["id"], account.document(profile)["email"]) for account in accounts] == list(zip(account_ids, addresses))
+    print(f"Delivered primary email confirmation in {phase} preserved canonical identities and other address rows.")
 
 
 def verify_secondary_email_confirmation_portal(state, phase, owner, credentials):
@@ -6789,7 +6888,7 @@ if phase == "reference":
     verify_account_token_revocation(state, "reference")
     verify_account_token_portal_creation(state, "reference")
     verify_account_token_portal_revocation(state, "reference")
-    verify_account_profile_details(state, "reference")
+    profile_details = verify_account_profile_details(state, "reference")
     profile_edit_owner = verify_account_profile_update(state, "reference")
     profile_name_owner = verify_account_profile_portal_name(state, "reference")
     profile_zone_owner, profile_zone_other = verify_account_profile_portal_time_zone(state, "reference")
@@ -6811,6 +6910,10 @@ if phase == "reference":
     verify_primary_email_promotion(state, "reference", profile_zone_owner, profile_zone_other,
                                    state["account_profile_portal_time_zone"]["first"]["credentials"])
     verify_primary_email_promotion_portal(state, "reference", profile_edit_owner, profile_zone_other)
+    verify_primary_email_confirmation(
+        state, "reference", *profile_details, profile_zone_other,
+        state["account_profile_portal_time_zone"]["second"]["credentials"],
+    )
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -6912,7 +7015,7 @@ elif phase == "candidate":
     verify_account_token_portal(state)
     verify_account_token_portal_creation(state, "candidate")
     verify_account_token_portal_revocation(state, "candidate")
-    verify_account_profile_details(state, "candidate")
+    profile_details = verify_account_profile_details(state, "candidate")
     profile_edit_owner = verify_account_profile_update(state, "candidate")
     profile_name_owner = verify_account_profile_portal_name(state, "candidate")
     profile_zone_owner, profile_zone_other = verify_account_profile_portal_time_zone(state, "candidate")
@@ -6934,6 +7037,10 @@ elif phase == "candidate":
     verify_primary_email_promotion(state, "candidate", profile_zone_owner, profile_zone_other,
                                    state["account_profile_portal_time_zone"]["first"]["credentials"])
     verify_primary_email_promotion_portal(state, "candidate", profile_edit_owner, profile_zone_other)
+    verify_primary_email_confirmation(
+        state, "candidate", *profile_details, profile_zone_other,
+        state["account_profile_portal_time_zone"]["second"]["credentials"],
+    )
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -7025,7 +7132,7 @@ elif phase == "return":
     verify_account_token_revocation(state, "return")
     verify_account_token_portal_creation(state, "return")
     verify_account_token_portal_revocation(state, "return")
-    verify_account_profile_details(state, "return")
+    profile_details = verify_account_profile_details(state, "return")
     profile_edit_owner = verify_account_profile_update(state, "return")
     profile_name_owner = verify_account_profile_portal_name(
         state, "return", login_email=state["registered_email_signin"]["return_alias"],
@@ -7049,6 +7156,10 @@ elif phase == "return":
     verify_primary_email_promotion(state, "return", profile_zone_owner, profile_zone_other,
                                    state["account_profile_portal_time_zone"]["first"]["credentials"])
     verify_primary_email_promotion_portal(state, "return", profile_edit_owner, profile_zone_other)
+    verify_primary_email_confirmation(
+        state, "return", *profile_details, profile_zone_other,
+        state["account_profile_portal_time_zone"]["second"]["credentials"],
+    )
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

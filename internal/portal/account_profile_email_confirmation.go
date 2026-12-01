@@ -75,8 +75,8 @@ func (p *portal) confirmAccountProfileEmail(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	id := p.secondaryEmailConfirmationID(key, now)
-	verified, user, err := p.applySecondaryEmailVerification(r.Context(), session, id, true)
+	id := p.emailConfirmationID(key, now)
+	verified, user, err := p.applyEmailVerification(r.Context(), session, id, true)
 	result := "verified"
 	switch {
 	case verifiedEmailConflict(err):

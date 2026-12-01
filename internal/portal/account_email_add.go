@@ -83,7 +83,7 @@ func (p *portal) deliverSecondaryEmailConfirmation(ctx context.Context, addressI
 		return nil
 	}
 	confirmation := p.publicURL
-	confirmation.Path = accountProfileEmailConfirmationPath + "/" + p.signSecondaryEmailConfirmation(addressID, time.Now()) + "/"
+	confirmation.Path = accountProfileEmailConfirmationPath + "/" + p.signEmailConfirmation(addressID, time.Now()) + "/"
 	return p.accountEmailSMTP.sendConfirmation(ctx, email, confirmation.String())
 }
 
@@ -92,7 +92,7 @@ func writeAccountEmailDeliveryError(w http.ResponseWriter, r *http.Request) {
 	writeGlitchTipAPIError(w, http.StatusInternalServerError, "Email confirmation delivery failed")
 }
 
-func (p *portal) signSecondaryEmailConfirmation(id int64, now time.Time) string {
+func (p *portal) signEmailConfirmation(id int64, now time.Time) string {
 	var encodedTimestamp [11]byte
 	offset := len(encodedTimestamp) - 1
 	unix := now.Unix()

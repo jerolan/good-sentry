@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const secondaryEmailVerificationPath = "/_allauth/browser/v1/auth/email/verify"
+const emailVerificationPath = "/_allauth/browser/v1/auth/email/verify"
 const emailConfirmationMaxAge = 3 * 24 * time.Hour
 const emailConfirmationAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
@@ -25,25 +25,25 @@ const emailVerificationUserSQL = `jsonb_build_object(
 	'id', u.id::text, 'display', u.email, 'email', u.email, 'has_usable_password', left(u.password, 1) <> '!'
 )`
 
-const inspectSecondaryEmailVerificationSQL = `
+const inspectEmailVerificationSQL = `
 SELECT e.email, ` + emailVerificationUserSQL + `,
 	EXISTS (SELECT 1 FROM account_emailaddress existing WHERE existing.email = e.email AND existing.verified)
 FROM account_emailaddress e JOIN users_user u ON u.id = e.user_id
-WHERE e.id = $1 AND NOT e."primary" AND NOT e.verified`
+WHERE e.id = $1 AND NOT e.verified`
 
-const verifySecondaryEmailSQL = sharedAccountSessionSQL + `,
+const verifyEmailSQL = sharedAccountSessionSQL + `,
 verified AS (
 	UPDATE account_emailaddress SET verified = true
-	WHERE id = $3 AND NOT "primary" AND NOT verified
+	WHERE id = $3 AND NOT verified
 		AND (NOT $4::boolean OR EXISTS (SELECT 1 FROM current_account))
 	RETURNING id
 )
 SELECT EXISTS (SELECT 1 FROM verified),
 	(SELECT ` + emailVerificationUserSQL + ` FROM current_account a JOIN users_user u ON u.id = a.id)`
 
-func (p *portal) inspectSecondaryEmailVerification(w http.ResponseWriter, r *http.Request) {
+func (p *portal) inspectEmailVerification(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
-	id := p.secondaryEmailConfirmationID(r.Header.Get("X-Email-Verification-Key"), time.Now())
+	id := p.emailConfirmationID(r.Header.Get("X-Email-Verification-Key"), time.Now())
 	if id == 0 {
 		writeEmailVerificationError(w, "invalid_or_expired_key", "Invalid or expired key.")
 		return
@@ -52,7 +52,7 @@ func (p *portal) inspectSecondaryEmailVerification(w http.ResponseWriter, r *htt
 	var email string
 	var user json.RawMessage
 	var emailTaken bool
-	err := p.db.QueryRow(r.Context(), inspectSecondaryEmailVerificationSQL, id).Scan(&email, &user, &emailTaken)
+	err := p.db.QueryRow(r.Context(), inspectEmailVerificationSQL, id).Scan(&email, &user, &emailTaken)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		writeEmailVerificationError(w, "invalid_or_expired_key", "Invalid or expired key.")
@@ -69,7 +69,7 @@ func (p *portal) inspectSecondaryEmailVerification(w http.ResponseWriter, r *htt
 	}
 }
 
-func (p *portal) verifySecondaryEmail(w http.ResponseWriter, r *http.Request) {
+func (p *portal) verifyEmail(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	var key string
 	fields := readGlitchTipAPIFields(w, r, 16<<10)
@@ -78,13 +78,13 @@ func (p *portal) verifySecondaryEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	id := p.secondaryEmailConfirmationID(strings.TrimSpace(key), now)
+	id := p.emailConfirmationID(strings.TrimSpace(key), now)
 	if id == 0 {
 		writeEmailVerificationError(w, "invalid_or_expired_key", "Invalid or expired key.")
 		return
 	}
 	session, _ := p.sessions.get(sessionToken(r), now)
-	verified, user, err := p.applySecondaryEmailVerification(r.Context(), session, id, false)
+	verified, user, err := p.applyEmailVerification(r.Context(), session, id, false)
 	if err != nil {
 		if verifiedEmailConflict(err) {
 			writeEmailVerificationError(w, "email_taken", "This email address is already associated with another account.")
@@ -118,10 +118,10 @@ func (p *portal) verifySecondaryEmail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (p *portal) applySecondaryEmailVerification(ctx context.Context, session browserSession, id int64, requireSession bool) (bool, json.RawMessage, error) {
+func (p *portal) applyEmailVerification(ctx context.Context, session browserSession, id int64, requireSession bool) (bool, json.RawMessage, error) {
 	var verified bool
 	var user json.RawMessage
-	err := p.db.QueryRow(ctx, verifySecondaryEmailSQL, session.accountID,
+	err := p.db.QueryRow(ctx, verifyEmailSQL, session.accountID,
 		session.passwordVersion[:], id, requireSession).Scan(&verified, &user)
 	return verified, user, err
 }
@@ -132,7 +132,7 @@ func verifiedEmailConflict(err error) bool {
 }
 
 // Allauth signs the address ID with Django's timestamped account signer.
-func (p *portal) secondaryEmailConfirmationID(value string, now time.Time) int64 {
+func (p *portal) emailConfirmationID(value string, now time.Time) int64 {
 	if p.emailConfirmKey == nil || len(value) > 200 {
 		return 0
 	}
@@ -189,6 +189,6 @@ func writeEmailVerificationError(w http.ResponseWriter, code, message string) {
 }
 
 func writeEmailVerificationFailure(w http.ResponseWriter, r *http.Request) {
-	slog.ErrorContext(r.Context(), "secondary email verification database operation failed")
+	slog.ErrorContext(r.Context(), "account email verification database operation failed")
 	writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
 }
