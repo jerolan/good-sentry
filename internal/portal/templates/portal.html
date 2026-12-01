@@ -1469,6 +1469,9 @@
               </div>
               {{if eq .Saved "email-added"}}<p class="profile-email-status" role="status">Email address added.</p>{{end}}
               {{if eq .Saved "email-removed"}}<p class="profile-email-status" role="status">Email address removed.</p>{{end}}
+              {{if eq .Saved "email-resend-sent"}}<p class="profile-email-status" role="status">Confirmation email sent.</p>{{end}}
+              {{if eq .Saved "email-resend-disabled"}}<p class="profile-email-status" role="status">Email delivery is disabled.</p>{{end}}
+              {{if .EmailResendError}}<p class="profile-email-status profile-name-error" role="alert">{{.EmailResendError}}</p>{{end}}
               {{if eq .EmailConfirmation "verified"}}<p class="profile-email-status" role="status">Email address verified.</p>{{end}}
               {{if eq .EmailConfirmation "invalid"}}<p class="profile-email-status profile-name-error" role="alert">This email confirmation link is invalid or expired.</p>{{end}}
               {{if eq .EmailConfirmation "taken"}}<p class="profile-email-status profile-name-error" role="alert">This email address is associated with another account.</p>{{end}}
@@ -1495,6 +1498,12 @@
                       {{if not .IsPrimary}}
                         <details class="profile-email-actions">
                           <summary aria-label="Actions for {{.Email}}">Actions</summary>
+                          {{if not .IsVerified}}
+                            <form action="/profile/emails/resend" method="post">
+                              <input type="hidden" name="email" value="{{.Email}}">
+                              <button type="submit">Resend confirmation</button>
+                            </form>
+                          {{end}}
                           <form action="/profile/emails/remove" method="post">
                             <input type="hidden" name="email" value="{{.Email}}">
                             <button type="submit">Remove</button>

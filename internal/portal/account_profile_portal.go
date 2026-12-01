@@ -46,6 +46,7 @@ type accountProfilePageData struct {
 	NewEmailAddress   string
 	EmailAddError     string
 	EmailInputInvalid bool
+	EmailResendError  string
 }
 
 func (p *portal) accountProfilePage(w http.ResponseWriter, r *http.Request) {

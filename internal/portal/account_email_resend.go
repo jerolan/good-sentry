@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 )
@@ -10,6 +11,7 @@ SELECT EXISTS (SELECT 1 FROM authenticated WHERE id IS NOT NULL),
 	COALESCE((
 		SELECT e.id FROM account_emailaddress e JOIN authenticated a ON a.id = e.user_id
 		WHERE $4::boolean AND e.email = $5::varchar AND NOT e."primary"
+			AND (NOT $6::boolean OR NOT e.verified)
 	), 0)`
 
 func (p *portal) resendSecondaryEmailConfirmationAPI(w http.ResponseWriter, r *http.Request) {
@@ -23,10 +25,9 @@ func (p *portal) resendSecondaryEmailConfirmationAPI(w http.ResponseWriter, r *h
 	// The pinned route accepts the selector syntax and looks up the caller's address.
 	_, validTarget := accountProfileTarget(r.PathValue("user"))
 	email, validEmail := readAccountEmail(readGlitchTipAPIFields(w, r, 16<<10))
-	var authenticated bool
-	var addressID int64
-	err := p.db.QueryRow(r.Context(), resendSecondaryEmailSQL, session.accountID,
-		session.passwordVersion[:], bearer, validTarget && validEmail, email).Scan(&authenticated, &addressID)
+	authenticated, addressID, err := p.lookupSecondaryEmailConfirmation(
+		r.Context(), session, bearer, validTarget && validEmail, email, false,
+	)
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "account email confirmation address read failed")
@@ -52,4 +53,12 @@ func (p *portal) resendSecondaryEmailConfirmationAPI(w http.ResponseWriter, r *h
 	}
 	w.Header().Del("Content-Type")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (p *portal) lookupSecondaryEmailConfirmation(ctx context.Context, session browserSession, bearer string, valid bool, email string, pendingOnly bool) (bool, int64, error) {
+	var authenticated bool
+	var addressID int64
+	err := p.db.QueryRow(ctx, resendSecondaryEmailSQL, session.accountID, session.passwordVersion[:],
+		bearer, valid, email, pendingOnly).Scan(&authenticated, &addressID)
+	return authenticated, addressID, err
 }

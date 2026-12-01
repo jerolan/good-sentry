@@ -6364,6 +6364,84 @@ def verify_secondary_email_addition_portal(state, phase, owner, observer):
     print(f"Profile secondary email addition in {phase} preserved the primary and other account.")
 
 
+def verify_secondary_email_resend_portal(state, phase, owner, observer):
+    emails = "/api/0/users/me/emails/"
+    profile = "/profile"
+    browser_action = profile + "/emails/resend"
+    verify = session_check.ACCOUNT_API + "/email/verify"
+    reference_email = "profile-resend-in-reference@example.com"
+    candidate_email = "profile-resend-in-candidate@example.com"
+    rejected = "candidate-profile-resend-rejected@example.com"
+    fixture_name = "secondary_email_resend_portal"
+
+    def addresses(client):
+        return {row["email"]: row for row in client.document(emails)}
+
+    if phase == "reference":
+        delivered_account_email_key(owner, reference_email)
+        delivered_account_email_key(owner, candidate_email)
+        delivered_account_email_key(owner, rejected)
+        before = addresses(owner)
+        started = datetime.now(timezone.utc).isoformat()
+        owner.request(emails + "confirm/", 204, method="POST", payload={"email": reference_email})
+        state[fixture_name] = {"reference_key": reference_email_confirmation_key_since(started)}
+        assert addresses(owner) == before
+    fixture = state[fixture_name]
+    other_before = addresses(observer)
+    if phase == "candidate":
+        owner.document(verify, method="POST", payload={"key": fixture["reference_key"]})
+        before = addresses(owner)
+        _, page = owner.request(profile)
+        rows = re.findall(r'<li class="profile-email-row">(.*?)</li>', page, re.S)
+        pending_row = next(row for row in rows if candidate_email in row)
+        verified_row = next(row for row in rows if reference_email in row)
+        assert f'action="{browser_action}"' in pending_row and "Resend confirmation" in pending_row
+        assert "Resend confirmation" not in verified_row
+        primary = next(row for row in before.values() if row["isPrimary"])
+        assert "Resend confirmation" not in next(row for row in rows if primary["email"] in row)
+        outsider_email = observer.document("/api/0/users/me/")["email"]
+        accepted = {"email": candidate_email}
+        public = session_check.Browser(base)
+        count = len(captured_candidate_email())
+        public.request(browser_action, 401, method="POST", form=accepted)
+        public.request(browser_action, 401, method="POST", form=accepted, headers=candidate_authorization())
+        observer.request(browser_action, 404, method="POST", form=accepted)
+        owner.request(browser_action, 404, method="POST", form={"email": outsider_email})
+        owner.request(browser_action, 404, method="POST", form={"email": reference_email})
+        owner.request(browser_action, 404, method="POST", form={"email": primary["email"]})
+        owner.request(browser_action, 422, method="POST", form={"email": "invalid"})
+        owner.request(browser_action, 403, method="POST", form=accepted, headers={
+            "Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site",
+        })
+        assert len(captured_candidate_email()) == count
+        _, result = owner.request(browser_action, method="POST", form={"email": "profile-resend-in-candidate@EXAMPLE.COM"})
+        assert candidate_email in result and addresses(owner) == before
+        if candidate_relay_configured():
+            assert "Confirmation email sent." in result
+            _, failed = owner.request(browser_action, 500, method="POST", form={"email": rejected})
+            assert "Confirmation email could not be sent." in failed
+            messages = captured_candidate_email()
+            assert len(messages) == count + 1
+            message, = [item for item in messages if item["recipient"] == candidate_email]
+            key, = re.findall(re.escape(base) + r'/profile/confirm-email/([^/\s"<>]+)/', message["message"])
+            fixture["candidate_key"] = unquote(key)
+        else:
+            assert "Email delivery is disabled." in result
+            assert len(captured_candidate_email()) == count
+        assert addresses(owner) == before
+        assert candidate_email not in observer.request(profile)[1]
+    if phase == "return":
+        current = addresses(owner)
+        assert current[reference_email]["isVerified"]
+        assert not current[candidate_email]["isVerified"]
+        if "candidate_key" in fixture:
+            owner.document(verify, method="POST", payload={"key": fixture["candidate_key"]})
+            assert addresses(owner)[candidate_email]["isVerified"]
+        assert not addresses(owner)[rejected]["isVerified"]
+    assert addresses(observer) == other_before
+    print(f"Profile confirmation resend in {phase} preserved the pending states and account isolation.")
+
+
 def verify_account_email_portal_list(client, expected):
     _, page = client.request("/profile")
     region = re.search(r'<section[^>]+aria-labelledby="profile-email-heading">(.*?)</section>', page, re.S)
@@ -6511,6 +6589,7 @@ if phase == "reference":
     verify_secondary_email_addition(state, "reference", profile_name_owner, profile_browsers[1])
     verify_secondary_email_resend(state, "reference", profile_name_owner, profile_browsers[1])
     verify_secondary_email_addition_portal(state, "reference", profile_name_owner, profile_browsers[1])
+    verify_secondary_email_resend_portal(state, "reference", profile_name_owner, profile_browsers[1])
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -6626,6 +6705,7 @@ elif phase == "candidate":
     verify_secondary_email_addition(state, "candidate", profile_name_owner, profile_browsers[1])
     verify_secondary_email_resend(state, "candidate", profile_name_owner, profile_browsers[1])
     verify_secondary_email_addition_portal(state, "candidate", profile_name_owner, profile_browsers[1])
+    verify_secondary_email_resend_portal(state, "candidate", profile_name_owner, profile_browsers[1])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6731,6 +6811,7 @@ elif phase == "return":
     verify_secondary_email_addition(state, "return", profile_name_owner, profile_browsers[1])
     verify_secondary_email_resend(state, "return", profile_name_owner, profile_browsers[1])
     verify_secondary_email_addition_portal(state, "return", profile_name_owner, profile_browsers[1])
+    verify_secondary_email_resend_portal(state, "return", profile_name_owner, profile_browsers[1])
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
