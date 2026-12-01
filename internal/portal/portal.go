@@ -111,6 +111,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)
 		mux.Handle("POST "+totpSignInPath, crossOrigin.Handler(http.HandlerFunc(p.submitTOTPSignIn)))
 		mux.HandleFunc("GET "+accountAuthenticatorsPath, p.accountAuthenticators)
+		mux.HandleFunc("GET "+accountTOTPEnrollmentPath, p.inspectTOTPEnrollment)
+		mux.Handle("POST "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.activateAccountTOTP)))
 		if accountEmail.SigningSecret != "" {
 			key := sha256.Sum256([]byte("accountsigner" + accountEmail.SigningSecret))
 			p.emailConfirmKey = &key
@@ -284,12 +286,18 @@ func (p *portal) authenticate(next http.Handler, allowAccountWrite bool) http.Ha
 		session, present := p.sessions.get(token, time.Now())
 		if present && session.accountID != 0 {
 			active, err := p.sharedAccounts.browserAccountCurrent(r.Context(), session.browserIdentity)
+			if err == nil && !active {
+				if updated, ok := p.sessions.refreshAfterTOTPEnrollment(r.Context(), token, session.browserIdentity); ok {
+					session = updated
+					active, err = p.sharedAccounts.browserAccountCurrent(r.Context(), session.browserIdentity)
+				}
+			}
 			if err != nil {
 				readError(w, r, "read account", err)
 				return
 			}
 			if !active {
-				p.sessions.remove(token)
+				p.sessions.discardStaleAccountSession(token, session.browserIdentity)
 				present = false
 			} else if !allowAccountWrite && r.Method != http.MethodGet && r.Method != http.MethodHead {
 				http.Error(w, "This account has read access", http.StatusForbidden)

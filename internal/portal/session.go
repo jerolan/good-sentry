@@ -57,6 +57,8 @@ type sessionRegistry struct {
 	attempts         map[[sha256.Size]byte]attemptWindow
 	passwordChanges  map[int64]attemptWindow
 	totpChallenges   map[string]totpChallenge
+	totpPreviews     map[string]string
+	totpEnrollments  map[int64]chan struct{}
 	totpAttempts     map[int64]attemptWindow
 	workers          chan struct{}
 	global           attemptWindow
@@ -81,6 +83,8 @@ func newSessionRegistry() *sessionRegistry {
 		attempts:        make(map[[sha256.Size]byte]attemptWindow),
 		passwordChanges: make(map[int64]attemptWindow),
 		totpChallenges:  make(map[string]totpChallenge),
+		totpPreviews:    make(map[string]string),
+		totpEnrollments: make(map[int64]chan struct{}),
 		totpAttempts:    make(map[int64]attemptWindow),
 		workers:         make(chan struct{}, 3),
 	}
@@ -147,7 +151,7 @@ func (s *sessionRegistry) sweepExpired(now time.Time) {
 	}
 	for key, session := range s.sessions {
 		if !now.Before(session.expires) {
-			delete(s.sessions, key)
+			s.removeSessionLocked(key)
 		}
 	}
 	for token, challenge := range s.totpChallenges {
@@ -171,7 +175,7 @@ func (s *sessionRegistry) create(actor browserIdentity, identity [sha256.Size]by
 
 func (s *sessionRegistry) createLocked(actor browserIdentity, identity [sha256.Size]byte, prior string, now time.Time) string {
 	delete(s.attempts, identity)
-	delete(s.sessions, prior)
+	s.removeSessionLocked(prior)
 	if len(s.sessions)+s.reservedSessions >= maxBrowserSessions {
 		return ""
 	}
@@ -185,7 +189,7 @@ func (s *sessionRegistry) get(token string, now time.Time) (browserSession, bool
 	defer s.mu.Unlock()
 	session, ok := s.sessions[token]
 	if ok && !now.Before(session.expires) {
-		delete(s.sessions, token)
+		s.removeSessionLocked(token)
 		return browserSession{}, false
 	}
 	return session, ok
@@ -201,7 +205,7 @@ func (s *sessionRegistry) rotatePassword(token string, previous browserIdentity,
 	}
 	replacement := base64.RawURLEncoding.EncodeToString(randomBytes(32))
 	session.passwordVersion = version
-	delete(s.sessions, token)
+	s.removeSessionLocked(token)
 	s.sessions[replacement] = session
 	return replacement
 }
@@ -209,7 +213,12 @@ func (s *sessionRegistry) rotatePassword(token string, previous browserIdentity,
 func (s *sessionRegistry) remove(token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.removeSessionLocked(token)
+}
+
+func (s *sessionRegistry) removeSessionLocked(token string) {
 	delete(s.sessions, token)
+	delete(s.totpPreviews, token)
 }
 
 func sessionToken(r *http.Request) string {

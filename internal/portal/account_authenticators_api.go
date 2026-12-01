@@ -14,12 +14,14 @@ const accountAuthenticatorsPath = "/_allauth/browser/v1/account/authenticators"
 
 // The pinned release has ten generated recovery slots. Historical migrated
 // rows track remaining slots by array length. Only metadata leaves this query.
+const accountAuthenticatorCommonSQL = `jsonb_build_object(
+	'type', m.type,
+	'created_at', EXTRACT(EPOCH FROM m.created_at),
+	'last_used_at', EXTRACT(EPOCH FROM m.last_used_at)
+)`
+
 const accountAuthenticatorMetadataSQL = `COALESCE((
-	SELECT jsonb_agg(jsonb_build_object(
-		'type', m.type,
-		'created_at', EXTRACT(EPOCH FROM m.created_at),
-		'last_used_at', EXTRACT(EPOCH FROM m.last_used_at)
-	) || CASE m.type
+	SELECT jsonb_agg(` + accountAuthenticatorCommonSQL + ` || CASE m.type
 		WHEN 'recovery_codes' THEN
 			CASE WHEN jsonb_typeof(m.data->'migrated_codes') = 'array' THEN
 				jsonb_build_object(

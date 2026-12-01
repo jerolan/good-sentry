@@ -234,6 +234,7 @@ def verify_candidate(base, state):
     browser.request("/logout", method="POST", form={})
     browser.request("/", 401)
     assert not browser.document(AUTHENTICATORS, 401)["meta"]["is_authenticated"]
+    assert not browser.document(AUTHENTICATORS + "/totp", 401)["meta"]["is_authenticated"]
     Browser(base).request("/", 401, headers={"Cookie": f"{session.name}={session.value}"})
 
     mfa = state["session_fixture"]["mfa"]
@@ -254,6 +255,7 @@ def verify_candidate(base, state):
     rows = authenticator_metadata(candidate)
     assert len(rows) == 1 and set(rows[0]) == {"type", "created_at", "last_used_at"}
     assert rows[0]["type"] == "totp" and rows[0]["created_at"] == mfa["metadata"]["created_at"]
+    assert candidate.document(AUTHENTICATORS + "/totp") == {"status": 200, "data": rows[0]}
     assert rows[0]["last_used_at"] >= mfa["metadata"]["last_used_at"]
     mfa["candidate_last_used_at"] = rows[0]["last_used_at"]
     _, mfa_profile = candidate.request(MFA_PROFILE)
