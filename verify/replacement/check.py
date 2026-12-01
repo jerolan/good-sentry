@@ -4633,6 +4633,68 @@ def verify_account_project_alert_preferences(state, phase):
     print(f"Project alert overrides in {phase} preserved explicit On and Off, omitted the inherited default and isolated accounts.")
 
 
+def verify_account_project_alert_preference_write(state, phase):
+    route = "/api/0/users/me/notifications/alerts/"
+    profile = "/api/0/users/me/"
+    catalog = state["account_project_catalog_api"]
+    writer = state["session_fixture"]["account"]
+    project = writer["project"]["id"]
+    private_project = catalog["projects"][0]["id"]
+    assert project != private_project
+    client = session_check.Browser(base)
+    owner_headers = release_bearer(writer["alert_preference_token"])
+    other_headers = release_bearer(catalog["token"])
+    own = client.document(profile, headers=owner_headers)["id"]
+    outside = client.document(profile, headers=other_headers)["id"]
+    own_route = f"/api/0/users/{own}/notifications/alerts/"
+    outside_route = f"/api/0/users/{outside}/notifications/alerts/"
+    other_settings = client.document(route, headers=other_headers)
+    assert own != outside and project not in other_settings
+
+    def read():
+        return client.document(route, headers=owner_headers)
+
+    def change(value, path=route):
+        status, body = client.request(path, 204, method="PUT", payload={project: value}, headers=owner_headers)
+        assert status == 204 and body == ""
+
+    if phase == "reference":
+        assert read() == {}
+        change(1)
+        assert read() == {project: 1}
+        change("0", own_route)
+        assert read() == {project: 0}
+
+    if phase == "candidate":
+        assert read() == {project: 0}
+        change(True)
+        assert read() == {project: 1}
+        client.request(route, 401, method="PUT", payload={project: 1})
+        client.request(outside_route, 404, method="PUT", payload={project: 1}, headers=owner_headers)
+        client.request("/api/0/users/unknown/notifications/alerts/", 422, method="PUT",
+                       payload={project: 1}, headers=owner_headers)
+        client.request(route, 403, method="PUT", payload={project: 1}, headers={
+            **owner_headers, "Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site",
+        })
+        for malformed in ({}, {"invalid": 1}, {project: 2}, {project: 1, private_project: 0}):
+            client.request(route, 422, method="PUT", payload=malformed, headers=owner_headers)
+        client.request(route, 404, method="PUT", payload={private_project: 1}, headers=owner_headers)
+        assert read() == {project: 1}
+        for _ in range(2):
+            change(-1, own_route)
+            assert read() == {}
+        change(1.0)
+        assert read() == {project: 1}
+        if "return_default" in writer:
+            change(-1)
+            assert read() == {}
+
+    if phase == "return":
+        assert read() == ({} if "return_default" in writer else {project: 1})
+    assert client.document(route, headers=other_headers) == other_settings
+    print(f"Project alert preference writes in {phase} preserved account boundaries and the project default contract.")
+
+
 def scoped_created_project(state, root, org, team, payload, write_token, expected_slug, member, rate):
     client = session_check.Browser(base)
     document = client.document(root, 201, method="POST", payload=payload, headers=release_bearer(write_token))
@@ -7248,6 +7310,7 @@ if phase == "reference":
     verify_org_project_catalog(state, "reference")
     verify_account_project_catalog(state, "reference")
     verify_account_project_alert_preferences(state, "reference")
+    verify_account_project_alert_preference_write(state, "reference")
     verify_team_project_create(state, "reference")
     verify_project_delete(state, "reference")
     verify_project_portal_metadata(state, "reference")
@@ -7386,6 +7449,7 @@ elif phase == "candidate":
     verify_org_project_catalog(state, "candidate")
     verify_account_project_catalog(state, "candidate")
     verify_account_project_alert_preferences(state, "candidate")
+    verify_account_project_alert_preference_write(state, "candidate")
     verify_team_project_create(state, "candidate")
     verify_project_delete(state, "candidate")
     verify_project_portal_metadata(state, "candidate")
@@ -7516,6 +7580,7 @@ elif phase == "return":
     verify_org_project_catalog(state, "return")
     verify_account_project_catalog(state, "return")
     verify_account_project_alert_preferences(state, "return")
+    verify_account_project_alert_preference_write(state, "return")
     verify_team_project_create(state, "return")
     verify_project_delete(state, "return")
     verify_project_portal_metadata(state, "return")

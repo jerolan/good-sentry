@@ -82,6 +82,9 @@ def seed_reference(base, state, sdk, mfa_password):
         **os.environ, "SENTRY_DSN": dsns[0]["dsn"]["public"],
     }).strip()
     account = {"credentials": credentials, "user_id": user_id, "org": org, "project": project, "event_id": event_id}
+    account["alert_preference_token"] = browser.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "label": "Shared project alert preference", "scopes": ["project:read"],
+    })["token"]
     observe_reference_event(browser, account)
     status, body = browser.request(f"{ORGANIZATIONS}{state['org']}/projects/", (200, 404))
     assert status == 404 or json.loads(body) == []
