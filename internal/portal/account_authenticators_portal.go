@@ -15,6 +15,9 @@ const accountMFAProfilePath = accountProfilePortalPath + "/multi-factor-auth"
 //go:embed templates/account-recovery-actions.js
 var accountRecoveryActionsScript []byte
 
+//go:embed templates/account-totp-setup.js
+var accountTOTPSetupScript []byte
+
 const accountMFAProfileSQL = sharedAccountSessionSQL + `
 SELECT ` + accountAuthenticatorMetadataSQL + `, EXISTS (
 	SELECT 1 FROM account_emailaddress e WHERE e.user_id = a.id AND e."primary" AND e.verified
@@ -40,6 +43,7 @@ type accountMFAProfileData struct {
 	BackupCodes             *accountAuthenticatorMetadata
 	SecurityKeys            []accountSecurityKey
 	RecoveryScriptIntegrity string
+	SetupScriptIntegrity    string
 }
 
 func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
@@ -81,10 +85,13 @@ func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
 			page.SecurityKeys = append(page.SecurityKeys, key)
 		}
 	}
+	const csp = "Content-Security-Policy"
 	if page.AppEnabled {
 		page.RecoveryScriptIntegrity = setPortalScriptPolicy(w, accountRecoveryActionsScript)
-		const csp = "Content-Security-Policy"
 		w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'")
+	} else if page.PrimaryEmailVerified {
+		page.SetupScriptIntegrity = setPortalScriptPolicy(w, accountTOTPSetupScript)
+		w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'; img-src data:")
 	}
 	render(w, "account-mfa-profile", page)
 }
@@ -93,4 +100,10 @@ func serveAccountRecoveryActionsScript(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/javascript")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write(accountRecoveryActionsScript)
+}
+
+func serveAccountTOTPSetupScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(accountTOTPSetupScript)
 }

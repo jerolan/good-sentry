@@ -116,6 +116,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+accountRecoverySetupPath, p.accountRecoverySetup)
 		mux.Handle("POST "+accountRecoverySetupPath, crossOrigin.Handler(http.HandlerFunc(p.accountRecoverySetup)))
 		mux.HandleFunc("GET "+accountTOTPEnrollmentPath, p.inspectTOTPEnrollment)
+		mux.HandleFunc("GET "+accountMFAProfilePath+"/setup-preview", p.inspectTOTPSetup)
 		mux.Handle("POST "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.activateAccountTOTP)))
 		if accountEmail.SigningSecret != "" {
 			key := sha256.Sum256([]byte("accountsigner" + accountEmail.SigningSecret))
@@ -143,6 +144,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
 		operator.HandleFunc("GET "+accountMFAProfilePath, p.accountMFAProfile)
 		mux.HandleFunc("GET /account-recovery-actions.js", serveAccountRecoveryActionsScript)
+		mux.HandleFunc("GET /account-totp-setup.js", serveAccountTOTPSetupScript)
 		operator.HandleFunc("GET "+accountNotificationsPortalPath, p.accountNotificationsPage)
 		mux.Handle("POST "+accountNotificationsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountNotificationsPage), true)))
 		mux.Handle("POST "+accountProjectAlertsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.changeAccountProjectAlertPreferencePortal), true)))

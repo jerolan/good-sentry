@@ -247,6 +247,8 @@ def verify_candidate(base, state):
     assert f'href="{MFA_PROFILE}"' in browser.request("/profile")[1]
     _, empty_profile = browser.request(MFA_PROFILE)
     assert "No security keys" in empty_profile and "backup-code-actions" not in empty_profile
+    assert "Verify your primary email" in empty_profile and "Set up authenticator app" not in empty_profile
+    assert browser.document(MFA_PROFILE + "/setup-preview", 409)["errors"][0]["code"] == "unverified_email"
     browser.request("/logout", method="POST", form={})
     browser.request("/", 401)
     assert not browser.document(AUTHENTICATORS, 401)["meta"]["is_authenticated"]
@@ -263,6 +265,7 @@ def verify_candidate(base, state):
     candidate.request("/", 401)
     assert not candidate.document(AUTHENTICATORS, 401)["meta"]["is_authenticated"]
     candidate.request(MFA_PROFILE, 401)
+    assert not candidate.document(MFA_PROFILE + "/setup-preview", 401)["meta"]["is_authenticated"]
     candidate.request("/login/totp", method="POST", form={"cancel": "yes"})
     assert not list(candidate.cookies)
     candidate.request("/login", method="POST", form=credentials)

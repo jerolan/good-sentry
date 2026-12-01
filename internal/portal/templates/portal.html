@@ -1650,6 +1650,8 @@
       <link rel="stylesheet" href="/app.css">
       {{if .RecoveryScriptIntegrity}}
         <script src="/account-recovery-actions.js" integrity="{{.RecoveryScriptIntegrity}}" defer></script>
+      {{else if .SetupScriptIntegrity}}
+        <script src="/account-totp-setup.js" integrity="{{.SetupScriptIntegrity}}" defer></script>
       {{end}}
     </head>
     <body>
@@ -1677,6 +1679,8 @@
                   <span>No app set up</span>
                   {{if not .PrimaryEmailVerified}}
                     <p><a class="profile-mfa-email-link" href="/profile#profile-email-heading">Verify your primary email</a> before setting up multi-factor authentication.</p>
+                  {{else if .SetupScriptIntegrity}}
+                    {{template "account-totp-setup" .}}
                   {{end}}
                 {{end}}
               </div>
@@ -1724,4 +1728,52 @@
       </div>
     </body>
   </html>
+{{end}}
+
+
+{{define "account-totp-setup"}}
+  <div class="mfa-setup" id="mfa-setup" data-backup-saved="{{if .BackupCodes}}true{{else}}false{{end}}" hidden>
+    <button type="button" data-setup-start>Set up authenticator app</button>
+    <div data-setup-step="instructions" hidden>
+      <h3 tabindex="-1">Get your authenticator app ready</h3>
+      <p>Open an app that generates time-based verification codes on your phone.</p>
+      <button type="button" data-setup-continue>Continue</button>
+    </div>
+    <div data-setup-step="backup" hidden>
+      <h3 tabindex="-1">Save your backup codes</h3>
+      <p>Keep a copy somewhere you can reach if you lose access to your authenticator app.</p>
+      <div class="mfa-setup-actions">
+        <button type="button" data-setup-copy>Copy</button>
+        <button type="button" data-setup-download>Download</button>
+      </div>
+      <p role="status" data-setup-saved></p>
+      <form class="mfa-setup-form" data-setup-backup>
+        <label for="setup-backup-code">Backup code</label>
+        <input id="setup-backup-code" name="code" type="text" inputmode="numeric" autocomplete="off"
+               pattern="[0-9]{8}" maxlength="8" required aria-describedby="setup-backup-help setup-error">
+        <p class="subtitle" id="setup-backup-help">Enter one of the eight-digit codes you saved.</p>
+        <div class="mfa-setup-actions">
+          <button type="submit">Confirm backup code</button>
+          <button type="button" data-setup-refresh-backup hidden>Get new backup codes</button>
+        </div>
+      </form>
+    </div>
+    <div data-setup-step="scan" hidden>
+      <h3 tabindex="-1">Connect your authenticator app</h3>
+      <p>Scan this QR code with your app, or enter the setup key manually.</p>
+      <img class="mfa-setup-qr" alt="Authenticator setup QR code" width="192" height="192" data-setup-qr hidden>
+      <p class="mfa-setup-key"><strong>Setup key</strong> <code data-setup-key></code></p>
+      <form class="mfa-setup-form" data-setup-activate>
+        <label for="setup-totp-code">Verification code</label>
+        <input id="setup-totp-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+               pattern="[0-9]{6}" maxlength="6" required aria-describedby="setup-error">
+        <div class="mfa-setup-actions">
+          <button type="submit">Enable authenticator app</button>
+          <button type="button" data-setup-refresh-qr>Get a new QR and key</button>
+        </div>
+      </form>
+    </div>
+    <p id="setup-error" role="alert"></p>
+    <button type="button" data-setup-cancel hidden>Cancel setup</button>
+  </div>
 {{end}}

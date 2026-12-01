@@ -770,3 +770,37 @@ dd {
 .backup-code-status:empty {
   margin:0
 }
+
+.mfa-setup {
+  margin-top:.75rem
+}
+.mfa-setup h3 {
+  margin:0 0 .5rem
+}
+.mfa-setup p:empty {
+  margin:0
+}
+.mfa-setup-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:.5rem
+}
+.mfa-setup-form {
+  display:grid;
+  justify-items:start;
+  gap:.5rem
+}
+.mfa-setup-form input {
+  max-width:100%
+}
+.mfa-setup-qr {
+  max-width:100%;
+  height:auto;
+  image-rendering:pixelated
+}
+.mfa-setup-key {
+  overflow-wrap:anywhere
+}
+.mfa-setup [data-setup-cancel] {
+  margin-top:.75rem
+}

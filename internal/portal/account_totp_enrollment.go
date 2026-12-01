@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"rsc.io/qr"
 )
 
 const accountTOTPEnrollmentPath = accountAuthenticatorsPath + "/totp"
@@ -162,6 +164,14 @@ func writeAuthenticatorError(w http.ResponseWriter, status int, code, message, f
 }
 
 func (p *portal) inspectTOTPEnrollment(w http.ResponseWriter, r *http.Request) {
+	p.inspectTOTPPreview(w, r, false)
+}
+
+func (p *portal) inspectTOTPSetup(w http.ResponseWriter, r *http.Request) {
+	p.inspectTOTPPreview(w, r, true)
+}
+
+func (p *portal) inspectTOTPPreview(w http.ResponseWriter, r *http.Request, includeQRCode bool) {
 	setGlitchTipAPIHeaders(w)
 	token := sessionToken(r)
 	session, _ := p.sessions.get(token, time.Now())
@@ -196,10 +206,19 @@ func (p *portal) inspectTOTPEnrollment(w http.ResponseWriter, r *http.Request) {
 		Scheme: "otpauth", Host: "totp", Path: "/" + issuer + ":" + state.email,
 		RawQuery: url.Values{"issuer": {issuer}, "secret": {secret}}.Encode(),
 	}
+	meta := map[string]string{"secret": secret, "totp_url": uri.String()}
+	if includeQRCode {
+		code, err := qr.Encode(uri.String(), qr.M)
+		if err != nil {
+			readError(w, r, "render TOTP setup QR", err)
+			return
+		}
+		meta["qr_png"] = base64.StdEncoding.EncodeToString(code.PNG())
+	}
 	w.WriteHeader(http.StatusNotFound)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"status": http.StatusNotFound,
-		"meta":   map[string]string{"secret": secret, "totp_url": uri.String()},
+		"meta":   meta,
 	})
 }
 
