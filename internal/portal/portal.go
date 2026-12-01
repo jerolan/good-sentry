@@ -111,6 +111,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)
 		mux.Handle("POST "+totpSignInPath, crossOrigin.Handler(http.HandlerFunc(p.submitTOTPSignIn)))
 		mux.HandleFunc("GET "+accountAuthenticatorsPath, p.accountAuthenticators)
+		mux.HandleFunc("GET "+accountRecoveryCodesPath, p.accountRecoveryCodes)
 		mux.HandleFunc("GET "+accountTOTPEnrollmentPath, p.inspectTOTPEnrollment)
 		mux.Handle("POST "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.activateAccountTOTP)))
 		if accountEmail.SigningSecret != "" {

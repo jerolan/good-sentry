@@ -17,6 +17,7 @@ ACCOUNT_API = "/_allauth/browser/v1/auth"
 SESSION_API = ACCOUNT_API + "/session"
 ORGANIZATIONS = "/api/0/organizations/"
 AUTHENTICATORS = "/_allauth/browser/v1/account/authenticators"
+RECOVERY_CODES = AUTHENTICATORS + "/recovery-codes"
 MFA_PROFILE = "/profile/multi-factor-auth"
 
 
@@ -229,6 +230,7 @@ def verify_candidate(base, state):
     browser.request(project + "/repositories", 403, method="POST", form={"name": "Local scope check"})
     browser.request(project + "/releases/repository", 403, method="POST", form={"version": "local-only"})
     assert authenticator_metadata(browser) == []
+    assert browser.document(RECOVERY_CODES, 404) == {"status": 404}
     assert f'href="{MFA_PROFILE}"' in browser.request("/profile")[1]
     assert "No security keys" in browser.request(MFA_PROFILE)[1]
     browser.request("/logout", method="POST", form={})
@@ -269,6 +271,7 @@ def verify_candidate(base, state):
     _, methods = backup.request("/login", method="POST",
                                 form={"identity": recovery["email"], "password": recovery["password"]})
     assert "Use a backup code" in methods
+    assert not backup.document(RECOVERY_CODES, 401)["meta"]["is_authenticated"]
     _, prompt = backup.request("/login/totp?method=recovery")
     assert "Backup code" in prompt
     backup.request("/login/totp", 400, method="POST", form={"factor": "recovery", "code": recovery["codes"][0]})
@@ -277,6 +280,9 @@ def verify_candidate(base, state):
     assert backup.document("/api/0/users/me/")["id"] == recovery["id"]
     recorded = recovery_metadata(backup)
     assert recorded["total_code_count"] == recorded["unused_code_count"] == 1
+    available = backup.document(RECOVERY_CODES)
+    assert available == {"status": 200, "data": {**recorded, "unused_codes": recovery["codes"][2:]}}
+    assert backup.document(RECOVERY_CODES) == available
     assert recorded["last_used_at"] >= recovery["last_used_at"]
     recovery["last_used_at"] = recorded["last_used_at"]
     backup.request("/logout", method="POST", form={})

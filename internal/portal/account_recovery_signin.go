@@ -115,6 +115,8 @@ func (p *portal) submitRecoverySignIn(w http.ResponseWriter, r *http.Request, pe
 	p.redirectAfterFactor(w, r, token, pending.destination)
 }
 
+const generatedRecoveryCodeCount = 10
+
 type recoveryEnrollment struct {
 	Seed          string   `json:"seed"`
 	UsedMask      uint16   `json:"used_mask"`
@@ -172,24 +174,35 @@ func (e recoveryEnrollment) match(code string) int {
 	if !eightDigits {
 		return -1
 	}
-	// The pinned default adapter stores an 80-character hexadecimal seed.
-	if len(e.Seed) != 80 || strings.Trim(e.Seed, "0123456789abcdef") != "" {
-		return -1
-	}
 	entered, err := strconv.ParseUint(code, 10, 32)
 	if err != nil {
 		return -1
 	}
-	mac := hmac.New(sha1.New, []byte(e.Seed))
-	for slot := 0; slot < 10; slot++ {
-		// Each slot extends the authenticated transcript with a right-aligned
-		// index and comma. GlitchTip uses the first four digest bytes.
-		label := [4]byte{' ', ' ', byte('0' + slot), ','}
-		mac.Write(label[:])
-		value := binary.BigEndian.Uint32(mac.Sum(nil)[:4]) % 100000000
+	values, valid := e.generatedValues()
+	if !valid {
+		return -1
+	}
+	for slot, value := range values {
 		if e.UsedMask&(1<<slot) == 0 && subtle.ConstantTimeEq(int32(value), int32(entered)) == 1 {
 			return slot
 		}
 	}
 	return -1
+}
+
+func (e recoveryEnrollment) generatedValues() ([generatedRecoveryCodeCount]uint32, bool) {
+	var values [generatedRecoveryCodeCount]uint32
+	// The pinned default adapter stores an 80-character hexadecimal seed.
+	if len(e.Seed) != 80 || strings.Trim(e.Seed, "0123456789abcdef") != "" {
+		return values, false
+	}
+	mac := hmac.New(sha1.New, []byte(e.Seed))
+	for slot := range values {
+		// Each slot extends the authenticated transcript with a right-aligned
+		// index and comma. GlitchTip uses the first four digest bytes.
+		label := [4]byte{' ', ' ', byte('0' + slot), ','}
+		mac.Write(label[:])
+		values[slot] = binary.BigEndian.Uint32(mac.Sum(nil)[:4]) % 100000000
+	}
+	return values, true
 }
