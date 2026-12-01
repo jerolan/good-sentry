@@ -41,6 +41,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Verificar por REST un correo secundario con un enlace recibido | Inspeccionar el enlace, confirmar la dirección secundaria y conservar la identidad de la sesión. [cuentas] · [rutas HTTP] | GlitchTip entregó enlaces verificables, distinguió confirmación sin sesión, enlace consumido y conflicto. [Corrida][prueba confirmación correo REST] | El reemplazo usa los mismos enlaces firmados sobre una PostgreSQL y conserva la dirección principal. [Corrida][prueba confirmación correo REST] · [#116] |
 | Confirmar un correo secundario desde el enlace en el navegador | Abrir el enlace, iniciar sesión si hace falta y ver la confirmación en el perfil. [cuentas] · [rutas web] | Chromium observó reanudación automática tras autenticarse, una confirmación y el error al reutilizar el enlace. [Corrida][prueba confirmación correo portal] | Se verificaron reanudación, protección de sesión y estado de la dirección en ambos servicios sobre la misma PostgreSQL. [Corrida][prueba confirmación correo portal] · [#117] |
 | Agregar un correo secundario por REST y entregar su confirmación | Agregar un alias pendiente y recibir un enlace cuando SMTP esté configurado. [cuentas] · [rutas HTTP] | GlitchTip entregó un enlace verificable y conservó el alias pendiente con correo inactivo o un rechazo de SMTP. [Corrida][prueba alta correo REST] | Ambos servicios verificaron el enlace emitido por el otro sobre la misma PostgreSQL. Se probó entrega SMTP, duplicados, cuenta ajena y fallo de transporte. [Corrida][prueba alta correo REST] · [#118] |
+| Reenviar por REST la confirmación de un correo secundario | Pedir otro enlace sin modificar la dirección de la cuenta. [cuentas] · [rutas HTTP] | GlitchTip devolvió 204, envió desde la cuenta autenticada y rechazó direcciones ajenas. [Corrida][prueba reenvío correo REST] | Se verificó el enlace reenviado por cada servicio en el otro, con la misma PostgreSQL. Correo inactivo, rechazo SMTP y cuenta ajena conservaron las filas originales. [Corrida][prueba reenvío correo REST] · [#119] |
 | Tokens y permisos de API | Crear, listar y revocar tokens con scopes. Ejecutar lecturas autorizadas y comprobar límites de acceso con cuentas y proyectos de prueba. [tokens] · [API] | Creación y scope de lectura de eventos observados. [Corrida][prueba 7] | Alta, lectura, scopes y revocación verificados por REST y portal en el almacenamiento compartido. Evidencia por flujo abajo. |
 | Listar tokens API de la cuenta por REST | Consultar los tokens de la sesión con sus fechas y scopes paginados. [tokens] | Dos cuentas aislaron sus tokens, una tercera devolvió lista vacía y sin sesión se obtuvo 401. [Corrida][prueba catálogo tokens de cuenta] | Se conservaron fechas, scopes, digests y cursores en la misma base en ambos sentidos. Se verificaron aislamiento, cierre de sesión y no-store. [Corrida][prueba catálogo tokens de cuenta] · [#101] |
 | Crear tokens API de la cuenta por REST | La sesión de cuenta emite un token con scopes y etiqueta. [tokens] | GlitchTip devolvió 201 y el token leyó solo su proyecto. Los scopes inválidos y las etiquetas largas devolvieron 422. [Corrida][prueba alta tokens de cuenta] | Ambos servicios emitieron tokens visibles solo para su titular en la misma base. Se verificaron digests, límites de lectura y denegación sin sesión de cuenta. [Corrida][prueba alta tokens de cuenta] · [#102] |
@@ -319,6 +320,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba confirmación correo REST]: ../verify/replacement/account-email-verification-evidence.md
 [prueba confirmación correo portal]: ../verify/replacement/account-email-confirmation-portal-evidence.md
 [prueba alta correo REST]: ../verify/replacement/account-email-addition-evidence.md
+[prueba reenvío correo REST]: ../verify/replacement/account-email-resend-evidence.md
 [#100]: https://github.com/jerolan/good-sentry/issues/100
 [#101]: https://github.com/jerolan/good-sentry/issues/101
 [#102]: https://github.com/jerolan/good-sentry/issues/102
@@ -338,6 +340,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#116]: https://github.com/jerolan/good-sentry/issues/116
 [#117]: https://github.com/jerolan/good-sentry/issues/117
 [#118]: https://github.com/jerolan/good-sentry/issues/118
+[#119]: https://github.com/jerolan/good-sentry/issues/119
 [#99]: https://github.com/jerolan/good-sentry/issues/99
 [#98]: https://github.com/jerolan/good-sentry/issues/98
 [#97]: https://github.com/jerolan/good-sentry/issues/97

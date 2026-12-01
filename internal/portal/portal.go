@@ -123,6 +123,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET /api/0/users/{user}/{$}", p.accountProfileAPI)
 		mux.HandleFunc("GET /api/0/users/{user}/emails/{$}", p.accountEmailAddressesAPI)
 		mux.Handle("POST /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.addAccountEmailAPI)))
+		mux.Handle("POST /api/0/users/{user}/emails/confirm/{$}", crossOrigin.Handler(http.HandlerFunc(p.resendSecondaryEmailConfirmationAPI)))
 		mux.Handle("DELETE /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.removeAccountEmailAPI)))
 		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
 		mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))

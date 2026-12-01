@@ -27,7 +27,7 @@ class Sink(StreamRequestHandler):
                 self.reply(b"250 OK")
             elif upper.startswith(b"RCPT TO:"):
                 recipient = command.partition(b":")[2].strip().strip(b"<>").decode()
-                if recipient == "candidate-rejected-mail@example.com":
+                if recipient in {"candidate-rejected-mail@example.com", "candidate-resend-rejected@example.com"}:
                     self.reply(b"550 disposable fixture rejects this recipient")
                 else:
                     self.reply(b"250 OK")

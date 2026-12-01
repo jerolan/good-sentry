@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
@@ -64,17 +65,26 @@ func (p *portal) addAccountEmailAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if p.accountEmailSMTP != nil {
-		confirmation := p.publicURL
-		confirmation.Path = accountProfileEmailConfirmationPath + "/" + p.signSecondaryEmailConfirmation(addressID, time.Now()) + "/"
-		if err := p.accountEmailSMTP.sendConfirmation(r.Context(), email, confirmation.String()); err != nil {
-			slog.ErrorContext(r.Context(), "account email confirmation delivery failed")
-			writeGlitchTipAPIError(w, http.StatusInternalServerError, "Email confirmation delivery failed")
-			return
-		}
+	if err := p.deliverSecondaryEmailConfirmation(r.Context(), addressID, email); err != nil {
+		writeAccountEmailDeliveryError(w, r)
+		return
 	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(accountEmailAddress{Email: email})
+}
+
+func (p *portal) deliverSecondaryEmailConfirmation(ctx context.Context, addressID int64, email string) error {
+	if p.accountEmailSMTP == nil {
+		return nil
+	}
+	confirmation := p.publicURL
+	confirmation.Path = accountProfileEmailConfirmationPath + "/" + p.signSecondaryEmailConfirmation(addressID, time.Now()) + "/"
+	return p.accountEmailSMTP.sendConfirmation(ctx, email, confirmation.String())
+}
+
+func writeAccountEmailDeliveryError(w http.ResponseWriter, r *http.Request) {
+	slog.ErrorContext(r.Context(), "account email confirmation delivery failed")
+	writeGlitchTipAPIError(w, http.StatusInternalServerError, "Email confirmation delivery failed")
 }
 
 func (p *portal) signSecondaryEmailConfirmation(id int64, now time.Time) string {

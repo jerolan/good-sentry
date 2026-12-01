@@ -5962,6 +5962,10 @@ def delivered_account_email_key(owner, address):
     started = datetime.now(timezone.utc).isoformat()
     pending = owner.document("/api/0/users/me/emails/", 201, method="POST", payload={"email": address})
     assert pending == {"email": address, "isPrimary": False, "isVerified": False}
+    return reference_email_confirmation_key_since(started)
+
+
+def reference_email_confirmation_key_since(started):
     container = "goodsentry-ref-" + run.name.rsplit(".", 1)[-1].lower() + "-web-1"
     for _ in range(30):
         output = subprocess.check_output(["docker", "logs", "--since", started, container],
@@ -6170,19 +6174,10 @@ def verify_secondary_email_addition(state, phase, owner, observer):
         owner.request(emails, 400, method="POST", payload={"email": candidate_email})
         assert addresses(owner)[candidate_email] == result
 
-        relay_configured = any((os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_URL", "smtp://smtp:1025"),
-                                os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_HOST"),
-                                os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_PORT")))
-        if relay_configured:
+        if candidate_relay_configured():
             owner.request(emails, 500, method="POST", payload={"email": rejected})
             assert addresses(owner)[rejected] == {"email": rejected, "isPrimary": False, "isVerified": False}
-            stack = "goodsentry-ref-" + run.name.rsplit(".", 1)[-1].lower()
-            captured = subprocess.check_output(
-                ["docker", "exec", stack + "-smtp-1", "python3", "-c",
-                 'import pathlib; print(*(p.read_text() for p in pathlib.Path("/tmp/goodsentry-fixture-mail").glob("*.json")), sep=chr(10))'],
-                text=True, timeout=10,
-            ).splitlines()
-            records = [json.loads(line) for line in captured]
+            records = captured_candidate_email()
             assert len(records) == 1, "Expected exactly one accepted confirmation message"
             message, = records
             assert message["from"] == "sender@example.com" and message["recipient"] == candidate_email
@@ -6203,6 +6198,100 @@ def verify_secondary_email_addition(state, phase, owner, observer):
     assert final[primary] == first[primary] and final[primary]["isPrimary"]
     assert addresses(observer) == other
     print(f"Secondary email addition in {phase} preserved the primary and second account.")
+
+
+def candidate_relay_configured():
+    return any((os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_URL", "smtp://smtp:1025"),
+                os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_HOST"),
+                os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_PORT")))
+
+
+def captured_candidate_email():
+    stack = "goodsentry-ref-" + run.name.rsplit(".", 1)[-1].lower()
+    captured = subprocess.check_output(
+        ["docker", "exec", stack + "-smtp-1", "python3", "-c",
+         'import pathlib; print(*(p.read_text() for p in pathlib.Path("/tmp/goodsentry-fixture-mail").glob("*.json")), sep=chr(10))'],
+        text=True, timeout=10,
+    )
+    return [json.loads(line) for line in captured.splitlines() if line]
+
+
+def verify_secondary_email_resend(state, phase, owner, observer):
+    emails = "/api/0/users/me/emails/"
+    confirm = emails + "confirm/"
+    verify = session_check.ACCOUNT_API + "/email/verify"
+    reference_email = "resend-in-reference@example.com"
+    candidate_email = "resend-in-candidate@example.com"
+    rejected = "candidate-resend-rejected@example.com"
+    fixture_name = "secondary_email_resend"
+
+    def addresses(client):
+        return {row["email"]: row for row in client.document(emails)}
+
+    observer_id = observer.document("/api/0/users/me/")["id"]
+    observer_address = observer.document("/api/0/users/me/")["email"]
+    foreign_selector = f"/api/0/users/{observer_id}/emails/confirm/"
+    if phase == "reference":
+        original = delivered_account_email_key(owner, reference_email)
+        delivered_account_email_key(owner, candidate_email)
+        delivered_account_email_key(owner, rejected)
+        before = addresses(owner)
+        time.sleep(1.1)
+        started = datetime.now(timezone.utc).isoformat()
+        assert owner.request(foreign_selector, 204, method="POST", payload={"email": reference_email})[1] == ""
+        key = reference_email_confirmation_key_since(started)
+        assert key != original
+        assert addresses(owner) == before
+        state[fixture_name] = {"reference_key": key}
+    fixture = state[fixture_name]
+
+    other_before = addresses(observer)
+    if phase == "candidate":
+        owner.document(verify, method="POST", payload={"key": fixture["reference_key"]})
+        assert addresses(owner)[reference_email]["isVerified"]
+        before = addresses(owner)
+        mail_count = len(captured_candidate_email())
+        owner.request(confirm, 404, method="POST", payload={"email": observer_address})
+        owner.request(foreign_selector, 404, method="POST", payload={"email": observer_address})
+        owner.request(confirm, 404, method="POST", payload={"email": "missing-resend@example.com"})
+        owner.request(confirm, 422, method="POST", payload={"email": "invalid"})
+        owner.request(confirm, 422, method="POST", payload={})
+        owner.request("/api/0/users/unknown/emails/confirm/", 422, method="POST", payload={"email": candidate_email})
+        public = session_check.Browser(base)
+        public.request(confirm, 401, method="POST", payload={"email": candidate_email})
+        public.request(confirm, 403, method="POST", payload={"email": candidate_email}, headers={
+            "Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site",
+        })
+        assert len(captured_candidate_email()) == mail_count
+        assert owner.request(foreign_selector, 204, method="POST",
+                             payload={"email": "resend-in-candidate@EXAMPLE.COM"})[1] == ""
+        assert owner.request(confirm, 204, method="POST", payload={"email": reference_email})[1] == ""
+        if candidate_relay_configured():
+            owner.request(confirm, 500, method="POST", payload={"email": rejected})
+            records = captured_candidate_email()
+            assert len(records) == mail_count + 2
+            for address in (reference_email, candidate_email):
+                message, = [item for item in records if item["recipient"] == address]
+                link, = re.findall(re.escape(base) + r'/profile/confirm-email/([^/\s"<>]+)/', message["message"])
+                if address == candidate_email:
+                    fixture["candidate_key"] = unquote(link)
+                else:
+                    used = owner.document(verify, 400, method="POST", payload={"key": unquote(link)})
+                    assert used["errors"][0]["code"] == "invalid_or_expired_key"
+        else:
+            assert owner.request(confirm, 204, method="POST", payload={"email": rejected})[1] == ""
+            assert len(captured_candidate_email()) == mail_count
+        assert addresses(owner) == before
+
+    if phase == "return":
+        assert addresses(owner)[reference_email]["isVerified"]
+        assert not addresses(owner)[candidate_email]["isVerified"]
+        if "candidate_key" in fixture:
+            owner.document(verify, method="POST", payload={"key": fixture["candidate_key"]})
+            assert addresses(owner)[candidate_email]["isVerified"]
+        assert not addresses(owner)[rejected]["isVerified"]
+    assert addresses(observer) == other_before
+    print(f"Secondary email resend in {phase} preserved owned rows and account separation.")
 
 
 def verify_account_email_portal_list(client, expected):
@@ -6350,6 +6439,7 @@ if phase == "reference":
     verify_secondary_email_confirmation_portal(state, "reference", profile_name_owner,
                                             state["account_profile_portal_name"]["first"]["credentials"])
     verify_secondary_email_addition(state, "reference", profile_name_owner, profile_browsers[1])
+    verify_secondary_email_resend(state, "reference", profile_name_owner, profile_browsers[1])
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -6463,6 +6553,7 @@ elif phase == "candidate":
     verify_secondary_email_confirmation_portal(state, "candidate", profile_name_owner,
                                             state["account_profile_portal_name"]["first"]["credentials"])
     verify_secondary_email_addition(state, "candidate", profile_name_owner, profile_browsers[1])
+    verify_secondary_email_resend(state, "candidate", profile_name_owner, profile_browsers[1])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6566,6 +6657,7 @@ elif phase == "return":
     verify_secondary_email_confirmation_portal(state, "return", profile_name_owner,
                                             state["account_profile_portal_name"]["first"]["credentials"])
     verify_secondary_email_addition(state, "return", profile_name_owner, profile_browsers[1])
+    verify_secondary_email_resend(state, "return", profile_name_owner, profile_browsers[1])
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
