@@ -5631,6 +5631,52 @@ def verify_account_profile_update(state, phase):
     print(f"REST profile update in {phase} preserved account isolation, identity and current credentials.")
 
 
+
+def verify_account_profile_portal_name(state, phase):
+    path = "/profile"
+    api = "/api/0/users/me/"
+    if phase == "reference":
+        state["account_profile_portal_name"] = seed_account_profile_details("profile-name")
+    fixture = state["account_profile_portal_name"]
+    owner = sign_in_for_account_token_catalog(fixture["first"], phase)
+    other = sign_in_for_account_token_catalog(fixture["second"], phase)
+    if phase == "reference":
+        fixture["expected"] = [account_profile_snapshot(browser.document(api)) for browser in (owner, other)]
+        fixture["tokens"] = [account_token_metadata(browser.document("/api/0/api-tokens/")[0])
+                             for browser in (owner, other)]
+
+    def verify():
+        assert [account_profile_snapshot(browser.document(api)) for browser in (owner, other)] == fixture["expected"]
+        assert [account_token_metadata(browser.document("/api/0/api-tokens/")[0])
+                for browser in (owner, other)] == fixture["tokens"]
+
+    verify()
+    if phase == "candidate":
+        _, page = owner.request(path)
+        _, main = owner.request("/")
+        assert f'href="{path}"' in main
+        assert 'name="name"' in page and "Save name" in page and fixture["expected"][0]["name"] in page
+        _, isolated = other.request(path)
+        assert fixture["expected"][0]["name"] not in isolated
+        public = session_check.Browser(base)
+        public.request(path, 401)
+        public.request(path, 401, method="POST", form={"name": "Anonymous edit"})
+        public.request(path, 401, method="POST", form={"name": "Operator edit"}, headers=candidate_authorization())
+        token = owner.document("/api/0/api-tokens/")[0]
+        public.request(path, 401, method="POST", form={"name": "Bearer edit"}, headers=release_bearer(token["token"]))
+        owner.request(path, 403, method="POST", form={"name": "Cross-origin edit"},
+                      headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+        owner.request(path, 422, method="POST", form={"name": "x" * 256})
+        owner.request(path, 422, method="POST", form={})
+        verify()
+        for name in ("", "Portal account name"):
+            _, result = owner.request(path, method="POST", form={"name": name})
+            assert f'value="{name}"' in result and "Name saved." in result
+            fixture["expected"][0]["name"] = name
+            verify()
+    print(f"Profile Name form in {phase} preserved account options, identities and credentials.")
+
+
 def assert_team_identities(observed, expected):
     assert sorted(observed, key=lambda row: row["id"]) == sorted(expected, key=lambda row: row["id"])
 
@@ -5752,6 +5798,7 @@ if phase == "reference":
     verify_account_token_portal_revocation(state, "reference")
     verify_account_profile_details(state, "reference")
     verify_account_profile_update(state, "reference")
+    verify_account_profile_portal_name(state, "reference")
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -5855,6 +5902,7 @@ elif phase == "candidate":
     verify_account_token_portal_revocation(state, "candidate")
     verify_account_profile_details(state, "candidate")
     verify_account_profile_update(state, "candidate")
+    verify_account_profile_portal_name(state, "candidate")
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -5948,6 +5996,7 @@ elif phase == "return":
     verify_account_token_portal_revocation(state, "return")
     verify_account_profile_details(state, "return")
     verify_account_profile_update(state, "return")
+    verify_account_profile_portal_name(state, "return")
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

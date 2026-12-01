@@ -1,0 +1,9 @@
+# Edit the signed-in account name in the portal
+
+GlitchTip v7.0.0 preloaded the account name in Profile. Chromium saved a new value with Enter, reloaded it, and could clear it. Saving the name retained the visible time zone and theme. The pinned form omitted a preexisting language preference set through REST, clearing that option. The previous GoodSentry revision `a8020dd2` returned 404 for Profile. [Pinned Name form](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/v7.0.0/src/app/profile/preferences/preferences.component.html) · [Pinned persistence flow](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/v7.0.0/src/app/profile/preferences/preferences.component.ts)
+
+GoodSentry links to the profile from Projects and API tokens. Chromium opened it, saved and cleared the optional name with Enter, reloaded the persisted value, and checked four viewport widths. The form rejects names longer than 255 characters and reports success after redirect. Only the current account's name is updated, so all stored options remain intact. The full HTTP replay checked anonymous, Basic operator, bearer-only and cross-origin denial. A separate signed-in account kept its original name.
+
+The browser replay wrote through GlitchTip and GoodSentry, then read GoodSentry's saved name through GlitchTip on the same PostgreSQL container, public URL and SDK DSN. After measuring the reference's language change, it set the language again through the reference REST API before switching. GoodSentry preserved that language along with the visible preferences. The account ID, email and token digests were preserved. The screenshot contains only a fictional name.
+
+Native smoke and the full replacement replay passed. The full candidate image digest was `sha256:7398fe8b55e86942f2de17051b614cbfee0fdbb9e432a8055b237733130c582f`. The focused Chromium candidate image digest was `sha256:a3fdcb91b0bb587e463a42cfc5e236afcc5bf42cfc2ae2d609324fd32314269f`.

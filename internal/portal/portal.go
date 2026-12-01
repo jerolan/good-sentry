@@ -107,6 +107,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.sharedAccounts = shared
 		operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
 		mux.HandleFunc("GET /api/0/users/{user}/{$}", p.accountProfileAPI)
+		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
+		mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))
 		mux.Handle("PUT /api/0/users/{user}/{$}", crossOrigin.Handler(http.HandlerFunc(p.updateAccountProfileAPI)))
 		operator.HandleFunc("GET "+accountTokenPortalPath, p.accountTokensPage)
 		operator.HandleFunc("GET "+accountTokenPortalPath+"/{token}", p.accountTokenValuePage)
@@ -306,7 +308,7 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 		Teams         []projectTeam
 		Organizations []issueOrganization
 		SignedIn      bool
-		AccountTokens bool
+		SharedAccount bool
 	}{projects, teams, organizations, signedIn, currentAccountID(r.Context()) > 0})
 }
 

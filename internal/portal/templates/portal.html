@@ -42,7 +42,8 @@
           <nav aria-label="Main navigation">
             <a class="nav-link active" aria-current="page" href="/">▦ <span>Projects</span>
             </a>
-            {{if .AccountTokens}}
+            {{if .SharedAccount}}
+              <a class="nav-link" href="/profile">Profile</a>
               <a class="nav-link" href="/profile/auth-tokens">API tokens</a>
             {{end}}
           </nav>
@@ -1261,6 +1262,7 @@
           <div class="sidebar-label">WORKSPACE</div>
           <nav aria-label="Main navigation">
             <a class="nav-link" href="/">▦ <span>Projects</span></a>
+            <a class="nav-link" href="/profile">Profile</a>
             <a class="nav-link active" {{if not (or .Selected .Form .Revocation)}}aria-current="page"{{end}} href="/profile/auth-tokens">API tokens</a>
           </nav>
         </aside>
@@ -1348,6 +1350,53 @@
                 </nav>
               {{end}}
             {{end}}
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
+{{end}}
+
+{{define "account-profile"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Profile · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <div class="layout">
+        <aside class="sidebar">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <div class="sidebar-label">WORKSPACE</div>
+          <nav aria-label="Main navigation">
+            <a class="nav-link" href="/">▦ <span>Projects</span></a>
+            <a class="nav-link active" aria-current="page" href="/profile">Profile</a>
+            <a class="nav-link" href="/profile/auth-tokens">API tokens</a>
+          </nav>
+        </aside>
+        <div class="workspace">
+          <header class="topbar">
+            <span><strong>Account</strong> / Profile</span>
+            <form class="sign-out" action="/logout" method="post">
+              <button type="submit">Sign out</button>
+            </form>
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <h1>Profile</h1>
+            </div>
+            <section class="card create-card">
+              <form class="project-create-form profile-name-form" action="/profile" method="post">
+                <label for="profile-name">Name</label>
+                <input id="profile-name" type="text" name="name" maxlength="255" autocomplete="name" value="{{.Name}}"{{if .Error}} aria-invalid="true" aria-describedby="profile-name-error" autofocus{{end}}>
+                {{if .Error}}<p id="profile-name-error" class="profile-name-error" role="alert">{{.Error}}</p>{{end}}
+                <button type="submit">Save name</button>
+              </form>
+              {{if .Saved}}<p role="status">Name saved.</p>{{end}}
+            </section>
           </main>
         </div>
       </div>

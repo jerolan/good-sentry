@@ -629,3 +629,13 @@ dd {
 .account-token-revoke-button:hover {
   background:#7c1826
 }
+
+.profile-name-form {
+  max-width:30rem
+}
+.profile-name-form label,.profile-name-form .profile-name-error {
+  margin:0
+}
+.profile-name-error {
+  color:#9a2030
+}
