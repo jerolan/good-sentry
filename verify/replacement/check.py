@@ -5630,13 +5630,16 @@ def verify_account_profile_update(state, phase):
 
 
 
-def verify_account_profile_portal_name(state, phase):
+def verify_account_profile_portal_name(state, phase, login_email=None):
     path = "/profile"
     api = "/api/0/users/me/"
     if phase == "reference":
         state["account_profile_portal_name"] = seed_account_profile_details("profile-name")
     fixture = state["account_profile_portal_name"]
-    owner = sign_in_for_account_token_catalog(fixture["first"], phase)
+    owner_account = fixture["first"]
+    if login_email is not None:
+        owner_account = {"credentials": {**owner_account["credentials"], "email": login_email}}
+    owner = sign_in_for_account_token_catalog(owner_account, phase)
     other = sign_in_for_account_token_catalog(fixture["second"], phase)
     if phase == "reference":
         fixture["expected"] = [account_profile_snapshot(browser.document(api)) for browser in (owner, other)]
@@ -5706,6 +5709,7 @@ def verify_account_profile_portal_time_zone(state, phase):
             fixture["expected"][0]["options"]["timezone"] = value
             verify_profiles()
     print(f"Profile time zone in {phase} preserved both account profiles.")
+    return other
 
 
 
@@ -6442,6 +6446,64 @@ def verify_secondary_email_resend_portal(state, phase, owner, observer):
     print(f"Profile confirmation resend in {phase} preserved the pending states and account isolation.")
 
 
+def verify_registered_email_signin(state, phase, owner, observer, credentials):
+    profile = "/api/0/users/me/"
+    emails = profile + "emails/"
+    verify = session_check.ACCOUNT_API + "/email/verify"
+    fixture_name = "registered_email_signin"
+    pending = "registered-pending-alias@example.com"
+    shared = "registered-shared-alias@example.com"
+    mixed = "RegisteredMixed-alias@example.com"
+    verified = "registered-verified-alias@example.com"
+    owner_id, observer_id = (client.document(profile)["id"] for client in (owner, observer))
+
+    if phase == "reference":
+        delivered_account_email_key(owner, pending)
+        shared_key = delivered_account_email_key(owner, shared)
+        delivered_account_email_key(observer, shared)
+        for address in (mixed, verified):
+            key = delivered_account_email_key(owner, address)
+            owner.document(verify, method="POST", payload={"key": key})
+        state[fixture_name] = {"shared_key": shared_key, "owner": owner_id, "other": observer_id, "return_alias": verified}
+    fixture = state[fixture_name]
+    assert owner_id == fixture["owner"] and observer_id == fixture["other"]
+
+    def rows(client):
+        return {row["email"]: row for row in client.document(emails)}
+
+    first, second = (rows(client) for client in (owner, observer))
+    assert not first[pending]["isVerified"] and first[verified]["isVerified"] and first[mixed]["isVerified"]
+    assert not second[shared]["isVerified"]
+    assert first[shared]["isVerified"] == (phase == "return")
+    if phase == "candidate":
+        def login(email, password, user_id=None):
+            browser = session_check.Browser(base)
+            browser.request("/login", 200 if user_id else 401, method="POST", form={"identity": email, "password": password})
+            if user_id:
+                assert browser.document(profile)["id"] == user_id
+            else:
+                browser.request(profile, 401)
+                assert not list(browser.cookies)
+
+        login(pending, credentials[0]["password"], owner_id)
+        login(verified.upper(), credentials[0]["password"], owner_id)
+        login(mixed, credentials[0]["password"])
+        login(shared, credentials[0]["password"], owner_id)
+        login(shared, credentials[1]["password"], observer_id)
+        login(shared, "wrong-password-for-fixture")
+        assert rows(owner) == first and rows(observer) == second
+        owner.document(verify, method="POST", payload={"key": fixture["shared_key"]})
+        login(shared, credentials[0]["password"], owner_id)
+        login(shared, credentials[1]["password"])
+        login(credentials[1]["email"], credentials[1]["password"], observer_id)
+        if "session_fixture" in state:
+            login("scoped-mfa-alias@example.com", state["session_fixture"]["mfa"]["password"])
+        assert rows(owner) == {**first, shared: {**first[shared], "isVerified": True}}
+        assert rows(observer) == second
+
+    print(f"Registered email sign-in in {phase} preserved account identities, verification state and MFA scope.")
+
+
 def verify_account_email_portal_list(client, expected):
     _, page = client.request("/profile")
     region = re.search(r'<section[^>]+aria-labelledby="profile-email-heading">(.*?)</section>', page, re.S)
@@ -6578,7 +6640,7 @@ if phase == "reference":
     verify_account_profile_details(state, "reference")
     verify_account_profile_update(state, "reference")
     profile_name_owner = verify_account_profile_portal_name(state, "reference")
-    verify_account_profile_portal_time_zone(state, "reference")
+    profile_zone_other = verify_account_profile_portal_time_zone(state, "reference")
     profile_browsers = verify_account_profile_portal_theme(state, "reference")
     verify_account_email_addresses(state, "reference", *profile_browsers)
     verify_account_email_removal(state, "reference", profile_browsers[1])
@@ -6590,6 +6652,10 @@ if phase == "reference":
     verify_secondary_email_resend(state, "reference", profile_name_owner, profile_browsers[1])
     verify_secondary_email_addition_portal(state, "reference", profile_name_owner, profile_browsers[1])
     verify_secondary_email_resend_portal(state, "reference", profile_name_owner, profile_browsers[1])
+    verify_registered_email_signin(state, "reference", profile_name_owner, profile_zone_other, (
+        state["account_profile_portal_name"]["first"]["credentials"],
+        state["account_profile_portal_time_zone"]["second"]["credentials"],
+    ))
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -6694,7 +6760,7 @@ elif phase == "candidate":
     verify_account_profile_details(state, "candidate")
     verify_account_profile_update(state, "candidate")
     profile_name_owner = verify_account_profile_portal_name(state, "candidate")
-    verify_account_profile_portal_time_zone(state, "candidate")
+    profile_zone_other = verify_account_profile_portal_time_zone(state, "candidate")
     profile_browsers = verify_account_profile_portal_theme(state, "candidate")
     verify_account_email_addresses(state, "candidate", *profile_browsers)
     verify_account_email_removal(state, "candidate", profile_browsers[1])
@@ -6706,6 +6772,10 @@ elif phase == "candidate":
     verify_secondary_email_resend(state, "candidate", profile_name_owner, profile_browsers[1])
     verify_secondary_email_addition_portal(state, "candidate", profile_name_owner, profile_browsers[1])
     verify_secondary_email_resend_portal(state, "candidate", profile_name_owner, profile_browsers[1])
+    verify_registered_email_signin(state, "candidate", profile_name_owner, profile_zone_other, (
+        state["account_profile_portal_name"]["first"]["credentials"],
+        state["account_profile_portal_time_zone"]["second"]["credentials"],
+    ))
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6799,8 +6869,10 @@ elif phase == "return":
     verify_account_token_portal_revocation(state, "return")
     verify_account_profile_details(state, "return")
     verify_account_profile_update(state, "return")
-    profile_name_owner = verify_account_profile_portal_name(state, "return")
-    verify_account_profile_portal_time_zone(state, "return")
+    profile_name_owner = verify_account_profile_portal_name(
+        state, "return", login_email=state["registered_email_signin"]["return_alias"],
+    )
+    profile_zone_other = verify_account_profile_portal_time_zone(state, "return")
     profile_browsers = verify_account_profile_portal_theme(state, "return")
     verify_account_email_addresses(state, "return", *profile_browsers)
     verify_account_email_removal(state, "return", profile_browsers[1])
@@ -6812,6 +6884,10 @@ elif phase == "return":
     verify_secondary_email_resend(state, "return", profile_name_owner, profile_browsers[1])
     verify_secondary_email_addition_portal(state, "return", profile_name_owner, profile_browsers[1])
     verify_secondary_email_resend_portal(state, "return", profile_name_owner, profile_browsers[1])
+    verify_registered_email_signin(state, "return", profile_name_owner, profile_zone_other, (
+        state["account_profile_portal_name"]["first"]["credentials"],
+        state["account_profile_portal_time_zone"]["second"]["credentials"],
+    ))
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

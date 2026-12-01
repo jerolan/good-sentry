@@ -90,7 +90,8 @@ def seed_reference(base, state, sdk, mfa_password):
     mfa_browser = Browser(base)
     mfa_browser.request(SESSION_API, 401)
     mfa_credentials = {"email": "scoped-mfa@example.com", "password": mfa_password}
-    limited = mfa_browser.document(ACCOUNT_API + "/login", 401, method="POST", payload=mfa_credentials)
+    limited = mfa_browser.document(ACCOUNT_API + "/login", 401, method="POST",
+                                   payload={**mfa_credentials, "email": "scoped-mfa-alias@example.com"})
     assert any(flow["id"] == "mfa_authenticate" for flow in limited["data"]["flows"])
     print("GlitchTip verified signed-in organization scope and required the enrolled second factor.")
     return {"account": account, "mfa": mfa_credentials}

@@ -19,13 +19,14 @@ import (
 )
 
 const (
-	browserCookieName      = "goodsentry_session"
-	browserSessionTTL      = 8 * time.Hour
-	loginAttemptWindow     = 5 * time.Minute
-	maxLoginAttempts       = 8
-	maxGlobalLoginAttempts = 180
-	maxLoginIdentities     = 4096
-	maxBrowserSessions     = 512
+	browserCookieName       = "goodsentry_session"
+	browserSessionTTL       = 8 * time.Hour
+	loginAttemptWindow      = 5 * time.Minute
+	maxLoginAttempts        = 8
+	maxGlobalLoginAttempts  = 180
+	maxLoginIdentities      = 4096
+	maxBrowserSessions      = 512
+	maxAliasLoginCandidates = 16
 )
 
 // LoginTransport defines which frontends may terminate HTTPS for the portal.
@@ -162,25 +163,70 @@ func (p *portal) operatorCredentials(user, password string) bool {
 		subtle.ConstantTimeCompare(passwordHash[:], p.password[:])) == 1
 }
 
+const passwordLoginCandidatesSQL = `
+WITH registered AS (
+	SELECT user_id, verified FROM account_emailaddress WHERE email = $2
+),
+matching_accounts AS (
+	SELECT id FROM users_user WHERE email IN ($1, $2)
+	UNION
+	SELECT user_id FROM registered
+	WHERE verified OR NOT EXISTS (SELECT 1 FROM registered WHERE verified)
+)
+SELECT u.id, u.password, u.email IN ($1, $2) AS canonical
+FROM matching_accounts m JOIN users_user u ON u.id = m.id
+WHERE u.is_active AND NOT EXISTS (
+	SELECT 1 FROM mfa_authenticator a WHERE a.user_id = u.id
+)
+ORDER BY (u.email = $1) DESC, canonical DESC, u.id
+LIMIT $3`
+
+type passwordLoginCandidate struct {
+	ID        int64
+	Password  string
+	Canonical bool
+}
+
 func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password string) (browserIdentity, error) {
-	var id int64
-	var encoded string
-	err := s.db.QueryRow(ctx, `
-		SELECT u.id, u.password FROM users_user u
-		WHERE u.email = $1 AND u.is_active AND NOT EXISTS (
-			SELECT 1 FROM mfa_authenticator m WHERE m.user_id = u.id
-		)`, email).Scan(&id, &encoded)
-	if errors.Is(err, pgx.ErrNoRows) {
-		// Pay the same password-verification cost for an ineligible account.
-		encoded = "pbkdf2_sha256$1200000$goodsentry-password-check$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-	} else if err != nil {
+	rows, err := s.db.Query(ctx, passwordLoginCandidatesSQL, email, strings.ToLower(email), maxAliasLoginCandidates+1)
+	if err != nil {
 		return browserIdentity{}, err
 	}
-	matches := verifyReferencePassword(password, encoded)
-	if !matches || id == 0 {
+	candidates, err := pgx.CollectRows(rows, pgx.RowToStructByPos[passwordLoginCandidate])
+	if err != nil {
+		return browserIdentity{}, err
+	}
+
+	const dummyPassword = "pbkdf2_sha256$1200000$goodsentry-password-check$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	if len(candidates) == 0 {
+		verifyReferencePassword(password, dummyPassword)
 		return browserIdentity{}, pgx.ErrNoRows
 	}
-	return browserIdentity{accountID: id, passwordVersion: sha256.Sum256([]byte(encoded))}, nil
+	var matched browserIdentity
+	for _, candidate := range candidates {
+		if err := ctx.Err(); err != nil {
+			return browserIdentity{}, err
+		}
+		if !candidate.Canonical && len(candidates) > maxAliasLoginCandidates {
+			verifyReferencePassword(password, dummyPassword)
+			return browserIdentity{}, pgx.ErrNoRows
+		}
+		if !verifyReferencePassword(password, candidate.Password) {
+			continue
+		}
+		actor := browserIdentity{accountID: candidate.ID, passwordVersion: sha256.Sum256([]byte(candidate.Password))}
+		if candidate.Canonical {
+			return actor, nil
+		}
+		if matched.accountID != 0 {
+			return browserIdentity{}, pgx.ErrNoRows
+		}
+		matched = actor
+	}
+	if matched.accountID == 0 {
+		return browserIdentity{}, pgx.ErrNoRows
+	}
+	return matched, nil
 }
 
 func verifyReferencePassword(password, encoded string) bool {

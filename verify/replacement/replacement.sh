@@ -62,10 +62,12 @@ import sys
 password = Path(sys.argv[1]).read_text().strip()
 print("from django.contrib.auth import get_user_model")
 print("from allauth.mfa.models import Authenticator")
+print("from allauth.account.models import EmailAddress")
 print("from base64 import b32encode")
 print("from secrets import token_bytes")
 print("user = get_user_model().objects.create_user('scoped-mfa@example.com', " + repr(password) + ")")
 print("Authenticator.objects.create(user=user, type='totp', data={'secret': b32encode(token_bytes(20)).decode()})")
+print("EmailAddress.objects.create(user=user, email='scoped-mfa-alias@example.com', verified=True)")
 member_password = Path(sys.argv[2]).read_text().strip()
 print("release_member = get_user_model().objects.create_user('deployment-member@example.com', " + repr(member_password) + ")")
 print("""

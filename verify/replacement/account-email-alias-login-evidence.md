@@ -1,0 +1,13 @@
+# Sign in with a registered secondary email address
+
+Pinned GlitchTip v7.0.0 accepted the account's password with a stored lower-case secondary address in either pending or verified state. Upper-case input matched the lower-case stored address. A secondary stored with a mixed-case local part was rejected by the lower-case registered-address lookup. Two accounts that deliberately shared a pending address could each sign in using their own password. Once one registration was verified, that account became the eligible alias holder. Original account emails still worked. [Pinned backend order](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/settings.py) · [Pinned canonical backend](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/users/auth_backends.py)
+
+GoodSentry checks canonical account matches first. The registered-address fallback prefers a verified registration and requires the account's existing password. It keeps the active-account and MFA checks from the existing sign-in path. It confirms a unique password match among alias candidates and bounds that search to 16 eligible candidates. The account ID, canonical email, address flags and session scope remain tied to the same account.
+
+The focused same-database replay staged pending and verified rows in GlitchTip, authenticated both legitimate owners of a shared pending address in GoodSentry, and then verified the first registration through the existing confirmation endpoint. GoodSentry accepted the verified holder, rejected the other account's password for that alias, and preserved that account's canonical sign-in. The combined suite uses the existing profile fixture to sign back into GlitchTip with a verified alias and also checks that an MFA alias requires the second factor. The baseline candidate `fed611cb` returned 401 for the valid pending alias.
+
+The primary-address change remains a separate flow under #14.
+
+The Chromium replay signed in through each application's browser form with the same pending alias, then verified the signed-in profile and a separate browser context. GoodSentry accepted upper-case input for the stored lower-case alias. The alias and canonical account details stayed unchanged through the switch. The replay kept one PostgreSQL container, public URL and SDK DSN.
+
+Go tests, Go vet, native smoke, focused HTTP, Chromium and full replacement passed. The candidate digests were `sha256:92fce3924da160a49dfdb98bcaf1f202f771ac8b5906de83d728f91e3d43b39a` for the combined suite, `sha256:0bc67af233b5c605a78e7448c54ffe1e3ab55b4938620946ff445fa5598a81f0` for focused HTTP, and `sha256:c92db03ba173fe9e8c445c7571f5f6291c1e1b81f2d39aabe6ca6e159036cd2e` for Chromium.

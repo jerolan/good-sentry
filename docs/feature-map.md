@@ -26,6 +26,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Flujo | Comportamiento y fuente | Referencia | GoodSentry |
 | --- | --- | --- | --- |
 | Inicio y cierre de sesión con contraseña | Abrir una sesión con credenciales existentes, consultar los proyectos e issues de las organizaciones de la cuenta y cerrar la sesión. [Inicio] · [rutas web] · [rutas HTTP] | Inicio, cierre, alcance por organización y requisito de segundo factor observados. [Corrida][prueba sesión] | Operador nativo y cuenta compartida de lectura verificados. Las cuentas con MFA conservan su requisito de segundo factor. [Corrida][prueba sesión] · [#42] |
+| Iniciar sesión con un correo secundario registrado | Usar la contraseña de la cuenta con un alias pendiente o verificado y conservar la identidad original. [cuentas] · [rutas HTTP] | GlitchTip aceptó ambos estados, normalizó la entrada y prefirió la asociación verificada en un alias compartido. [Corrida][prueba sesión correo alterno] | Se verificaron ambas identidades sobre una PostgreSQL, la precedencia de verificación, correo canónico y requisito de MFA. [Corrida][prueba sesión correo alterno] · [#122] |
 | Primer acceso y configuración pública | Completar configuración inicial, seleccionar organización y consultar configuración pública. [Inicio] · [rutas web] · [rutas HTTP] | Configuración pública observada. [Corrida][prueba 7] | Pendiente |
 | Alta y recuperación de cuenta | Registrarse cuando está permitido, confirmar correo, recuperar contraseña y aceptar una invitación. [Instalación] · [rutas web] · [rutas HTTP] | Registro de una cuenta local observado. [Corrida][prueba sesión] | Pendiente |
 | Perfil y MFA | Editar perfil y correos, cambiar contraseña, activar MFA, gestionar códigos de recuperación y preferencias de notificación. [rutas web] · [cuentas] | Lectura del perfil por REST observada. [Corrida][prueba perfil REST] | Parcial. Lectura y edición del perfil propio por REST verificadas abajo. Nombre, zona horaria y tema editables en el portal. Listado de correos por REST y en el portal verificado. Quedan las operaciones de correo, contraseña, MFA y notificaciones. |
@@ -245,6 +246,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [estado de issues]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/api/issues.py
 [#43]: https://github.com/jerolan/good-sentry/issues/43
 [prueba sesión]: ../verify/replacement/session-evidence.md
+[prueba sesión correo alterno]: ../verify/replacement/account-email-alias-login-evidence.md
 [#42]: https://github.com/jerolan/good-sentry/issues/42
 [prueba filtro entorno]: ../verify/replacement/environment-filter-evidence.md
 [prueba filtro estado]: ../verify/replacement/issue-status-filter-evidence.md
@@ -347,6 +349,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#119]: https://github.com/jerolan/good-sentry/issues/119
 [#120]: https://github.com/jerolan/good-sentry/issues/120
 [#121]: https://github.com/jerolan/good-sentry/issues/121
+[#122]: https://github.com/jerolan/good-sentry/issues/122
 [#99]: https://github.com/jerolan/good-sentry/issues/99
 [#98]: https://github.com/jerolan/good-sentry/issues/98
 [#97]: https://github.com/jerolan/good-sentry/issues/97
