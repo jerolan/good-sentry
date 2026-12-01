@@ -5709,7 +5709,7 @@ def verify_account_profile_portal_time_zone(state, phase):
             fixture["expected"][0]["options"]["timezone"] = value
             verify_profiles()
     print(f"Profile time zone in {phase} preserved both account profiles.")
-    return other
+    return owner, other
 
 
 
@@ -6504,6 +6504,84 @@ def verify_registered_email_signin(state, phase, owner, observer, credentials):
     print(f"Registered email sign-in in {phase} preserved account identities, verification state and MFA scope.")
 
 
+def verify_primary_email_promotion(state, phase, owner, observer, credentials):
+    profile = "/api/0/users/me/"
+    path = profile + "emails/"
+    verify = session_check.ACCOUNT_API + "/email/verify"
+    first = "primary-promoted-in-reference@example.com"
+    second = "primary-promoted-in-candidate@example.com"
+    concurrent = "primary-concurrent-control@example.com"
+    pending = "primary-pending-control@example.com"
+    fixture_name = "primary_email_promotion"
+    original = owner.document(profile)
+    other = observer.document(profile)
+    own_path = f"/api/0/users/{original['id']}/emails/"
+    foreign_path = f"/api/0/users/{other['id']}/emails/"
+
+    def rows(client):
+        return {row["email"]: row for row in client.document(path)}
+
+    def promote(client, address, expected=200, target=path):
+        params = {"method": "PUT", "payload": {"email": address}}
+        if expected == 200:
+            return client.document(target, **params)
+        return client.request(target, expected, **params)
+
+    if phase == "reference":
+        for address in (first, second, concurrent):
+            key = delivered_account_email_key(owner, address)
+            owner.document(verify, method="POST", payload={"key": key})
+        delivered_account_email_key(owner, pending)
+        state[fixture_name] = {"account": original["id"], "canonical_email": original["email"], "rows": rows(owner)}
+    fixture = state[fixture_name]
+    assert original["id"] == fixture["account"] and original["email"] == fixture["canonical_email"]
+
+    def expected_addresses(primary):
+        return {email: {**row, "isPrimary": email == primary} for email, row in fixture["rows"].items()}
+
+    other_before = rows(observer)
+    if phase in ("reference", "candidate"):
+        before = rows(owner)
+        promote(owner, pending, 404)
+        promote(owner, first, 404, foreign_path)
+        promote(observer, first, 404)
+        promote(owner, "unknown-verified@example.com", 404)
+        promote(owner, "malformed", 422)
+        owner.request(path, 422, method="PUT", payload={})
+        promote(owner, first, 422, "/api/0/users/unknown/emails/")
+        assert rows(owner) == before
+        if phase == "candidate":
+            assert before == expected_addresses(first)
+            public = session_check.Browser(base)
+            public.request(path, 401, method="PUT", payload={"email": second})
+            owner.request(path, 403, method="PUT", payload={"email": second}, headers={
+                "Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site",
+            })
+            assert rows(owner) == before
+            with ThreadPoolExecutor(max_workers=2) as tasks:
+                results = list(tasks.map(lambda email: promote(owner, email), (second, concurrent)))
+            assert results == [{"email": email, "isPrimary": True, "isVerified": True} for email in (second, concurrent)]
+            after_concurrent = rows(owner)
+            primary, = [row["email"] for row in after_concurrent.values() if row["isPrimary"]]
+            assert primary in (second, concurrent)
+            assert after_concurrent == expected_addresses(primary)
+
+        selected = first if phase == "reference" else second
+        result = promote(owner, f'Primary fixture <{selected.replace("example.com", "EXAMPLE.COM")}>', target=own_path)
+        assert result == {"email": selected, "isPrimary": True, "isVerified": True}
+        assert promote(owner, selected) == result
+        if phase == "candidate":
+            for email in (credentials["email"], second):
+                client = session_check.Browser(base)
+                client.request("/login", method="POST", form={"identity": email, "password": credentials["password"]})
+                assert client.document(profile)["id"] == original["id"]
+    assert rows(owner) == expected_addresses(first if phase == "reference" else second)
+    assert rows(observer) == other_before
+    latest = owner.document(profile)
+    assert latest["id"] == original["id"] and latest["email"] == original["email"]
+    print(f"Primary email promotion in {phase} preserved exactly one primary and the canonical account.")
+
+
 def verify_account_email_portal_list(client, expected):
     _, page = client.request("/profile")
     region = re.search(r'<section[^>]+aria-labelledby="profile-email-heading">(.*?)</section>', page, re.S)
@@ -6640,7 +6718,7 @@ if phase == "reference":
     verify_account_profile_details(state, "reference")
     verify_account_profile_update(state, "reference")
     profile_name_owner = verify_account_profile_portal_name(state, "reference")
-    profile_zone_other = verify_account_profile_portal_time_zone(state, "reference")
+    profile_zone_owner, profile_zone_other = verify_account_profile_portal_time_zone(state, "reference")
     profile_browsers = verify_account_profile_portal_theme(state, "reference")
     verify_account_email_addresses(state, "reference", *profile_browsers)
     verify_account_email_removal(state, "reference", profile_browsers[1])
@@ -6656,6 +6734,8 @@ if phase == "reference":
         state["account_profile_portal_name"]["first"]["credentials"],
         state["account_profile_portal_time_zone"]["second"]["credentials"],
     ))
+    verify_primary_email_promotion(state, "reference", profile_zone_owner, profile_zone_other,
+                                   state["account_profile_portal_time_zone"]["first"]["credentials"])
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -6760,7 +6840,7 @@ elif phase == "candidate":
     verify_account_profile_details(state, "candidate")
     verify_account_profile_update(state, "candidate")
     profile_name_owner = verify_account_profile_portal_name(state, "candidate")
-    profile_zone_other = verify_account_profile_portal_time_zone(state, "candidate")
+    profile_zone_owner, profile_zone_other = verify_account_profile_portal_time_zone(state, "candidate")
     profile_browsers = verify_account_profile_portal_theme(state, "candidate")
     verify_account_email_addresses(state, "candidate", *profile_browsers)
     verify_account_email_removal(state, "candidate", profile_browsers[1])
@@ -6776,6 +6856,8 @@ elif phase == "candidate":
         state["account_profile_portal_name"]["first"]["credentials"],
         state["account_profile_portal_time_zone"]["second"]["credentials"],
     ))
+    verify_primary_email_promotion(state, "candidate", profile_zone_owner, profile_zone_other,
+                                   state["account_profile_portal_time_zone"]["first"]["credentials"])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6872,7 +6954,7 @@ elif phase == "return":
     profile_name_owner = verify_account_profile_portal_name(
         state, "return", login_email=state["registered_email_signin"]["return_alias"],
     )
-    profile_zone_other = verify_account_profile_portal_time_zone(state, "return")
+    profile_zone_owner, profile_zone_other = verify_account_profile_portal_time_zone(state, "return")
     profile_browsers = verify_account_profile_portal_theme(state, "return")
     verify_account_email_addresses(state, "return", *profile_browsers)
     verify_account_email_removal(state, "return", profile_browsers[1])
@@ -6888,6 +6970,8 @@ elif phase == "return":
         state["account_profile_portal_name"]["first"]["credentials"],
         state["account_profile_portal_time_zone"]["second"]["credentials"],
     ))
+    verify_primary_email_promotion(state, "return", profile_zone_owner, profile_zone_other,
+                                   state["account_profile_portal_time_zone"]["first"]["credentials"])
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
