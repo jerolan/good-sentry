@@ -12,8 +12,9 @@
         <section class="card signin-card" aria-labelledby="signin-heading">
           <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
           <h1 id="signin-heading">Sign in</h1>
+          {{if .PasswordChanged}}<p role="status">Your password changed. Sign in with your new password.</p>{{end}}
           <form action="/login" method="post" class="signin-form">
-            {{if .}}<input type="hidden" name="resume_email_confirmation" value="yes">{{end}}
+            {{if .ResumeEmailConfirmation}}<input type="hidden" name="resume_email_confirmation" value="yes">{{end}}
             <label for="identity">Email or operator name</label>
             <input id="identity" name="identity" type="text" autocomplete="username" required maxlength="254">
             <label for="password">Password</label>
@@ -1452,6 +1453,27 @@
                 </fieldset>
               </form>
             </section>
+            {{if .HasPassword}}
+              <section class="card" aria-labelledby="profile-password-heading">
+                <div class="card-heading">
+                  <h2 id="profile-password-heading">Password</h2>
+                </div>
+                {{if eq .Saved "password"}}<p class="profile-email-status" role="status">Your new password has been saved.</p>{{end}}
+                <form class="project-create-form profile-name-form" action="/profile/password" method="post">
+                  {{if .PasswordErrors.Form}}<p class="profile-name-error" role="alert">{{.PasswordErrors.Form}}</p>{{end}}
+                  <label for="profile-current-password">Current password</label>
+                  <input id="profile-current-password" name="current_password" type="password" autocomplete="current-password" maxlength="4096" required{{if .PasswordErrors.Current}} aria-invalid="true" aria-describedby="profile-current-password-errors" autofocus{{end}}>
+                  {{with .PasswordErrors.Current}}<div id="profile-current-password-errors" role="alert">{{range .}}<p class="profile-name-error">{{.}}</p>{{end}}</div>{{end}}
+                  <label for="profile-new-password">New password</label>
+                  <input id="profile-new-password" name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="4096" required{{if .PasswordErrors.Replacement}} aria-invalid="true" aria-describedby="profile-new-password-errors"{{if not .PasswordErrors.Current}} autofocus{{end}}{{end}}>
+                  {{with .PasswordErrors.Replacement}}<div id="profile-new-password-errors" role="alert">{{range .}}<p class="profile-name-error">{{.}}</p>{{end}}</div>{{end}}
+                  <label for="profile-confirm-password">Confirm new password</label>
+                  <input id="profile-confirm-password" name="new_password2" type="password" autocomplete="new-password" minlength="8" maxlength="4096" required{{if .PasswordErrors.Confirmation}} aria-invalid="true" aria-describedby="profile-confirm-password-errors"{{if and (not .PasswordErrors.Current) (not .PasswordErrors.Replacement)}} autofocus{{end}}{{end}}>
+                  {{with .PasswordErrors.Confirmation}}<div id="profile-confirm-password-errors" role="alert">{{range .}}<p class="profile-name-error">{{.}}</p>{{end}}</div>{{end}}
+                  <button type="submit">Change password</button>
+                </form>
+              </section>
+            {{end}}
             <section class="card" aria-labelledby="profile-add-email-heading">
               <div class="card-heading">
                 <h2 id="profile-add-email-heading">Add email address</h2>

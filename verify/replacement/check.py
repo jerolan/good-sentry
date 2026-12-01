@@ -6704,6 +6704,62 @@ def verify_account_password_change(state, phase, owner, credentials, other):
     print(f"Password change in {phase} preserved account identity, profile, API token and the other account.")
 
 
+def verify_account_profile_password(state, phase, owner, credentials, other):
+    portal = "/profile"
+    action = portal + "/password"
+    profile = "/api/0/users/me/"
+    tokens = "/api/0/api-tokens/"
+    observation = [account_profile_snapshot(account.document(profile)) for account in (owner, other)]
+    assert observation[0]["id"] != observation[1]["id"]
+    token = account_token_metadata(owner.document(tokens)[0])
+    state_key = "existing_profile_password"
+    if phase == "reference":
+        state[state_key] = {"profiles": observation, "token": token}
+    fixture = state[state_key]
+    assert observation == fixture["profiles"] and token == fixture["token"]
+
+    if phase == "reference":
+        replacement = token_urlsafe(32)
+        checked = owner.document("/_allauth/browser/v1/account/password/change", method="POST",
+                                 payload={"current_password": credentials["password"], "new_password": replacement})
+        assert str(checked["data"]["user"]["id"]) == observation[0]["id"]
+        credentials["password"] = replacement
+
+    if phase == "candidate":
+        previous = credentials["password"]
+        replacement = token_urlsafe(32)
+        mismatch = token_urlsafe(32)
+        public = session_check.Browser(base)
+        fields = {"current_password": previous, "new_password": replacement, "new_password2": replacement}
+        public.request(action, 401, method="POST", form=fields)
+        public.request(action, 401, method="POST", form=fields, headers=candidate_authorization())
+        owner.request(action, 403, method="POST", form=fields, headers={
+            "Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site",
+        })
+        _, page = owner.request(portal)
+        assert f'action="{action}"' in page
+        assert 'autocomplete="current-password"' in page and page.count('autocomplete="new-password"') == 2
+
+        _, rejected = owner.request(action, 400, method="POST", form={**fields, "new_password2": mismatch})
+        assert "Your passwords don't match." in html.unescape(rejected)
+        assert 'aria-invalid="true"' in rejected
+        _, wrong = owner.request(action, 400, method="POST",
+                                 form={**fields, "current_password": "ordinary-incorrect-password"})
+        assert "Please type your current password." in wrong
+        assert 'aria-invalid="true"' in wrong
+        for document in (rejected, wrong):
+            assert all(secret not in document for secret in (previous, replacement, mismatch))
+        _, saved = owner.request(action, method="POST", form=fields)
+        assert "Your new password has been saved." in saved
+        assert all(secret not in saved for secret in (previous, replacement, mismatch))
+        credentials["password"] = replacement
+        public.request("/login", 401, method="POST", form={"identity": credentials["email"], "password": previous})
+
+    assert [account_profile_snapshot(account.document(profile)) for account in (owner, other)] == observation
+    assert account_token_metadata(owner.document(tokens)[0]) == token
+    print(f"Profile password change in {phase} preserved identity and the account API token.")
+
+
 def verify_registered_email_signin(state, phase, owner, observer, credentials):
     profile = "/api/0/users/me/"
     emails = profile + "emails/"
@@ -7077,6 +7133,10 @@ if phase == "reference":
         state, "reference", profile_details[0],
         state["account_profile_details"]["first"]["credentials"], profile_details[1],
     )
+    verify_account_profile_password(
+        state, "reference", profile_edit_other,
+        state["account_profile_update"]["second"]["credentials"], profile_details[1],
+    )
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -7209,6 +7269,10 @@ elif phase == "candidate":
         state, "candidate", profile_details[0],
         state["account_profile_details"]["first"]["credentials"], profile_details[1],
     )
+    verify_account_profile_password(
+        state, "candidate", profile_edit_other,
+        state["account_profile_update"]["second"]["credentials"], profile_details[1],
+    )
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -7332,6 +7396,10 @@ elif phase == "return":
     verify_account_password_change(
         state, "return", profile_details[0],
         state["account_profile_details"]["first"]["credentials"], profile_details[1],
+    )
+    verify_account_profile_password(
+        state, "return", profile_edit_other,
+        state["account_profile_update"]["second"]["credentials"], profile_details[1],
     )
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)

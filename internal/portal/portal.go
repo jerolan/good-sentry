@@ -131,6 +131,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))
 		mux.Handle("POST "+accountProfileTimeZonePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTimeZone), true)))
 		mux.Handle("POST "+accountProfileThemePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTheme), true)))
+		mux.Handle("POST "+accountProfilePasswordPath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountProfilePassword)))
 		mux.Handle("POST "+accountProfileEmailAddPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.addAccountProfileEmail), true)))
 		mux.Handle("POST "+accountProfileEmailResendPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.resendAccountProfileEmail), true)))
 		mux.Handle("POST "+accountProfileEmailPrimaryPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.setPrimaryAccountProfileEmail), true)))

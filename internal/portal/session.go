@@ -326,8 +326,13 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign-in requires HTTPS", http.StatusForbidden)
 		return
 	}
-	resumeEmailConfirmation := p.sharedAccounts != nil && r.URL.Query().Get("continue") == "email-confirmation"
-	render(w, "signin", resumeEmailConfirmation)
+	render(w, "signin", struct {
+		ResumeEmailConfirmation bool
+		PasswordChanged         bool
+	}{
+		ResumeEmailConfirmation: p.sharedAccounts != nil && r.URL.Query().Get("continue") == "email-confirmation",
+		PasswordChanged:         p.sharedAccounts != nil && r.URL.Query().Get("password") == "changed",
+	})
 }
 
 func (p *portal) loginTransportAllowed(r *http.Request) bool {

@@ -28,100 +28,143 @@ WHERE u.id = $1 AND u.password = $2 AND u.is_active
 	AND NOT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = u.id)
 RETURNING ` + accountAuthenticationUserSQL
 
+type accountPasswordChangeInput struct {
+	current            string
+	replacement        string
+	invalidCurrent     bool
+	invalidReplacement bool
+	formError          *accountFieldError
+}
+
+type accountPasswordChangeResult struct {
+	status  int
+	issues  []accountFieldError
+	user    json.RawMessage
+	session browserSession
+}
+
 func (p *portal) changeAccountPasswordAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
-	if !p.loginTransportAllowed(r) {
+	result := p.applyAccountPasswordChange(w, r, func() accountPasswordChangeInput {
+		fields := readGlitchTipAPIFields(w, r, 16<<10)
+		current, invalidCurrent := readPasswordChangeField(fields["current_password"])
+		replacement, invalidReplacement := readPasswordChangeField(fields["new_password"])
+		return accountPasswordChangeInput{
+			current: current, replacement: replacement,
+			invalidCurrent: invalidCurrent, invalidReplacement: invalidReplacement,
+		}
+	})
+	switch result.status {
+	case http.StatusOK:
+		if result.user == nil {
+			writeAccountUnauthenticated(w, http.StatusOK)
+			return
+		}
+		writeAccountAuthentication(w, result.user, result.session)
+	case http.StatusBadRequest:
+		writeAccountFieldErrors(w, result.issues...)
+	case http.StatusUnauthorized:
+		writeAccountUnauthenticated(w, http.StatusUnauthorized)
+	case http.StatusForbidden:
 		writeGlitchTipAPIError(w, http.StatusForbidden, "Password change requires HTTPS")
-		return
+	case http.StatusTooManyRequests:
+		writePasswordChangeLimit(w)
+	default:
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Could not change password")
+	}
+}
+
+func (p *portal) applyAccountPasswordChange(w http.ResponseWriter, r *http.Request, read func() accountPasswordChangeInput) accountPasswordChangeResult {
+	if !p.loginTransportAllowed(r) {
+		return accountPasswordChangeResult{status: http.StatusForbidden}
 	}
 	now := time.Now()
 	token := sessionToken(r)
 	session, _ := p.sessions.get(token, now)
+	result := accountPasswordChangeResult{status: http.StatusUnauthorized, session: session}
 	if session.accountID <= 0 {
-		writeAccountUnauthenticated(w, http.StatusUnauthorized)
-		return
+		return result
 	}
 	var email, previousHash string
 	err := p.db.QueryRow(r.Context(), accountPasswordForChangeSQL, session.accountID,
 		session.passwordVersion[:]).Scan(&email, &previousHash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeAccountUnauthenticated(w, http.StatusUnauthorized)
-		return
+		return result
 	}
 	if err != nil {
-		writePasswordChangeFailure(w, r)
-		return
+		return passwordChangeFailed(r)
 	}
 	select {
 	case p.sessions.workers <- struct{}{}:
 		defer func() { <-p.sessions.workers }()
 	default:
-		writePasswordChangeLimit(w)
-		return
+		result.status = http.StatusTooManyRequests
+		return result
 	}
 	if !p.sessions.allowPasswordChange(session.accountID, now) {
-		writePasswordChangeLimit(w)
-		return
+		result.status = http.StatusTooManyRequests
+		return result
 	}
 
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	input := read()
+	if input.formError != nil {
+		result.status = http.StatusBadRequest
+		result.issues = []accountFieldError{*input.formError}
+		return result
+	}
 	policy, err := commonAccountPasswords()
 	if err != nil {
-		writePasswordChangeFailure(w, r)
-		return
+		return passwordChangeFailed(r)
 	}
-	replacement, issues := validatePasswordChange(fields, email, previousHash, policy)
+	replacement, issues := validatePasswordChange(input, email, previousHash, policy)
 	if len(issues) > 0 {
-		writeAccountFieldErrors(w, issues...)
-		return
+		result.status = http.StatusBadRequest
+		result.issues = issues
+		return result
 	}
 	nextHash, err := encodeAccountPassword(replacement)
 	if err != nil {
-		writePasswordChangeFailure(w, r)
-		return
+		return passwordChangeFailed(r)
 	}
 	active, ok := p.sessions.get(token, time.Now())
 	if !ok || active.browserIdentity != session.browserIdentity {
-		writeAccountUnauthenticated(w, http.StatusUnauthorized)
-		return
+		return result
 	}
 	var user json.RawMessage
 	err = p.db.QueryRow(r.Context(), changeAccountPasswordSQL, session.accountID,
 		previousHash, nextHash).Scan(&user)
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeAccountUnauthenticated(w, http.StatusUnauthorized)
-		return
+		return result
 	}
 	if err != nil {
-		writePasswordChangeFailure(w, r)
-		return
+		return passwordChangeFailed(r)
 	}
+	result.status = http.StatusOK
 	now = time.Now()
 	rotated := p.sessions.rotatePassword(token, session.browserIdentity, sha256.Sum256([]byte(nextHash)), now)
-	if rotated == "" {
-		// The password was committed, and the initiating session ended concurrently.
-		writeAccountUnauthenticated(w, http.StatusOK)
-		return
+	if rotated != "" {
+		http.SetCookie(w, p.browserCookie(rotated, max(1, int(session.expires.Sub(now).Seconds()))))
+		result.user = user
 	}
-	http.SetCookie(w, p.browserCookie(rotated, max(1, int(session.expires.Sub(now).Seconds()))))
-	writeAccountAuthentication(w, user, session)
+	// A committed change is successful even if the initiating session ended concurrently.
+	return result
 }
 
-func validatePasswordChange(fields map[string]json.RawMessage, email, previousHash string, common map[string]struct{}) (string, []accountFieldError) {
+func validatePasswordChange(input accountPasswordChangeInput, email, previousHash string, common map[string]struct{}) (string, []accountFieldError) {
 	var issues []accountFieldError
-	current, currentInvalid := readPasswordChangeField(fields["current_password"])
+	current := trimAccountPassword(input.current)
 	switch {
-	case current == "" && !currentInvalid:
+	case current == "" && !input.invalidCurrent:
 		issues = append(issues, accountFieldError{"required", "This field is required.", "current_password"})
 	case strings.ContainsRune(current, 0):
 		issues = append(issues, accountFieldError{"null_characters_not_allowed", "Null characters are not allowed.", "current_password"})
-	case currentInvalid || len(current) > maxBrowserPasswordBytes || strings.HasPrefix(previousHash, "!") ||
+	case input.invalidCurrent || len(current) > maxBrowserPasswordBytes || strings.HasPrefix(previousHash, "!") ||
 		!verifyReferencePassword(current, previousHash):
 		issues = append(issues, accountFieldError{"enter_current_password", "Please type your current password.", "current_password"})
 	}
-	replacement, invalid := readPasswordChangeField(fields["new_password"])
+	replacement := trimAccountPassword(input.replacement)
 	switch {
-	case invalid:
+	case input.invalidReplacement:
 		issues = append(issues, accountFieldError{"invalid", "Enter a valid password.", "new_password"})
 	case replacement == "":
 		issues = append(issues, accountFieldError{"required", "This field is required.", "new_password"})
@@ -148,7 +191,7 @@ func readPasswordChangeField(raw json.RawMessage) (string, bool) {
 			return "", true
 		}
 	}
-	return trimAccountPassword(value), false
+	return value, false
 }
 
 func encodeAccountPassword(password string) (string, error) {
@@ -166,7 +209,7 @@ func writePasswordChangeLimit(w http.ResponseWriter) {
 	_ = json.NewEncoder(w).Encode(map[string]int{"status": http.StatusTooManyRequests})
 }
 
-func writePasswordChangeFailure(w http.ResponseWriter, r *http.Request) {
+func passwordChangeFailed(r *http.Request) accountPasswordChangeResult {
 	slog.ErrorContext(r.Context(), "account password change failed")
-	writeGlitchTipAPIError(w, http.StatusInternalServerError, "Could not change password")
+	return accountPasswordChangeResult{status: http.StatusInternalServerError}
 }
