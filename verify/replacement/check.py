@@ -2676,10 +2676,7 @@ def verify_next_resolution_on_return(state):
 
 def seed_person_assignment(state):
     account = state["session_fixture"]["account"]
-    foreign = session_check.Browser(base)
-    foreign.request(session_check.SESSION_API, 401)
-    identity = foreign.document(session_check.ACCOUNT_API + "/login", method="POST", payload=account["credentials"])
-    foreign_id = str(identity["data"]["user"]["id"])
+    foreign_id = account["user_id"]
     fixtures = []
     for sample in state["comment_moderation"]:
         scoped = {**state, "org": sample["org"]}
@@ -5899,16 +5896,22 @@ def verify_account_email_portal_removal(state, phase, observer):
         owner, credentials = session_check.reference_signup(base, primary)
         for address in (first, second, control):
             owner.document(api_path, 201, method="POST", payload={"email": address})
-        state[fixture] = {"credentials": credentials, "rows": owner.document(api_path)}
+        token = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
+            "label": "Read profile removal on return", "scopes": ["event:read"],
+        })
+        state[fixture] = {"credentials": credentials, "rows": owner.document(api_path), "token": token["token"]}
         assert owner.request(api_path, 204, method="DELETE", payload={"email": first})[1] == ""
-    else:
+    elif phase == "candidate":
         owner = sign_in_for_account_token_catalog(state[fixture], phase)
+    else:
+        owner = session_check.Browser(base)
+    headers = release_bearer(state[fixture]["token"]) if phase == "return" else None
 
     def expected(*removed):
         return {row["email"]: row for row in state[fixture]["rows"] if row["email"] not in removed}
 
     def current():
-        return {row["email"]: row for row in owner.document(api_path)}
+        return {row["email"]: row for row in owner.document(api_path, headers=headers)}
 
     outsider_rows = observer.document(api_path)
     assert {row["email"] for row in outsider_rows}.isdisjoint((primary, first, second, control))

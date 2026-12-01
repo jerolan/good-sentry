@@ -67,7 +67,8 @@ def seed_reference(base, state, sdk, mfa_password):
     browser.request(ACCOUNT_API + "/login", (400, 401), method="POST", payload={
         **credentials, "password": credentials["password"] + "x",
     })
-    browser.request(ACCOUNT_API + "/login", method="POST", payload=credentials)
+    identity = browser.document(ACCOUNT_API + "/login", method="POST", payload=credentials)
+    user_id = str(identity["data"]["user"]["id"])
     organization = browser.document(ORGANIZATIONS, 201, method="POST", payload={"name": "Login Scope"})
     org = organization["slug"]
     assert {item["slug"] for item in browser.document(ORGANIZATIONS)} == {org}
@@ -80,7 +81,7 @@ def seed_reference(base, state, sdk, mfa_password):
     event_id = subprocess.check_output([sdk], text=True, timeout=20, env={
         **os.environ, "SENTRY_DSN": dsns[0]["dsn"]["public"],
     }).strip()
-    account = {"credentials": credentials, "org": org, "project": project, "event_id": event_id}
+    account = {"credentials": credentials, "user_id": user_id, "org": org, "project": project, "event_id": event_id}
     observe_reference_event(browser, account)
     status, body = browser.request(f"{ORGANIZATIONS}{state['org']}/projects/", (200, 404))
     assert status == 404 or json.loads(body) == []
