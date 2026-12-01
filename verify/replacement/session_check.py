@@ -309,6 +309,13 @@ def verify_candidate(base, state):
     })
     assert staged_owner.document("/api/0/users/me/")["id"] == staged["id"]
     assert authenticator_metadata(staged_owner) == [staged["metadata"]]
+    preview_path = "/api/0/generate-recovery-codes/"
+    codes = staged_owner.document(preview_path)["codes"]
+    assert len(set(codes)) == len(codes) == 10
+    assert authenticator_metadata(staged_owner) == [staged["metadata"]]
+    staged_owner.request(preview_path, 204, method="POST", payload={"code": codes[0]})
+    assert staged_owner.document(RECOVERY_CODES)["data"]["unused_codes"] == codes
+    staged_owner.request(preview_path, 400, method="POST", payload={"code": codes[0]})
     staged_owner.request("/logout", method="POST", form={})
     print(f"GoodSentry verified scoped sign-in and logout for existing event {event_id}.")
 
