@@ -1648,6 +1648,9 @@
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title>Multi-factor authentication · GoodSentry</title>
       <link rel="stylesheet" href="/app.css">
+      {{if .RecoveryScriptIntegrity}}
+        <script src="/account-recovery-actions.js" integrity="{{.RecoveryScriptIntegrity}}" defer></script>
+      {{end}}
     </head>
     <body>
       <div class="layout">
@@ -1684,7 +1687,18 @@
                   <h2 id="profile-backup-codes-heading">Backup codes</h2>
                 </div>
                 <div class="detail-card">
-                  {{with .BackupCodes}}{{.Remaining}} of {{.Total}} codes remaining{{else}}No backup codes{{end}}
+                  <div id="backup-code-count">{{with .BackupCodes}}{{.Remaining}} of {{.Total}} codes remaining{{else}}No backup codes{{end}}</div>
+                  {{if .RecoveryScriptIntegrity}}
+                    <div id="backup-code-actions" class="backup-code-actions" hidden>
+                      <p id="backup-code-rotation-help" class="subtitle">A new set replaces any existing backup codes.</p>
+                      <button id="generate-backup-codes" type="button" aria-describedby="backup-code-rotation-help">Generate new codes</button>
+                      <div id="save-backup-codes" class="backup-code-save-actions" hidden>
+                        <button id="download-backup-codes" type="button">Download</button>
+                        <button id="copy-backup-codes" type="button">Copy</button>
+                      </div>
+                      <p id="backup-code-status" class="backup-code-status" role="status"></p>
+                    </div>
+                  {{end}}
                 </div>
               </section>
             {{end}}

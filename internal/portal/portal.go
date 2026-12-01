@@ -140,6 +140,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.Handle("DELETE /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.removeAccountEmailAPI)))
 		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
 		operator.HandleFunc("GET "+accountMFAProfilePath, p.accountMFAProfile)
+		mux.HandleFunc("GET /account-recovery-actions.js", serveAccountRecoveryActionsScript)
 		operator.HandleFunc("GET "+accountNotificationsPortalPath, p.accountNotificationsPage)
 		mux.Handle("POST "+accountNotificationsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountNotificationsPage), true)))
 		mux.Handle("POST "+accountProjectAlertsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.changeAccountProjectAlertPreferencePortal), true)))

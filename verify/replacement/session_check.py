@@ -234,7 +234,8 @@ def verify_candidate(base, state):
     rejected = browser.document(RECOVERY_CODES, 400, method="POST", payload={})
     assert rejected["errors"][0]["code"] == "cannot_generate_recovery_codes"
     assert f'href="{MFA_PROFILE}"' in browser.request("/profile")[1]
-    assert "No security keys" in browser.request(MFA_PROFILE)[1]
+    _, empty_profile = browser.request(MFA_PROFILE)
+    assert "No security keys" in empty_profile and "backup-code-actions" not in empty_profile
     browser.request("/logout", method="POST", form={})
     browser.request("/", 401)
     assert not browser.document(AUTHENTICATORS, 401)["meta"]["is_authenticated"]
@@ -264,6 +265,7 @@ def verify_candidate(base, state):
     mfa["candidate_last_used_at"] = rows[0]["last_used_at"]
     _, mfa_profile = candidate.request(MFA_PROFILE)
     assert "Authenticator app" in mfa_profile and "Enabled" in mfa_profile and "No backup codes" in mfa_profile
+    assert 'id="backup-code-actions"' in mfa_profile and 'src="/account-recovery-actions.js"' in mfa_profile
     assert authenticator_metadata(candidate) == rows
     assert [cookie.name for cookie in candidate.cookies] == ["goodsentry_session"]
     candidate.request("/logout", method="POST", form={})

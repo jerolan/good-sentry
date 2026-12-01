@@ -753,3 +753,20 @@ dd {
 .profile-mfa-key-name {
   overflow-wrap:anywhere
 }
+
+.backup-code-actions,.backup-code-save-actions {
+  margin-top:.75rem
+}
+.backup-code-save-actions button+button {
+  margin-inline-start:.5rem
+}
+.backup-code-actions button:disabled {
+  opacity:.65;
+  cursor:default
+}
+.backup-code-status {
+  margin:.75rem 0 0
+}
+.backup-code-status:empty {
+  margin:0
+}

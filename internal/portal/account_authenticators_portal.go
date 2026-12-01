@@ -1,6 +1,7 @@
 package portal
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,9 @@ import (
 )
 
 const accountMFAProfilePath = accountProfilePortalPath + "/multi-factor-auth"
+
+//go:embed templates/account-recovery-actions.js
+var accountRecoveryActionsScript []byte
 
 const accountMFAProfileSQL = sharedAccountSessionSQL + `
 SELECT ` + accountAuthenticatorMetadataSQL + `, EXISTS (
@@ -31,10 +35,11 @@ type accountSecurityKey struct {
 }
 
 type accountMFAProfileData struct {
-	AppEnabled           bool
-	PrimaryEmailVerified bool
-	BackupCodes          *accountAuthenticatorMetadata
-	SecurityKeys         []accountSecurityKey
+	AppEnabled              bool
+	PrimaryEmailVerified    bool
+	BackupCodes             *accountAuthenticatorMetadata
+	SecurityKeys            []accountSecurityKey
+	RecoveryScriptIntegrity string
 }
 
 func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
@@ -76,5 +81,16 @@ func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
 			page.SecurityKeys = append(page.SecurityKeys, key)
 		}
 	}
+	if page.AppEnabled {
+		page.RecoveryScriptIntegrity = setPortalScriptPolicy(w, accountRecoveryActionsScript)
+		const csp = "Content-Security-Policy"
+		w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'")
+	}
 	render(w, "account-mfa-profile", page)
+}
+
+func serveAccountRecoveryActionsScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(accountRecoveryActionsScript)
 }
