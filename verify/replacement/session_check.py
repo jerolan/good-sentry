@@ -165,7 +165,18 @@ def seed_reference(base, state, sdk, mfa_password, mfa_seed, recovery):
     recovery["id"], before = reference_recovery_sign_in(base, recovery, use=0)
     assert before["total_code_count"] == before["unused_code_count"] == 2
     recovery["last_used_at"] = before["last_used_at"]
-    return {"account": account, "mfa": mfa, "recovery": recovery}
+    staged_owner, staged_credentials = reference_signup(base, "scoped-mfa-staged@example.com")
+    preview_path = "/api/0/generate-recovery-codes/"
+    staged_codes = staged_owner.document(preview_path)["codes"]
+    staged_owner.request(preview_path, 204, method="POST", payload={"code": staged_codes[0]})
+    staged = {
+        "credentials": staged_credentials,
+        "id": staged_owner.document("/api/0/users/me/")["id"],
+        "metadata": recovery_metadata(staged_owner),
+    }
+    assert authenticator_metadata(staged_owner) == [staged["metadata"]]
+    reference_logout(staged_owner)
+    return {"account": account, "mfa": mfa, "recovery": recovery, "staged": staged}
 
 
 def observe_reference_event(browser, state):
@@ -291,6 +302,14 @@ def verify_candidate(base, state):
     assert recorded["last_used_at"] >= recovery["last_used_at"]
     recovery["last_used_at"] = recorded["last_used_at"]
     backup.request("/logout", method="POST", form={})
+    staged = state["session_fixture"]["staged"]
+    staged_owner = Browser(base)
+    staged_owner.request("/login", method="POST", form={
+        "identity": staged["credentials"]["email"], "password": staged["credentials"]["password"],
+    })
+    assert staged_owner.document("/api/0/users/me/")["id"] == staged["id"]
+    assert authenticator_metadata(staged_owner) == [staged["metadata"]]
+    staged_owner.request("/logout", method="POST", form={})
     print(f"GoodSentry verified scoped sign-in and logout for existing event {event_id}.")
 
 

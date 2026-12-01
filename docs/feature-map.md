@@ -37,6 +37,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Regenerar códigos de respaldo por REST | Obtener un juego nuevo de respaldo para una cuenta con un factor inscrito. [API de autenticadores] | Se observaron diez códigos, nueva marca de lectura, rechazo sin factor y aceptación con un alias pendiente. [Corrida][prueba regeneración respaldo REST] | Ambos servicios leyeron y usaron el juego del otro sobre una PostgreSQL. Verificados el reemplazo de un juego migrado, el rechazo de un código anterior y una consulta que conservó un juego completo mientras ocurría la rotación. [Corrida][prueba regeneración respaldo REST] · [#140] |
 | Regenerar y guardar códigos de respaldo desde el perfil MFA | Crear un juego nuevo y guardarlo por copia o descarga de texto desde la pantalla MFA. [rutas web] · [pantalla MFA] | Chromium observó activación directa por teclado, acción completada deshabilitada y copia y descarga del mismo juego. [Corrida][prueba regeneración respaldo perfil] | Ambos servicios verificaron el guardado. GlitchTip autenticó a la misma cuenta con un código generado desde el perfil de GoodSentry sobre la misma PostgreSQL. [Corrida][prueba regeneración respaldo perfil] · [#141] |
 | Consultar y activar un autenticador TOTP por REST | Consultar el factor inscrito o iniciar una configuración de la sesión y confirmar un código de seis dígitos. [API de autenticadores] | Se observaron la rotación de la vista previa, el bloqueo por una dirección pendiente y la conservación de las sesiones ya autenticadas. [Corrida][prueba alta TOTP REST] | Ambos servicios leyeron el alta del otro sobre una PostgreSQL. La confirmación conservó dos sesiones activas, dejó metadatos de respaldo y exigió TOTP en un inicio nuevo. [Corrida][prueba alta TOTP REST] · [#138] |
+| Retomar TOTP con códigos de respaldo ya preparados | Iniciar sesión con la contraseña mientras solo existe el juego de respaldo y completar el alta del primer autenticador de aplicación. [API de autenticadores] · [configuración de respaldo] | GlitchTip guardó diez códigos sin activar TOTP, aceptó un nuevo inicio por contraseña y conservó el juego durante el alta posterior. [Corrida][prueba retomar TOTP] | GoodSentry retomó esa cuenta sobre la misma PostgreSQL y conservó el juego al activar TOTP. El siguiente inicio exigió MFA y GlitchTip respetó el consumo de un código al volver. [Corrida][prueba retomar TOTP] · [#142] |
 | Ver los autenticadores existentes desde el perfil MFA | Abrir MFA desde el perfil y consultar el estado de la aplicación, los códigos de respaldo y las llaves con su último uso. [rutas web] · [pantalla MFA] | Chromium mostró el estado inscrito, las fechas, el estado vacío y el aviso de confirmación del correo principal. [Corrida][prueba perfil MFA] | Teclado y recarga verificados en las dos aplicaciones sobre una PostgreSQL. GoodSentry mostró los estados inscrito y vacío sin JavaScript. Consultar la pantalla preservó el catálogo. [Corrida][prueba perfil MFA] · [#136] |
 | Consultar el perfil de la cuenta por REST | Leer la cuenta autenticada y sus opciones e identidades vinculadas. [cuentas] | GlitchTip devolvió el perfil de la credencial válida y priorizó el token sobre la cookie. [Corrida][prueba perfil REST] | Se verificaron sesiones, tokens, alias, opciones, identidades preexistentes y aislamiento con dos cuentas en la misma base. [Corrida][prueba perfil REST] · [#107] |
 | Editar nombre y opciones de la cuenta por REST | Actualizar el perfil propio por nombre y preferencias, con credencial y selector autorizado. [cuentas] | GlitchTip reemplazó opciones, normalizó valores y devolvió 404 con ID de otra cuenta. [Corrida][prueba edición perfil REST] | Ambos servicios persistieron nombre y preferencias en la misma base y conservaron identidad, correo, vínculos y credenciales. [Corrida][prueba edición perfil REST] · [#108] |
@@ -268,6 +269,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba regeneración respaldo REST]: ../verify/replacement/account-recovery-rotate-evidence.md
 [prueba códigos disponibles]: ../verify/replacement/account-recovery-list-evidence.md
 [prueba alta TOTP REST]: ../verify/replacement/account-totp-activation-evidence.md
+[prueba retomar TOTP]: ../verify/replacement/account-recovery-resume-evidence.md
 [prueba perfil MFA]: ../verify/replacement/account-authenticator-portal-evidence.md
 [prueba catálogo autenticadores]: ../verify/replacement/account-authenticator-catalog-evidence.md
 [prueba inicio respaldo]: ../verify/replacement/account-recovery-signin-evidence.md
@@ -407,6 +409,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#139]: https://github.com/jerolan/good-sentry/issues/139
 [#140]: https://github.com/jerolan/good-sentry/issues/140
 [#141]: https://github.com/jerolan/good-sentry/issues/141
+[#142]: https://github.com/jerolan/good-sentry/issues/142
 [#99]: https://github.com/jerolan/good-sentry/issues/99
 [#98]: https://github.com/jerolan/good-sentry/issues/98
 [#97]: https://github.com/jerolan/good-sentry/issues/97
@@ -442,6 +445,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [rutas HTTP]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/urls.py
 [API]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/api/api.py
 [pantalla MFA]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/profile/multi-factor-auth/multi-factor-auth.component.html
+[configuración de respaldo]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/users/api.py#L258
 [API de autenticadores]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/api/allauth-schema.d.ts
 [formulario TOTP]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/login/login-totp/login-totp.component.html
 [cuentas]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/users

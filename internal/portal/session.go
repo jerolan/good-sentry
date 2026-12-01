@@ -243,9 +243,12 @@ const accountTOTPVersionSQL = `sha256(convert_to(u.password || ':' || m.id::text
 
 const accountWithoutMFASQL = "NOT EXISTS (SELECT 1 FROM mfa_authenticator a WHERE a.user_id = u.id)"
 
+// An account can save backup codes before enrolling its first primary factor.
+const accountWithoutPrimaryFactorSQL = "NOT EXISTS (SELECT 1 FROM mfa_authenticator a WHERE a.user_id = u.id AND a.type <> 'recovery_codes')"
+
 const accountSessionVersionSQL = `CASE
 	WHEN m.id IS NOT NULL THEN ` + accountTOTPVersionSQL + `
-	WHEN ` + accountWithoutMFASQL + `
+	WHEN ` + accountWithoutPrimaryFactorSQL + `
 	THEN sha256(convert_to(u.password, 'UTF8'))
 END `
 
