@@ -1382,6 +1382,62 @@
   </html>
 {{end}}
 
+{{define "account-profile-sidebar"}}
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+    <div class="sidebar-label">WORKSPACE</div>
+    <nav aria-label="Main navigation">
+      <a class="nav-link" href="/">▦ <span>Projects</span></a>
+      <a class="nav-link{{if eq . "profile"}} active{{end}}" href="/profile"{{if eq . "profile"}} aria-current="page"{{end}}>Profile</a>
+      <a class="nav-link{{if eq . "notifications"}} active{{end}}" href="/profile/notifications"{{if eq . "notifications"}} aria-current="page"{{end}}>Notifications</a>
+      <a class="nav-link" href="/profile/auth-tokens">API tokens</a>
+    </nav>
+  </aside>
+{{end}}
+
+{{define "account-notifications"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Notifications · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <div class="layout">
+        {{template "account-profile-sidebar" "notifications"}}
+        <div class="workspace">
+          <header class="topbar">
+            <span><strong>Account</strong> / Notifications</span>
+            <form class="sign-out" action="/logout" method="post">
+              <button type="submit">Sign out</button>
+            </form>
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <h1>Notifications</h1>
+            </div>
+            <section class="card" aria-labelledby="profile-notification-default-heading">
+              <div class="card-heading">
+                <h2 id="profile-notification-default-heading">Project alerts</h2>
+              </div>
+              <form class="project-create-form profile-name-form" action="/profile/notifications" method="post">
+                <div class="profile-theme-actions" role="group" aria-labelledby="profile-notification-default-heading"{{if .InvalidChoice}} aria-describedby="profile-notification-default-error"{{end}}>
+                  <button class="profile-theme-choice" type="submit" name="preference" value="on" aria-pressed="{{.SubscribeByDefault}}">On</button>
+                  <button class="profile-theme-choice" type="submit" name="preference" value="off" aria-pressed="{{not .SubscribeByDefault}}">Off</button>
+                </div>
+                {{if .InvalidChoice}}<p id="profile-notification-default-error" class="profile-name-error" role="alert">Select On or Off.</p>{{end}}
+                {{if .Saved}}<p role="status">Notification preference saved.</p>{{end}}
+              </form>
+            </section>
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
+{{end}}
+
 {{define "account-profile"}}
   <!doctype html>
   <html lang="en">
@@ -1394,15 +1450,7 @@
     </head>
     <body>
       <div class="layout">
-        <aside class="sidebar">
-          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
-          <div class="sidebar-label">WORKSPACE</div>
-          <nav aria-label="Main navigation">
-            <a class="nav-link" href="/">▦ <span>Projects</span></a>
-            <a class="nav-link active" aria-current="page" href="/profile">Profile</a>
-            <a class="nav-link" href="/profile/auth-tokens">API tokens</a>
-          </nav>
-        </aside>
+        {{template "account-profile-sidebar" "profile"}}
         <div class="workspace">
           <header class="topbar">
             <span><strong>Account</strong> / Profile</span>

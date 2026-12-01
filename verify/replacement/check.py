@@ -6824,6 +6824,64 @@ def verify_account_notification_default(state, phase, owner, other):
     print(f"Default account notifications in {phase} preserved the acting account, its other profile fields, and the other account's preference.")
 
 
+def verify_account_profile_notification_default(state, phase, owner, other):
+    api = "/api/0/users/me/notifications/"
+    action = "/profile/notifications"
+    identity = "/api/0/users/me/"
+    ids = [account.document(identity)["id"] for account in (owner, other)]
+    assert ids[0] != ids[1]
+    state_key = "profile_notification_default"
+    on, off = {"subscribeByDefault": True}, {"subscribeByDefault": False}
+
+    def preferences():
+        return [owner.document(api), other.document(api)]
+
+    def selected(page, value):
+        assert f'name="preference" value="{value}" aria-pressed="true"' in page
+        opposite = "off" if value == "on" else "on"
+        assert f'name="preference" value="{opposite}" aria-pressed="false"' in page
+
+    if phase == "reference":
+        state[state_key] = ids
+        assert preferences() == [on, on]
+        assert owner.document(api, method="PUT", payload=off) == off
+        assert preferences() == [off, on]
+    assert ids == state[state_key]
+
+    if phase == "candidate":
+        assert preferences() == [off, on]
+        _, profile = owner.request("/profile")
+        assert f'href="{action}"' in profile
+        _, page = owner.request(action)
+        assert "Project alerts" in page
+        selected(page, "off")
+        selected(other.request(action)[1], "on")
+
+        public = session_check.Browser(base)
+        public.request(action, 401)
+        public.request(action, 401, headers=candidate_authorization())
+        public.request(action, 401, method="POST", form={"preference": "on"})
+        public.request(action, 401, method="POST", form={"preference": "on"}, headers=candidate_authorization())
+        owner.request(action, 403, method="POST", form={"preference": "on"}, headers={
+            "Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site",
+        })
+        _, invalid = owner.request(action, 422, method="POST", form={"preference": "unknown"})
+        assert "Select On or Off." in invalid
+        selected(invalid, "off")
+        assert preferences() == [off, on]
+
+        for choice, value in (("on", on), ("off", off), ("on", on), ("on", on)):
+            _, saved = owner.request(action, method="POST", form={"preference": choice})
+            assert "Notification preference saved." in saved
+            selected(saved, choice)
+            assert preferences() == [value, on]
+        selected(owner.request(action)[1], "on")
+
+    if phase == "return":
+        assert preferences() == [on, on]
+    print(f"Profile default project alerts in {phase} preserved the independent account and acting identity.")
+
+
 def verify_registered_email_signin(state, phase, owner, observer, credentials):
     profile = "/api/0/users/me/"
     emails = profile + "emails/"
@@ -7202,6 +7260,7 @@ if phase == "reference":
         state["account_profile_update"]["second"]["credentials"], profile_details[1],
     )
     verify_account_notification_default(state, "reference", *profile_details)
+    verify_account_profile_notification_default(state, "reference", profile_edit_other, profile_browsers[0])
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -7339,6 +7398,7 @@ elif phase == "candidate":
         state["account_profile_update"]["second"]["credentials"], profile_details[1],
     )
     verify_account_notification_default(state, "candidate", *profile_details)
+    verify_account_profile_notification_default(state, "candidate", profile_edit_other, profile_browsers[0])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -7468,6 +7528,7 @@ elif phase == "return":
         state["account_profile_update"]["second"]["credentials"], profile_details[1],
     )
     verify_account_notification_default(state, "return", *profile_details)
+    verify_account_profile_notification_default(state, "return", profile_edit_other, profile_browsers[0])
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

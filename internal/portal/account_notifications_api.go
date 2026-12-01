@@ -2,6 +2,7 @@ package portal
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -41,19 +42,16 @@ func (p *portal) accountNotificationDefaultAPI(w http.ResponseWriter, r *http.Re
 		return
 	}
 	_, validTarget := accountProfileTarget(r.PathValue("user"))
-	query := readAccountNotificationDefaultSQL
-	args := []any{session.accountID, session.passwordVersion[:], bearer}
+	var change *bool
 	var issue *notificationInputError
 	if r.Method == http.MethodPut {
 		var preference bool
 		preference, issue = readAccountNotificationDefault(w, r)
 		if validTarget && issue == nil {
-			query = updateAccountNotificationDefaultSQL
-			args = append(args, preference)
+			change = &preference
 		}
 	}
-	var document accountNotificationDefault
-	err := p.db.QueryRow(r.Context(), query, args...).Scan(&document.SubscribeByDefault)
+	document, err := p.accountNotificationDefault(r.Context(), session, bearer, change)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
@@ -70,6 +68,18 @@ func (p *portal) accountNotificationDefaultAPI(w http.ResponseWriter, r *http.Re
 	default:
 		_ = json.NewEncoder(w).Encode(document)
 	}
+}
+
+func (p *portal) accountNotificationDefault(ctx context.Context, session browserSession, bearer string, change *bool) (accountNotificationDefault, error) {
+	query := readAccountNotificationDefaultSQL
+	args := []any{session.accountID, session.passwordVersion[:], bearer}
+	if change != nil {
+		query = updateAccountNotificationDefaultSQL
+		args = append(args, *change)
+	}
+	var document accountNotificationDefault
+	err := p.db.QueryRow(ctx, query, args...).Scan(&document.SubscribeByDefault)
+	return document, err
 }
 
 func readAccountNotificationDefault(w http.ResponseWriter, r *http.Request) (bool, *notificationInputError) {

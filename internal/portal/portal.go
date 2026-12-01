@@ -130,6 +130,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.Handle("POST /api/0/users/{user}/emails/confirm/{$}", crossOrigin.Handler(http.HandlerFunc(p.resendAccountEmailConfirmationAPI)))
 		mux.Handle("DELETE /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.removeAccountEmailAPI)))
 		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
+		operator.HandleFunc("GET "+accountNotificationsPortalPath, p.accountNotificationsPage)
+		mux.Handle("POST "+accountNotificationsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountNotificationsPage), true)))
 		mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))
 		mux.Handle("POST "+accountProfileTimeZonePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTimeZone), true)))
 		mux.Handle("POST "+accountProfileThemePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTheme), true)))
