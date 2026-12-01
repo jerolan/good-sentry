@@ -706,3 +706,29 @@ dd {
   gap:.6rem;
   font-size:12px
 }
+
+.profile-email-actions {
+  margin-inline-start:auto;
+  font-size:.85rem
+}
+.profile-email-actions summary {
+  cursor:pointer;
+  color:#00695a
+}
+.profile-email-actions form {
+  margin-block-start:.4rem
+}
+.profile-email-review, .profile-email-status {
+  margin:0;
+  padding:14px 18px
+}
+.profile-email-review h3 {
+  margin:0 0 .8rem;
+  overflow-wrap:anywhere
+}
+.profile-email-review-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:.8rem
+}

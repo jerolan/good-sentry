@@ -1432,7 +1432,19 @@
               <div class="card-heading">
                 <h2 id="profile-email-heading">Email addresses</h2>
               </div>
-              {{if .Addresses}}
+              {{if eq .Saved "email-removed"}}<p class="profile-email-status" role="status">Email address removed.</p>{{end}}
+              {{if .EmailToRemove}}
+                <div class="profile-email-review" role="region" aria-labelledby="profile-email-review-heading">
+                  <h3 id="profile-email-review-heading">Remove {{.EmailToRemove}}?</h3>
+                  <form action="/profile/emails/remove" method="post">
+                    <input type="hidden" name="email" value="{{.EmailToRemove}}">
+                    <div class="profile-email-review-actions">
+                      <a href="/profile#profile-email-heading" autofocus>Cancel</a>
+                      <button class="account-token-revoke-button" type="submit" name="confirm" value="yes">Remove</button>
+                    </div>
+                  </form>
+                </div>
+              {{else if .Addresses}}
                 <ul class="item-list">
                   {{range .Addresses}}
                     <li class="profile-email-row">
@@ -1441,6 +1453,15 @@
                         {{if .IsPrimary}}<span>Primary</span>{{end}}
                         {{if .IsVerified}}<span>Verified</span>{{else}}<span>Unverified</span>{{end}}
                       </span>
+                      {{if not .IsPrimary}}
+                        <details class="profile-email-actions">
+                          <summary aria-label="Actions for {{.Email}}">Actions</summary>
+                          <form action="/profile/emails/remove" method="post">
+                            <input type="hidden" name="email" value="{{.Email}}">
+                            <button type="submit">Remove</button>
+                          </form>
+                        </details>
+                      {{end}}
                     </li>
                   {{end}}
                 </ul>

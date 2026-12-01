@@ -5885,6 +5885,74 @@ for address in addresses:
     print(f"REST email removal in {phase} preserved primary and unrelated addresses, history and account boundaries.")
 
 
+def verify_account_email_portal_removal(state, phase, observer):
+    api_path = "/api/0/users/me/emails/"
+    profile = "/profile"
+    action = profile + "/emails/remove"
+    primary = "portal-email-removal-owner@example.com"
+    first = "portal-email-remove-reference@example.com"
+    second = "portal-email-remove-candidate@example.com"
+    control = "portal-email-remove-control@example.com"
+    fixture = "portal_email_removal"
+
+    if phase == "reference":
+        owner, credentials = session_check.reference_signup(base, primary)
+        for address in (first, second, control):
+            owner.document(api_path, 201, method="POST", payload={"email": address})
+        state[fixture] = {"credentials": credentials, "rows": owner.document(api_path)}
+        assert owner.request(api_path, 204, method="DELETE", payload={"email": first})[1] == ""
+    else:
+        owner = sign_in_for_account_token_catalog(state[fixture], phase)
+
+    def expected(*removed):
+        return {row["email"]: row for row in state[fixture]["rows"] if row["email"] not in removed}
+
+    def current():
+        return {row["email"]: row for row in owner.document(api_path)}
+
+    outsider_rows = observer.document(api_path)
+    assert {row["email"] for row in outsider_rows}.isdisjoint((primary, first, second, control))
+    if phase == "candidate":
+        _, page = owner.request(profile)
+        for address in (second, control):
+            assert f'aria-label="Actions for {address}"' in page
+        assert f'aria-label="Actions for {primary}"' not in page
+        assert f'aria-label="Actions for {first}"' not in page
+        assert current() == expected(first)
+        form = {"email": second}
+        confirm = {**form, "confirm": "yes"}
+        outsider_primary = next(row["email"] for row in outsider_rows if row["isPrimary"])
+        observer.request(action, 404, method="POST", form=form)
+        observer.request(action, 404, method="POST", form=confirm)
+        owner.request(action, 404, method="POST", form={"email": outsider_primary, "confirm": "yes"})
+        owner.request(action, 404, method="POST", form={"email": primary, "confirm": "yes"})
+        owner.request(action, 422, method="POST", form={"email": "invalid"})
+        anonymous = session_check.Browser(base)
+        anonymous.request(action, 401, method="POST", form=confirm)
+        anonymous.request(action, 401, method="POST", form=confirm, headers=candidate_authorization())
+        owner.request(action, 403, method="POST", form=confirm,
+                      headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+
+        _, review = owner.request(action, method="POST", form=form)
+        assert f"Remove {second}?" in review
+        assert 'name="email"' in review and f'value="{second}"' in review
+        assert 'name="confirm"' in review and f'href="{profile}#profile-email-heading"' in review
+        assert current() == expected(first)
+        _, cancelled = owner.request(profile)
+        assert f'aria-label="Actions for {second}"' in cancelled
+        assert current() == expected(first)
+
+        _, returned = owner.request(action, method="POST", form=confirm)
+        assert "Email address removed" in returned
+        assert f'aria-label="Actions for {second}"' not in returned
+        assert f'aria-label="Actions for {control}"' in returned
+        owner.request(action, 404, method="POST", form=confirm)
+
+    assert current() == (expected(first) if phase == "reference" else expected(first, second))
+    assert observer.document(api_path) == outsider_rows
+    print(f"Profile secondary email removal in {phase} preserved the primary, control address and other account.")
+
+
 def verify_account_email_portal_list(client, expected):
     _, page = client.request("/profile")
     region = re.search(r'<section[^>]+aria-labelledby="profile-email-heading">(.*?)</section>', page, re.S)
@@ -6025,6 +6093,7 @@ if phase == "reference":
     profile_browsers = verify_account_profile_portal_theme(state, "reference")
     verify_account_email_addresses(state, "reference", *profile_browsers)
     verify_account_email_removal(state, "reference", profile_browsers[1])
+    verify_account_email_portal_removal(state, "reference", profile_browsers[1])
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -6133,6 +6202,7 @@ elif phase == "candidate":
     profile_browsers = verify_account_profile_portal_theme(state, "candidate")
     verify_account_email_addresses(state, "candidate", *profile_browsers)
     verify_account_email_removal(state, "candidate", profile_browsers[1])
+    verify_account_email_portal_removal(state, "candidate", profile_browsers[1])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6231,6 +6301,7 @@ elif phase == "return":
     profile_browsers = verify_account_profile_portal_theme(state, "return")
     verify_account_email_addresses(state, "return", *profile_browsers)
     verify_account_email_removal(state, "return", profile_browsers[1])
+    verify_account_email_portal_removal(state, "return", profile_browsers[1])
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -36,9 +37,7 @@ func (p *portal) removeAccountEmailAPI(w http.ResponseWriter, r *http.Request) {
 
 	id, validTarget := accountProfileTarget(r.PathValue("user"))
 	email, validEmail := readAccountEmail(readGlitchTipAPIFields(w, r, 16<<10))
-	var authenticated, removed bool
-	err := p.db.QueryRow(r.Context(), removeAccountEmailSQL, session.accountID,
-		session.passwordVersion[:], bearer, id, validTarget && validEmail, email).Scan(&authenticated, &removed)
+	authenticated, removed, err := p.removeAccountEmail(r.Context(), session, bearer, id, validTarget && validEmail, email)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "account email removal database write failed")
 		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
@@ -59,11 +58,22 @@ func (p *portal) removeAccountEmailAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (p *portal) removeAccountEmail(ctx context.Context, session browserSession, bearer string, id *int64, valid bool, email string) (bool, bool, error) {
+	var authenticated, removed bool
+	err := p.db.QueryRow(ctx, removeAccountEmailSQL, session.accountID,
+		session.passwordVersion[:], bearer, id, valid, email).Scan(&authenticated, &removed)
+	return authenticated, removed, err
+}
+
 func readAccountEmail(fields map[string]json.RawMessage) (string, bool) {
 	var value string
 	if json.Unmarshal(fields["email"], &value) != nil {
 		return "", false
 	}
+	return normalizeAccountEmail(value)
+}
+
+func normalizeAccountEmail(value string) (string, bool) {
 	value = strings.TrimSpace(value)
 	address, err := mail.ParseAddress(value)
 	if err != nil {

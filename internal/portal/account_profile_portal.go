@@ -41,6 +41,7 @@ type accountProfilePageData struct {
 	Saved          string
 	Integrity      string
 	Addresses      []accountEmailAddress
+	EmailToRemove  string
 }
 
 func (p *portal) accountProfilePage(w http.ResponseWriter, r *http.Request) {

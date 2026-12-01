@@ -37,6 +37,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Listar correos de la cuenta por REST | Leer sus direcciones registradas y estados de principal y verificación. [cuentas] | GlitchTip mostró solo los tres campos públicos y respetó cuenta, credencial y el límite de 200. [Corrida][prueba lista correos REST] | Se verificaron alias pendiente, estado verificado y límite exacto con dos cuentas independientes sobre la misma base. [Corrida][prueba lista correos REST] · [#112] |
 | Consultar correos y su estado en el portal | Ver direcciones registradas, principal y estados de verificación en el perfil propio. [cuentas] · [rutas web] | Chromium mostró filas principal, pendiente y verificada, y el estado sin filas. [Corrida][prueba correos portal] | Se verificaron tres cuentas aisladas y la misma lista en ambos servicios sobre una PostgreSQL. [Corrida][prueba correos portal] · [#113] |
 | Quitar un correo secundario por REST | Retirar una dirección secundaria de la cuenta autenticada. [cuentas] | GlitchTip devolvió 204 y retiró la confirmación histórica. Una dirección principal o ajena devolvió 404. [Corrida][prueba retiro correo REST] | Cada servicio quitó una dirección sobre la misma PostgreSQL. Dos solicitudes concurrentes produjeron un 204 y un 404. La principal, el alias de control y la cuenta ajena se conservaron. [Corrida][prueba retiro correo REST] · [#114] |
+| Confirmar retiro de un correo secundario desde el perfil | Abrir las acciones de una dirección, revisar cuál se quitará y cancelar o confirmar. [cuentas] · [rutas web] | Chromium verificó cancelación sin DELETE, confirmación por teclado y persistencia tras recarga. [Corrida][prueba retiro correo portal] | Se verificó el panel de revisión, la protección de la dirección principal y de la cuenta ajena, y ambos retiros sobre una misma PostgreSQL. [Corrida][prueba retiro correo portal] · [#115] |
 | Tokens y permisos de API | Crear, listar y revocar tokens con scopes. Ejecutar lecturas autorizadas y comprobar límites de acceso con cuentas y proyectos de prueba. [tokens] · [API] | Creación y scope de lectura de eventos observados. [Corrida][prueba 7] | Alta, lectura, scopes y revocación verificados por REST y portal en el almacenamiento compartido. Evidencia por flujo abajo. |
 | Listar tokens API de la cuenta por REST | Consultar los tokens de la sesión con sus fechas y scopes paginados. [tokens] | Dos cuentas aislaron sus tokens, una tercera devolvió lista vacía y sin sesión se obtuvo 401. [Corrida][prueba catálogo tokens de cuenta] | Se conservaron fechas, scopes, digests y cursores en la misma base en ambos sentidos. Se verificaron aislamiento, cierre de sesión y no-store. [Corrida][prueba catálogo tokens de cuenta] · [#101] |
 | Crear tokens API de la cuenta por REST | La sesión de cuenta emite un token con scopes y etiqueta. [tokens] | GlitchTip devolvió 201 y el token leyó solo su proyecto. Los scopes inválidos y las etiquetas largas devolvieron 422. [Corrida][prueba alta tokens de cuenta] | Ambos servicios emitieron tokens visibles solo para su titular en la misma base. Se verificaron digests, límites de lectura y denegación sin sesión de cuenta. [Corrida][prueba alta tokens de cuenta] · [#102] |
@@ -311,6 +312,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba lista correos REST]: ../verify/replacement/account-email-list-evidence.md
 [prueba correos portal]: ../verify/replacement/account-email-portal-list-evidence.md
 [prueba retiro correo REST]: ../verify/replacement/account-email-removal-evidence.md
+[prueba retiro correo portal]: ../verify/replacement/account-email-portal-removal-evidence.md
 [#100]: https://github.com/jerolan/good-sentry/issues/100
 [#101]: https://github.com/jerolan/good-sentry/issues/101
 [#102]: https://github.com/jerolan/good-sentry/issues/102
@@ -326,6 +328,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [#112]: https://github.com/jerolan/good-sentry/issues/112
 [#113]: https://github.com/jerolan/good-sentry/issues/113
 [#114]: https://github.com/jerolan/good-sentry/issues/114
+[#115]: https://github.com/jerolan/good-sentry/issues/115
 [#99]: https://github.com/jerolan/good-sentry/issues/99
 [#98]: https://github.com/jerolan/good-sentry/issues/98
 [#97]: https://github.com/jerolan/good-sentry/issues/97
