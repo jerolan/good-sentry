@@ -5583,7 +5583,7 @@ def verify_account_profile_update(state, phase):
     check_profiles()
     if phase == "return":
         print("GlitchTip read both updated profiles with unchanged identities and credential digests after switching back.")
-        return owner
+        return owner, other
     previous, independent = fixture["expected"]
     own_id = root + previous["id"] + "/"
     other_id = root + independent["id"] + "/"
@@ -5628,7 +5628,7 @@ def verify_account_profile_update(state, phase):
     assert account_profile_snapshot({**changed, "chatwootIdentifierHash": None}) == fixture["expected"][1]
     check_profiles()
     print(f"REST profile update in {phase} preserved account isolation, identity and current credentials.")
-    return owner
+    return owner, other
 
 
 
@@ -6502,7 +6502,8 @@ def verify_secondary_email_resend_portal(state, phase, owner, observer):
         assert f'action="{browser_action}"' in pending_row and "Resend confirmation" in pending_row
         assert "Resend confirmation" not in verified_row
         primary = next(row for row in before.values() if row["isPrimary"])
-        assert "Resend confirmation" not in next(row for row in rows if primary["email"] in row)
+        primary_row = next(row for row in rows if primary["email"] in row)
+        assert ("Resend confirmation" in primary_row) == (not primary["isVerified"])
         outsider_email = observer.document("/api/0/users/me/")["email"]
         accepted = {"email": candidate_email}
         public = session_check.Browser(base)
@@ -6512,7 +6513,6 @@ def verify_secondary_email_resend_portal(state, phase, owner, observer):
         observer.request(browser_action, 404, method="POST", form=accepted)
         owner.request(browser_action, 404, method="POST", form={"email": outsider_email})
         owner.request(browser_action, 404, method="POST", form={"email": reference_email})
-        owner.request(browser_action, 404, method="POST", form={"email": primary["email"]})
         owner.request(browser_action, 422, method="POST", form={"email": "invalid"})
         owner.request(browser_action, 403, method="POST", form=accepted, headers={
             "Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site",
@@ -6544,6 +6544,99 @@ def verify_secondary_email_resend_portal(state, phase, owner, observer):
         assert not addresses(owner)[rejected]["isVerified"]
     assert addresses(observer) == other_before
     print(f"Profile confirmation resend in {phase} preserved the pending states and account isolation.")
+
+
+def verify_primary_email_resend(state, phase, reference_owner, api_owner, profile_owner, verified_owner):
+    emails = "/api/0/users/me/emails/"
+    profile_api = "/api/0/users/me/"
+    verify = session_check.ACCOUNT_API + "/email/verify"
+    resend = emails + "confirm/"
+    action = "/profile/emails/resend"
+    accounts = (reference_owner, api_owner, profile_owner, verified_owner)
+    original = [account.document(profile_api) for account in accounts]
+    recipient = [profile["email"] for profile in original]
+    assert len(set(recipient)) == len(accounts)
+
+    def rows():
+        return [{row["email"]: row for row in account.document(emails)} for account in accounts]
+
+    def confirmed(snapshot, *indices):
+        return [{**addresses, recipient[i]: {**addresses[recipient[i]], "isVerified": True}}
+                if i in indices else addresses for i, addresses in enumerate(snapshot)]
+
+    before = rows()
+    for i, addresses in enumerate(before):
+        assert addresses[recipient[i]]["isPrimary"]
+    state_key = "primary_email_resend"
+    if phase == "reference":
+        assert [addresses[recipient[i]]["isVerified"] for i, addresses in enumerate(before)] == [False, False, False, True]
+        started = datetime.now(timezone.utc).isoformat()
+        assert reference_owner.request(resend, 204, method="POST", payload={"email": recipient[0]})[1] == ""
+        state[state_key] = {"before": before, "reference_key": reference_email_confirmation_key_since(started)}
+        assert rows() == before
+
+    fixture = state[state_key]
+    initial = fixture["before"]
+    if phase == "candidate":
+        assert before == initial
+        reference_owner.document(verify, method="POST", payload={"key": fixture["reference_key"]})
+        after_reference = confirmed(initial, 0)
+        assert rows() == after_reference
+
+        def primary_row(account, address):
+            _, page = account.request("/profile")
+            blocks = re.findall(r'<li class="profile-email-row">(.*?)</li>', page, re.S)
+            return next(block for block in blocks if address in block)
+
+        pending_row = primary_row(profile_owner, recipient[2])
+        assert "Primary" in pending_row and "Unverified" in pending_row
+        assert f'action="{action}"' in pending_row and "Resend confirmation" in pending_row
+        verified_row = primary_row(verified_owner, recipient[3])
+        assert "Verified" in verified_row and "Resend confirmation" not in verified_row
+        previous_mail = captured_candidate_email()
+        assert all(message["recipient"] not in recipient[1:] for message in previous_mail)
+        count = len(previous_mail)
+        public = session_check.Browser(base)
+        public.request(resend, 401, method="POST", payload={"email": recipient[1]})
+        public.request(action, 401, method="POST", form={"email": recipient[2]})
+        api_owner.request(resend, 404, method="POST", payload={"email": recipient[2]})
+        profile_owner.request(action, 404, method="POST", form={"email": recipient[1]})
+        verified_owner.request(action, 404, method="POST", form={"email": recipient[3]})
+        profile_owner.request(action, 403, method="POST", form={"email": recipient[2]},
+                              headers={"Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site"})
+        assert len(captured_candidate_email()) == count
+        assert api_owner.request(resend, 204, method="POST", payload={"email": recipient[1]})[1] == ""
+        assert verified_owner.request(resend, 204, method="POST", payload={"email": recipient[3]})[1] == ""
+        _, sent = profile_owner.request(action, method="POST", form={"email": recipient[2]})
+        records = captured_candidate_email()
+        if candidate_relay_configured():
+            assert "Confirmation email sent." in sent
+            assert len(records) == count + 3
+            keys = []
+            for address in recipient[1:]:
+                message, = [item for item in records if item["recipient"] == address]
+                key, = re.findall(re.escape(base) + r'/profile/confirm-email/([^/\s"<>]+)/', message["message"])
+                keys.append(unquote(key))
+            fixture["candidate_keys"] = keys[:2]
+            used = verified_owner.document(verify, 400, method="POST", payload={"key": keys[2]})
+            assert used["errors"][0]["code"] == "invalid_or_expired_key"
+        else:
+            assert "Email delivery is disabled." in sent
+            assert len(records) == count
+        assert rows() == after_reference
+
+    if phase == "return":
+        assert before == confirmed(initial, 0)
+        keys = fixture.get("candidate_keys")
+        if keys:
+            for account, key in zip((api_owner, profile_owner), keys):
+                response = account.document(verify, method="POST", payload={"key": key})
+                assert response["meta"]["is_authenticated"] is True
+            assert rows() == confirmed(initial, 0, 1, 2)
+    assert [account_profile_snapshot(account.document(profile_api)) for account in accounts] == [
+        account_profile_snapshot(profile) for profile in original
+    ]
+    print(f"Primary confirmation resend in {phase} preserved address rows until redemption and kept account identity.")
 
 
 def verify_registered_email_signin(state, phase, owner, observer, credentials):
@@ -6889,7 +6982,7 @@ if phase == "reference":
     verify_account_token_portal_creation(state, "reference")
     verify_account_token_portal_revocation(state, "reference")
     profile_details = verify_account_profile_details(state, "reference")
-    profile_edit_owner = verify_account_profile_update(state, "reference")
+    profile_edit_owner, profile_edit_other = verify_account_profile_update(state, "reference")
     profile_name_owner = verify_account_profile_portal_name(state, "reference")
     profile_zone_owner, profile_zone_other = verify_account_profile_portal_time_zone(state, "reference")
     profile_browsers = verify_account_profile_portal_theme(state, "reference")
@@ -6914,6 +7007,7 @@ if phase == "reference":
         state, "reference", *profile_details, profile_zone_other,
         state["account_profile_portal_time_zone"]["second"]["credentials"],
     )
+    verify_primary_email_resend(state, "reference", profile_edit_other, *profile_browsers, profile_details[0])
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -7016,7 +7110,7 @@ elif phase == "candidate":
     verify_account_token_portal_creation(state, "candidate")
     verify_account_token_portal_revocation(state, "candidate")
     profile_details = verify_account_profile_details(state, "candidate")
-    profile_edit_owner = verify_account_profile_update(state, "candidate")
+    profile_edit_owner, profile_edit_other = verify_account_profile_update(state, "candidate")
     profile_name_owner = verify_account_profile_portal_name(state, "candidate")
     profile_zone_owner, profile_zone_other = verify_account_profile_portal_time_zone(state, "candidate")
     profile_browsers = verify_account_profile_portal_theme(state, "candidate")
@@ -7041,6 +7135,7 @@ elif phase == "candidate":
         state, "candidate", *profile_details, profile_zone_other,
         state["account_profile_portal_time_zone"]["second"]["credentials"],
     )
+    verify_primary_email_resend(state, "candidate", profile_edit_other, *profile_browsers, profile_details[0])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -7133,7 +7228,7 @@ elif phase == "return":
     verify_account_token_portal_creation(state, "return")
     verify_account_token_portal_revocation(state, "return")
     profile_details = verify_account_profile_details(state, "return")
-    profile_edit_owner = verify_account_profile_update(state, "return")
+    profile_edit_owner, profile_edit_other = verify_account_profile_update(state, "return")
     profile_name_owner = verify_account_profile_portal_name(
         state, "return", login_email=state["registered_email_signin"]["return_alias"],
     )
@@ -7160,6 +7255,7 @@ elif phase == "return":
         state, "return", *profile_details, profile_zone_other,
         state["account_profile_portal_time_zone"]["second"]["credentials"],
     )
+    verify_primary_email_resend(state, "return", profile_edit_other, *profile_browsers, profile_details[0])
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)

@@ -1498,7 +1498,12 @@
                         {{if .IsPrimary}}<span>Primary</span>{{end}}
                         {{if .IsVerified}}<span>Verified</span>{{else}}<span>Unverified</span>{{end}}
                       </span>
-                      {{if not .IsPrimary}}
+                      {{if and .IsPrimary (not .IsVerified)}}
+                        <form class="profile-email-actions" action="/profile/emails/resend" method="post">
+                          <input type="hidden" name="email" value="{{.Email}}">
+                          <button type="submit">Resend confirmation</button>
+                        </form>
+                      {{else if not .IsPrimary}}
                         <details class="profile-email-actions">
                           <summary aria-label="Actions for {{.Email}}">Actions</summary>
                           {{if .IsVerified}}

@@ -1,0 +1,13 @@
+# Resend confirmation for an existing primary email address
+
+Pinned GlitchTip v7.0.0 returned 204 for a caller-owned primary address and 404 for another account's address. Chromium activated the pending primary row's direct button by keyboard, received 204 and showed the same pending row after reload. Both configured entry points delivered a usable link. A resend for a verified primary produced a link that returned invalid or expired when redeemed. With mail disabled, the reference emitted no message and still displayed its usual sent notice. [Pinned REST route](https://gitlab.com/glitchtip/glitchtip/-/blob/v7.0.0/apps/users/api.py) · [Pinned profile control](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/v7.0.0/src/app/profile/manage-emails/manage-emails.html)
+
+GoodSentry exposes the direct button on the pending primary row and uses the existing caller-scoped REST and profile delivery handlers. The browser reports sent, disabled or failed delivery. The REST and profile reads preserve address flags until a delivered link is redeemed. The previous revision `d6b86aa5` lacked the pending primary action.
+
+The full public-route replay sends a fresh reference link and redeems it in GoodSentry. GoodSentry sends one primary link through REST and one through its profile. On return, GlitchTip redeems both links with the same PostgreSQL database, public URL and SDK DSN. The replay covers unauthenticated and cross-origin denials, another account's address, the already verified primary, and preserved address and account state. A focused SMTP replay asserts that both handlers report failed delivery while the primary remains pending. The disabled SMTP replay checks the profile feedback and lack of mail.
+
+Chromium activated the direct button by keyboard in both applications and found the same pending row after reload. A verified control account had no resend button, and the active primary was absent from that account's profile. GoodSentry fit widths of 320, 768, 1024 and 1440 pixels. The reference and candidate each redeemed the other's browser-delivered link.
+
+The configured HTTP replay used candidate digest `sha256:c192e1ca7ca8baf16859a04e5c324d28a3e4c6ad9e1c2617d5d57999fa299078`. Chromium used `sha256:79ccab827b11f30cf5a0b54c6a8d513b2cea571172d16f355242a2cd5cb116ca`. The disabled-mail replay used `sha256:cee68ffa1c96b882f2ec6f564f43332c3e7615ad73cd1f7eeb1f4346125cbab8`.
+
+Go tests, Go vet, native smoke and the full replacement passed. The full replay used candidate digest `sha256:6fc7b9cbdf75a797e524cb527c0579cdff1d2601cb586da8f9e61a4f43831714`. The mailbox proof selected records by recipient because files have no delivery-order guarantee.

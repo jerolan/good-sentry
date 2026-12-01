@@ -25,7 +25,7 @@ func (p *portal) resendAccountProfileEmail(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	authenticated, addressID, err := p.lookupSecondaryEmailConfirmation(r.Context(), session, "", true, email, true)
+	authenticated, addressID, err := p.lookupEmailConfirmationAddress(r.Context(), session, "", true, email, true)
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "profile email confirmation address read failed")
@@ -43,7 +43,7 @@ func (p *portal) resendAccountProfileEmail(w http.ResponseWriter, r *http.Reques
 	if p.accountEmailSMTP == nil {
 		result = "email-resend-disabled"
 	}
-	if err := p.deliverSecondaryEmailConfirmation(r.Context(), addressID, email); err != nil {
+	if err := p.deliverEmailConfirmation(r.Context(), addressID, email); err != nil {
 		slog.ErrorContext(r.Context(), "profile email resend delivery failed")
 		p.renderAccountProfilePage(w, r, session.accountID, http.StatusInternalServerError, accountProfilePageData{
 			EmailResendError: "Confirmation email could not be sent.",

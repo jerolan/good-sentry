@@ -45,7 +45,7 @@ func (p *portal) addAccountProfileEmail(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if err := p.deliverSecondaryEmailConfirmation(r.Context(), addressID, email); err != nil {
+	if err := p.deliverEmailConfirmation(r.Context(), addressID, email); err != nil {
 		slog.ErrorContext(r.Context(), "profile email confirmation delivery failed")
 		p.renderAccountProfilePage(w, r, session.accountID, http.StatusInternalServerError, accountProfilePageData{
 			EmailAddError: "Email address added. Confirmation delivery failed.",

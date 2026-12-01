@@ -62,7 +62,7 @@ func (p *portal) addAccountEmailAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := p.deliverSecondaryEmailConfirmation(r.Context(), addressID, email); err != nil {
+	if err := p.deliverEmailConfirmation(r.Context(), addressID, email); err != nil {
 		writeAccountEmailDeliveryError(w, r)
 		return
 	}
@@ -78,7 +78,7 @@ func (p *portal) addSecondaryEmail(ctx context.Context, session browserSession, 
 	return authenticated, owned, addressID, err
 }
 
-func (p *portal) deliverSecondaryEmailConfirmation(ctx context.Context, addressID int64, email string) error {
+func (p *portal) deliverEmailConfirmation(ctx context.Context, addressID int64, email string) error {
 	if p.accountEmailSMTP == nil {
 		return nil
 	}
