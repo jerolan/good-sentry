@@ -19,6 +19,7 @@ import (
 
 const secondaryEmailVerificationPath = "/_allauth/browser/v1/auth/email/verify"
 const emailConfirmationMaxAge = 3 * 24 * time.Hour
+const emailConfirmationAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 const emailVerificationUserSQL = `jsonb_build_object(
 	'id', u.id::text, 'display', u.email, 'email', u.email, 'has_usable_password', left(u.password, 1) <> '!'
@@ -147,16 +148,13 @@ func (p *portal) secondaryEmailConfirmationID(value string, now time.Time) int64
 	if err != nil {
 		return 0
 	}
-	mac := hmac.New(sha256.New, p.emailConfirmKey[:])
-	_, _ = mac.Write([]byte(payload + ":" + timestamp))
-	if !hmac.Equal(signatureBytes, mac.Sum(nil)) {
+	if !hmac.Equal(signatureBytes, p.emailConfirmationSignature(payload+":"+timestamp)) {
 		return 0
 	}
 
-	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 	var seconds int64
 	for _, char := range timestamp {
-		value := strings.IndexRune(alphabet, char)
+		value := strings.IndexRune(emailConfirmationAlphabet, char)
 		if value < 0 {
 			return 0
 		}
@@ -174,6 +172,12 @@ func (p *portal) secondaryEmailConfirmationID(value string, now time.Time) int64
 		return 0
 	}
 	return id
+}
+
+func (p *portal) emailConfirmationSignature(value string) []byte {
+	mac := hmac.New(sha256.New, p.emailConfirmKey[:])
+	_, _ = mac.Write([]byte(value))
+	return mac.Sum(nil)
 }
 
 func writeEmailVerificationError(w http.ResponseWriter, code, message string) {

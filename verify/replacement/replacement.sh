@@ -11,6 +11,7 @@ run=""
 export REFERENCE_ENABLE_SIGNUP=True
 export GLITCHTIP_PII_SCRUB_DEFAULT='{"enabled":true,"scrub_emails":true,"safe_keys":["safe_token"]}'
 export CANDIDATE_IMAGE="goodsentry-replacement:${scratch##*.}"
+export REPLACEMENT_SMTP_FIXTURE="$here/smtp_fixture.py"
 compose() {
   local project="goodsentry-ref-${run##*.}"
   local files=(-f "$root/verify/reference/compose.yaml" -f "$here/compose.yaml")
@@ -26,7 +27,7 @@ cleanup() {
       compose ps >&2 || true
       compose logs --no-color candidate >&2 || true
     fi
-    compose rm --stop --force candidate >/dev/null 2>&1 || true
+    compose rm --stop --force candidate smtp >/dev/null 2>&1 || true
     bash "$reference" stop "$run" || { (( status != 0 )) || status=1; }
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
@@ -142,6 +143,7 @@ check reference
 compose stop -t 30 web
 [[ -z "$(compose ps -q web)" ]]
 compose run --rm --no-deps candidate migrate
+compose up -d --wait --no-deps smtp
 compose up -d --no-deps candidate
 check candidate
 compose stop -t 30 candidate

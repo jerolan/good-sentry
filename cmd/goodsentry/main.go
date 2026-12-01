@@ -124,7 +124,23 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, os.Getenv("GOODSENTRY_GLITCHTIP_SECRET_KEY"))
+	var accountEmail portal.AccountEmailConfig
+	if storage == portal.StorageGlitchTipV7 {
+		accountEmail.SigningSecret = os.Getenv("GOODSENTRY_GLITCHTIP_SECRET_KEY")
+		accountEmail.SMTP, err = portal.ParseAccountEmailSMTP(portal.AccountEmailSMTPSettings{
+			URL: os.Getenv("EMAIL_URL"), Backend: os.Getenv("EMAIL_BACKEND"), Sender: os.Getenv("DEFAULT_FROM_EMAIL"),
+			Enabled: os.Getenv("EMAIL_ENABLED"), Host: os.Getenv("EMAIL_HOST"), Port: os.Getenv("EMAIL_PORT"),
+			Username: os.Getenv("EMAIL_HOST_USER"), Password: os.Getenv("EMAIL_HOST_PASSWORD"),
+			UseTLS: os.Getenv("EMAIL_USE_TLS"), UseSSL: os.Getenv("EMAIL_USE_SSL"), Timeout: os.Getenv("EMAIL_TIMEOUT"),
+		})
+		if err != nil {
+			return err
+		}
+		if accountEmail.SMTP != nil && accountEmail.SigningSecret == "" {
+			return errors.New("SMTP email confirmation requires GOODSENTRY_GLITCHTIP_SECRET_KEY")
+		}
+	}
+	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accountEmail)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,

@@ -75,22 +75,23 @@ type projectEditor interface {
 
 type portal struct {
 	eventStore
-	managedProjects *nativeStore
-	projectManager  projectManager
-	projectEditor   projectEditor
-	db              *pgxpool.Pool
-	sessions        *sessionRegistry
-	sharedAccounts  *glitchTipV7Store
-	loginTransport  LoginTransport
-	emailConfirmKey *[sha256.Size]byte
-	ingestLimits    IngestLimits
-	publicURL       url.URL
-	operator        [32]byte
-	password        [32]byte
+	managedProjects  *nativeStore
+	projectManager   projectManager
+	projectEditor    projectEditor
+	db               *pgxpool.Pool
+	sessions         *sessionRegistry
+	sharedAccounts   *glitchTipV7Store
+	loginTransport   LoginTransport
+	emailConfirmKey  *[sha256.Size]byte
+	accountEmailSMTP *AccountEmailSMTP
+	ingestLimits     IngestLimits
+	publicURL        url.URL
+	operator         [32]byte
+	password         [32]byte
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, emailConfirmationSecret string) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accountEmail AccountEmailConfig) http.Handler {
 	p := &portal{
 		db:             db,
 		sessions:       newSessionRegistry(),
@@ -107,10 +108,11 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
 		p.eventStore = shared
 		p.sharedAccounts = shared
-		if emailConfirmationSecret != "" {
-			key := sha256.Sum256([]byte("accountsigner" + emailConfirmationSecret))
+		if accountEmail.SigningSecret != "" {
+			key := sha256.Sum256([]byte("accountsigner" + accountEmail.SigningSecret))
 			p.emailConfirmKey = &key
 		}
+		p.accountEmailSMTP = accountEmail.SMTP
 		mux.HandleFunc("GET "+secondaryEmailVerificationPath, p.inspectSecondaryEmailVerification)
 		mux.Handle("POST "+secondaryEmailVerificationPath, crossOrigin.Handler(http.HandlerFunc(p.verifySecondaryEmail)))
 		mux.HandleFunc("GET "+accountProfileEmailConfirmationPath+"/{key}/{$}", p.showAccountEmailConfirmation)
@@ -120,6 +122,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
 		mux.HandleFunc("GET /api/0/users/{user}/{$}", p.accountProfileAPI)
 		mux.HandleFunc("GET /api/0/users/{user}/emails/{$}", p.accountEmailAddressesAPI)
+		mux.Handle("POST /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.addAccountEmailAPI)))
 		mux.Handle("DELETE /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.removeAccountEmailAPI)))
 		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
 		mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))

@@ -6129,6 +6129,82 @@ def verify_secondary_email_confirmation_portal(state, phase, owner, credentials)
     print(f"Browser confirmation link in {phase} preserved the primary address and account identity.")
 
 
+def verify_secondary_email_addition(state, phase, owner, observer):
+    emails = "/api/0/users/me/emails/"
+    verify = session_check.ACCOUNT_API + "/email/verify"
+    reference_email = "added-in-reference@example.com"
+    candidate_email = "Added-in-candidate@example.com"
+    rejected = "candidate-rejected-mail@example.com"
+    fixture_name = "secondary_email_addition"
+    observer_id = observer.document("/api/0/users/me/")["id"]
+
+    if phase == "reference":
+        key = delivered_account_email_key(owner, reference_email)
+        owner.request(emails, 400, method="POST", payload={"email": reference_email})
+        state[fixture_name] = {"reference_key": key}
+    fixture = state[fixture_name]
+
+    def addresses(client):
+        return {row["email"]: row for row in client.document(emails)}
+
+    first = addresses(owner)
+    other = addresses(observer)
+    if phase == "candidate":
+        assert first[reference_email]["isVerified"] is False
+        owner.document(verify, method="POST", payload={"key": fixture["reference_key"]})
+        assert addresses(owner)[reference_email]["isVerified"] is True
+        owner.request(f"/api/0/users/{observer_id}/emails/", 404, method="POST", payload={"email": candidate_email})
+        owner.request(emails, 422, method="POST", payload={"email": "not-an-address"})
+        owner.request(emails, 422, method="POST", payload={})
+        public = session_check.Browser(base)
+        public.request(emails, 401, method="POST", payload={"email": candidate_email})
+        public.request(emails, 403, method="POST", payload={"email": candidate_email}, headers={
+            "Origin": "https://unrelated.example", "Sec-Fetch-Site": "cross-site",
+        })
+        observer.request(emails, 400, method="POST", payload={"email": reference_email})
+        own = owner.document("/api/0/users/me/")["id"]
+        result = owner.document(f"/api/0/users/{own}/emails/", 201, method="POST", payload={
+            "email": "Replacement fixture <Added-in-candidate@EXAMPLE.COM>",
+        })
+        assert result == {"email": candidate_email, "isPrimary": False, "isVerified": False}
+        owner.request(emails, 400, method="POST", payload={"email": candidate_email})
+        assert addresses(owner)[candidate_email] == result
+
+        relay_configured = any((os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_URL", "smtp://smtp:1025"),
+                                os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_HOST"),
+                                os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_PORT")))
+        if relay_configured:
+            owner.request(emails, 500, method="POST", payload={"email": rejected})
+            assert addresses(owner)[rejected] == {"email": rejected, "isPrimary": False, "isVerified": False}
+            stack = "goodsentry-ref-" + run.name.rsplit(".", 1)[-1].lower()
+            captured = subprocess.check_output(
+                ["docker", "exec", stack + "-smtp-1", "python3", "-c",
+                 'import pathlib; print(*(p.read_text() for p in pathlib.Path("/tmp/goodsentry-fixture-mail").glob("*.json")), sep=chr(10))'],
+                text=True, timeout=10,
+            ).splitlines()
+            records = [json.loads(line) for line in captured]
+            assert len(records) == 1, "Expected exactly one accepted confirmation message"
+            message, = records
+            assert message["from"] == "sender@example.com" and message["recipient"] == candidate_email
+            link, = re.findall(re.escape(base) + r'/profile/confirm-email/([^/\s"<>]+)/', message["message"])
+            fixture["candidate_key"] = unquote(link)
+        else:
+            assert rejected not in addresses(owner)
+    if phase == "return":
+        assert first[reference_email]["isVerified"] is True
+        assert first[candidate_email]["isVerified"] is False
+        if "candidate_key" in fixture:
+            owner.document(verify, method="POST", payload={"key": fixture["candidate_key"]})
+            assert addresses(owner)[candidate_email]["isVerified"] is True
+            assert addresses(owner)[rejected]["isVerified"] is False
+        observer.request(emails, 400, method="POST", payload={"email": reference_email})
+    final = addresses(owner)
+    primary = owner.document("/api/0/users/me/")["email"]
+    assert final[primary] == first[primary] and final[primary]["isPrimary"]
+    assert addresses(observer) == other
+    print(f"Secondary email addition in {phase} preserved the primary and second account.")
+
+
 def verify_account_email_portal_list(client, expected):
     _, page = client.request("/profile")
     region = re.search(r'<section[^>]+aria-labelledby="profile-email-heading">(.*?)</section>', page, re.S)
@@ -6273,6 +6349,7 @@ if phase == "reference":
     verify_secondary_email_confirmation(state, "reference", profile_name_owner, profile_browsers[1])
     verify_secondary_email_confirmation_portal(state, "reference", profile_name_owner,
                                             state["account_profile_portal_name"]["first"]["credentials"])
+    verify_secondary_email_addition(state, "reference", profile_name_owner, profile_browsers[1])
     seed_commit_api(state)
     seed_release_delete_api(state)
     seed_team_assignment(state)
@@ -6385,6 +6462,7 @@ elif phase == "candidate":
     verify_secondary_email_confirmation(state, "candidate", profile_name_owner, profile_browsers[1])
     verify_secondary_email_confirmation_portal(state, "candidate", profile_name_owner,
                                             state["account_profile_portal_name"]["first"]["credentials"])
+    verify_secondary_email_addition(state, "candidate", profile_name_owner, profile_browsers[1])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
@@ -6487,6 +6565,7 @@ elif phase == "return":
     verify_secondary_email_confirmation(state, "return", profile_name_owner, profile_browsers[1])
     verify_secondary_email_confirmation_portal(state, "return", profile_name_owner,
                                             state["account_profile_portal_name"]["first"]["credentials"])
+    verify_secondary_email_addition(state, "return", profile_name_owner, profile_browsers[1])
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
