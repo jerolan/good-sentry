@@ -43,6 +43,9 @@ type accountProfilePageData struct {
 	Addresses         []accountEmailAddress
 	EmailToRemove     string
 	EmailConfirmation string
+	NewEmailAddress   string
+	EmailAddError     string
+	EmailInputInvalid bool
 }
 
 func (p *portal) accountProfilePage(w http.ResponseWriter, r *http.Request) {

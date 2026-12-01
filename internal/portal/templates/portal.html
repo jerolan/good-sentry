@@ -1452,10 +1452,22 @@
                 </fieldset>
               </form>
             </section>
+            <section class="card" aria-labelledby="profile-add-email-heading">
+              <div class="card-heading">
+                <h2 id="profile-add-email-heading">Add email address</h2>
+              </div>
+              <form class="project-create-form profile-name-form" action="/profile/emails/add" method="post">
+                <label for="profile-new-email">Email address</label>
+                <input id="profile-new-email" type="email" name="email" autocomplete="email" maxlength="254" required value="{{.NewEmailAddress}}"{{if .EmailInputInvalid}} aria-invalid="true" aria-describedby="profile-add-email-error" autofocus{{end}}>
+                {{if .EmailAddError}}<p id="profile-add-email-error" class="profile-name-error" role="alert">{{.EmailAddError}}</p>{{end}}
+                <button type="submit">Add email</button>
+              </form>
+            </section>
             <section class="card" aria-labelledby="profile-email-heading">
               <div class="card-heading">
                 <h2 id="profile-email-heading">Email addresses</h2>
               </div>
+              {{if eq .Saved "email-added"}}<p class="profile-email-status" role="status">Email address added.</p>{{end}}
               {{if eq .Saved "email-removed"}}<p class="profile-email-status" role="status">Email address removed.</p>{{end}}
               {{if eq .EmailConfirmation "verified"}}<p class="profile-email-status" role="status">Email address verified.</p>{{end}}
               {{if eq .EmailConfirmation "invalid"}}<p class="profile-email-status profile-name-error" role="alert">This email confirmation link is invalid or expired.</p>{{end}}

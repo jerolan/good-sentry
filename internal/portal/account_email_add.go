@@ -39,10 +39,7 @@ func (p *portal) addAccountEmailAPI(w http.ResponseWriter, r *http.Request) {
 
 	target, validTarget := accountProfileTarget(r.PathValue("user"))
 	email, validEmail := readAccountEmail(readGlitchTipAPIFields(w, r, 16<<10))
-	var authenticated, owned bool
-	var addressID int64
-	err := p.db.QueryRow(r.Context(), addAccountEmailSQL, session.accountID, session.passwordVersion[:],
-		bearer, target, validTarget && validEmail, email).Scan(&authenticated, &owned, &addressID)
+	authenticated, owned, addressID, err := p.addSecondaryEmail(r.Context(), session, bearer, target, validTarget && validEmail, email)
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "account email addition database write failed")
@@ -71,6 +68,14 @@ func (p *portal) addAccountEmailAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(accountEmailAddress{Email: email})
+}
+
+func (p *portal) addSecondaryEmail(ctx context.Context, session browserSession, bearer string, target *int64, valid bool, email string) (bool, bool, int64, error) {
+	var authenticated, owned bool
+	var addressID int64
+	err := p.db.QueryRow(ctx, addAccountEmailSQL, session.accountID, session.passwordVersion[:],
+		bearer, target, valid, email).Scan(&authenticated, &owned, &addressID)
+	return authenticated, owned, addressID, err
 }
 
 func (p *portal) deliverSecondaryEmailConfirmation(ctx context.Context, addressID int64, email string) error {
