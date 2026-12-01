@@ -36,7 +36,7 @@ func TestTOTPEnrollmentOnlyUpgradesPreexistingLiveSessions(t *testing.T) {
 	registry.remove(closed)
 	late := registry.create(actor, loginIdentity, "", now)
 	enrolledVersion := sha256.Sum256([]byte("enrolled"))
-	registry.updateTOTPEnrollmentSessions(snapshot, actor, enrolledVersion, now)
+	registry.finishTOTPChange(snapshot, actor, enrolledVersion, now)
 	for _, token := range []string{owner, control} {
 		if session, present := registry.get(token, now); !present || session.passwordVersion != enrolledVersion {
 			t.Fatal("an existing live session lost access")
@@ -77,10 +77,10 @@ func TestTOTPEnrollmentProtectsSessionsFromStaleValidation(t *testing.T) {
 	result := make(chan bool, 1)
 	newVersion := sha256.Sum256([]byte("enrolled"))
 	go func() {
-		refreshed, ok := registry.refreshAfterTOTPEnrollment(ctx, control, actor)
+		refreshed, ok := registry.refreshAfterTOTPChange(ctx, control, actor)
 		result <- ok && refreshed.passwordVersion == newVersion
 	}()
-	registry.updateTOTPEnrollmentSessions(snapshot, actor, newVersion, now)
+	registry.finishTOTPChange(snapshot, actor, newVersion, now)
 	if !<-result {
 		t.Fatal("stale validation could not retry with the enrolled version")
 	}

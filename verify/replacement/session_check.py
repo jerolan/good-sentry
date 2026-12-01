@@ -266,6 +266,7 @@ def verify_candidate(base, state):
     assert not candidate.document(AUTHENTICATORS, 401)["meta"]["is_authenticated"]
     candidate.request(MFA_PROFILE, 401)
     assert not candidate.document(MFA_PROFILE + "/setup-preview", 401)["meta"]["is_authenticated"]
+    assert not candidate.document(AUTHENTICATORS + "/totp", 401, method="DELETE")["meta"]["is_authenticated"]
     candidate.request("/login/totp", method="POST", form={"cancel": "yes"})
     assert not list(candidate.cookies)
     candidate.request("/login", method="POST", form=credentials)
@@ -319,6 +320,8 @@ def verify_candidate(base, state):
     staged_owner.request(preview_path, 204, method="POST", payload={"code": codes[0]})
     assert staged_owner.document(RECOVERY_CODES)["data"]["unused_codes"] == codes
     staged_owner.request(preview_path, 400, method="POST", payload={"code": codes[0]})
+    assert staged_owner.document(AUTHENTICATORS + "/totp", method="DELETE") == {"status": 200}
+    assert staged_owner.document(RECOVERY_CODES)["data"]["unused_codes"] == codes
     staged_owner.request("/logout", method="POST", form={})
     print(f"GoodSentry verified scoped sign-in and logout for existing event {event_id}.")
 

@@ -85,11 +85,18 @@ func (s *sessionRegistry) claimTOTPPreview(token string, actor browserIdentity, 
 	if !present || !now.Before(current.expires) || current.browserIdentity != actor || s.totpPreviews[token] != preview {
 		return nil, false
 	}
-	if s.totpEnrollments[actor.accountID] != nil {
+	preexisting, claimed := s.beginTOTPChangeLocked(actor, now)
+	if claimed {
+		delete(s.totpPreviews, token)
+	}
+	return preexisting, claimed
+}
+
+func (s *sessionRegistry) beginTOTPChangeLocked(actor browserIdentity, now time.Time) ([]string, bool) {
+	if s.totpChanges[actor.accountID] != nil {
 		return nil, false
 	}
-	delete(s.totpPreviews, token)
-	s.totpEnrollments[actor.accountID] = make(chan struct{})
+	s.totpChanges[actor.accountID] = make(chan struct{})
 	var preexisting []string
 	for key, session := range s.sessions {
 		if session.browserIdentity == actor && now.Before(session.expires) {
@@ -99,7 +106,7 @@ func (s *sessionRegistry) claimTOTPPreview(token string, actor browserIdentity, 
 	return preexisting, true
 }
 
-func (s *sessionRegistry) updateTOTPEnrollmentSessions(preexisting []string, actor browserIdentity, version [sha256.Size]byte, now time.Time) {
+func (s *sessionRegistry) finishTOTPChange(preexisting []string, actor browserIdentity, version [sha256.Size]byte, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, token := range preexisting {
@@ -110,25 +117,25 @@ func (s *sessionRegistry) updateTOTPEnrollmentSessions(preexisting []string, act
 			delete(s.totpPreviews, token)
 		}
 	}
-	s.endTOTPEnrollmentLocked(actor.accountID)
+	s.endTOTPChangeLocked(actor.accountID)
 }
 
-func (s *sessionRegistry) abortTOTPEnrollment(accountID int64) {
+func (s *sessionRegistry) abortTOTPChange(accountID int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.endTOTPEnrollmentLocked(accountID)
+	s.endTOTPChangeLocked(accountID)
 }
 
-func (s *sessionRegistry) endTOTPEnrollmentLocked(accountID int64) {
-	if done := s.totpEnrollments[accountID]; done != nil {
-		delete(s.totpEnrollments, accountID)
+func (s *sessionRegistry) endTOTPChangeLocked(accountID int64) {
+	if done := s.totpChanges[accountID]; done != nil {
+		delete(s.totpChanges, accountID)
 		close(done)
 	}
 }
 
-func (s *sessionRegistry) refreshAfterTOTPEnrollment(ctx context.Context, token string, prior browserIdentity) (browserSession, bool) {
+func (s *sessionRegistry) refreshAfterTOTPChange(ctx context.Context, token string, prior browserIdentity) (browserSession, bool) {
 	s.mu.Lock()
-	done := s.totpEnrollments[prior.accountID]
+	done := s.totpChanges[prior.accountID]
 	s.mu.Unlock()
 	if done != nil {
 		select {
@@ -145,7 +152,7 @@ func (s *sessionRegistry) discardStaleAccountSession(token string, prior browser
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if current, present := s.sessions[token]; present && current.browserIdentity == prior &&
-		s.totpEnrollments[prior.accountID] == nil {
+		s.totpChanges[prior.accountID] == nil {
 		s.removeSessionLocked(token)
 	}
 }
@@ -299,7 +306,7 @@ func (p *portal) activateAccountTOTP(w http.ResponseWriter, r *http.Request) {
 	completed := false
 	defer func() {
 		if !completed {
-			p.sessions.abortTOTPEnrollment(session.accountID)
+			p.sessions.abortTOTPChange(session.accountID)
 		}
 	}()
 	var data json.RawMessage
@@ -318,7 +325,7 @@ func (p *portal) activateAccountTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p.sessions.updateTOTPEnrollmentSessions(preexisting, session.browserIdentity, [sha256.Size]byte(version), time.Now())
+	p.sessions.finishTOTPChange(preexisting, session.browserIdentity, [sha256.Size]byte(version), time.Now())
 	completed = true
 	writeTOTPEnrollment(w, data)
 }

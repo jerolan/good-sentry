@@ -58,7 +58,7 @@ type sessionRegistry struct {
 	passwordChanges  map[int64]attemptWindow
 	totpChallenges   map[string]totpChallenge
 	totpPreviews     map[string]string
-	totpEnrollments  map[int64]chan struct{}
+	totpChanges      map[int64]chan struct{}
 	totpAttempts     map[int64]attemptWindow
 	workers          chan struct{}
 	global           attemptWindow
@@ -84,7 +84,7 @@ func newSessionRegistry() *sessionRegistry {
 		passwordChanges: make(map[int64]attemptWindow),
 		totpChallenges:  make(map[string]totpChallenge),
 		totpPreviews:    make(map[string]string),
-		totpEnrollments: make(map[int64]chan struct{}),
+		totpChanges:     make(map[int64]chan struct{}),
 		totpAttempts:    make(map[int64]attemptWindow),
 		workers:         make(chan struct{}, 3),
 	}

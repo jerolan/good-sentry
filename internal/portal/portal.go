@@ -118,6 +118,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+accountTOTPEnrollmentPath, p.inspectTOTPEnrollment)
 		mux.HandleFunc("GET "+accountMFAProfilePath+"/setup-preview", p.inspectTOTPSetup)
 		mux.Handle("POST "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.activateAccountTOTP)))
+		mux.Handle("DELETE "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.removeAccountTOTP)))
 		if accountEmail.SigningSecret != "" {
 			key := sha256.Sum256([]byte("accountsigner" + accountEmail.SigningSecret))
 			p.emailConfirmKey = &key
@@ -294,7 +295,7 @@ func (p *portal) authenticate(next http.Handler, allowAccountWrite bool) http.Ha
 		if present && session.accountID != 0 {
 			active, err := p.sharedAccounts.browserAccountCurrent(r.Context(), session.browserIdentity)
 			if err == nil && !active {
-				if updated, ok := p.sessions.refreshAfterTOTPEnrollment(r.Context(), token, session.browserIdentity); ok {
+				if updated, ok := p.sessions.refreshAfterTOTPChange(r.Context(), token, session.browserIdentity); ok {
 					session = updated
 					active, err = p.sharedAccounts.browserAccountCurrent(r.Context(), session.browserIdentity)
 				}
