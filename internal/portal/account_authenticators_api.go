@@ -14,8 +14,7 @@ const accountAuthenticatorsPath = "/_allauth/browser/v1/account/authenticators"
 
 // The pinned release has ten generated recovery slots. Historical migrated
 // rows track remaining slots by array length. Only metadata leaves this query.
-const accountAuthenticatorsSQL = sharedAccountSessionSQL + `
-SELECT COALESCE((
+const accountAuthenticatorMetadataSQL = `COALESCE((
 	SELECT jsonb_agg(jsonb_build_object(
 		'type', m.type,
 		'created_at', EXTRACT(EPOCH FROM m.created_at),
@@ -47,8 +46,10 @@ SELECT COALESCE((
 		ELSE '{}'::jsonb
 	END ORDER BY m.id)
 	FROM mfa_authenticator m WHERE m.user_id = a.id AND m.type IN ('totp', 'recovery_codes', 'webauthn')
-), '[]'::jsonb)
-FROM current_account a`
+), '[]'::jsonb)`
+
+const accountAuthenticatorsSQL = sharedAccountSessionSQL + `
+SELECT ` + accountAuthenticatorMetadataSQL + ` FROM current_account a`
 
 func (p *portal) accountAuthenticators(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)

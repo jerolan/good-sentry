@@ -745,3 +745,11 @@ dd {
   flex-wrap:wrap;
   gap:.8rem
 }
+
+.profile-mfa-email-link {
+  color:#235db8;
+  text-decoration:underline
+}
+.profile-mfa-key-name {
+  overflow-wrap:anywhere
+}

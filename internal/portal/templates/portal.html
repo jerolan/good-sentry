@@ -1389,6 +1389,7 @@
     <nav aria-label="Main navigation">
       <a class="nav-link" href="/">▦ <span>Projects</span></a>
       <a class="nav-link{{if eq . "profile"}} active{{end}}" href="/profile"{{if eq . "profile"}} aria-current="page"{{end}}>Profile</a>
+      <a class="nav-link{{if eq . "mfa"}} active{{end}}" href="/profile/multi-factor-auth"{{if eq . "mfa"}} aria-current="page"{{end}}>MFA</a>
       <a class="nav-link{{if eq . "notifications"}} active{{end}}" href="/profile/notifications"{{if eq . "notifications"}} aria-current="page"{{end}}>Notifications</a>
       <a class="nav-link" href="/profile/auth-tokens">API tokens</a>
     </nav>
@@ -1629,6 +1630,78 @@
                 </ul>
               {{else}}
                 <p class="empty">No registered email addresses</p>
+              {{end}}
+            </section>
+          </main>
+        </div>
+      </div>
+    </body>
+  </html>
+{{end}}
+
+{{define "account-mfa-profile"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Multi-factor authentication · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <div class="layout">
+        {{template "account-profile-sidebar" "mfa"}}
+        <div class="workspace">
+          <header class="topbar">
+            <span><strong>Account</strong> / Multi-factor authentication</span>
+            <form class="sign-out" action="/logout" method="post">
+              <button type="submit">Sign out</button>
+            </form>
+          </header>
+          <main class="content">
+            <div class="page-heading">
+              <h1>Multi-factor authentication</h1>
+            </div>
+            <section class="card" aria-labelledby="profile-authenticator-heading">
+              <div class="card-heading">
+                <h2 id="profile-authenticator-heading">Authenticator app</h2>
+              </div>
+              <div class="detail-card">
+                {{if .AppEnabled}}
+                  <span>Enabled</span>
+                {{else}}
+                  <span>No app set up</span>
+                  {{if not .PrimaryEmailVerified}}
+                    <p><a class="profile-mfa-email-link" href="/profile#profile-email-heading">Verify your primary email</a> before setting up multi-factor authentication.</p>
+                  {{end}}
+                {{end}}
+              </div>
+            </section>
+            {{if or .AppEnabled .BackupCodes}}
+              <section class="card" aria-labelledby="profile-backup-codes-heading">
+                <div class="card-heading">
+                  <h2 id="profile-backup-codes-heading">Backup codes</h2>
+                </div>
+                <div class="detail-card">
+                  {{with .BackupCodes}}{{.Remaining}} of {{.Total}} codes remaining{{else}}No backup codes{{end}}
+                </div>
+              </section>
+            {{end}}
+            <section class="card" aria-labelledby="profile-security-keys-heading">
+              <div class="card-heading">
+                <h2 id="profile-security-keys-heading">Security keys</h2>
+              </div>
+              {{if .SecurityKeys}}
+                <ul class="item-list">
+                  {{range .SecurityKeys}}
+                    <li class="detail-card">
+                      <strong class="profile-mfa-key-name">{{.Name}}</strong>
+                      <p class="subtitle">{{if .LastUsed.IsZero}}Not used yet{{else}}Last used <time datetime="{{.LastUsed.Format "2006-01-02"}}">{{.LastUsed.Format "Jan 2, 2006"}}</time>{{end}}</p>
+                    </li>
+                  {{end}}
+                </ul>
+              {{else}}
+                <div class="detail-card">No security keys</div>
               {{end}}
             </section>
           </main>

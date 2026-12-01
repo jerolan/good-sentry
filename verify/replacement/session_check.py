@@ -17,6 +17,7 @@ ACCOUNT_API = "/_allauth/browser/v1/auth"
 SESSION_API = ACCOUNT_API + "/session"
 ORGANIZATIONS = "/api/0/organizations/"
 AUTHENTICATORS = "/_allauth/browser/v1/account/authenticators"
+MFA_PROFILE = "/profile/multi-factor-auth"
 
 
 class Browser:
@@ -203,6 +204,8 @@ def verify_candidate(base, state):
     browser.request(project + "/repositories", 403, method="POST", form={"name": "Local scope check"})
     browser.request(project + "/releases/repository", 403, method="POST", form={"version": "local-only"})
     assert authenticator_metadata(browser) == []
+    assert f'href="{MFA_PROFILE}"' in browser.request("/profile")[1]
+    assert "No security keys" in browser.request(MFA_PROFILE)[1]
     browser.request("/logout", method="POST", form={})
     browser.request("/", 401)
     assert not browser.document(AUTHENTICATORS, 401)["meta"]["is_authenticated"]
@@ -217,6 +220,7 @@ def verify_candidate(base, state):
     candidate.request("/api/0/users/me/", 401)
     candidate.request("/", 401)
     assert not candidate.document(AUTHENTICATORS, 401)["meta"]["is_authenticated"]
+    candidate.request(MFA_PROFILE, 401)
     candidate.request("/login/totp", method="POST", form={"cancel": "yes"})
     assert not list(candidate.cookies)
     candidate.request("/login", method="POST", form=credentials)
@@ -227,6 +231,9 @@ def verify_candidate(base, state):
     assert rows[0]["type"] == "totp" and rows[0]["created_at"] == mfa["metadata"]["created_at"]
     assert rows[0]["last_used_at"] >= mfa["metadata"]["last_used_at"]
     mfa["candidate_last_used_at"] = rows[0]["last_used_at"]
+    _, mfa_profile = candidate.request(MFA_PROFILE)
+    assert "Authenticator app" in mfa_profile and "Enabled" in mfa_profile and "No backup codes" in mfa_profile
+    assert authenticator_metadata(candidate) == rows
     assert [cookie.name for cookie in candidate.cookies] == ["goodsentry_session"]
     candidate.request("/logout", method="POST", form={})
     candidate.request("/api/0/users/me/", 401)
