@@ -87,7 +87,7 @@
           return;
         }
         if (response.status === 409) {
-          error.textContent = "Other sign-in factors are registered. Close this confirmation and refresh your settings.";
+          error.textContent = "An unsupported sign-in factor is registered. Close this confirmation and refresh your settings.";
         } else {
           throw new Error("Authenticator app removal failed");
         }

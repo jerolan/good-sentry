@@ -1675,20 +1675,28 @@
               <div class="detail-card">
                 {{if .AppEnabled}}
                   <span>Enabled</span>
-                  {{if not .SecurityKeys}}
-                    <div class="mfa-removal" id="mfa-removal" hidden>
-                      <button type="button" aria-haspopup="dialog" data-removal-open>Turn off authenticator app</button>
-                      <dialog class="mfa-removal-dialog" aria-labelledby="mfa-removal-title" aria-describedby="mfa-removal-description">
-                        <h3 id="mfa-removal-title">Turn off your authenticator app?</h3>
-                        <p id="mfa-removal-description">You’ll sign in with just your password.{{if .BackupCodes}} Your backup codes will be removed.{{end}}</p>
-                        <p class="mfa-removal-error" role="alert" data-removal-error></p>
-                        <form method="dialog" class="mfa-setup-actions">
-                          <button type="submit" autofocus>Cancel</button>
-                          <button type="button" class="mfa-removal-confirm" data-removal-confirm>Turn off</button>
-                        </form>
-                      </dialog>
-                    </div>
-                  {{end}}
+                  <div class="mfa-removal" id="mfa-removal" hidden>
+                    <button type="button" aria-haspopup="dialog" data-removal-open>Turn off authenticator app</button>
+                    <dialog class="mfa-removal-dialog" aria-labelledby="mfa-removal-title" aria-describedby="mfa-removal-description">
+                      <h3 id="mfa-removal-title">Turn off your authenticator app?</h3>
+                      <p id="mfa-removal-description">
+                        {{if .SecurityKeys}}
+                          {{if .BackupCodes}}
+                            Your security key and backup codes stay active. After you enter your password, use a security key or a backup code.
+                          {{else}}
+                            Your security keys stay active. After you enter your password, use a security key.
+                          {{end}}
+                        {{else}}
+                          You’ll sign in with just your password.{{if .BackupCodes}} Your backup codes will be removed.{{end}}
+                        {{end}}
+                      </p>
+                      <p class="mfa-removal-error" role="alert" data-removal-error></p>
+                      <form method="dialog" class="mfa-setup-actions">
+                        <button type="submit" autofocus>Cancel</button>
+                        <button type="button" class="mfa-removal-confirm" data-removal-confirm>Turn off</button>
+                      </form>
+                    </dialog>
+                  </div>
                 {{else}}
                   <span>No app set up</span>
                   {{if not .PrimaryEmailVerified}}
