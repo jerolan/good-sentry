@@ -12,9 +12,24 @@ import (
 
 const glitchTipMemberRemoveScope = 1 << 15
 
+type organizationMemberRemovalMode uint8
+
+const (
+	removeOtherOrganizationMember organizationMemberRemovalMode = iota
+	removeOwnOrOtherOrganizationMember
+	removeOwnOrganizationMember
+)
+
 type organizationMemberRemovalTarget struct {
-	memberID  int64
-	allowSelf bool
+	memberID int64
+	mode     organizationMemberRemovalMode
+}
+
+func (target organizationMemberRemovalTarget) matchesActor(actorID int64) bool {
+	own := target.memberID == actorID
+	return target.mode == removeOwnOrOtherOrganizationMember ||
+		(target.mode == removeOwnOrganizationMember && own) ||
+		(target.mode == removeOtherOrganizationMember && !own)
 }
 
 const organizationMemberRemovalTargetSQL = `
@@ -22,7 +37,7 @@ SELECT member.role, EXISTS (
 	SELECT 1 FROM organizations_ext_organizationowner owner WHERE owner.organization_user_id = member.id
 ), ` + anotherActiveOrganizationOwnerSQL + `
 FROM organizations_ext_organizationuser member
-WHERE member.organization_id = $1 AND member.id = $2 AND (member.id <> $3 OR $4) AND member.user_id IS NOT NULL
+WHERE member.organization_id = $1 AND member.id = $2 AND member.user_id IS NOT NULL
 FOR UPDATE OF member
 `
 
@@ -44,8 +59,8 @@ func (p *portal) removeOrganizationMemberAPI(w http.ResponseWriter, r *http.Requ
 	}
 	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
 	err := p.removeLinkedOrganizationMember(r.Context(), session, token, orgID, slug, organizationMemberRemovalTarget{
-		memberID:  positiveID(rawID),
-		allowSelf: true,
+		memberID: positiveID(rawID),
+		mode:     removeOwnOrOtherOrganizationMember,
 	})
 	var failure *organizationMemberWriteError
 	switch {
@@ -111,12 +126,15 @@ func removeLinkedMember(ctx context.Context, tx pgx.Tx, session browserSession,
 	if err != nil {
 		return err
 	}
+	if !target.matchesActor(scope.memberID) {
+		return &organizationMemberWriteError{http.StatusNotFound, "Not Found"}
+	}
 	if err := lockOrganizationMemberships(ctx, tx, scope.organizationID); err != nil {
 		return err
 	}
 	var role int
 	var primary, anotherActiveOwner bool
-	targetErr := tx.QueryRow(ctx, organizationMemberRemovalTargetSQL, scope.organizationID, memberID, scope.memberID, target.allowSelf).
+	targetErr := tx.QueryRow(ctx, organizationMemberRemovalTargetSQL, scope.organizationID, memberID).
 		Scan(&role, &primary, &anotherActiveOwner)
 	if targetErr != nil && !errors.Is(targetErr, pgx.ErrNoRows) {
 		return targetErr

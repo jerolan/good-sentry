@@ -1,0 +1,9 @@
+# Leave an organization from Members
+
+Pinned GlitchTip v7.0.0 offered Leave on the signed-in linked member's own row and disabled it for the primary Owner. Cancel emitted no DELETE. Confirm emitted one DELETE with a 204 response. With two remaining organizations, the first by name opened at Settings → Members. A Manager leaving their only organization landed at home, kept the same session, and had an empty organization catalog. [Pinned Members action](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/members/members.component.ts#L81) · [Pinned organization selection](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/organization/organization.component.ts#L45)
+
+GoodSentry baseline 03cfbf93a73495157e6413625455eab741c80d86 displayed the own membership, lacked the Leave control, and returned 404 for the confirmation. Focused candidate sha256:317b341b07f42d66b371bfc84c67638e961bdb5cd2987241d9f25e20ee46a104 opened a read-only keyboard-accessible confirmation, preserved pagination on Cancel, rejected a mismatched or foreign-origin form, and rejected another membership on the own route. The primary Owner could neither activate Leave nor submit it directly. Confirm returned 303 to the first remaining organization's Members or home when none remained. A second submission returned 404.
+
+The same unchanged PostgreSQL container, public URL and SDK DSNs served both applications. Returning GlitchTip read both writers' self-departures and old and new events. Both accounts and other organizations remained accessible where applicable. GoodSentry reuses the REST departure transaction, active Owner rule and authenticated organization list. Full CI covers the read-only browser review and original delegated and own REST flows.
+
+Pending invitations and ownership transfer remain separate.

@@ -2658,7 +2658,8 @@ def seed_organization_member_self_departure(browser, credentials):
         "label": "Self departure contract", "scopes": ["member:admin", "member:read"],
     })
     path = f"/api/0/organizations/{organization['id']}/members/{invitation['id']}/"
-    return {"path": path, "token": release_bearer(personal_token["token"]), "id": invitation["id"]}
+    return {"path": path, "token": release_bearer(personal_token["token"]),
+            "id": invitation["id"], "slug": organization["slug"]}
 
 
 
@@ -2777,7 +2778,18 @@ def verify_candidate_organization_member_removal(state):
         record["new_event"] = send_exception(scoped_project)
     print("GoodSentry removed the selected membership and accepted new events on the two original DSNs.")
     self_departure = fixture["self_departure"]
+    leaving = sign_in_removal_fixture_user(candidate, "candidate")
+    roster = f"/{self_departure['slug']}/settings/members"
+    review = roster + f"/{self_departure['id']}/leave"
+    _, members = leaving.request(roster)
+    assert f'href="{review}">Leave</a>' in members
+    _, confirmation = leaving.request(review)
+    assert f'href="{roster}">Cancel</a>' in confirmation
+    assert f'name="member_id" value="{self_departure["id"]}"' in confirmation
+    leaving.request(review, method="HEAD")
+    leaving.request(review, 400, method="POST", form={"member_id": "9223372036854775807"})
     assert client.document(self_departure["path"], headers=self_departure["token"])["id"] == self_departure["id"]
+    print("GoodSentry browser Leave review, HEAD and an invalid form kept the existing self membership intact.")
     assert client.request(self_departure["path"], 204, method="DELETE", headers=self_departure["token"])[1] == ""
     client.request(self_departure["path"], 404, method="DELETE", headers=self_departure["token"])
     print("GoodSentry accepted the scoped Member's departure and retained the preexisting delegated proof.")

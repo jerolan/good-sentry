@@ -11,19 +11,22 @@ import (
 const organizationMemberPortalPath = "/{organization}/settings/members/{member}"
 
 type organizationMemberRow struct {
-	ID         string
-	Email      string
-	Role       string
-	RoleName   string
-	Pending    bool
-	IsOwner    bool
-	RemovePath string `json:"-"`
+	ID           string
+	Email        string
+	Role         string
+	RoleName     string
+	Pending      bool
+	IsOwner      bool
+	RemovePath   string `json:"-"`
+	LeavePath    string `json:"-"`
+	LeaveBlocked bool   `json:"-"`
 }
 
 type organizationMembersPage struct {
 	OrganizationName string
 	OrganizationSlug string
 	CanInvite        bool
+	HasActions       bool
 	Members          []organizationMemberRow
 	Previous         string
 	Next             string
@@ -92,9 +95,16 @@ func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request)
 			readError(w, r, "decode organization members", err)
 			return
 		}
-		if canRemoveOtherLinkedOrganizationMember(data.viewerRole, data.viewerMemberID, page.Members[i]) {
-			page.Members[i].RemovePath = roster + "/" + page.Members[i].ID + "/remove" + pageQuery
+		member := &page.Members[i]
+		switch {
+		case canRemoveOtherLinkedOrganizationMember(data.viewerRole, data.viewerMemberID, *member):
+			member.RemovePath = roster + "/" + member.ID + "/remove" + pageQuery
+		case member.ID == data.viewerMemberID && !member.Pending && member.IsOwner:
+			member.LeaveBlocked = true
+		case member.ID == data.viewerMemberID && !member.Pending:
+			member.LeavePath = roster + "/" + member.ID + "/leave" + pageQuery
 		}
+		page.HasActions = page.HasActions || member.RemovePath != "" || member.LeavePath != "" || member.LeaveBlocked
 	}
 	render(w, "organization-members", page)
 }
