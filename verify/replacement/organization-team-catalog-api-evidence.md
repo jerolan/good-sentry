@@ -1,0 +1,9 @@
+# Read an organization's teams by REST
+
+Pinned GlitchTip v7.0.0 returned teams by organization slug or ID, using a session or an organization or team token with effective scope. The fixture included two populated teams and an empty team. It verified creation-date order and cursor links in both directions. Outside accounts and a token with the wrong effective role received empty catalogs. A project-only token received HTTP 403. [Pinned team list API](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/teams/api.py#L128)
+
+GoodSentry previously returned HTTP 404 to an authorized owner. It now reuses the organization scope, team projection and dated pagination helpers. Nested projects use the same actual membership calculation and active-project visibility as the organization detail. In the pinned fixture the team list and organization detail returned different project membership flags for one regular member. GoodSentry's team list matched the organization detail for those flags.
+
+Focused candidate image sha256:f6c681dd470865bae64be34b8d57fde8d4b9a2bb4d1db7c86d8462ac2dd520b1 matched team membership, counts, team-project links and both cursor directions. It continued the pinned cursor on the same PostgreSQL container and public URL. After GoodSentry linked a project to the previously empty team through the existing project creation route, returning GlitchTip read the new project and followed the candidate cursor.
+
+The existing organization detail regression passed with image sha256:82aaf7930f6d0f9f8e733053d3f49ff2daf6bf57d38174ed235d2da3e667b319. Go tests, Go vet and independent source review passed. Exact full CI checks an empty team catalog, denial for a signed-out caller and a linked team before switching back with the same PostgreSQL container, public URL and SDK DSN.

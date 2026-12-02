@@ -75,7 +75,7 @@ func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request)
 		http.NotFound(w, r)
 		return
 	}
-	items, previous, next := organizationMemberPage(data.items, limit, cursor)
+	items, previous, next := datedCatalogPage(data.items, limit, cursor)
 	page := organizationMembersPage{
 		OrganizationName: data.organizationName,
 		OrganizationSlug: data.organizationSlug,

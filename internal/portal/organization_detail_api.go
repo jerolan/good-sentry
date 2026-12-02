@@ -41,7 +41,7 @@ var organizationAccessByRole = [...][]string{
 	organizationOwnerAccess,
 }
 
-var organizationDetailTeamDocumentSQL = fmt.Sprintf(`jsonb_build_object(
+var organizationTeamDocumentSQL = fmt.Sprintf(`jsonb_build_object(
 	'id', t.id::text, 'slug', t.slug, 'dateCreated', %s,
 	'isMember', EXISTS (
 		SELECT 1 FROM teams_team_members link
@@ -58,8 +58,8 @@ const organizationDetailProjectDocumentSQL = `jsonb_build_object(` + glitchTipPr
 	'isMember', ` + glitchTipProjectIsMemberSQL + projectCatalogTeamFieldsSQL + `
 )`
 
-const organizationDetailScopeSQL = organizationAPICredentialSQL + `,
-organization_detail_scope AS (
+const organizationScopedViewerSQL = organizationAPICredentialSQL + `,
+organization_scope AS (
 	SELECT o.*, m.id AS viewer_member_id, m.role AS viewer_role,
 		(c.scopes & $4::bigint & COALESCE(($8::bigint[])[m.role + 1], 0)) <> 0 AS viewer_allowed
 	FROM credential c
@@ -69,17 +69,17 @@ organization_detail_scope AS (
 		AND (($5 <> 0 AND o.id = $5) OR ($5 = 0 AND $6 <> '' AND o.slug = $6))
 )`
 
-var organizationDetailSQL = organizationDetailScopeSQL + `,
+var organizationDetailSQL = organizationScopedViewerSQL + `,
 organization_detail AS (
-	SELECT * FROM organization_detail_scope WHERE viewer_allowed
+	SELECT * FROM organization_scope WHERE viewer_allowed
 )
 ` + organizationDetailResponseSQL
 
-var organizationNameUpdateSQL = organizationDetailScopeSQL + `,
+var organizationNameUpdateSQL = organizationScopedViewerSQL + `,
 organization_detail AS (
 	UPDATE organizations_ext_organization AS target
 	SET name = $9::text, modified = statement_timestamp()
-	FROM organization_detail_scope scope
+	FROM organization_scope scope
 	WHERE target.id = scope.id AND scope.viewer_allowed AND NOT target.is_deleted
 		AND $9::text IS NOT NULL
 	RETURNING target.*, scope.viewer_member_id, scope.viewer_role
@@ -88,8 +88,8 @@ organization_detail AS (
 
 var organizationDetailResponseSQL = `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	COALESCE((SELECT viewer_role FROM organization_detail_scope), -1),
-	EXISTS (SELECT 1 FROM organization_detail_scope WHERE viewer_allowed),
+	COALESCE((SELECT viewer_role FROM organization_scope), -1),
+	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	(
 		SELECT ` + organizationCatalogDocumentSQL + ` || jsonb_build_object(
 			'openMembership', o.open_membership,
@@ -100,7 +100,7 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 				WHERE p.organization_id = o.id AND NOT p.is_deleted
 			), '[]'::jsonb),
 			'teams', COALESCE((
-				SELECT jsonb_agg(` + organizationDetailTeamDocumentSQL + ` ORDER BY t.id)
+				SELECT jsonb_agg(` + organizationTeamDocumentSQL + ` ORDER BY t.id)
 				FROM teams_team t
 				WHERE t.organization_id = o.id
 			), '[]'::jsonb)

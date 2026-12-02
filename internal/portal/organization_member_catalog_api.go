@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"time"
 )
 
@@ -115,17 +114,6 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	return data, err
 }
 
-func organizationMemberPage(items []datedCatalogItem, limit int, cursor catalogCursor[time.Time]) (
-	[]datedCatalogItem, *catalogCursor[time.Time], *catalogCursor[time.Time],
-) {
-	page := items[:min(len(items), limit)]
-	previous, next := catalogLinks(page, items[len(page):], cursor)
-	if cursor.Reverse {
-		slices.Reverse(page)
-	}
-	return page, previous, next
-}
-
 func (p *portal) organizationMemberCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
@@ -152,7 +140,7 @@ func (p *portal) organizationMemberCatalogAPI(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	page, previous, next := organizationMemberPage(data.items, limit, cursor)
+	page, previous, next := datedCatalogPage(data.items, limit, cursor)
 	documents := make([]json.RawMessage, 0, len(page))
 	for _, item := range page {
 		documents = append(documents, item.Document)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -111,6 +112,17 @@ func readCatalogQuery[T catalogValue](query url.Values, parsePosition, parseKeys
 		cursor.Reverse = reverse != 0
 	}
 	return limit, cursor, true
+}
+
+func datedCatalogPage(items []datedCatalogItem, limit int, cursor catalogCursor[time.Time]) (
+	[]datedCatalogItem, *catalogCursor[time.Time], *catalogCursor[time.Time],
+) {
+	page := items[:min(len(items), limit)]
+	previous, next := catalogLinks(page, items[len(page):], cursor)
+	if cursor.Reverse {
+		slices.Reverse(page)
+	}
+	return page, previous, next
 }
 
 func catalogLinks[T catalogValue](page, remaining []catalogItem[T], current catalogCursor[T]) (previous, next *catalogCursor[T]) {

@@ -6681,6 +6681,9 @@ def verify_candidate_existing_organization_invite(state):
     detail = session_check.Browser(base).document(fixture["detail_path"], headers=headers)
     assert detail["teams"] == [fixture["team"]]
     assert any(org["slug"] == fixture["organization"] for org in actor.document(session_check.ORGANIZATIONS))
+    teams = actor.document(f"{session_check.ORGANIZATIONS}{fixture['organization']}/teams/")
+    own_team, = [team for team in teams if team["slug"] == fixture["team"]]
+    assert own_team["isMember"] and own_team["memberCount"] >= 1
     updated = session_check.Browser(base).document(fixture["detail_path"], method="PUT",
         headers=release_bearer(fixture["copy_writer"]), payload={"orgRole": "admin"})
     assert updated == detail | {"role": "admin", "roleName": "Admin"}
@@ -6780,6 +6783,8 @@ def verify_candidate_organization_creation(state):
     assert owner.document(organization_detail_path) == organization
     assert owner.document(f"{session_check.ORGANIZATIONS}{organization['id']}/") == organization
     session_check.Browser(base).request(organization_detail_path, 401)
+    assert owner.document(organization_detail_path + "teams/") == []
+    session_check.Browser(base).request(organization_detail_path + "teams/", 401)
     _, form = owner.request("/organizations/new")
     assert 'id="organization-name"' in form and "Create organization" in form
     _, selected = owner.request("/?organization=" + organization["slug"])
