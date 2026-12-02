@@ -61,7 +61,7 @@
                 <tbody>
                   {{range .Members}}
                     <tr>
-                      <td>{{.Email}}</td>
+                      <td><a href="/{{$.OrganizationSlug}}/settings/members/{{.ID}}">{{.Email}}</a></td>
                       <td>{{.RoleName}}</td>
                       <td>{{if .Pending}}Invite pending{{else if .IsOwner}}Account owner{{else}}Joined{{end}}</td>
                     </tr>
@@ -77,6 +77,43 @@
               {{if .Previous}}<a href="{{.Previous}}">Previous page</a>{{end}}
               {{if .Next}}<a href="{{.Next}}">Next page</a>{{end}}
             </nav>
+          {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "organization-member"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Member · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/{{.OrganizationSlug}}/settings/members">Members</a></p>
+            <h1>{{.Email}}</h1>
+            {{if .Pending}}<p>Invite pending</p>{{else if .IsOwner}}<p>Account owner</p>{{end}}
+            {{if not .DateCreated.IsZero}}
+              <p>{{if .Pending}}Invited{{else}}Joined{{end}} <time datetime="{{.DateCreated.Format "2006-01-02"}}">{{.DateCreated.Format "Jan 2, 2006"}}</time></p>
+            {{end}}
+          </div>
+        </div>
+        <section class="card" aria-labelledby="member-role-heading">
+          <h2 id="member-role-heading">Role</h2>
+          <p>{{.RoleName}}</p>
+        </section>
+        <section class="card" aria-labelledby="member-teams-heading">
+          <h2 id="member-teams-heading">Teams</h2>
+          {{if .Teams}}
+            <ul class="item-list">{{range .Teams}}<li>#{{.}}</li>{{end}}</ul>
+          {{else}}
+            <p class="empty">No teams</p>
           {{end}}
         </section>
       </main>

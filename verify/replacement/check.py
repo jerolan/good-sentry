@@ -6794,6 +6794,12 @@ def verify_candidate_organization_creation(state):
     assert member["user"]["email"] == credentials["email"]
     assert owner.document(member_path) == members
     session_check.Browser(base).request(member_path, 401)
+    browser_detail = f"{browser_roster}/{member['id']}"
+    assert f'href="{browser_detail}"' in member_page
+    _, person = owner.request(browser_detail)
+    assert credentials["email"] in person and "Account owner" in person and "No teams" in person
+    assert f'href="{browser_roster}"' in person and "<time datetime=" in person
+
     detail_path = f"{member_path}{member['id']}/"
     detail = owner.document(detail_path)
     assert detail == member | {"teams": []}

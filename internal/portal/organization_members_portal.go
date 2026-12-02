@@ -8,6 +8,7 @@ import (
 )
 
 type organizationMemberRow struct {
+	ID       string
 	Email    string
 	RoleName string
 	Pending  bool
@@ -22,18 +23,32 @@ type organizationMembersPage struct {
 	Next             string
 }
 
-func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request) {
+type organizationMemberDetailPage struct {
+	organizationMemberRow
+	OrganizationSlug string
+	DateCreated      time.Time
+	Teams            []string
+}
+
+func (p *portal) organizationMemberBrowserSession(w http.ResponseWriter, r *http.Request) (browserSession, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !p.loginTransportAllowed(r) {
 		http.Error(w, "Organization members require HTTPS", http.StatusForbidden)
-		return
+		return browserSession{}, false
 	}
 	session, _ := currentBrowserSession(r.Context())
 	if session.accountID <= 0 {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return browserSession{}, false
+	}
+	return session, true
+}
+
+func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request) {
+	session, allowed := p.organizationMemberBrowserSession(w, r)
+	if !allowed {
 		return
 	}
-
 	query := r.URL.Query()
 	limit, cursor, valid := catalogQuery(query)
 	if !valid {
@@ -68,6 +83,38 @@ func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	render(w, "organization-members", page)
+}
+
+func (p *portal) showOrganizationMember(w http.ResponseWriter, r *http.Request) {
+	session, allowed := p.organizationMemberBrowserSession(w, r)
+	if !allowed {
+		return
+	}
+	memberID := positiveID(r.PathValue("member"))
+	if memberID == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	data, err := p.readOrganizationMemberDetail(r.Context(), session, "", orgID, slug, memberID)
+	switch {
+	case err != nil:
+		readError(w, r, "read organization member", err)
+		return
+	case !data.authenticated:
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	case len(data.document) == 0:
+		http.NotFound(w, r)
+		return
+	}
+	var page organizationMemberDetailPage
+	if err := json.Unmarshal(data.document, &page); err != nil {
+		readError(w, r, "decode organization member", err)
+		return
+	}
+	page.OrganizationSlug = data.organizationSlug
+	render(w, "organization-member", page)
 }
 
 func organizationMemberPageLink(query url.Values, cursor *catalogCursor[time.Time]) string {
