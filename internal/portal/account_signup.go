@@ -50,7 +50,7 @@ func (p *portal) signupAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !p.allowSignup {
-		writeSignupStatus(w, http.StatusForbidden)
+		writeAccountStatus(w, http.StatusForbidden)
 		return
 	}
 	active, err := p.hasActiveSignupSession(r)
@@ -59,7 +59,7 @@ func (p *portal) signupAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if active {
-		writeSignupStatus(w, http.StatusConflict)
+		writeAccountStatus(w, http.StatusConflict)
 		return
 	}
 
@@ -76,7 +76,7 @@ func (p *portal) signupAccount(w http.ResponseWriter, r *http.Request) {
 	registration, err := p.registerPasswordAccount(r, email, password)
 	switch {
 	case errors.Is(err, errSignupCapacity):
-		writeSignupStatus(w, http.StatusTooManyRequests)
+		writeAccountStatus(w, http.StatusTooManyRequests)
 		return
 	case errors.Is(err, pgx.ErrNoRows):
 		writeAccountFieldErrors(w, accountFieldError{"email_taken", "An account already exists with this email address.", "email"})
@@ -163,23 +163,8 @@ func validateAccountSignup(email, password string, invalidEmail, invalidPassword
 	}
 
 	password = trimAccountPassword(password)
-	switch {
-	case invalidPassword:
-		issues = append(issues, accountFieldError{"invalid", "Enter a valid password.", "password"})
-	case password == "":
-		issues = append(issues, accountFieldError{"required", "This field is required.", "password"})
-	case strings.ContainsRune(password, 0):
-		issues = append(issues, accountFieldError{"null_characters_not_allowed", "Null characters are not allowed.", "password"})
-	case len(password) > maxBrowserPasswordBytes:
-		issues = append(issues, accountFieldError{"max_length", "This password must be at most 4096 bytes.", "password"})
-	default:
-		common, err := commonAccountPasswords()
-		if err != nil {
-			return "", "", nil, err
-		}
-		issues = appendPasswordPolicyErrors(issues, password, email, "password", common)
-	}
-	return email, password, issues, nil
+	issues, err := appendNewPasswordErrors(issues, password, email, invalidPassword)
+	return email, password, issues, err
 }
 
 func (s *glitchTipV7Store) createPasswordAccount(ctx context.Context, email, password string) (browserIdentity, int64, error) {
@@ -216,7 +201,7 @@ func (s *sessionRegistry) finishSignupSession(actor browserIdentity, identity [s
 	return s.createLocked(actor, identity, prior, now)
 }
 
-func writeSignupStatus(w http.ResponseWriter, status int) {
+func writeAccountStatus(w http.ResponseWriter, status int) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]int{"status": status})
 }

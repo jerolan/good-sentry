@@ -38,6 +38,24 @@ func trimAccountPassword(value string) string {
 	})
 }
 
+func appendNewPasswordErrors(issues []accountFieldError, password, email string, invalid bool) ([]accountFieldError, error) {
+	switch {
+	case invalid:
+		return append(issues, accountFieldError{"invalid", "Enter a valid password.", "password"}), nil
+	case password == "":
+		return append(issues, accountFieldError{"required", "This field is required.", "password"}), nil
+	case strings.ContainsRune(password, 0):
+		return append(issues, accountFieldError{"null_characters_not_allowed", "Null characters are not allowed.", "password"}), nil
+	case len(password) > maxBrowserPasswordBytes:
+		return append(issues, accountFieldError{"max_length", "This password must be at most 4096 bytes.", "password"}), nil
+	}
+	common, err := commonAccountPasswords()
+	if err != nil {
+		return nil, err
+	}
+	return appendPasswordPolicyErrors(issues, password, email, "password", common), nil
+}
+
 func appendPasswordPolicyErrors(issues []accountFieldError, password, email, field string, common map[string]struct{}) []accountFieldError {
 	lower := cases.Lower(language.Und)
 	lowered := lower.String(password)

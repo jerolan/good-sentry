@@ -6118,16 +6118,67 @@ def delivered_account_email_key(owner, address):
 
 
 def reference_email_confirmation_key_since(started):
+    return reference_mail_key_since(started, r'/profile/confirm-email/([^/\s"<>]+)/')
+
+
+def reference_mail_key_since(started, pattern):
     container = "goodsentry-ref-" + run.name.rsplit(".", 1)[-1].lower() + "-web-1"
     for _ in range(30):
         output = subprocess.check_output(["docker", "logs", "--since", started, container],
                                          stderr=subprocess.STDOUT, timeout=10)
         mail = decodestring(output).decode(errors="replace")
-        keys = {unquote(key) for key in re.findall(r'/profile/confirm-email/([^/\s"<>]+)/', mail)}
+        keys = {unquote(key) for key in re.findall(pattern, mail)}
         if len(keys) == 1:
             return keys.pop()
         time.sleep(.2)
-    raise AssertionError("The pinned console mail did not deliver one confirmation link")
+    raise AssertionError("The pinned console mail did not deliver one account link")
+
+
+def seed_password_recovery():
+    address = "replacement-password-recovery@example.com"
+    started = datetime.now(timezone.utc).isoformat()
+    owner, credentials = session_check.reference_signup(base, address)
+    confirmation = reference_email_confirmation_key_since(started)
+    owner.request(session_check.ACCOUNT_API + "/email/verify", 200, method="POST", payload={"key": confirmation})
+    actor = owner.document("/api/0/users/me/")
+    request = session_check.Browser(base)
+    request.request(session_check.SESSION_API, 401)
+    started = datetime.now(timezone.utc).isoformat()
+    request.request(session_check.ACCOUNT_API + "/password/request", 200, method="POST", payload={"email": address})
+    key = reference_mail_key_since(started, r'/reset-password/set-new-password/([^/\s"<>?#]+)')
+    return {"credentials": credentials, "key": key, "id": actor["id"]}
+
+
+def verify_candidate_password_recovery(state):
+    fixture = state["password_recovery"]
+    credentials = fixture["credentials"]
+    owner = session_check.Browser(base)
+    owner.request("/login", method="POST", form={"identity": credentials["email"], "password": credentials["password"]})
+    recover = session_check.Browser(base)
+    route = session_check.ACCOUNT_API + "/password/reset"
+    headers = {"X-Password-Reset-Key": fixture["key"]}
+    preview = recover.document(route, headers=headers)
+    assert str(preview["data"]["user"]["id"]) == fixture["id"]
+    password = token_urlsafe(24)
+    result = recover.document(route, 401, method="POST", payload={"key": fixture["key"], "password": password})
+    assert result["meta"]["is_authenticated"] is False
+    owner.request("/api/0/users/me/", 401)
+    recover.request(route, 400, headers=headers)
+    fixture["replacement"] = dict(credentials, password=password)
+    print("GoodSentry consumed a pinned password reset link and required a fresh login.")
+
+
+def verify_reference_password_recovery(state):
+    fixture = state["password_recovery"]
+    owner = session_check.Browser(base)
+    owner.request(session_check.SESSION_API, 401)
+    owner.request(session_check.ACCOUNT_API + "/password/reset", 400,
+                  headers={"X-Password-Reset-Key": fixture["key"]})
+    owner.request(session_check.ACCOUNT_API + "/login", (400, 401), method="POST", payload=fixture["credentials"])
+    owner.request(session_check.ACCOUNT_API + "/login", 200, method="POST", payload=fixture["replacement"])
+    account = owner.document("/api/0/users/me/")
+    assert account["id"] == fixture["id"] and account["email"] == fixture["credentials"]["email"]
+    print("GlitchTip accepted the new password and rejected the consumed reset link for the same account.")
 
 
 def verify_secondary_email_confirmation(state, phase, owner, observer):
@@ -7355,6 +7406,7 @@ def verify_compressed_codec(state, phase, codec, formats):
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
+    state["password_recovery"] = seed_password_recovery()
     state["key_token"] = json.loads(request("/api/0/api-tokens/", 201, payload={
         "scopes": ["event:read", "project:admin"],
         "label": "replacement key verifier",
@@ -7627,6 +7679,7 @@ elif phase == "candidate":
         assert str(verification["data"]["user"]["id"]) == str(signup["id"])
         print("GoodSentry delivered a usable signup confirmation to the fixture recipient.")
     verify_candidate_organization_creation(state)
+    verify_candidate_password_recovery(state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)
@@ -7786,5 +7839,6 @@ elif phase == "return":
     verify_release_commits_on_return(state)
     session_check.verify_reference_return(base, state["session_fixture"])
     verify_reference_organization_creation(state)
+    verify_reference_password_recovery(state)
 else:
     raise SystemExit("Unknown replacement phase")

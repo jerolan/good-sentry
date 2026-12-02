@@ -1,0 +1,11 @@
+# Complete a password reset from an existing GlitchTip link
+
+Pinned GlitchTip v7.0.0 returned HTTP 200 for the reset request and delivered one message when mail was enabled. It exposed the linked account in a valid preview. The reset changed the password, returned HTTP 401 and required fresh sign-in. The previous session, previous password and used link ceased to work. With mail disabled, the request still returned HTTP 200 and created neither a message nor a session. [Pinned headless recovery contract](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/api/allauth-schema.d.ts#L463)
+
+Baseline GoodSentry 8c7b00ae returned HTTP 401 when inspecting the valid link from the fixture. The candidate validates the existing link with the shared instance signing secret and the account's current state. Its password write verifies the link again under a row lock. Success requires fresh sign-in and leaves the verified email and identity intact. This increment covers the API that consumes a link issued by GlitchTip. Sending new links and handling the link in the browser remain pending in the map.
+
+A disposable GlitchTip fixture sent the recovery link for its verified owner. With one PostgreSQL container and public URL, GoodSentry read the account, redeemed the link, and invalidated the owner's previous password and session. A separate account and its active session remained usable. When GlitchTip resumed, it rejected the consumed link and old password and opened the same verified owner with the replacement password.
+
+Go tests, Go vet and independent source review passed.
+
+The focused replay passed with candidate sha256:154f89117e383dd02a6e9483f07ad8b5398f5cc8e9dbb723b2fc17189bfc69fc. It matched the owner preview exactly, preserved the link after a password-policy error and changed the password once when two valid submissions arrived together. The signup form regression passed with candidate sha256:47a038f90db8eaaf5ba6aefe28f58aa67270f8cfc061e328096af434c413127f. Native public functional smoke passed. The full replay passed with candidate sha256:e7e6e979ad3ea90b96ed020782772ff3d8e4b620b7713f15915ca87e5ee69590 over the same PostgreSQL container, public URL and SDK DSN.

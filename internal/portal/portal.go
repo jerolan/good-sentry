@@ -91,6 +91,7 @@ type portal struct {
 	sharedAccounts   *glitchTipV7Store
 	loginTransport   LoginTransport
 	emailConfirmKey  *[sha256.Size]byte
+	passwordResetKey *[sha256.Size]byte
 	accountEmailSMTP *AccountEmailSMTP
 	allowSignup      bool
 	allowOrgCreate   bool
@@ -148,11 +149,15 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		if accounts.Email.SigningSecret != "" {
 			key := sha256.Sum256([]byte("accountsigner" + accounts.Email.SigningSecret))
 			p.emailConfirmKey = &key
+			resetKey := sha256.Sum256([]byte(passwordResetKeySalt + accounts.Email.SigningSecret))
+			p.passwordResetKey = &resetKey
 		}
 		p.accountEmailSMTP = accounts.Email.SMTP
 		mux.HandleFunc("GET "+emailVerificationPath, p.inspectEmailVerification)
 		mux.Handle("POST "+emailVerificationPath, crossOrigin.Handler(http.HandlerFunc(p.verifyEmail)))
 		mux.Handle("POST "+accountPasswordChangePath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountPasswordAPI)))
+		mux.HandleFunc("GET "+accountPasswordResetPath, p.inspectPasswordReset)
+		mux.Handle("POST "+accountPasswordResetPath, crossOrigin.Handler(http.HandlerFunc(p.resetAccountPassword)))
 		mux.HandleFunc("GET "+accountProfileEmailConfirmationPath+"/{key}/{$}", p.showAccountEmailConfirmation)
 		mux.HandleFunc("GET "+accountProfileEmailConfirmationPath, p.showAccountEmailConfirmation)
 		mux.Handle("POST "+accountProfileEmailConfirmationPath, crossOrigin.Handler(http.HandlerFunc(p.confirmAccountProfileEmail)))
