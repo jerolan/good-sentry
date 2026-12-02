@@ -15,6 +15,9 @@ const accountMFAProfilePath = accountProfilePortalPath + "/multi-factor-auth"
 //go:embed templates/account-recovery-actions.js
 var accountRecoveryActionsScript []byte
 
+//go:embed templates/account-security-key-removal.js
+var accountSecurityKeyRemovalScript []byte
+
 //go:embed templates/account-security-key-setup.js
 var accountSecurityKeySetupScript []byte
 
@@ -28,6 +31,7 @@ SELECT ` + accountAuthenticatorMetadataSQL + `, EXISTS (
 FROM current_account a`
 
 type accountAuthenticatorMetadata struct {
+	ID        int64    `json:"id"`
 	Type      string   `json:"type"`
 	Name      string   `json:"name"`
 	LastUsed  *float64 `json:"last_used_at"`
@@ -36,19 +40,21 @@ type accountAuthenticatorMetadata struct {
 }
 
 type accountSecurityKey struct {
+	ID       int64
 	Name     string
 	LastUsed time.Time
 }
 
 type accountMFAProfileData struct {
-	AppEnabled              bool
-	PrimaryEmailVerified    bool
-	AddressesVerified       bool
-	BackupCodes             *accountAuthenticatorMetadata
-	SecurityKeys            []accountSecurityKey
-	RecoveryScriptIntegrity string
-	SetupScriptIntegrity    string
-	KeySetupScriptIntegrity string
+	AppEnabled                bool
+	PrimaryEmailVerified      bool
+	AddressesVerified         bool
+	BackupCodes               *accountAuthenticatorMetadata
+	SecurityKeys              []accountSecurityKey
+	RecoveryScriptIntegrity   string
+	SetupScriptIntegrity      string
+	KeySetupScriptIntegrity   string
+	KeyRemovalScriptIntegrity string
 }
 
 func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +89,7 @@ func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
 		case "recovery_codes":
 			page.BackupCodes = &row
 		case "webauthn":
-			key := accountSecurityKey{Name: row.Name}
+			key := accountSecurityKey{ID: row.ID, Name: row.Name}
 			if row.LastUsed != nil {
 				key.LastUsed = time.Unix(int64(*row.LastUsed), 0).UTC()
 			}
@@ -97,6 +103,10 @@ func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
 		if page.AddressesVerified {
 			page.KeySetupScriptIntegrity = portalScriptIntegrity(accountSecurityKeySetupScript)
 			scriptPolicy += " '" + page.KeySetupScriptIntegrity + "'"
+		}
+		if len(page.SecurityKeys) > 0 {
+			page.KeyRemovalScriptIntegrity = portalScriptIntegrity(accountSecurityKeyRemovalScript)
+			scriptPolicy += " '" + page.KeyRemovalScriptIntegrity + "'"
 		}
 		w.Header().Set(csp, scriptPolicy+"; connect-src 'self'")
 	} else if page.PrimaryEmailVerified {
@@ -122,4 +132,10 @@ func serveAccountSecurityKeySetupScript(w http.ResponseWriter, _ *http.Request) 
 	w.Header().Set("Content-Type", "application/javascript")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write(accountSecurityKeySetupScript)
+}
+
+func serveAccountSecurityKeyRemovalScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(accountSecurityKeyRemovalScript)
 }

@@ -1656,6 +1656,9 @@
       {{if .KeySetupScriptIntegrity}}
         <script src="/account-security-key-setup.js" integrity="{{.KeySetupScriptIntegrity}}" defer></script>
       {{end}}
+      {{if .KeyRemovalScriptIntegrity}}
+        <script src="/account-security-key-removal.js" integrity="{{.KeyRemovalScriptIntegrity}}" defer></script>
+      {{end}}
     </head>
     <body>
       <div class="layout">
@@ -1741,6 +1744,21 @@
                     <li class="detail-card">
                       <strong class="profile-mfa-key-name">{{.Name}}</strong>
                       <p class="subtitle">{{if .LastUsed.IsZero}}Not used yet{{else}}Last used <time datetime="{{.LastUsed.Format "2006-01-02"}}">{{.LastUsed.Format "Jan 2, 2006"}}</time>{{end}}</p>
+                      {{if $.KeyRemovalScriptIntegrity}}
+                        <div class="mfa-removal" data-key-removal data-key-id="{{.ID}}" hidden>
+                          <button type="button" aria-haspopup="dialog" aria-label="Remove {{.Name}}" data-key-removal-open>Remove</button>
+                          <dialog class="mfa-removal-dialog" aria-labelledby="key-removal-title-{{.ID}}" aria-describedby="key-removal-description-{{.ID}}">
+                            <h3 id="key-removal-title-{{.ID}}">Remove {{.Name}}?</h3>
+                            <p id="key-removal-description-{{.ID}}">After removing this key, sign in with your authenticator app or another enrolled factor.</p>
+                            <p class="mfa-removal-error" role="alert" data-key-removal-error></p>
+                            <a href="/profile/multi-factor-auth" data-key-removal-refresh hidden>Refresh security keys</a>
+                            <form method="dialog" class="mfa-setup-actions">
+                              <button type="submit" autofocus>Cancel</button>
+                              <button type="button" class="mfa-removal-confirm" data-key-removal-confirm>Remove</button>
+                            </form>
+                          </dialog>
+                        </div>
+                      {{end}}
                     </li>
                   {{end}}
                 </ul>
