@@ -140,8 +140,9 @@
     </div>
   </div>
   <nav class="project-settings" aria-label="Team views">
-    <a href="/{{.OrganizationSlug}}/settings/teams/{{.TeamSlug}}/members"{{if not .ProjectsSelected}} aria-current="page"{{end}}>Members</a>
-    <a href="/{{.OrganizationSlug}}/settings/teams/{{.TeamSlug}}/projects"{{if .ProjectsSelected}} aria-current="page"{{end}}>Projects</a>
+    <a href="/{{.OrganizationSlug}}/settings/teams/{{.TeamSlug}}/members"{{if eq .View "members"}} aria-current="page"{{end}}>Members</a>
+    <a href="/{{.OrganizationSlug}}/settings/teams/{{.TeamSlug}}/projects"{{if eq .View "projects"}} aria-current="page"{{end}}>Projects</a>
+    <a href="/{{.OrganizationSlug}}/settings/teams/{{.TeamSlug}}/settings"{{if eq .View "settings"}} aria-current="page"{{end}}>Settings</a>
   </nav>
 {{end}}
 {{define "organization-team-projects"}}
@@ -176,6 +177,36 @@
             </div>
           {{else}}
             <p class="empty">No team projects</p>
+          {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "organization-team-settings"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>#{{.TeamSlug}} Settings · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+      {{if .Integrity}}<script defer src="/organization-team-slug-editor.js" integrity="{{.Integrity}}"></script>{{end}}
+    </head>
+    <body>
+      <main class="content">
+        {{template "organization-team-heading" .}}
+        <section class="card" aria-labelledby="team-slug-heading">
+          <h2 id="team-slug-heading">Slug</h2>
+          {{if .CanRename}}
+            {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+            <form method="post" action="/{{.OrganizationSlug}}/settings/teams/{{.TeamSlug}}/settings" class="signin-form organization-member-form" data-team-slug-editor data-current-slug="{{.TeamSlug}}">
+              <label for="team-settings-slug">Slug</label>
+              <input id="team-settings-slug" name="slug" type="text" value="{{.Draft}}" maxlength="50" pattern="[A-Za-z0-9_\-]+" required{{if .Error}} aria-invalid="true"{{end}}>
+              <button type="submit">Save slug</button>
+            </form>
+          {{else}}
+            <p>#{{.TeamSlug}}</p>
           {{end}}
         </section>
       </main>

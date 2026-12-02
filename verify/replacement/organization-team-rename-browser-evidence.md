@@ -1,0 +1,9 @@
+# Rename a team from browser Settings
+
+Pinned GlitchTip v7.0.0 Chromium opened Settings, showed the current slug, kept Save disabled until the slug changed, and blocked invalid input. An owner saved a mixed-case slug by keyboard and reloaded Settings at the new path. A regular Member saw the read-only slug. [Pinned team Settings](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/teams/team-settings/team-settings.component.html)
+
+The previous GoodSentry release lacked the Settings link. Settings reuses the existing scoped team read and [REST rename mutation](organization-team-rename-evidence.md). The editor keeps Save inactive for its unchanged value. Its script uses the existing page-specific integrity policy. The POST checks the current organization role and returns to the new path after saving.
+
+Focused candidate image sha256:e7b5d154ad187b3da73a29e0910df64020902b87d5282ef98aeaa99f2b72c51e verified keyboard navigation, unchanged and invalid values, duplicate and cross-origin requests, a read-only Member, and a stale Admin form. It saved a mixed-case slug, reloaded the new Settings path, opened Members and Projects, and confirmed the same team ID and project key and DSN. Returning GlitchTip read the renamed team with the original ID, members, project, key and DSN on the unchanged PostgreSQL container and public URL.
+
+Focused REST rename and team navigation regressions passed with images sha256:4f6b596371529bc20a126282736849db449996e74aa9af993b43e1d90da4ba85 and sha256:0812c3080b3e58dc86dacd4286b8df75761266e313532d7a2cc643a0762b090f. Go tests, Go vet and independent scope review passed. Full CI includes a browser form rename and reads back the result using the same PostgreSQL container, public URL and SDK DSN.

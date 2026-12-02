@@ -52,9 +52,8 @@ func (p *portal) organizationTeamRenameAPI(w http.ResponseWriter, r *http.Reques
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	newSlug, validation := readOrganizationTeamSlug(w, r)
 	data, err := p.renameOrganizationTeam(r.Context(), session, token, orgID, orgSlug, oldSlug, newSlug)
-	var constraint *pgconn.PgError
 	switch {
-	case errors.As(err, &constraint) && constraint.Code == "23505":
+	case organizationTeamRenameConflict(err):
 		writeGlitchTipAPIError(w, http.StatusConflict, organizationTeamConflictMessage)
 	case err != nil:
 		readError(w, r, "rename organization team", err)
@@ -75,6 +74,11 @@ func (p *portal) organizationTeamRenameAPI(w http.ResponseWriter, r *http.Reques
 	default:
 		_ = json.NewEncoder(w).Encode(data.document)
 	}
+}
+
+func organizationTeamRenameConflict(err error) bool {
+	var constraint *pgconn.PgError
+	return errors.As(err, &constraint) && constraint.Code == "23505"
 }
 
 func (p *portal) renameOrganizationTeam(ctx context.Context, session browserSession, token string,

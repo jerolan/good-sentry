@@ -12,7 +12,7 @@ type organizationTeamPageHeader struct {
 	OrganizationSlug string
 	TeamSlug         string
 	Created          time.Time
-	ProjectsSelected bool
+	View             string
 }
 
 type organizationTeamMembersPage struct {
@@ -59,6 +59,7 @@ func (p *portal) showOrganizationTeamMembers(w http.ResponseWriter, r *http.Requ
 			OrganizationSlug: data.organizationSlug,
 			TeamSlug:         teamSlug,
 			Created:          data.teamCreated.UTC(),
+			View:             "members",
 		},
 		Members:  make([]organizationMemberRow, len(items)),
 		Empty:    data.hits == 0,

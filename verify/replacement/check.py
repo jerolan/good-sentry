@@ -6880,6 +6880,15 @@ def verify_candidate_organization_creation(state):
     owner.request(old_browser_team, 404)
     browser_team = saved_browser_team
     assert owner.document(team_detail_root + browser_team["slug"] + "/") == browser_team
+    browser_settings_path = browser_team_catalog + "/" + browser_team["slug"] + "/settings"
+    _, browser_team_settings = owner.request(browser_settings_path)
+    assert "Save slug" in browser_team_settings and 'value="Replacement-Renamed_Browser_Team"' in browser_team_settings
+    browser_slug = "Replacement-Settings_Renamed"
+    _, browser_saved = owner.request(browser_settings_path, method="POST", form={"slug": browser_slug})
+    assert f'value="{browser_slug}"' in browser_saved
+    owner.request(browser_settings_path, 404)
+    browser_team = browser_team | {"slug": browser_slug}
+    assert owner.document(team_detail_root + browser_slug + "/") == browser_team
     assert owner.document(team_catalog_path) == [browser_team, team]
     renamed = owner.document(organization_detail_path)
     assert renamed["teams"] == [{field: value for field, value in row.items() if field != "projects"}
@@ -6910,6 +6919,7 @@ def verify_reference_organization_creation(state):
     for team in (fixture["browser_team"], fixture["team"]):
         assert owner.document(team_detail_root + team["slug"] + "/") == team
     owner.request(team_detail_root + "Replacement-Browser_Team/", 404)
+    owner.request(team_detail_root + "Replacement-Renamed_Browser_Team/", 404)
     member, = owner.document(endpoint + "members/")
     assert member["email"] == fixture["credentials"]["email"]
     assert member["role"] == "owner" and member["isOwner"] is True

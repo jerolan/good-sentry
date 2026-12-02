@@ -61,7 +61,7 @@ func (p *portal) showOrganizationTeamProjects(w http.ResponseWriter, r *http.Req
 			OrganizationSlug: data.organizationSlug,
 			TeamSlug:         teamSlug,
 			Created:          detail.DateCreated.UTC(),
-			ProjectsSelected: true,
+			View:             "projects",
 		},
 		Projects: detail.Projects,
 	})
