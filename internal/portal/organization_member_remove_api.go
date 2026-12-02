@@ -33,11 +33,11 @@ func (target organizationMemberRemovalTarget) matchesActor(actorID int64) bool {
 }
 
 const organizationMemberRemovalTargetSQL = `
-SELECT member.role, EXISTS (
+SELECT member.role, member.user_id IS NOT NULL, EXISTS (
 	SELECT 1 FROM organizations_ext_organizationowner owner WHERE owner.organization_user_id = member.id
 ), ` + anotherActiveOrganizationOwnerSQL + `
 FROM organizations_ext_organizationuser member
-WHERE member.organization_id = $1 AND member.id = $2 AND member.user_id IS NOT NULL
+WHERE member.organization_id = $1 AND member.id = $2 AND (member.user_id IS NOT NULL OR $3)
 FOR UPDATE OF member
 `
 
@@ -58,7 +58,7 @@ func (p *portal) removeOrganizationMemberAPI(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
-	err := p.removeLinkedOrganizationMember(r.Context(), session, token, orgID, slug, organizationMemberRemovalTarget{
+	err := p.removeOrganizationMembership(r.Context(), session, token, orgID, slug, organizationMemberRemovalTarget{
 		memberID: positiveID(rawID),
 		mode:     removeOwnOrOtherOrganizationMember,
 	})
@@ -67,7 +67,7 @@ func (p *portal) removeOrganizationMemberAPI(w http.ResponseWriter, r *http.Requ
 	case errors.As(err, &failure):
 		writeGlitchTipAPIError(w, failure.status, failure.detail)
 	case err != nil:
-		readError(w, r, "remove linked organization member", err)
+		readError(w, r, "remove organization membership or invitation", err)
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -97,12 +97,12 @@ func readOrganizationMemberRemovalScope(ctx context.Context, tx pgx.Tx, session 
 	}
 }
 
-func (p *portal) removeLinkedOrganizationMember(ctx context.Context, session browserSession,
+func (p *portal) removeOrganizationMembership(ctx context.Context, session browserSession,
 	token string, orgID int, slug string, target organizationMemberRemovalTarget,
 ) error {
 	attempt := func() error {
 		return pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
-			return removeLinkedMember(ctx, tx, session, token, orgID, slug, target)
+			return removeOrganizationMembership(ctx, tx, session, token, orgID, slug, target)
 		})
 	}
 	err := attempt()
@@ -118,7 +118,7 @@ func (p *portal) removeLinkedOrganizationMember(ctx context.Context, session bro
 	return err
 }
 
-func removeLinkedMember(ctx context.Context, tx pgx.Tx, session browserSession,
+func removeOrganizationMembership(ctx context.Context, tx pgx.Tx, session browserSession,
 	token string, orgID int, slug string, target organizationMemberRemovalTarget,
 ) error {
 	memberID := target.memberID
@@ -133,9 +133,10 @@ func removeLinkedMember(ctx context.Context, tx pgx.Tx, session browserSession,
 		return err
 	}
 	var role int
-	var primary, anotherActiveOwner bool
-	targetErr := tx.QueryRow(ctx, organizationMemberRemovalTargetSQL, scope.organizationID, memberID).
-		Scan(&role, &primary, &anotherActiveOwner)
+	var linked, primary, anotherActiveOwner bool
+	allowPending := target.mode == removeOwnOrOtherOrganizationMember
+	targetErr := tx.QueryRow(ctx, organizationMemberRemovalTargetSQL, scope.organizationID, memberID, allowPending).
+		Scan(&role, &linked, &primary, &anotherActiveOwner)
 	if targetErr != nil && !errors.Is(targetErr, pgx.ErrNoRows) {
 		return targetErr
 	}
@@ -155,7 +156,7 @@ func removeLinkedMember(ctx context.Context, tx pgx.Tx, session browserSession,
 		return organizationMemberRoleCeiling(current.role, role)
 	case primary:
 		return &organizationMemberWriteError{http.StatusBadRequest, "User is organization owner. Transfer ownership first."}
-	case role == 3 && !anotherActiveOwner:
+	case linked && role == 3 && !anotherActiveOwner:
 		return &organizationMemberWriteError{http.StatusBadRequest, "Organization must have at least one owner."}
 	}
 

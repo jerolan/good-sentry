@@ -2663,6 +2663,20 @@ def seed_organization_member_self_departure(browser, credentials):
 
 
 
+def seed_pending_organization_invitation(organization, credentials):
+    root = f"/api/0/organizations/{organization['slug']}/members/"
+    invitation = json.loads(request(root, 201, method="POST", payload={
+        "email": credentials["email"], "orgRole": "member", "sendInvite": False,
+    }))
+    assert invitation["pending"] and invitation["user"] is None
+    link = urlsplit(invitation["inviteLink"])
+    assert link.scheme + "://" + link.netloc == base
+    accept = "/api/0" + link.path
+    preview = session_check.Browser(base).document(accept)
+    assert not preview["acceptInvite"] and preview["orgUser"]["id"] == invitation["id"]
+    return {"id": invitation["id"], "path": root + invitation["id"] + "/", "accept": accept}
+
+
 def seed_organization_member_removal(state):
     organization = json.loads(request("/api/0/organizations/", 201, payload={"name": "Linked Member Removal"}))
     org = organization["slug"]
@@ -2672,6 +2686,9 @@ def seed_organization_member_removal(state):
         "label": "Linked member removal verifier", "scopes": ["member:admin", "member:read"],
     }))
     fixture = {"organization": organization, "root": root, "token": release_bearer(grant["token"])}
+    pending_organization = json.loads(request("/api/0/organizations/", 201, payload={
+        "name": "Pending Invitation Revocation",
+    }))
     users = json.loads((scratch / "linked-removal-fixture").read_text())
     for label, credentials in users.items():
         browser = sign_in_removal_fixture_user({"credentials": credentials}, "reference")
@@ -2701,9 +2718,10 @@ def seed_organization_member_removal(state):
         issue_path = f"/api/0/organizations/{org}/issues/{issue}/"
         assigned = json.loads(request(issue_path, method="PUT", payload={"assignedTo": credentials["email"]}))
         assert assigned["assignedTo"]["email"] == credentials["email"]
+        pending_invite = seed_pending_organization_invitation(pending_organization, credentials)
         if label == "candidate":
             fixture["self_departure"] = seed_organization_member_self_departure(browser, credentials)
-        fixture[label] = {"credentials": credentials, "retained": retained,
+        fixture[label] = {"credentials": credentials, "retained": retained, "pending_invite": pending_invite,
                           "account": identity["id"], "id": invite["id"],
                           "member_path": f"{root}members/{invite['id']}/", "project": project,
                           "issue": issue, "issue_path": issue_path, "event": event, "key": key, "key_path": key_path}
@@ -2711,6 +2729,9 @@ def seed_organization_member_removal(state):
     client = session_check.Browser(base)
     assert client.request(selected["member_path"], 204, method="DELETE", headers=fixture["token"])[1] == ""
     client.request(selected["member_path"], 404, method="DELETE", headers=fixture["token"])
+    pending = selected["pending_invite"]
+    assert client.request(pending["path"], 204, method="DELETE", headers=fixture["token"])[1] == ""
+    client.request(pending["accept"], 404)
     assert json.loads(request(selected["issue_path"]))["assignedTo"] is None
     state["linked_member_removal"] = fixture
     print("GlitchTip removed the linked membership and cleared the person assignment while retaining the project and issue.")
@@ -2793,6 +2814,15 @@ def verify_candidate_organization_member_removal(state):
     assert client.request(self_departure["path"], 204, method="DELETE", headers=self_departure["token"])[1] == ""
     client.request(self_departure["path"], 404, method="DELETE", headers=self_departure["token"])
     print("GoodSentry accepted the scoped Member's departure and retained the preexisting delegated proof.")
+    pending = candidate["pending_invite"]
+    client.request(fixture["reference"]["pending_invite"]["accept"], 404)
+    assert client.document(pending["accept"])["orgUser"]["id"] == pending["id"]
+    assert client.request(pending["path"], 204, method="DELETE", headers=token)[1] == ""
+    client.request(pending["path"], 404, method="DELETE", headers=token)
+    client.request(pending["accept"], 404)
+    leaving.request(pending["accept"], 404, method="POST", payload={"acceptInvite": True})
+    assert leaving.document("/api/0/users/me/")["id"] == candidate["account"]
+    print("GoodSentry revoked the scoped invitation and retained the intended account.")
 
 
 def verify_organization_member_removal_on_return(state):
@@ -2815,6 +2845,11 @@ def verify_organization_member_removal_on_return(state):
     public.request(self_departure["path"], 404, headers=self_departure["token"])
     public.request(self_departure["path"], 404, headers=token)
     print("Returning GlitchTip confirmed the scoped Member's self-departure and the existing personal credential.")
+    for label in ("reference", "candidate"):
+        pending = fixture[label]["pending_invite"]
+        public.request(pending["path"], 404, headers=token)
+        public.request(pending["accept"], 404)
+    print("Returning GlitchTip confirmed both invitations stayed revoked.")
 
 
 def update_reference_assignment(state, issue, assigned_to, expected=200):

@@ -114,7 +114,7 @@ func (p *portal) submitOrganizationMemberRemoval(w http.ResponseWriter, r *http.
 		http.Error(w, "Open the Members confirmation before continuing.", http.StatusBadRequest)
 		return
 	}
-	err := p.removeLinkedOrganizationMember(r.Context(), session, "", orgID, slug, target)
+	err := p.removeOrganizationMembership(r.Context(), session, "", orgID, slug, target)
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
