@@ -6776,6 +6776,10 @@ def verify_candidate_organization_creation(state):
     brief = {field: value for field, value in organization.items()
              if field not in {"access", "openMembership", "projects", "teams"}}
     assert owner.document(session_check.ORGANIZATIONS) == [brief]
+    organization_detail_path = f"{session_check.ORGANIZATIONS}{organization['slug']}/"
+    assert owner.document(organization_detail_path) == organization
+    assert owner.document(f"{session_check.ORGANIZATIONS}{organization['id']}/") == organization
+    session_check.Browser(base).request(organization_detail_path, 401)
     _, form = owner.request("/organizations/new")
     assert 'id="organization-name"' in form and "Create organization" in form
     _, selected = owner.request("/?organization=" + organization["slug"])

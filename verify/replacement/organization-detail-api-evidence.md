@@ -1,0 +1,9 @@
+# Read organization detail by REST
+
+Pinned GlitchTip v7.0.0 returned a populated organization's detail by slug or numeric ID, using either an account session or a token with organization scope. Owner and ordinary Member responses described the same teams and projects with caller-specific membership flags. Admin and Manager had their own effective role scopes. A project-only token and a Member with an org:write-only token received HTTP 403. An outside account received HTTP 404. [Pinned organization API](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/organizations_ext/api.py#L84)
+
+The baseline returned HTTP 404 to the owner. GoodSentry uses live organization membership and intersects the token scope with the role. Its nested projects follow the existing active-project catalog's deletion rule. The response lists role scopes in a stable order. The replay compares their membership as a set, which is how pinned GlitchTip represents the scopes.
+
+Focused candidate image sha256:08499f327cfe8fc63502bf406c7ec1ef9be2d91317dfc6110316b6eae7cc447f matched the existing organization, its project and team documents, both identifiers, and all four roles. Using the same token, Member and Admin could not read with org:write alone and Manager could. The outside session could not read the organization. After creating a new organization under the disposable instance's existing creation option, GoodSentry read the new owner view with empty projects and teams. Returning GlitchTip read both organizations on one unchanged PostgreSQL container and public URL.
+
+Go tests, Go vet, and independent access review passed. Exact CI also checks the owner read, both identifiers, anonymous denial, and the full replacement using one PostgreSQL container, public URL and SDK DSN.
