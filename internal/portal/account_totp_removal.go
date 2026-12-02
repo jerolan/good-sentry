@@ -62,7 +62,7 @@ func (p *portal) removeAccountTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !enrolled {
-		writeTOTPRemoved(w)
+		writeAuthenticatorRemoved(w)
 		return
 	}
 	if !supportedFactors {
@@ -93,9 +93,9 @@ func (p *portal) removeAccountTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p.sessions.finishTOTPChange(preexisting, session.browserIdentity, [sha256.Size]byte(nextVersion), time.Now())
 	committed = true
-	writeTOTPRemoved(w)
+	writeAuthenticatorRemoved(w)
 }
 
-func writeTOTPRemoved(w http.ResponseWriter) {
+func writeAuthenticatorRemoved(w http.ResponseWriter) {
 	_ = json.NewEncoder(w).Encode(map[string]int{"status": http.StatusOK})
 }
