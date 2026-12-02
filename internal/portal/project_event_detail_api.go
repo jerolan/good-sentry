@@ -43,6 +43,17 @@ var projectEventDocumentFieldsSQL = `
 				WITH ORDINALITY AS pair(key, value, ordinality)
 		), '[]'::jsonb)`
 
+var projectEventReportFieldSQL = `		'userReport', (
+			SELECT jsonb_build_object(
+				'eventID', replace(report.event_id::text, '-', ''),
+				'event', jsonb_build_object('eventId', replace(report.event_id::text, '-', '')),
+				'dateCreated', ` + fmt.Sprintf(accountProfileDateSQL, "report.created") + `,
+				'user', NULL, 'id', report.id, 'name', report.name, 'email', report.email, 'comments', report.comments
+			)
+			FROM issue_events_userreport report
+			WHERE report.event_id = event.id AND report.project_id = event.project_id
+		)`
+
 var projectEventDetailSQL = projectEventAccessSQL + `, selected_event AS (
 	SELECT event.*, p.id AS project_id
 	FROM visible_project p
@@ -68,16 +79,7 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 			WHERE other.organization_id = event.organization_id AND other.id > event.id AND NOT issue.is_deleted
 			ORDER BY other.id LIMIT 1
 		),
-		'userReport', (
-			SELECT jsonb_build_object(
-				'eventID', replace(report.event_id::text, '-', ''),
-				'event', jsonb_build_object('eventId', replace(report.event_id::text, '-', '')),
-				'dateCreated', ` + fmt.Sprintf(accountProfileDateSQL, "report.created") + `,
-				'user', NULL, 'id', report.id, 'name', report.name, 'email', report.email, 'comments', report.comments
-			)
-			FROM issue_events_userreport report
-			WHERE report.event_id = event.id AND report.project_id = event.project_id
-		)
+		` + projectEventReportFieldSQL + `
 	) FROM selected_event event)
 `
 
@@ -125,13 +127,17 @@ func (p *portal) projectEventDetailAPI(w http.ResponseWriter, r *http.Request) {
 	case len(raw) == 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	default:
-		var row projectEventRow
-		if err := json.Unmarshal(raw, &row); err != nil {
-			readError(w, r, "decode project event detail", err)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(row.detailDocument())
+		writeProjectEventDetail(w, r, raw)
 	}
+}
+
+func writeProjectEventDetail(w http.ResponseWriter, r *http.Request, raw json.RawMessage) {
+	var row projectEventRow
+	if err := json.Unmarshal(raw, &row); err != nil {
+		readError(w, r, "decode project event detail", err)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(row.detailDocument())
 }
 
 func (r projectEventRow) document() map[string]any {
