@@ -399,11 +399,13 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 	render(w, "signin", struct {
 		ResumeEmailConfirmation    bool
 		ResumeOrganizationCreation bool
+		SignupEnabled              bool
 		PasswordChanged            bool
 		BackupCodeUsed             bool
 	}{
 		ResumeEmailConfirmation:    p.sharedAccounts != nil && r.URL.Query().Get("continue") == "email-confirmation",
 		ResumeOrganizationCreation: p.sharedAccounts != nil && r.URL.Query().Get("continue") == organizationCreateContinuation,
+		SignupEnabled:              p.sharedAccounts != nil && p.allowSignup,
 		PasswordChanged:            p.sharedAccounts != nil && r.URL.Query().Get("password") == "changed",
 		BackupCodeUsed:             p.sharedAccounts != nil && r.URL.Query().Get("backup") == "used",
 	})

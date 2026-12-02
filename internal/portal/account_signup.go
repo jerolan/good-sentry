@@ -53,19 +53,14 @@ func (p *portal) signupAccount(w http.ResponseWriter, r *http.Request) {
 		writeSignupStatus(w, http.StatusForbidden)
 		return
 	}
-	prior := sessionToken(r)
-	now := time.Now()
-	session, _ := p.sessions.get(prior, now)
-	if session.accountID > 0 {
-		current, err := p.sharedAccounts.browserAccountCurrent(r.Context(), session.browserIdentity)
-		if err != nil {
-			readError(w, r, "validate account session before registration", err)
-			return
-		}
-		if current {
-			writeSignupStatus(w, http.StatusConflict)
-			return
-		}
+	active, err := p.hasActiveSignupSession(r)
+	if err != nil {
+		readError(w, r, "validate account session before registration", err)
+		return
+	}
+	if active {
+		writeSignupStatus(w, http.StatusConflict)
+		return
 	}
 
 	email, password, issues, err := readAccountSignup(w, r)
@@ -91,13 +86,7 @@ func (p *portal) signupAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := p.deliverEmailConfirmation(r.Context(), registration.addressID, email); err != nil {
-		slog.WarnContext(r.Context(), "signup confirmation delivery failed")
-	}
-
-	p.clearTOTPSignIn(w, r)
-	p.clearPasskeySignIn(w, r)
-	http.SetCookie(w, p.browserCookie(registration.token, int(browserSessionTTL/time.Second)))
+	p.completePasswordSignup(w, r, registration, email)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"status": http.StatusOK,
 		"data": map[string]any{
@@ -108,6 +97,24 @@ func (p *portal) signupAccount(w http.ResponseWriter, r *http.Request) {
 		},
 		"meta": map[string]bool{"is_authenticated": true},
 	})
+}
+
+func (p *portal) hasActiveSignupSession(r *http.Request) (bool, error) {
+	session, _ := p.sessions.get(sessionToken(r), time.Now())
+	if session.accountID <= 0 {
+		return false, nil
+	}
+	return p.sharedAccounts.browserAccountCurrent(r.Context(), session.browserIdentity)
+}
+
+func (p *portal) completePasswordSignup(w http.ResponseWriter, r *http.Request, registration passwordSignup, email string) {
+	if err := p.deliverEmailConfirmation(r.Context(), registration.addressID, email); err != nil {
+		slog.WarnContext(r.Context(), "signup confirmation delivery failed")
+	}
+
+	p.clearTOTPSignIn(w, r)
+	p.clearPasskeySignIn(w, r)
+	http.SetCookie(w, p.browserCookie(registration.token, int(browserSessionTTL/time.Second)))
 }
 
 func (p *portal) registerPasswordAccount(r *http.Request, email, password string) (passwordSignup, error) {
@@ -133,6 +140,11 @@ func (p *portal) registerPasswordAccount(r *http.Request, email, password string
 func readAccountSignup(w http.ResponseWriter, r *http.Request) (string, string, []accountFieldError, error) {
 	fields := readGlitchTipAPIFields(w, r, 16<<10)
 	email, invalidEmail := readAccountFormField(fields["email"])
+	password, invalidPassword := readAccountFormField(fields["password"])
+	return validateAccountSignup(email, password, invalidEmail, invalidPassword)
+}
+
+func validateAccountSignup(email, password string, invalidEmail, invalidPassword bool) (string, string, []accountFieldError, error) {
 	email = cases.Lower(language.Und).String(strings.TrimSpace(email))
 	var issues []accountFieldError
 	switch {
@@ -150,7 +162,6 @@ func readAccountSignup(w http.ResponseWriter, r *http.Request) (string, string, 
 		}
 	}
 
-	password, invalidPassword := readAccountFormField(fields["password"])
 	password = trimAccountPassword(password)
 	switch {
 	case invalidPassword:

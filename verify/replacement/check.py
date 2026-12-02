@@ -6453,7 +6453,15 @@ def verify_secondary_email_addition(state, phase, owner, observer):
 def verify_candidate_organization_creation(state):
     owner = session_check.Browser(base)
     credentials = {"email": "candidate-new-organization-owner@example.com", "password": token_urlsafe(24)}
-    owner.document(session_check.ACCOUNT_API + "/signup", method="POST", payload=credentials)
+    _, registration_form = owner.request("/register")
+    assert 'id="signup-email"' in registration_form and 'name="confirm_password"' in registration_form
+    _, mismatch = owner.request("/register", 422, method="POST",
+                                form=credentials | {"confirm_password": credentials["password"] + "x"})
+    assert "Passwords must match." in mismatch
+    owner.request("/api/0/users/me/", 401)
+    _, organization_form = owner.request("/register", method="POST",
+                                         form=credentials | {"confirm_password": credentials["password"]})
+    assert 'id="organization-name"' in organization_form
     assert owner.document(session_check.ORGANIZATIONS) == []
     owner.request(session_check.ORGANIZATIONS, 422, method="POST", payload={"name": 1})
     organization = owner.document(session_check.ORGANIZATIONS, 201, method="POST",

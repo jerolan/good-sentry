@@ -143,6 +143,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.allowSignup = accounts.RegistrationEnabled
 		p.allowOrgCreate = accounts.OrganizationCreationEnabled
 		mux.Handle("POST "+accountSignupPath, crossOrigin.Handler(http.HandlerFunc(p.signupAccount)))
+		mux.HandleFunc("GET "+accountSignupPortalPath, p.showAccountSignup)
+		mux.Handle("POST "+accountSignupPortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitAccountSignup)))
 		if accounts.Email.SigningSecret != "" {
 			key := sha256.Sum256([]byte("accountsigner" + accounts.Email.SigningSecret))
 			p.emailConfirmKey = &key
