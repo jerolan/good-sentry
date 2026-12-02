@@ -93,6 +93,7 @@ type portal struct {
 	emailConfirmKey  *[sha256.Size]byte
 	djangoTokenKey   *[sha256.Size]byte
 	recoveryAttempts passwordRecoveryLimiter
+	inviteAttempts   organizationInviteLimiter
 	accountEmailSMTP *AccountEmailSMTP
 	allowSignup      bool
 	allowOrgCreate   bool
@@ -216,6 +217,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET /api/0/organizations/{organization}/projects/{$}", p.projectCatalogAPI)
 		mux.HandleFunc("GET /api/0/organizations/{$}", p.organizationCatalogAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/members/{$}", p.organizationMemberCatalogAPI)
+		mux.Handle("POST /api/0/organizations/{organization}/members/{$}", crossOrigin.Handler(http.HandlerFunc(p.issueOrganizationInvite)))
 		mux.HandleFunc("GET /api/0/teams/{organization}/{team}/members/{$}", p.organizationMemberCatalogAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/members/{member}/{$}", p.organizationMemberDetailAPI)
 		mux.HandleFunc("GET "+organizationInvitePath, p.inspectOrganizationInvite)

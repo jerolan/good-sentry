@@ -1,0 +1,277 @@
+package portal
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const glitchTipMemberWriteScopes = 3 << 14
+const organizationInviteWriteScopeMessage = "Permission denied. This endpoint requires one of ['member:admin', 'member:write']; "
+
+const inviteIssuerSQL = organizationAPICredentialSQL + `,
+inviter AS (
+	SELECT viewer.user_id, viewer.organization_id, viewer.role
+	FROM credential c
+	JOIN organizations_ext_organizationuser viewer ON viewer.user_id = c.user_id
+	JOIN organizations_ext_organization o ON o.id = viewer.organization_id
+	WHERE c.allowed AND NOT o.is_deleted
+		AND (($5 <> 0 AND o.id = $5) OR ($5 = 0 AND $6 <> '' AND o.slug = $6))
+	FOR SHARE OF viewer, o
+)
+SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
+	COALESCE((SELECT user_id FROM inviter), 0), COALESCE((SELECT organization_id FROM inviter), 0),
+	COALESCE((SELECT role FROM inviter), -1)
+`
+
+const insertPendingOrganizationInviteSQL = `
+INSERT INTO organizations_ext_organizationuser (organization_id, email, role, created, modified)
+VALUES ($1, $2, $3, statement_timestamp(), statement_timestamp())
+ON CONFLICT (organization_id, email) DO NOTHING
+RETURNING id
+`
+
+const assignPendingInviteTeamsSQL = `
+INSERT INTO teams_team_members (team_id, organizationuser_id)
+SELECT id, $2 FROM teams_team WHERE organization_id = $1 AND slug = ANY($3::text[])
+ON CONFLICT (team_id, organizationuser_id) DO NOTHING
+`
+
+var issuedOrganizationInviteSQL = `
+SELECT ` + organizationMemberDocumentSQL + ` || jsonb_build_object('inviteLink', $2::text)
+` + organizationInviteMemberSQL + organizationMemberDocumentJoinsSQL + `
+WHERE member.id = $1
+`
+
+var inviteRoleNames = [...]string{"Member", "Admin", "Manager", "Owner"}
+
+type organizationInviteInput struct {
+	Email      string `json:"email"`
+	Role       string `json:"orgRole"`
+	SendInvite *bool  `json:"sendInvite"`
+	Reinvite   *bool  `json:"reinvite"`
+	TeamRoles  []struct {
+		Slug string `json:"teamSlug"`
+	} `json:"teamRoles"`
+}
+
+type organizationInviteIssueError struct {
+	status int
+	detail string
+}
+
+func (e *organizationInviteIssueError) Error() string { return e.detail }
+
+type organizationInviteLimiter struct {
+	mu       sync.Mutex
+	inviters map[int64]attemptWindow
+	sweepAt  time.Time
+}
+
+func (l *organizationInviteLimiter) allow(userID int64, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.inviters == nil {
+		l.inviters = make(map[int64]attemptWindow)
+	}
+	if !now.Before(l.sweepAt) {
+		for id, window := range l.inviters {
+			if !now.Before(window.expires) {
+				delete(l.inviters, id)
+			}
+		}
+		l.sweepAt = now.Add(time.Minute)
+	}
+	window, exists := l.inviters[userID]
+	if !exists && len(l.inviters) >= 4096 {
+		return false
+	}
+	if !now.Before(window.expires) {
+		window = attemptWindow{expires: now.Add(5 * time.Minute)}
+	}
+	if window.count >= 50 {
+		return false
+	}
+	window.count++
+	l.inviters[userID] = window
+	return true
+}
+
+func (p *portal) issueOrganizationInvite(w http.ResponseWriter, r *http.Request) {
+	if !p.organizationInviteTransportAllowed(w, r) {
+		return
+	}
+	session, token := p.accountAPICredentials(r)
+	if session.accountID <= 0 && token == "" {
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	var input organizationInviteInput
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil || json.Unmarshal(body, &input) != nil {
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide a valid organization invitation.")
+		return
+	}
+	email, emailIssues := validateAccountEmailInput(input.Email, false)
+	if len(emailIssues) != 0 {
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, emailIssues[0].Message)
+		return
+	}
+	role := -1
+	for index, name := range inviteRoleNames {
+		if input.Role == strings.ToLower(name) {
+			role = index
+			break
+		}
+	}
+	if role == -1 {
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Choose a valid organization role.")
+		return
+	}
+	teams := make([]string, 0, len(input.TeamRoles))
+	for _, team := range input.TeamRoles {
+		teams = append(teams, team.Slug)
+	}
+	acceptResend := input.Reinvite == nil || *input.Reinvite
+	requestEmailDelivery := input.SendInvite == nil || *input.SendInvite
+
+	var document json.RawMessage
+	err = pgx.BeginFunc(r.Context(), p.db, func(tx pgx.Tx) error {
+		invite, err := p.createPendingOrganizationInvite(r.Context(), tx, session, token, orgID, orgSlug,
+			email, role, teams, acceptResend, requestEmailDelivery)
+		document = invite
+		return err
+	})
+	var failure *organizationInviteIssueError
+	switch {
+	case errors.As(err, &failure):
+		writeGlitchTipAPIError(w, failure.status, failure.detail)
+	case err != nil:
+		readError(w, r, "issue organization invitation", err)
+	default:
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(document)
+	}
+}
+
+func (p *portal) createPendingOrganizationInvite(ctx context.Context, tx pgx.Tx, session browserSession,
+	token string, orgID int, orgSlug, email string, role int, teams []string, reinvite, mail bool,
+) (json.RawMessage, error) {
+	var authenticated, permitted bool
+	var inviterID, organizationID int64
+	var inviterRole int
+	err := tx.QueryRow(ctx, inviteIssuerSQL, session.accountID, session.passwordVersion[:], token,
+		glitchTipMemberWriteScopes, orgID, orgSlug).Scan(&authenticated, &permitted, &inviterID, &organizationID, &inviterRole)
+	switch {
+	case err != nil:
+		return nil, err
+	case !authenticated:
+		return nil, &organizationInviteIssueError{http.StatusUnauthorized, "Unauthorized"}
+	case !permitted:
+		return nil, &organizationInviteIssueError{http.StatusForbidden,
+			organizationInviteWriteScopeMessage + "your token grants none of them."}
+	case organizationID == 0:
+		return nil, &organizationInviteIssueError{http.StatusNotFound, "Organization not found."}
+	case inviterRole < 0 || inviterRole >= len(inviteRoleNames):
+		return nil, &organizationInviteIssueError{http.StatusForbidden, "Permission denied."}
+	case inviterRole < 2:
+		return nil, &organizationInviteIssueError{http.StatusForbidden,
+			organizationInviteWriteScopeMessage + "your role in this organization (" + inviteRoleNames[inviterRole] + ") holds none of them."}
+	case role > inviterRole:
+		return nil, inviteRoleCeiling(inviterRole, role)
+	case p.djangoTokenKey == nil:
+		return nil, &organizationInviteIssueError{http.StatusServiceUnavailable, "Invitation signing is unavailable."}
+	case mail && p.accountEmailSMTP != nil:
+		return nil, &organizationInviteIssueError{http.StatusServiceUnavailable, "Choose a copy link for this invitation."}
+	}
+
+	var recipientID int64
+	// Accepting a pending invite holds a shared lock on this account until its membership is attached.
+	// The recipient lock serializes issuance with that acceptance and with any other invite for this account.
+	err = tx.QueryRow(ctx, `
+SELECT id, email FROM users_user WHERE email COLLATE case_insensitive = $1 AND is_active FOR NO KEY UPDATE`,
+		email).Scan(&recipientID, &email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, &organizationInviteIssueError{http.StatusForbidden, "Only existing users may be invited"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	var joined bool
+	if err := tx.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM organizations_ext_organizationuser WHERE organization_id = $1 AND user_id = $2)`,
+		organizationID, recipientID).Scan(&joined); err != nil {
+		return nil, err
+	}
+	if joined {
+		return nil, &organizationInviteIssueError{http.StatusConflict, "The user " + email + " is already a member"}
+	}
+	if !p.inviteAttempts.allow(inviterID, time.Now()) {
+		return nil, &organizationInviteIssueError{http.StatusTooManyRequests, "Try inviting again shortly."}
+	}
+	memberID, err := pendingOrganizationInvite(ctx, tx, organizationID, email, role, inviterRole, reinvite)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, assignPendingInviteTeamsSQL, organizationID, memberID, teams); err != nil {
+		return nil, err
+	}
+	var document json.RawMessage
+	err = tx.QueryRow(ctx, issuedOrganizationInviteSQL, memberID, p.organizationInviteURL(memberID, time.Now())).Scan(&document)
+	return document, err
+}
+
+func pendingOrganizationInvite(ctx context.Context, tx pgx.Tx, organizationID int64, email string,
+	role, inviterRole int, reinvite bool,
+) (int64, error) {
+	var memberID int64
+	err := tx.QueryRow(ctx, insertPendingOrganizationInviteSQL, organizationID, email, role).Scan(&memberID)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return memberID, err
+	}
+	if !reinvite {
+		return 0, &organizationInviteIssueError{http.StatusConflict, "The user " + email + " is already invited"}
+	}
+	var existingRole int
+	err = tx.QueryRow(ctx, `
+SELECT id, role FROM organizations_ext_organizationuser
+WHERE organization_id = $1 AND email = $2 AND user_id IS NULL FOR UPDATE`,
+		organizationID, email).Scan(&memberID, &existingRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, &organizationInviteIssueError{http.StatusConflict, "The pending invitation changed. Try again."}
+	}
+	if err != nil {
+		return 0, err
+	}
+	if existingRole < 0 || existingRole >= len(inviteRoleNames) {
+		return 0, &organizationInviteIssueError{http.StatusConflict, "The pending invitation has an unknown role."}
+	}
+	if existingRole > inviterRole {
+		return 0, inviteRoleCeiling(inviterRole, existingRole)
+	}
+	return memberID, nil
+}
+
+func inviteRoleCeiling(inviter, requested int) error {
+	return &organizationInviteIssueError{http.StatusForbidden, "Permission denied. Your role (" +
+		inviteRoleNames[inviter] + ") can't grant or manage the " + inviteRoleNames[requested] + " role."}
+}
+
+func (p *portal) organizationInviteURL(memberID int64, now time.Time) string {
+	issued := now.Unix() - djangoAccountTokenEpoch.Unix()
+	id := strconv.FormatInt(memberID, 10)
+	signature := p.djangoAccountTokenSignature(id + strconv.FormatInt(issued, 10))
+	link := p.publicURL
+	link.Path = organizationInvitePortalPath + "/" + id + "/" + strconv.FormatInt(issued, 36) + "-" + string(signature[:]) + "/"
+	link.RawPath = ""
+	return link.String()
+}

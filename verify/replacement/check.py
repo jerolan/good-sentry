@@ -6624,6 +6624,10 @@ def invitation_api_document(browser, path, *, choice=None):
 def seed_existing_organization_invite():
     browser, credentials = session_check.reference_signup(base, "existing-organization-invite@example.com")
     assert browser.document(session_check.ORGANIZATIONS) == []
+    _, copy_recipient = session_check.reference_signup(base, "existing-copy-invite@example.com")
+    writer = json.loads(request("/api/0/api-tokens/", 201, payload={
+        "label": "Issue a copy invitation", "scopes": ["member:write"],
+    }))["token"]
     organization = json.loads(request(session_check.ORGANIZATIONS, 201, payload={"name": "Existing Invitation CI"}))
     slug = organization["slug"]
     root = f"{session_check.ORGANIZATIONS}{slug}/"
@@ -6642,7 +6646,8 @@ def seed_existing_organization_invite():
     assert preview["orgUser"]["id"] == pending["id"]
     assert not preview["acceptInvite"] and preview["orgUser"]["pending"]
     return {"credentials": credentials, "path": path, "preview": preview,
-            "detail_path": f"{member_path}{pending['id']}/", "organization": slug, "team": team}
+            "detail_path": f"{member_path}{pending['id']}/", "organization": slug, "team": team,
+            "copy_recipient": copy_recipient, "copy_writer": writer, "member_path": member_path}
 
 
 def verify_candidate_existing_organization_invite(state):
@@ -6677,6 +6682,28 @@ def verify_candidate_existing_organization_invite(state):
     fixture["detail"] = detail
     print("GoodSentry accepted the pinned invitation for the intended account and preserved its role and team.")
 
+    public = session_check.Browser(base)
+    writer = release_bearer(fixture["copy_writer"])
+    public.request(fixture["member_path"], 409, method="POST", headers=writer, payload={
+        "email": credentials["email"], "orgRole": "member", "sendInvite": False,
+    })
+    mail_before = captured_candidate_email() if candidate_relay_configured() else None
+    issued = public.document(fixture["member_path"], 201, method="POST", headers=writer, payload={
+        "email": fixture["copy_recipient"]["email"], "orgRole": "member", "sendInvite": False,
+        "teamRoles": [{"teamSlug": fixture["team"]}],
+    })
+    if mail_before is not None:
+        assert captured_candidate_email() == mail_before
+    link = urlsplit(issued["inviteLink"])
+    assert link.scheme + "://" + link.netloc == base
+    assert issued["pending"] and issued["user"] is None
+    copy_path = "/api/0" + link.path
+    pending = invitation_api_document(public, copy_path)["orgUser"]
+    assert pending["id"] == issued["id"] and pending["pending"]
+    fixture["copy_path"] = copy_path
+    fixture["copy_id"] = issued["id"]
+    print("GoodSentry issued a copy-only invitation pending for a second existing account.")
+
 
 def verify_reference_existing_organization_invite(state):
     fixture = state["existing_organization_invite"]
@@ -6688,6 +6715,19 @@ def verify_reference_existing_organization_invite(state):
     assert actor.document("/api/0/users/me/")["id"] == fixture["detail"]["user"]["id"]
     assert any(org["slug"] == fixture["organization"] for org in actor.document(session_check.ORGANIZATIONS))
     print("GlitchTip read the same accepted membership and team and opened the organization for its intended account.")
+
+    recipient = session_check.Browser(base)
+    pending = invitation_api_document(recipient, fixture["copy_path"])["orgUser"]
+    assert pending["id"] == fixture["copy_id"] and pending["pending"]
+    recipient.request(session_check.SESSION_API, 401)
+    recipient.request(session_check.ACCOUNT_API + "/login", method="POST", payload=fixture["copy_recipient"])
+    joined = invitation_api_document(recipient, fixture["copy_path"], choice=True)["orgUser"]
+    assert joined["id"] == pending["id"] and not joined["pending"] and joined["role"] == "member"
+    detail_path = fixture["member_path"] + pending["id"] + "/"
+    detail = session_check.Browser(base).document(detail_path, headers=headers)
+    assert detail["teams"] == [fixture["team"]]
+    assert detail["user"]["id"] == recipient.document("/api/0/users/me/")["id"]
+    print("GlitchTip accepted the GoodSentry-issued copy link and preserved the same membership and team.")
 
 
 def verify_candidate_organization_creation(state):
