@@ -18,7 +18,9 @@ type organizationTeamProjectRow struct {
 
 type organizationTeamProjectsPage struct {
 	organizationTeamPageHeader
-	Projects []organizationTeamProjectRow
+	Projects          []organizationTeamProjectRow
+	CanAddProject     bool
+	AvailableProjects []organizationTeamProjectRow
 }
 
 func (p *portal) showOrganizationTeamProjects(w http.ResponseWriter, r *http.Request) {
@@ -32,6 +34,10 @@ func (p *portal) showOrganizationTeamProjects(w http.ResponseWriter, r *http.Req
 		return
 	}
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	if r.Method == http.MethodPost {
+		p.addOrganizationTeamProject(w, r, session, orgID, orgSlug, teamSlug)
+		return
+	}
 	data, err := p.readOrganizationTeamDetail(r.Context(), session, "", orgID, orgSlug, teamSlug)
 	switch {
 	case err != nil:
@@ -56,13 +62,22 @@ func (p *portal) showOrganizationTeamProjects(w http.ResponseWriter, r *http.Req
 	slices.SortStableFunc(detail.Projects, func(a, b organizationTeamProjectRow) int {
 		return strings.Compare(a.Name, b.Name)
 	})
-	render(w, "organization-team-projects", organizationTeamProjectsPage{
+	page := organizationTeamProjectsPage{
 		organizationTeamPageHeader: organizationTeamPageHeader{
 			OrganizationSlug: data.organizationSlug,
 			TeamSlug:         teamSlug,
 			Created:          detail.DateCreated.UTC(),
 			View:             "projects",
 		},
-		Projects: detail.Projects,
-	})
+		Projects:      detail.Projects,
+		CanAddProject: canEditOrganizationTeamProjects(data.viewerRole),
+	}
+	if page.CanAddProject {
+		page.AvailableProjects, err = p.organizationTeamAvailableProjects(r.Context(), session, orgID, orgSlug, teamSlug)
+		if err != nil {
+			readError(w, r, "list eligible team project choices", err)
+			return
+		}
+	}
+	render(w, "organization-team-projects", page)
 }

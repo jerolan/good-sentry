@@ -2297,6 +2297,60 @@ def verify_team_delete_api_on_return(state):
     print("Returning GlitchTip read the team deletion via browser, preserving the original project, DSN and issue.")
 
 
+def seed_team_projects_browser_add(state):
+    org = state["org"]
+    source, target = "add-project-source", "add-project-target"
+    for team in (source, target):
+        request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": team})
+    fixture = {"source": source, "target": target}
+    for actor in ("reference", "candidate"):
+        project = json.loads(request(f"/api/0/teams/{org}/{source}/projects/", 201, payload={
+            "name": f"Team Project Link {actor.title()}", "platform": "go",
+        }))
+        path = f"/api/0/projects/{org}/{project['slug']}/"
+        key, = json.loads(request(path + "keys/"))
+        fixture[actor] = {"project": project, "path": path, "key": key}
+    reference = fixture["reference"]
+    linked = json.loads(request(reference["path"] + f"teams/{target}/", 201, payload={}))
+    assert {team["slug"] for team in linked["teams"]} == {source, target}
+    state["team_projects_browser_add"] = fixture
+    print("GlitchTip linked a project from the source team to an independent target team.")
+
+
+def verify_candidate_team_projects_browser_add(state):
+    fixture = state["team_projects_browser_add"]
+    reader = release_bearer(state["token"])
+    candidate = fixture["candidate"]
+    project = candidate["project"]
+    browser = sign_in_for_account_token_catalog({"credentials": {
+        "email": "reference@example.com", "password": (run / "admin-password").read_text().strip(),
+    }}, "candidate")
+    path = f"/{state['org']}/settings/teams/{fixture['target']}/projects"
+    _, view = browser.request(path)
+    assert f'value="{project["id"]}">{project["name"]}</option>' in view
+    reference = fixture["reference"]["project"]
+    assert f'value="{reference["id"]}">{reference["name"]}</option>' not in view
+    _, updated = browser.request(path, method="POST", form={"project_id": project["id"]})
+    assert f'href="/projects/{project["id"]}">{project["name"]}</a>' in updated
+    assert f'value="{project["id"]}">{project["name"]}</option>' not in updated
+    key, = browser.document(candidate["path"] + "keys/", headers=reader)
+    assert key["id"] == candidate["key"]["id"] and key["dsn"]["public"] == candidate["key"]["dsn"]["public"]
+    print("GoodSentry Team Projects linked the selected project and preserved its public DSN.")
+
+
+def verify_team_projects_browser_add_on_return(state):
+    fixture = state["team_projects_browser_add"]
+    public = session_check.Browser(base)
+    reader = release_bearer(state["token"])
+    for label in ("reference", "candidate"):
+        record = fixture[label]
+        links = public.document(record["path"] + "teams/", headers=reader)
+        assert {team["slug"] for team in links} == {fixture["source"], fixture["target"]}
+        key, = public.document(record["path"] + "keys/", headers=reader)
+        assert key["id"] == record["key"]["id"] and key["dsn"]["public"] == record["key"]["dsn"]["public"]
+    print("Returning GlitchTip read the two project attachments and original project DSNs.")
+
+
 def update_reference_assignment(state, issue, assigned_to, expected=200):
     body = request(issue_detail_path(state, issue), expected, method="PUT", payload={"assignedTo": assigned_to})
     return json.loads(body) if expected == 200 else None
@@ -8114,6 +8168,7 @@ if phase == "reference":
     seed_release_delete_api(state)
     seed_team_assignment(state)
     seed_team_delete_api(state)
+    seed_team_projects_browser_add(state)
     seed_named_release_resolution(state)
     seed_issue_comments(state)
     seed_comment_moderation(state)
@@ -8257,6 +8312,7 @@ elif phase == "candidate":
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
     verify_candidate_team_delete_api(state)
+    verify_candidate_team_projects_browser_add(state)
     verify_candidate_named_resolution(state)
     verify_candidate_issue_comments(state)
     verify_candidate_comment_moderation(state)
@@ -8410,6 +8466,7 @@ elif phase == "return":
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
     verify_team_delete_api_on_return(state)
+    verify_team_projects_browser_add_on_return(state)
     verify_named_resolution_on_return(state)
     verify_issue_comments_on_return(state)
     verify_comment_moderation_on_return(state)

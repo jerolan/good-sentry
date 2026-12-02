@@ -1,0 +1,9 @@
+# Add an existing project from Team Projects
+
+Pinned GlitchTip v7.0.0 Chromium hid Add project for a Member. The Owner could choose an unlinked project, submit the existing project-team endpoint with HTTP 201, and find the project after reloading. The project retained its previous team, key and public DSN. The chooser excluded already-linked projects and presented an empty state after the last eligible project was selected. [Pinned Team Projects picker](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/teams/team-projects/team-projects.component.html#L2)
+
+GoodSentry baseline `d2a1bf8c` loaded the scoped Projects tab and existing links but had no picker. The new browser route and its state-changing submission use the current account's effective `org:write`, available to Manager and Owner. The picker includes active projects from the same organization that are absent from the selected team. The write uses the existing unique attachment operation. The form requires a project choice and presents an empty state when all eligible projects are linked. Large project lists have no separate pagination and were not benchmarked.
+
+Focused Chromium candidate sha256:ada848c6a3e07709326d9dd2e529fe7d777e8193dc2d1f20451b88306235e856 exercised the required selection, role checks including Admin and a demoted Manager, cross-origin and foreign project rejection, keyboard submission, the empty state, and a safe retry. GlitchTip first added a different project on the same database and URL. On return it read both attachments and both original projects, keys and public DSNs with the previous links intact. The Projects tab regression used sha256:90611d163f5cfdf96a49bfe524f3f9e7ae2f5913892eecd6d828c9348a7349de.
+
+Exact main CI uses the scoped REST regression and performs the cross-service browser attachment on one PostgreSQL container, public URL and SDK DSNs.

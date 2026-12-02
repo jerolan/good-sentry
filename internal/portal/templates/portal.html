@@ -185,6 +185,23 @@
     <body>
       <main class="content">
         {{template "organization-team-heading" .}}
+        {{if .CanAddProject}}
+          <section class="card" aria-labelledby="team-add-project-heading">
+            <h2 id="team-add-project-heading">Add project</h2>
+            {{if .AvailableProjects}}
+              <form method="post" action="/{{.OrganizationSlug}}/settings/teams/{{.TeamSlug}}/projects" class="signin-form organization-member-form">
+                <label for="team-project-choice">Choose a project</label>
+                <select name="project_id" id="team-project-choice" required>
+                  <option value="" selected disabled>Select a project</option>
+                  {{range .AvailableProjects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+                </select>
+                <button type="submit">Add project</button>
+              </form>
+            {{else}}
+              <p>No projects available to add.</p>
+            {{end}}
+          </section>
+        {{end}}
         <section class="card" aria-labelledby="team-projects-heading">
           <h2 id="team-projects-heading">Projects</h2>
           {{if .Projects}}

@@ -61,12 +61,14 @@ team_target AS (
 )
 `
 
-const glitchTipProjectTeamAttachSQL = glitchTipProjectTeamTargetSQL + `,
-attached AS (
+const glitchTipProjectTeamAttachChangeSQL = `attached AS (
 	INSERT INTO teams_team_projects (team_id, project_id)
 	SELECT team_id, project_id FROM team_target
 	ON CONFLICT (team_id, project_id) DO NOTHING
-),
+)`
+
+const glitchTipProjectTeamAttachSQL = glitchTipProjectTeamTargetSQL + `,
+` + glitchTipProjectTeamAttachChangeSQL + `,
 effective_teams AS (
 	SELECT tp.team_id
 	FROM team_target target JOIN teams_team_projects tp ON tp.project_id = target.project_id
