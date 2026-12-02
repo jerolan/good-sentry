@@ -44,7 +44,14 @@ elif fingerprint := os.environ.get("GOODSENTRY_LEGACY_DEFAULT_FINGERPRINT"):
     body["fingerprint"] = ["{{ default }}"]
 if request_url := os.environ.get("GOODSENTRY_LEGACY_REQUEST_URL"):
     body["request"] = {"url": request_url}
-    del body["exception"]["values"][0]["stacktrace"]
+    stack = os.environ.get("GOODSENTRY_LEGACY_REQUEST_STACK", "")
+    exception = body["exception"]["values"][0]
+    if stack == "blank":
+        exception["stacktrace"] = {"frames": [{"lineno": 1}]}
+    elif stack == "":
+        del exception["stacktrace"]
+    else:
+        assert stack == "framed"
 if tags := os.environ.get("GOODSENTRY_LEGACY_TAGS"):
     body["tags"] = json.loads(tags)
 origin = f"http://127.0.0.1:{dsn.port}"

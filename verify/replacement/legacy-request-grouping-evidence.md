@@ -1,0 +1,9 @@
+# Use request URLs as a legacy Python grouping fallback
+
+Pinned GlitchTip v7.0.0 grouped plain and gzip captures by their request URL when there was no explicit location and the stack had no usable frame. Different URLs stayed separate. An explicit transaction or culprit alias, and then a usable stack frame, supplied the location ahead of the URL. The pinned API returned the exact culprit for both default and text fingerprints. GoodSentry baseline `51836814` could read the old events and assigned a new URL recurrence to a different issue. [Pinned fallback](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/sentry/culprit.py#L15)
+
+GoodSentry now uses the parsed URL as the last location candidate for ordinary compatible Python errors on legacy store. The URL is treated as event data. The configured scrub rule and the conservative fallback both apply before hashes and the stored culprit are written. Ordered text fingerprints still choose their group without depending on the URL. Go and native intake remain covered by existing regressions.
+
+Focused candidate sha256:9f123db5294283860d8233c44793836a318418a411e51be2845d72749146b5b0 and returning GlitchTip read exact culprit values, issue IDs, event IDs, counts and original public DSNs in both directions. The previous GoodSentry image sha256:28b6c18aa3f122f7abb66385b414685428ecfd48fa4ed77df25c9e27b507046e first placed two different URL events together. Their original issue ID and count remained readable after the upgrade. New compatible recurrences retained their matching current group without rewriting the historical issue.
+
+Full replacement candidate sha256:fcd7a9705162a00475db53a30df8f0dc5d6bf65166c819cdf1ffcf3d982e914a, native smoke, Go tests and Go vet passed. The runs used one PostgreSQL container and public URL with one writer at a time and no copied data.

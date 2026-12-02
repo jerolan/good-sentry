@@ -37,12 +37,18 @@ func (policy EventScrubPolicy) eventText(item event) event {
 	if item.Grouping.locationField != "" {
 		item.Grouping.Location = policy.scrubStringField(item.Grouping.locationField, item.Grouping.Location)
 	}
+	if item.Grouping.requestURL != "" {
+		item.Grouping.requestURL = policy.scrubStringField("url", item.Grouping.requestURL)
+	}
 	return item
 }
 
 func (item event) withFilteredText() event {
 	if item.CSP == nil {
 		item.Message = "[Filtered]"
+		if item.Grouping.requestURL != "" {
+			item.Grouping.requestURL = "[Filtered]"
+		}
 		if item.Grouping.locationField != "" {
 			item.Grouping.Location = "[Filtered]"
 		}

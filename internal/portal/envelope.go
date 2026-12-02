@@ -11,7 +11,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -449,14 +448,12 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 				}
 			}
 		}
-		needsDefaultLocation := len(fingerprint) == 0 || slices.Contains(fingerprint, "{{ default }}")
-		if legacySupported && needsDefaultLocation && captured.Grouping.Location == "" && len(captured.Grouping.Frames) == 0 {
+		if legacySupported && captured.Grouping.UseReference && captured.Grouping.Location == "" {
 			var request struct {
 				URL string `json:"url"`
 			}
-			// A request URL without stack or explicit location needs its own reference contract.
-			if json.Unmarshal(body.Request, &request) == nil && request.URL != "" {
-				captured.Grouping.UseReference = false
+			if json.Unmarshal(body.Request, &request) == nil {
+				captured.Grouping.requestURL = request.URL
 			}
 		}
 		return captured, nil

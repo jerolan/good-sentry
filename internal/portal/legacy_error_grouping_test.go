@@ -31,3 +31,27 @@ func TestLegacyPythonFingerprintLeavesCoercionOutsideGrouping(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyPythonRequestFallbackUsesScrubbedURL(t *testing.T) {
+	policy, err := ParseEventScrubPolicy(`{"enabled":true,"sensitive_keys":["url"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := parseEvent([]byte(`{
+		"event_id":"cf4b3d9b23d646f9a4c059d497aa17d6","platform":"python",
+		"request":{"url":"https://fixture.invalid/example?ordinary=value"},
+		"exception":{"values":[{"type":"RuntimeError","value":"a synthetic exception"}]}
+	}`), legacyStoreTransport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !item.Grouping.UseReference || item.Grouping.requestURL == "" {
+		t.Fatal("expected a request fallback for ordinary legacy grouping")
+	}
+	for _, filtered := range []event{policy.eventText(item), item.withFilteredText()} {
+		_, attributes, _ := glitchTipV7EventData(filtered)
+		if attributes.transaction != "[Filtered]" {
+			t.Fatal("expected the request URL to be scrubbed before grouping and storage")
+		}
+	}
+}

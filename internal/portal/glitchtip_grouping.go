@@ -13,6 +13,7 @@ type issueGroupingHints struct {
 	UseReference  bool
 	Location      string
 	locationField string
+	requestURL    string
 	Frames        []frame
 }
 
@@ -25,6 +26,9 @@ func glitchTipErrorGrouping(item event) (title, location, key string) {
 	location = item.Grouping.Location
 	if location == "" {
 		location = glitchTipStackLocation(item.Grouping.Frames)
+	}
+	if location == "" {
+		location = item.Grouping.requestURL
 	}
 	location = shortenReferenceText(location, 200)
 	defaultKey := title + location + strconv.Itoa(glitchTipV7Error)

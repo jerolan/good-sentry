@@ -569,7 +569,7 @@ def verify_environments_on_return(state):
 
 
 
-def grouping_reference_event(state, group, event_id):
+def grouping_reference_event(state, group, event_id, *, location=None):
     headers = {"Authorization": "Bearer " + state["token"]}
     path = f"/api/0/projects/{state['org']}/{group['slug']}/events/{event_id}/"
     for _ in range(30):
@@ -577,6 +577,8 @@ def grouping_reference_event(state, group, event_id):
         if code == 200:
             doc = json.loads(body)
             assert doc["eventID"] == event_id
+            if location is not None:
+                assert doc["culprit"] == location
             return str(doc["groupID"])
         assert code == 404, f"Grouping event read returned {code}"
         time.sleep(1)
@@ -799,6 +801,87 @@ def verify_legacy_custom_grouping_on_return(state):
             assert all(grouping_reference_event(state, project, event) == group["issue"] for event in group["events"])
             assert_reference_issue_count(state, group["issue"], len(group["events"]))
     print("Returning GlitchTip confirmed all ordered custom and mixed legacy groups, exact occurrence counts, and original DSNs.")
+
+
+def legacy_request_examples():
+    first = "https://group-fixture.invalid/first"
+    other = "https://group-fixture.invalid/other"
+    suffix = json.dumps(["{{ default }}", "-suffix"])
+    literal = json.dumps(["literal-request"])
+    return (
+        ({"request_url": first}, {"request_url": first, "request_stack": "blank"}, first, first),
+        ({"request_url": other}, {"request_url": other}, other, other),
+        ({"request_url": first, "request_stack": "framed"}, {"request_url": other, "request_stack": "framed"},
+         "store_fixture.py in captureSyntheticException", "store_fixture.py in captureSyntheticException"),
+        ({"request_url": first, "transaction": "fixture-route"}, {"request_url": other, "culprit": "fixture-route"},
+         "fixture-route", "fixture-route"),
+        ({"request_url": first, "fingerprint": suffix}, {"request_url": first, "fingerprint": suffix}, first, first),
+        ({"request_url": first, "fingerprint": literal}, {"request_url": other, "fingerprint": literal}, first, other),
+    )
+
+
+def build_legacy_request_groups(project):
+    return [
+        {"repeat": repeat, "locations": [first_location, repeat_location], "events": [
+            send_legacy_exception(project, compressed=False, **first),
+            send_legacy_exception(project, **repeat),
+        ]}
+        for first, repeat, first_location, repeat_location in legacy_request_examples()
+    ]
+
+
+def seed_legacy_request_grouping(state):
+    fixture = {}
+    for side in ("reference", "candidate"):
+        project = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+            "name": f"Legacy Request Location {side.title()}", "platform": "python",
+        }))
+        slug = project["slug"]
+        key, = json.loads(request(f"/api/0/projects/{state['org']}/{slug}/keys/"))
+        fixture[side] = {"id": project["id"], "slug": slug, "dsn": key["dsn"]["public"]}
+    project = fixture["reference"]
+    project["groups"] = build_legacy_request_groups(project)
+    for group in project["groups"]:
+        left, right = group["events"]
+        first, repeat = group["locations"]
+        group["issue"] = grouping_reference_event(state, project, left, location=first)
+        assert grouping_reference_event(state, project, right, location=repeat) == group["issue"]
+        assert_reference_issue_count(state, group["issue"], 2)
+    assert len({group["issue"] for group in project["groups"]}) == len(project["groups"])
+    state["legacy_request_grouping"] = fixture
+    print("GlitchTip used URL location when stack or explicit aliases did not supply it.")
+
+
+def verify_candidate_legacy_request_grouping(state):
+    project = state["legacy_request_grouping"]["reference"]
+    for group in project["groups"]:
+        group["events"].append(send_legacy_exception(project, **group["repeat"]))
+        group["locations"].append(group["locations"][-1])
+    assert grouping_candidate_issues(project) == {
+        group["issue"]: set(group["events"]) for group in project["groups"]
+    }
+    project = state["legacy_request_grouping"]["candidate"]
+    project["groups"] = build_legacy_request_groups(project)
+    observed = grouping_candidate_issues(project)
+    assert len(observed) == len(project["groups"])
+    for group in project["groups"]:
+        group["issue"] = next(issue for issue, events in observed.items() if events == set(group["events"]))
+    print("GoodSentry preserved reference first and candidate first groups across request URLs and fallback precedence.")
+
+
+def verify_legacy_request_grouping_on_return(state):
+    headers = release_bearer(state["token"])
+    for project in state["legacy_request_grouping"].values():
+        path = f"/api/0/projects/{state['org']}/{project['slug']}/keys/"
+        key, = json.loads(request(path, headers=headers))
+        assert key["dsn"]["public"] == project["dsn"]
+        for group in project["groups"]:
+            group["events"].append(send_legacy_exception(project, **group["repeat"]))
+            group["locations"].append(group["locations"][-1])
+            for event, location in zip(group["events"], group["locations"], strict=True):
+                assert grouping_reference_event(state, project, event, location=location) == group["issue"]
+            assert_reference_issue_count(state, group["issue"], len(group["events"]))
+    print("Returning GlitchTip confirmed exact request grouping IDs, location strings, counts, and original DSNs.")
 
 
 def observe_short_id_reference(state, group, organization, code, expected=200):
@@ -8269,6 +8352,7 @@ if phase == "reference":
     seed_grouping(state)
     seed_legacy_grouping(state)
     seed_legacy_custom_grouping(state)
+    seed_legacy_request_grouping(state)
     seed_short_id(state)
     seed_environment_filter(state)
     seed_issue_status_filter(state)
@@ -8403,6 +8487,7 @@ elif phase == "candidate":
     verify_candidate_grouping(state)
     verify_candidate_legacy_grouping(state)
     verify_candidate_legacy_custom_grouping(state)
+    verify_candidate_legacy_request_grouping(state)
     verify_candidate_short_id(state)
     verify_candidate_status_filters_before_event(state)
     verify_issue_order(state, candidate=True)
@@ -8594,6 +8679,7 @@ elif phase == "return":
     verify_grouping_on_return(state)
     verify_legacy_grouping_on_return(state)
     verify_legacy_custom_grouping_on_return(state)
+    verify_legacy_request_grouping_on_return(state)
     verify_short_ids_on_return(state)
     verify_environment_filter_on_return(state)
     verify_issue_tag_api(state, recurred=True)
