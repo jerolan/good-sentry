@@ -151,6 +151,15 @@ def read_glitchtip(state, event_id, slug=project_slug):
     )
 
 
+def project_event_detail_document(state, event_id):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    root = f"/api/0/projects/{state['org']}/{project_slug}/events/"
+    event = json.loads(request(root + event_id + "/", headers=headers))
+    assert event["eventID"] == event_id
+    assert event == json.loads(request(root + event["id"] + "/", headers=headers))
+    return event
+
+
 def send_browser_events(state, marker):
     return json.loads(subprocess.check_output([
         "python3", "-B", repo / "verify/fixtures/browser_sdk.py", marker,
@@ -8848,10 +8857,14 @@ if phase == "reference":
     read_browser_reference(state, opt_out["browser_before"], "policyoff", opt_out["slug"], scrubbed=False)
     state["reports_before"] = send_reports(state, "reference")
     read_reference_reports(state, state["reports_before"], "reference")
+    state["before_event_document"] = project_event_detail_document(state, state["legacy_before"])
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
     wait_for("/healthz", 204)
+    before = project_event_detail_document(state, state["legacy_before"])
+    assert before == state["before_event_document"]
+    print("GoodSentry matched the pinned project event detail by SDK ID and server UUID.")
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
     verify_candidate_legacy_grouping(state)
@@ -9026,6 +9039,7 @@ elif phase == "candidate":
             read_candidate(state, event_id, report=expected)
     state["onboarded"] = onboard_project(state)
     rotate_in_candidate(state)
+    state["after_event_document"] = project_event_detail_document(state, state["legacy_after"])
     state_path.write_text(json.dumps(state))
 elif phase == "return":
     state = json.loads(state_path.read_text())
@@ -9034,6 +9048,8 @@ elif phase == "return":
     read_glitchtip(state, state["after"])
     read_glitchtip(state, state["legacy_before"])
     read_glitchtip(state, state["legacy_after"])
+    assert project_event_detail_document(state, state["legacy_after"]) == state["after_event_document"]
+    print("Returning GlitchTip matched GoodSentry's new project event detail by both identifiers.")
     assert read_glitchtip_csp(state, "reference") == state["csp_before"]
     assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
     read_browser_reference(state, state["browser_before"], "reference")

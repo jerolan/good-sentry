@@ -228,6 +228,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Filtrar issues por valores de tags | Enlazar los valores desde el detalle y combinarlos con los filtros del listado. [filtros de issues] | Valores exactos de release y un tag propio observados por REST. [Corrida][prueba filtro tags] | Enlaces y filtros verificados en portal nativo y compartido. Se conserva el ámbito de proyecto, los totales y los demás criterios al quitar el tag. [Corrida][prueba filtro tags] · [#68] |
 | Triaje de issues | Usar rutas REST de comentarios y cambios de estado, operar en lote, fusionar y explorar ocurrencias agrupadas, hashes, tags y commits cuando existan. [Errores] · [rutas web] · [eventos] | Pendiente | Pendiente · [#15] |
 | Comentarios y detalle | Añadir, editar y borrar comentarios. Navegar ocurrencias, examinar tags, contexto y stack, y consultar el JSON de un evento. [rutas web] · [eventos] | Detalle de una ocurrencia observado por API. [Corrida][prueba 7] | Pendiente |
+| Detalle REST de un error almacenado en PostgreSQL por proyecto | Abrir la ocurrencia por ID del SDK o UUID del servidor, leer el detalle almacenado y seguir eventos vecinos del proyecto. [API detalle evento por proyecto] | GlitchTip presentó el mismo documento por ambos identificadores. El cliente REST verificó roles y scopes, aislamiento, vecinos de otros issues y el reporte dirigido al UUID del servidor. [Corrida][prueba REST detalle evento proyecto] | GoodSentry devolvió los mismos detalles almacenados de los errores anteriores. Al volver, GlitchTip devolvió el mismo detalle nuevo por ambos IDs con la misma base, URL y DSN. Quedan las rutas de listado, detalle por issue, JSON y lectura archivada, y otras formas de evento. [Corrida][prueba REST detalle evento proyecto] |
 | Feedback | Enviar `user_report` o `feedback` y consultar el reporte asociado a una ocurrencia reciente. [ingesta] · [eventos] | Ambos formatos y asociación observados por API. [Corrida][prueba feedback] | Ambos formatos y el SDK moderno verificados, incluido el reemplazo sobre la misma base. [Corrida][prueba feedback] |
 | Source maps y artefactos de navegador | Subir archivos de release o un artifact bundle y comprobar que un error identifica la ubicación original. [CLI] · [archivos] · [notas] | Pendiente | Pendiente |
 | Minidump y símbolos nativos | Enviar un minidump por endpoint o envelope, subir archivos de depuración admitidos y examinar un stack simbolizado. [notas] · [ingesta] · [símbolos] | Pendiente | Pendiente |
@@ -593,6 +594,9 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [ingesta]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/event_ingest
 [esquema de ingesta]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/event_ingest/schema.py
 [eventos]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/issue_events/api
+
+[API detalle evento por proyecto]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/issue_events/api/events.py#L334
+[prueba REST detalle evento proyecto]: ../verify/replacement/project-event-detail-evidence.md
 [estadísticas]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/stats/api.py
 [archivos]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/files/api.py
 [símbolos]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/difs/api.py

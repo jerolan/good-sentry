@@ -1,0 +1,9 @@
+# Read a stored project error through REST
+
+Pinned GlitchTip v7.0.0 returned the same detailed document for a legacy SDK-shaped exception by client event ID and by server UUIDv7, using compact and hyphenated spellings and slug or numeric organization paths. Navigating older and newer events included errors from separate issues in the same project and skipped events in other projects. The fixture confirmed the stored exception and stack, tags, request and a feedback report addressed by server UUID. [Pinned project detail route](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/issue_events/api/events.py#L334)
+
+An organization member and owner read the document through their sessions. A bearer with any one of `event:read`, `event:write` or `event:admin` succeeded. Anonymous and invalid credentials returned 401, insufficient scope returned 403, other organizations or projects returned 404, and a malformed UUID returned 422. The baseline 856927e32cd5de0e0f532b53dd1e5c36e6cdecc2 returned 401 even with the authorized event bearer.
+
+Focused candidate sha256:051fef5f7c144f2bb1b877860ba59bab91f3855b8f5f026dd7d4cf3c564d6f38 matched both complete pinned wire documents and their report, tags, frames, timestamps and project neighbors. It accepted a new error with the existing SDK DSN. Returning GlitchTip matched the complete new document through both IDs and reread the original documents and updated neighbors. The PostgreSQL container, public URL and original key and SDK DSN remained. Go tests, Go vet and independent review passed.
+
+This verification covers ordinary error detail from hot PostgreSQL. Further evidence remains for archived data, deleted-issue transitions, additional entry shapes, payload enrichment during ingest, and other public occurrence routes.
