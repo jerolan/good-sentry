@@ -6849,6 +6849,10 @@ def verify_candidate_organization_creation(state):
     assert "Your teams" in teams_page and "#Replacement-Owner_Team" in teams_page and "1 member" in teams_page
     owner.request(team_catalog_path, 409, method="POST", payload={"slug": team["slug"]})
     assert owner.document(team_catalog_path) == [team]
+    team_detail_root = f"/api/0/teams/{organization['slug']}/"
+    assert owner.document(team_detail_root + team["slug"] + "/") == team
+    owner.request(team_detail_root + team["slug"] + "/", 403, headers=member_auth)
+    owner.request(team_detail_root + "missing/", 404)
     browser_create_team = browser_team_catalog + "/new"
     assert f'href="{browser_create_team}">New team</a>' in teams_page
     _, new_team_form = owner.request(browser_create_team)
@@ -6883,6 +6887,9 @@ def verify_reference_organization_creation(state):
     assert set(current["access"]) == set(created["access"])
     assert {k: v for k, v in current.items() if k != "access"} == {k: v for k, v in created.items() if k != "access"}
     assert owner.document(endpoint + "teams/") == [fixture["browser_team"], fixture["team"]]
+    team_detail_root = f"/api/0/teams/{created['slug']}/"
+    for team in (fixture["browser_team"], fixture["team"]):
+        assert owner.document(team_detail_root + team["slug"] + "/") == team
     member, = owner.document(endpoint + "members/")
     assert member["email"] == fixture["credentials"]["email"]
     assert member["role"] == "owner" and member["isOwner"] is True
