@@ -2678,6 +2678,20 @@ def seed_pending_organization_invitation(organization, credentials):
             "accept": accept, "slug": organization["slug"]}
 
 
+def seed_organization_ownership_recipient(root, role, actor, credentials):
+    invitation = json.loads(request(root, 201, method="POST", payload={
+        "email": credentials["email"], "orgRole": role, "sendInvite": False,
+    }))
+    link = urlsplit(invitation["inviteLink"])
+    assert link.scheme + "://" + link.netloc == base
+    try:
+        accepted = actor.document("/api/0" + link.path, method="POST", payload={"acceptInvite": True})
+    except AssertionError:
+        raise AssertionError("The ownership transfer fixture could not accept its invitation") from None
+    assert accepted["acceptInvite"] and accepted["orgUser"]["id"] == invitation["id"]
+    return root + invitation["id"] + "/"
+
+
 def seed_organization_member_removal(state):
     organization = json.loads(request("/api/0/organizations/", 201, payload={"name": "Linked Member Removal"}))
     org = organization["slug"]
@@ -2690,6 +2704,10 @@ def seed_organization_member_removal(state):
     pending_organization = json.loads(request("/api/0/organizations/", 201, payload={
         "name": "Pending Invitation Revocation",
     }))
+    ownership_org = json.loads(request("/api/0/organizations/", 201, payload={"name": "REST Ownership Transfer"}))
+    ownership_root = f"/api/0/organizations/{ownership_org['slug']}/members/"
+    original_owner, = [member for member in json.loads(request(ownership_root)) if member["isOwner"]]
+    ownership = {"old": ownership_root + original_owner["id"] + "/"}
     users = json.loads((scratch / "linked-removal-fixture").read_text())
     for label, credentials in users.items():
         browser = sign_in_removal_fixture_user({"credentials": credentials}, "reference")
@@ -2720,6 +2738,13 @@ def seed_organization_member_removal(state):
         assigned = json.loads(request(issue_path, method="PUT", payload={"assignedTo": credentials["email"]}))
         assert assigned["assignedTo"]["email"] == credentials["email"]
         pending_invite = seed_pending_organization_invitation(pending_organization, credentials)
+        role = "manager" if label == "reference" else "member"
+        ownership[label] = seed_organization_ownership_recipient(ownership_root, role, browser, credentials)
+        if label == "reference":
+            manager_grant = browser.document("/api/0/api-tokens/", 201, method="POST", payload={
+                "label": "Designated ownership transfer", "scopes": ["member:admin"],
+            })
+            ownership["manager_token"] = release_bearer(manager_grant["token"])
         if label == "candidate":
             fixture["self_departure"] = seed_organization_member_self_departure(browser, credentials)
         fixture[label] = {"credentials": credentials, "retained": retained, "pending_invite": pending_invite,
@@ -2734,6 +2759,10 @@ def seed_organization_member_removal(state):
     assert client.request(pending["path"], 204, method="DELETE", headers=fixture["token"])[1] == ""
     client.request(pending["accept"], 404)
     assert json.loads(request(selected["issue_path"]))["assignedTo"] is None
+    moved = client.document(ownership["reference"] + "set_owner/", method="POST", headers=fixture["token"])
+    assert moved["isOwner"] and moved["role"] == "manager"
+    assert not client.document(ownership["old"], headers=fixture["token"])["isOwner"]
+    fixture["ownership"] = ownership
     state["linked_member_removal"] = fixture
     print("GlitchTip removed the linked membership and cleared the person assignment while retaining the project and issue.")
 
@@ -2835,6 +2864,13 @@ def verify_candidate_organization_member_removal(state):
     leaving.request(pending["accept"], 404, method="POST", payload={"acceptInvite": True})
     assert leaving.document("/api/0/users/me/")["id"] == candidate["account"]
     print("GoodSentry revoked the scoped invitation and retained the intended account.")
+    ownership = fixture["ownership"]
+    assert client.document(ownership["reference"], headers=token)["isOwner"]
+    moved = client.document(ownership["candidate"] + "set_owner/", method="POST", headers=ownership["manager_token"])
+    assert moved["isOwner"] and moved["role"] == "member"
+    assert not client.document(ownership["reference"], headers=token)["isOwner"]
+    client.request(ownership["reference"] + "set_owner/", 403, method="POST", headers=ownership["manager_token"])
+    print("GoodSentry transferred the primary designation without changing either member role.")
 
 
 def verify_organization_member_removal_on_return(state):
@@ -2862,6 +2898,14 @@ def verify_organization_member_removal_on_return(state):
         public.request(pending["path"], 404, headers=token)
         public.request(pending["accept"], 404)
     print("Returning GlitchTip confirmed both invitations stayed revoked.")
+    ownership = fixture["ownership"]
+    current = public.document(ownership["candidate"], headers=token)
+    previous = public.document(ownership["reference"], headers=token)
+    original = public.document(ownership["old"], headers=token)
+    assert current["isOwner"] and current["role"] == "member"
+    assert not previous["isOwner"] and previous["role"] == "manager"
+    assert not original["isOwner"] and original["role"] == "owner"
+    print("Returning GlitchTip read the new account owner and unchanged roles.")
 
 
 def update_reference_assignment(state, issue, assigned_to, expected=200):
