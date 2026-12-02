@@ -12,6 +12,7 @@ const accountSignupPortalPath = "/register"
 
 type accountSignupPage struct {
 	Open              bool
+	InvitationID      int64
 	Email             string
 	Issue             string
 	EmailIssues       []string
@@ -21,6 +22,13 @@ type accountSignupPage struct {
 
 func (p accountSignupPage) FocusPassword() bool {
 	return len(p.EmailIssues) == 0 && (len(p.PasswordIssues) != 0 || p.ConfirmationIssue != "")
+}
+
+func (p accountSignupPage) SignInURL() string {
+	if p.InvitationID > 0 {
+		return organizationInviteLoginURL(p.InvitationID)
+	}
+	return "/login"
 }
 
 func (p *portal) signupPortalAllowed(w http.ResponseWriter, r *http.Request) bool {
@@ -42,9 +50,15 @@ func (p *portal) signupPortalAllowed(w http.ResponseWriter, r *http.Request) boo
 }
 
 func (p *portal) showAccountSignup(w http.ResponseWriter, r *http.Request) {
-	if p.signupPortalAllowed(w, r) {
-		render(w, "account-signup", accountSignupPage{Open: p.allowSignup})
+	if !p.signupPortalAllowed(w, r) {
+		return
 	}
+	invitation, err := p.readAccountSignupInvitation(r)
+	if err != nil {
+		readError(w, r, "read invitation for account registration", err)
+		return
+	}
+	render(w, "account-signup", accountSignupPage{Open: p.allowSignup, Email: invitation.email, InvitationID: invitation.memberID})
 }
 
 func (p *portal) submitAccountSignup(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +70,12 @@ func (p *portal) submitAccountSignup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page := accountSignupPage{Open: true}
+	invitation, err := p.readAccountSignupInvitation(r)
+	if err != nil {
+		readError(w, r, "read invitation for account registration", err)
+		return
+	}
+	page := accountSignupPage{Open: true, InvitationID: invitation.memberID}
 	r.Body = http.MaxBytesReader(w, r.Body, 6*(maxBrowserPasswordBytes+254)+128)
 	if r.ParseForm() != nil {
 		renderSignupIssue(w, http.StatusUnprocessableEntity, page, "Enter a valid email and password.")
@@ -98,7 +117,15 @@ func (p *portal) submitAccountSignup(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "register password account", err)
 	default:
 		p.completePasswordSignup(w, r, registration, email)
-		http.Redirect(w, r, organizationCreatePortalPath, http.StatusSeeOther)
+		destination := organizationCreatePortalPath
+		if invitation.memberID > 0 {
+			http.SetCookie(w, p.invitationSignupCookie(invitation.memberID, "", -1))
+			if strings.EqualFold(email, invitation.email) {
+				http.SetCookie(w, p.invitationCookie(invitation.memberID, invitation.proof, organizationInviteCookieAge))
+				destination = organizationInviteResumeURL(invitation.memberID)
+			}
+		}
+		http.Redirect(w, r, destination, http.StatusSeeOther)
 	}
 }
 

@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -20,12 +21,15 @@ SELECT o.name, COALESCE(member.email, '')
 WHERE member.id = $1 AND member.user_id IS NULL
 `
 
+const organizationInviteCookieAge = 600
+
 type organizationInvitePortalPage struct {
 	MemberID    int64
 	Name        string
 	CanAccept   bool
 	SignInLabel string
 	SignInURL   string
+	SignupURL   string
 	Issue       string
 }
 
@@ -58,11 +62,17 @@ func invitationCookieProof(r *http.Request, memberID int64) string {
 
 func (p *portal) organizationInvitePortalAllowed(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	if !p.loginTransportAllowed(r) {
 		http.Error(w, "Organization invitations require HTTPS", http.StatusForbidden)
 		return false
 	}
 	return true
+}
+
+func (p *portal) readPendingOrganizationInvite(ctx context.Context, memberID int64) (name, email string, err error) {
+	err = p.db.QueryRow(ctx, organizationInvitePortalInfoSQL, memberID).Scan(&name, &email)
+	return name, email, err
 }
 
 func (p *portal) showOrganizationInvite(w http.ResponseWriter, r *http.Request) {
@@ -83,8 +93,8 @@ func (p *portal) showOrganizationInvite(w http.ResponseWriter, r *http.Request) 
 
 	page := organizationInvitePortalPage{MemberID: memberID, SignInURL: organizationInviteLoginURL(memberID),
 		SignInLabel: "Sign in with existing account"}
-	var email string
-	err := p.db.QueryRow(r.Context(), organizationInvitePortalInfoSQL, memberID).Scan(&page.Name, &email)
+	name, email, err := p.readPendingOrganizationInvite(r.Context(), memberID)
+	page.Name = name
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		renderUnavailableOrganizationInvite(w)
@@ -108,7 +118,11 @@ SELECT u.email COLLATE case_insensitive = $3 FROM current_account a JOIN users_u
 		}
 	}
 	if rawMember != "" {
-		http.SetCookie(w, p.invitationCookie(memberID, proof, 600))
+		http.SetCookie(w, p.invitationCookie(memberID, proof, organizationInviteCookieAge))
+	}
+	if session.accountID <= 0 {
+		page.SignupURL = organizationInviteSignupURL(memberID)
+		http.SetCookie(w, p.invitationSignupCookie(memberID, proof, organizationInviteCookieAge))
 	}
 	render(w, "organization-invitation", page)
 }

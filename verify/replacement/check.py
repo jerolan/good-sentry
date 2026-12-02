@@ -2704,6 +2704,12 @@ def seed_organization_member_removal(state):
     pending_organization = json.loads(request("/api/0/organizations/", 201, payload={
         "name": "Pending Invitation Revocation",
     }))
+    signup_credentials = {
+        "email": "replacement-invite-signup@example.com", "password": "W7v-" + token_urlsafe(20),
+    }
+    signup_record = seed_pending_organization_invitation(pending_organization, signup_credentials)
+    signup_record["credentials"] = signup_credentials
+    fixture["registration_invite"] = signup_record
     ownership_org = json.loads(request("/api/0/organizations/", 201, payload={"name": "REST Ownership Transfer"}))
     ownership_root = f"/api/0/organizations/{ownership_org['slug']}/members/"
     original_owner, = [member for member in json.loads(request(ownership_root)) if member["isOwner"]]
@@ -2883,6 +2889,24 @@ def verify_candidate_organization_member_removal(state):
     assert not client.document(ownership["reference"], headers=token)["isOwner"]
     client.request(ownership["reference"] + "set_owner/", 403, method="POST", headers=ownership["manager_token"])
     print("GoodSentry transferred the primary designation without changing either member role.")
+    signup = fixture["registration_invite"]
+    invited = session_check.Browser(base)
+    signup_path = f"/register?invitation={signup['id']}"
+    _, invitation = invited.request(signup["accept"].removeprefix("/api/0"))
+    assert f'href="{signup_path}">Create new account</a>' in invitation
+    _, registered = invited.request(signup_path)
+    assert f'value="{signup["credentials"]["email"]}"' in registered
+    _, resumed = invited.request(signup_path, method="POST", form={
+        **signup["credentials"], "confirm_password": signup["credentials"]["password"],
+    })
+    assert "Accept invitation" in resumed
+    signup["account"] = invited.document("/api/0/users/me/")["id"]
+    assert client.document(signup["path"], headers=token)["pending"]
+    invited.request("/accept", method="POST", form={"invitation": signup["id"]})
+    member = client.document(signup["path"], headers=token)
+    assert member["id"] == signup["id"] and member["role"] == "member"
+    assert not member["pending"] and member["user"]["id"] == signup["account"]
+    print("GoodSentry resumed the invitation after signup and linked the original membership after explicit acceptance.")
 
 
 def verify_organization_member_removal_on_return(state):
@@ -2918,6 +2942,11 @@ def verify_organization_member_removal_on_return(state):
     assert not previous["isOwner"] and previous["role"] == "manager"
     assert not original["isOwner"] and original["role"] == "owner"
     print("Returning GlitchTip read the new account owner and unchanged roles.")
+    signup = fixture["registration_invite"]
+    member = public.document(signup["path"], headers=token)
+    assert member["id"] == signup["id"] and member["role"] == "member"
+    assert not member["pending"] and member["user"]["id"] == signup["account"]
+    print("Returning GlitchTip read the invited account and its original membership.")
 
 
 def update_reference_assignment(state, issue, assigned_to, expected=200):

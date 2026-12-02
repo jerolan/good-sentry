@@ -659,6 +659,7 @@
               <button type="submit">Accept invitation</button>
             </form>
           {{else if .SignInURL}}
+            {{if .SignupURL}}<p><a href="{{.SignupURL}}">Create new account</a></p>{{end}}
             <p><a href="{{.SignInURL}}">{{.SignInLabel}}</a></p>
           {{else}}
             <a href="/">Open GoodSentry</a>
@@ -684,7 +685,7 @@
           <h1 id="signup-heading">Create an account</h1>
           {{if .Open}}
             {{if .Issue}}<p role="alert">{{.Issue}}</p>{{end}}
-            <form method="post" action="/register" class="signin-form">
+            <form method="post" action="/register{{if .InvitationID}}?invitation={{.InvitationID}}{{end}}" class="signin-form">
               <label for="signup-email">Email</label>
               <input id="signup-email" name="email" type="email" value="{{.Email}}" autocomplete="email" required maxlength="254"{{if not .FocusPassword}} autofocus{{end}}{{if .EmailIssues}} aria-invalid="true" aria-describedby="signup-email-issues"{{end}}>
               {{if .EmailIssues}}
@@ -706,9 +707,10 @@
             </form>
           {{else}}
             <p>Registration is unavailable</p>
-            <p>Ask an administrator for an invitation.</p>
+            {{if .InvitationID}}<p>Sign in with an existing account to accept this invitation.</p>
+            {{else}}<p>Ask an administrator for an invitation.</p>{{end}}
           {{end}}
-          <a href="/login">Sign in</a>
+          <a href="{{.SignInURL}}">Sign in</a>
         </section>
       </main>
     </body>
