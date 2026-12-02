@@ -18,10 +18,16 @@ func (p *portal) joinOrganizationTeamFromDirectory(w http.ResponseWriter, r *htt
 		http.NotFound(w, r)
 		return
 	}
+	p.submitOrganizationTeamSelfMembership(w, r, session, teamSlug, false)
+}
+
+func (p *portal) submitOrganizationTeamSelfMembership(w http.ResponseWriter, r *http.Request,
+	session browserSession, teamSlug string, remove bool,
+) {
 	organization := r.PathValue("organization")
 	orgID, orgSlug := glitchTipAPIOrganization(organization)
 	_, err := p.changeOrganizationTeamMembership(r.Context(), session, "",
-		orgID, orgSlug, teamSlug, true, 0, false)
+		orgID, orgSlug, teamSlug, true, 0, remove)
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
@@ -31,7 +37,7 @@ func (p *portal) joinOrganizationTeamFromDirectory(w http.ResponseWriter, r *htt
 		}
 		http.Error(w, failure.detail, failure.status)
 	case err != nil:
-		readError(w, r, "join organization team from the browser", err)
+		readError(w, r, "change team membership from the browser", err)
 	default:
 		http.Redirect(w, r, "/"+url.PathEscape(organization)+"/settings/teams"+organizationTeamsPageQuery(r.URL.Query()), http.StatusSeeOther)
 	}

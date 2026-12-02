@@ -11,14 +11,16 @@ type organizationTeamRow struct {
 	Slug        string
 	MembersPath string
 	JoinPath    string
+	LeavePath   string
 	IsMember    bool
 	MemberCount int
 	Projects    []json.RawMessage
 }
 
 type organizationTeamTable struct {
-	Rows    []organizationTeamRow
-	CanJoin bool
+	Rows     []organizationTeamRow
+	CanJoin  bool
+	CanLeave bool
 }
 
 type organizationTeamsPage struct {
@@ -62,6 +64,7 @@ func (p *portal) showOrganizationTeams(w http.ResponseWriter, r *http.Request) {
 		OrganizationName: data.organizationName,
 		OrganizationSlug: data.organizationSlug,
 		CanCreate:        canCreateOrganizationTeam(data.viewerRole),
+		Joined:           organizationTeamTable{CanLeave: canLeaveOrganizationTeam(data.openMembership, data.viewerRole)},
 		Other:            organizationTeamTable{CanJoin: data.openMembership || data.viewerRole == 2 || data.viewerRole == 3},
 		Empty:            data.hits == 0,
 		Previous:         datedCatalogPageLink(query, previous),
@@ -77,6 +80,7 @@ func (p *portal) showOrganizationTeams(w http.ResponseWriter, r *http.Request) {
 		teamPath := "/" + data.organizationSlug + "/settings/teams/" + team.Slug
 		team.MembersPath = teamPath + "/members"
 		if team.IsMember {
+			team.LeavePath = teamPath + "/leave" + returnQuery
 			page.Joined.Rows = append(page.Joined.Rows, team)
 		} else {
 			team.JoinPath = teamPath + "/join" + returnQuery

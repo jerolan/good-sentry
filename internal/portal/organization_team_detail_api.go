@@ -19,6 +19,7 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 	COALESCE((SELECT viewer_role FROM organization_scope), -1),
 	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	COALESCE((SELECT slug FROM organization_scope WHERE viewer_allowed), ''),
+	COALESCE((SELECT open_membership FROM organization_scope WHERE viewer_allowed), false),
 	(
 		SELECT ` + organizationTeamProjectsDocumentSQL + `
 		FROM organization_scope o
@@ -30,6 +31,7 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 type organizationTeamDetailData struct {
 	scopedOrganizationResult
 	organizationSlug string
+	openMembership   bool
 }
 
 func (p *portal) readOrganizationTeamDetail(ctx context.Context, session browserSession, token string,
@@ -44,7 +46,7 @@ func loadOrganizationTeamDetail(ctx context.Context, queryRow func(context.Conte
 	var data organizationTeamDetailData
 	err := queryRow(ctx, organizationTeamDetailSQL, session.accountID, session.passwordVersion[:],
 		token, organizationTeamDetailReadScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
-	).Scan(&data.authenticated, &data.scoped, &data.viewerRole, &data.roleAllowed, &data.organizationSlug, &data.document)
+	).Scan(&data.authenticated, &data.scoped, &data.viewerRole, &data.roleAllowed, &data.organizationSlug, &data.openMembership, &data.document)
 	return data, err
 }
 
