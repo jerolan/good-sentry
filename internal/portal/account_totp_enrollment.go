@@ -115,6 +115,7 @@ func (s *sessionRegistry) finishTOTPChange(preexisting []string, actor browserId
 			session.passwordVersion = version
 			s.sessions[token] = session
 			delete(s.totpPreviews, token)
+			s.clearKeyRegistrationLocked(token)
 		}
 	}
 	s.endTOTPChangeLocked(actor.accountID)

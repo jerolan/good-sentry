@@ -1,0 +1,11 @@
+# Register a security key from an account that already uses TOTP
+
+Pinned GlitchTip v7.0.0 issued browser WebAuthn registration options for a verified owner with TOTP. Chromium enrolled two ordinary USB keys and saw the first credential excluded from the second ceremony. The second registration used the default name. Both kept the existing backup set. Public results contained key metadata and the recovery-generation indicator. [Pinned public schema](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/api/allauth-schema.d.ts)
+
+Baseline GoodSentry 98e8df5 returned HTTP 404 for the options request after the same owner signed in with TOTP. The candidate serves authenticated creation options and records a credential after WebAuthn validation with the configured RP and origin. The registration is bound to the current browser session and expires with its challenge. The existing account lock serializes changes to factors and recovery codes. The response exposes the registered key's display metadata.
+
+The focused replay used one Chromium USB authenticator, one PostgreSQL container and the same public URL. GlitchTip created the verified owner, app and backups. GoodSentry authenticated that owner, created the key, preserved the active session and backup codes, and included the key in subsequent registration exclusions. Anonymous options access required sign-in. The new key then authenticated the same account in both GoodSentry and GlitchTip. GlitchTip reported the same key ID and label after the switch back.
+
+The focused replay passed with candidate sha256:144e6fbc9f6eae1ac218c0017330a262ec6d3b9f58f5d83b6251201c6b7d5c7f. Go tests and Go vet passed. The registration lifecycle test covered one claim per challenge, the challenge deadline and cancellation on sign-out. The checked slice covers standard security-key enrollment with an existing authenticator app. The enrollment UI, primary enrollment without TOTP, resident-key flows and key maintenance remain separate.
+
+Native public functional smoke and the full replacement suite passed. The full replay used candidate sha256:09942b44f71cff2781e581ee209d81b26e844d00177b0fc33b41a71523460614 and kept the same PostgreSQL container, public URL and SDK DSN in both directions.

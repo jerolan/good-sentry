@@ -21,10 +21,10 @@ const accountWebAuthnSignInPath = "/_allauth/browser/v1/auth/webauthn/authentica
 var securityKeySignInScript []byte
 
 const accountSecurityKeysSQL = sharedAccountSessionSQL + `
-SELECT u.email, m.id, m.data
+SELECT u.email, m.id, COALESCE(m.data, '{}'::jsonb)
 FROM current_account a
 JOIN users_user u ON u.id = a.id
-JOIN mfa_authenticator m ON m.user_id = a.id AND m.type = 'webauthn'
+LEFT JOIN mfa_authenticator m ON m.user_id = a.id AND m.type = 'webauthn'
 ORDER BY m.id`
 
 type securityKeyQuery interface {
@@ -61,20 +61,33 @@ type securityKeyUsage struct {
 }
 
 func readSecurityKeyUser(ctx context.Context, db securityKeyQuery, actor browserIdentity) (securityKeyUser, error) {
+	user, err := readAccountSecurityKeys(ctx, db, actor)
+	if err == nil && len(user.credentials) == 0 {
+		err = pgx.ErrNoRows
+	}
+	return user, err
+}
+
+func readAccountSecurityKeys(ctx context.Context, db securityKeyQuery, actor browserIdentity) (securityKeyUser, error) {
 	result := securityKeyUser{id: actor.accountID}
 	rows, err := db.Query(ctx, accountSecurityKeysSQL, actor.accountID, actor.passwordVersion[:])
 	if err != nil {
 		return result, err
 	}
 	defer rows.Close()
+	var found bool
 	for rows.Next() {
-		var rowID int64
+		found = true
+		var rowID *int64
 		var document struct {
 			Credential json.RawMessage   `json:"credential"`
 			Usage      *securityKeyUsage `json:"goodsentry_usage"`
 		}
 		if err := rows.Scan(&result.email, &rowID, &document); err != nil {
 			return result, err
+		}
+		if rowID == nil {
+			continue
 		}
 		parsed, err := protocol.ParseCredentialCreationResponseBytes(document.Credential)
 		if err != nil {
@@ -89,12 +102,12 @@ func readSecurityKeyUser(ctx context.Context, db securityKeyQuery, actor browser
 			key.Flags = webauthn.NewCredentialFlags(document.Usage.Flags)
 		}
 		result.credentials = append(result.credentials, *key)
-		result.rowIDs = append(result.rowIDs, rowID)
+		result.rowIDs = append(result.rowIDs, *rowID)
 	}
 	if err := rows.Err(); err != nil {
 		return result, err
 	}
-	if len(result.credentials) == 0 {
+	if !found {
 		return result, pgx.ErrNoRows
 	}
 	return result, nil
@@ -107,7 +120,8 @@ func (p *portal) securityKeyProtocol() (*webauthn.WebAuthn, error) {
 		RPDisplayName: "GoodSentry",
 		RPOrigins:     []string{origin},
 		Timeouts: webauthn.TimeoutsConfig{
-			Login: webauthn.TimeoutConfig{Enforce: true},
+			Login:        webauthn.TimeoutConfig{Enforce: true},
+			Registration: webauthn.TimeoutConfig{Enforce: true},
 		},
 	})
 }

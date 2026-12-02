@@ -58,6 +58,7 @@ type sessionRegistry struct {
 	passwordChanges  map[int64]attemptWindow
 	totpChallenges   map[string]totpChallenge
 	totpPreviews     map[string]string
+	keyRegistrations map[string]*keyRegistration
 	totpChanges      map[int64]chan struct{}
 	totpAttempts     map[int64]attemptWindow
 	workers          chan struct{}
@@ -79,14 +80,15 @@ func currentAccountID(ctx context.Context) int64 {
 
 func newSessionRegistry() *sessionRegistry {
 	return &sessionRegistry{
-		sessions:        make(map[string]browserSession),
-		attempts:        make(map[[sha256.Size]byte]attemptWindow),
-		passwordChanges: make(map[int64]attemptWindow),
-		totpChallenges:  make(map[string]totpChallenge),
-		totpPreviews:    make(map[string]string),
-		totpChanges:     make(map[int64]chan struct{}),
-		totpAttempts:    make(map[int64]attemptWindow),
-		workers:         make(chan struct{}, 3),
+		sessions:         make(map[string]browserSession),
+		attempts:         make(map[[sha256.Size]byte]attemptWindow),
+		passwordChanges:  make(map[int64]attemptWindow),
+		totpChallenges:   make(map[string]totpChallenge),
+		totpPreviews:     make(map[string]string),
+		keyRegistrations: make(map[string]*keyRegistration),
+		totpChanges:      make(map[int64]chan struct{}),
+		totpAttempts:     make(map[int64]attemptWindow),
+		workers:          make(chan struct{}, 3),
 	}
 }
 
@@ -219,6 +221,7 @@ func (s *sessionRegistry) remove(token string) {
 func (s *sessionRegistry) removeSessionLocked(token string) {
 	delete(s.sessions, token)
 	delete(s.totpPreviews, token)
+	s.clearKeyRegistrationLocked(token)
 }
 
 func sessionToken(r *http.Request) string {
