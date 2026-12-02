@@ -16,7 +16,7 @@ SELECT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = a.id AND m.ty
 	(SELECT COUNT(*) FROM mfa_authenticator m WHERE m.user_id = a.id AND m.type = 'webauthn')
 FROM current_account a`
 
-const accountVersionAfterKeyRemovalSQL = `SELECT ` + accountWebAuthnSessionVersionSQL + `
+const accountVersionAfterKeyRemovalSQL = `SELECT COALESCE(` + accountWebAuthnSessionVersionSQL + `, ` + accountPasswordSessionVersionSQL + `)
 FROM users_user u WHERE u.id = $1`
 
 const selectedAccountSecurityKeysSQL = `
@@ -25,7 +25,10 @@ WHERE user_id = $1 AND type = 'webauthn' AND id = ANY($2::bigint[])`
 
 const deleteAccountSecurityKeysSQL = `
 DELETE FROM mfa_authenticator
-WHERE user_id = $1 AND type = 'webauthn' AND id = ANY($2::bigint[])`
+WHERE user_id = $1 AND (
+	(type = 'webauthn' AND id = ANY($2::bigint[]))
+	OR ($3 AND type = 'recovery_codes')
+)`
 
 func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
@@ -89,10 +92,7 @@ func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	if !appEnrolled && len(selected) == keyCount {
-		writeAuthenticatorError(w, http.StatusConflict, "removal_unavailable", "Keep at least one security key when an authenticator app is unavailable.", "")
-		return
-	}
+	dropBackupCodes := !appEnrolled && len(selected) == keyCount
 
 	active, ok := p.sessions.get(token, time.Now())
 	if !ok || active.browserIdentity != session.browserIdentity {
@@ -114,18 +114,18 @@ func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Reques
 			}
 		}()
 	}
-	if _, err := tx.Exec(ctx, deleteAccountSecurityKeysSQL, session.accountID, selected); err != nil {
+	if _, err := tx.Exec(ctx, deleteAccountSecurityKeysSQL, session.accountID, selected, dropBackupCodes); err != nil {
 		readError(w, r, "remove selected security keys", err)
 		return
 	}
 	var version []byte
 	if !appEnrolled {
 		if err := tx.QueryRow(ctx, accountVersionAfterKeyRemovalSQL, session.accountID).Scan(&version); err != nil {
-			readError(w, r, "read remaining security key session version", err)
+			readError(w, r, "read account session version after removing security keys", err)
 			return
 		}
 		if len(version) != sha256.Size {
-			readError(w, r, "read remaining security key session version", errors.New("invalid account session version"))
+			readError(w, r, "read account session version after removing security keys", errors.New("invalid account session version"))
 			return
 		}
 	}
