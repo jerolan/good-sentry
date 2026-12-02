@@ -6840,10 +6840,20 @@ def verify_candidate_organization_creation(state):
     assert 'value="Replacement Browser Named Organization"' in saved_settings
     renamed = owner.document(organization_detail_path)
     assert renamed == organization | {"name": "Replacement Browser Named Organization"}
-    state["organization_creation"] = {"credentials": credentials, "organization": renamed,
+    team_catalog_path = organization_detail_path + "teams/"
+    team = owner.document(team_catalog_path, 201, method="POST", payload={"slug": "Replacement-Owner_Team"})
+    assert team["slug"] == "Replacement-Owner_Team" and team["isMember"] and team["memberCount"] == 1
+    assert team["projects"] == [] and owner.document(team_catalog_path) == [team]
+    owner.request(team_catalog_path, 409, method="POST", payload={"slug": team["slug"]})
+    assert owner.document(team_catalog_path) == [team]
+    renamed = owner.document(organization_detail_path)
+    assert renamed["teams"] == [{field: value for field, value in team.items() if field != "projects"}]
+    owner_with_team = owner.document(detail_path, headers=member_auth)
+    assert owner_with_team == detail | {"teams": [team["slug"]]}
+    state["organization_creation"] = {"credentials": credentials, "organization": renamed, "team": team,
                                       "member_catalog": {"path": member_path, "headers": member_auth, "rows": members,
-                                                         "detail_path": detail_path, "detail": detail}}
-    print("GoodSentry created an isolated organization for a newly registered owner.")
+                                                         "detail_path": detail_path, "detail": owner_with_team}}
+    print("GoodSentry created an isolated organization and team for a newly registered owner.")
 
 
 def verify_reference_organization_creation(state):
@@ -6859,6 +6869,7 @@ def verify_reference_organization_creation(state):
     current = owner.document(endpoint)
     assert set(current["access"]) == set(created["access"])
     assert {k: v for k, v in current.items() if k != "access"} == {k: v for k, v in created.items() if k != "access"}
+    assert owner.document(endpoint + "teams/") == [fixture["team"]]
     member, = owner.document(endpoint + "members/")
     assert member["email"] == fixture["credentials"]["email"]
     assert member["role"] == "owner" and member["isOwner"] is True

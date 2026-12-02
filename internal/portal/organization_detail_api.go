@@ -140,7 +140,7 @@ func (p *portal) organizationDetailAPI(w http.ResponseWriter, r *http.Request) {
 	case result.viewerRole < 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !result.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationDetailRoleDenial(result.viewerRole, scopeMask, scopeNames))
+		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(result.viewerRole, organizationDetailScopeByRole[:], scopeMask, scopeNames))
 	case issue != nil:
 		detail := map[string]any{"loc": []string{"body", "payload", "name"}, "type": issue.kind, "msg": issue.message}
 		if issue.kind == "string_too_long" {
@@ -182,13 +182,13 @@ func (p *portal) queryOrganizationDetail(ctx context.Context, session browserSes
 	return result, err
 }
 
-func organizationDetailRoleDenial(role int, scopes int64, scopeNames string) string {
-	if role >= len(organizationRoleNames) {
+func organizationRoleScopeDenial(role int, roleScopes []int64, scopes int64, scopeNames string) string {
+	if role >= len(roleScopes) || role >= len(organizationRoleNames) {
 		return "Permission denied"
 	}
 	prefix := "Permission denied. This endpoint requires one of " + scopeNames + "; "
 	name := organizationRoleNames[role]
-	if organizationDetailScopeByRole[role]&scopes == 0 {
+	if roleScopes[role]&scopes == 0 {
 		return prefix + "your role in this organization (" + name + ") holds none of them."
 	}
 	return prefix + "your role (" + name + ") grants them but the API token you used does not."
