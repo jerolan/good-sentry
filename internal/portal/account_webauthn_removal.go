@@ -16,7 +16,7 @@ SELECT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = a.id AND m.ty
 	(SELECT COUNT(*) FROM mfa_authenticator m WHERE m.user_id = a.id AND m.type = 'webauthn')
 FROM current_account a`
 
-const accountVersionAfterKeyRemovalSQL = `SELECT COALESCE(` + accountWebAuthnSessionVersionSQL + `, ` + accountPasswordSessionVersionSQL + `)
+const accountVersionAfterKeyChangeSQL = `SELECT COALESCE(` + accountWebAuthnSessionVersionSQL + `, ` + accountPasswordSessionVersionSQL + `)
 FROM users_user u WHERE u.id = $1`
 
 const selectedAccountSecurityKeysSQL = `
@@ -111,7 +111,7 @@ func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Reques
 	var sessions []string
 	finished := false
 	if !appEnrolled {
-		snapshot, claimed := p.sessions.claimAccountFactorRemoval(token, session.browserIdentity, time.Now())
+		snapshot, claimed := p.sessions.claimAccountFactorChange(token, session.browserIdentity, time.Now())
 		if !claimed {
 			writeAccountUnauthenticated(w, http.StatusUnauthorized)
 			return
@@ -129,7 +129,7 @@ func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Reques
 	}
 	var version []byte
 	if !appEnrolled {
-		if err := tx.QueryRow(ctx, accountVersionAfterKeyRemovalSQL, session.accountID).Scan(&version); err != nil {
+		if err := tx.QueryRow(ctx, accountVersionAfterKeyChangeSQL, session.accountID).Scan(&version); err != nil {
 			readError(w, r, "read account session version after removing security keys", err)
 			return
 		}

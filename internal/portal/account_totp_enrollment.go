@@ -232,6 +232,17 @@ func (p *portal) inspectTOTPPreview(w http.ResponseWriter, r *http.Request, incl
 	})
 }
 
+// Lock the owner before existing addresses. The account lock also blocks
+// new references to that owner while enrollment checks verification.
+func lockAuthenticatorEnrollment(ctx context.Context, tx pgx.Tx, accountID int64) error {
+	var locked int64
+	if err := tx.QueryRow(ctx, ` SELECT id FROM users_user WHERE id = $1 FOR UPDATE `, accountID).Scan(&locked); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, ` SELECT id FROM account_emailaddress WHERE user_id = $1 FOR SHARE `, accountID)
+	return err
+}
+
 func (p *portal) activateAccountTOTP(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	token := sessionToken(r)
@@ -263,22 +274,12 @@ func (p *portal) activateAccountTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 
-	// Serialize enrollment before checking the live account in a fresh
-	// statement. A later activation sees whatever the first one committed.
-	var locked int64
-	err = tx.QueryRow(ctx, ` SELECT id FROM users_user WHERE id = $1 FOR UPDATE `, session.accountID).Scan(&locked)
-	if errors.Is(err, pgx.ErrNoRows) {
-		writeAccountUnauthenticated(w, http.StatusUnauthorized)
-		return
-	}
-	if err != nil {
-		readError(w, r, "lock account for TOTP activation", err)
-		return
-	}
-	// Lock existing addresses after the account lock so the verified
-	// address check remains valid through the enrollment transaction.
-	if _, err := tx.Exec(ctx, ` SELECT id FROM account_emailaddress WHERE user_id = $1 FOR SHARE `, session.accountID); err != nil {
-		readError(w, r, "lock email addresses for TOTP activation", err)
+	if err := lockAuthenticatorEnrollment(ctx, tx, session.accountID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeAccountUnauthenticated(w, http.StatusUnauthorized)
+		} else {
+			readError(w, r, "lock account and email addresses for TOTP activation", err)
+		}
 		return
 	}
 	state, err := readTOTPEnrollment(ctx, tx, session.browserIdentity)
