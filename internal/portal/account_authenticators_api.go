@@ -20,6 +20,14 @@ const accountAuthenticatorCommonSQL = `jsonb_build_object(
 	'last_used_at', EXTRACT(EPOCH FROM m.last_used_at)
 )`
 
+const accountSecurityKeyMetadataSQL = `jsonb_build_object(
+		'id', m.id,
+		'name', CASE WHEN jsonb_typeof(m.data->'name') = 'string' THEN m.data->'name' END
+	) || CASE WHEN jsonb_typeof(m.data#>'{credential,clientExtensionResults,credProps,rk}') = 'boolean'
+		THEN jsonb_build_object('is_passwordless', m.data#>'{credential,clientExtensionResults,credProps,rk}')
+		ELSE '{}'::jsonb
+	END`
+
 const accountAuthenticatorMetadataSQL = `COALESCE((
 	SELECT jsonb_agg(` + accountAuthenticatorCommonSQL + ` || CASE m.type
 		WHEN 'recovery_codes' THEN
@@ -38,13 +46,7 @@ const accountAuthenticatorMetadataSQL = `COALESCE((
 				)
 			END
 		WHEN 'webauthn' THEN
-			jsonb_build_object(
-				'id', m.id,
-				'name', CASE WHEN jsonb_typeof(m.data->'name') = 'string' THEN m.data->'name' END
-			) || CASE WHEN jsonb_typeof(m.data#>'{credential,clientExtensionResults,credProps,rk}') = 'boolean'
-				THEN jsonb_build_object('is_passwordless', m.data#>'{credential,clientExtensionResults,credProps,rk}')
-				ELSE '{}'::jsonb
-			END
+			` + accountSecurityKeyMetadataSQL + `
 		ELSE '{}'::jsonb
 	END ORDER BY m.id)
 	FROM mfa_authenticator m WHERE m.user_id = a.id AND m.type IN ('totp', 'recovery_codes', 'webauthn')

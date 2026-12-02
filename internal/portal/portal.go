@@ -119,6 +119,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+accountWebAuthnRegistrationPath, p.beginSecurityKeyRegistration)
 		mux.Handle("POST "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.completeSecurityKeyRegistration)))
 		mux.Handle("DELETE "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.removeAccountSecurityKeys)))
+		mux.Handle("PUT "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.renameAccountSecurityKey)))
 		mux.HandleFunc("GET "+accountRecoveryCodesPath, p.accountRecoveryCodes)
 		mux.Handle("POST "+accountRecoveryCodesPath, crossOrigin.Handler(http.HandlerFunc(p.rotateAccountRecoveryCodes)))
 		mux.HandleFunc("GET "+accountRecoverySetupPath, p.accountRecoverySetup)
