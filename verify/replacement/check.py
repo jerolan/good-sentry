@@ -6782,6 +6782,15 @@ def verify_candidate_organization_creation(state):
     _, member_page = owner.request(browser_roster)
     assert "<h1>Members</h1>" in member_page and "Account owner" in member_page
     assert credentials["email"] in member_page and "/accept/" not in member_page
+    invite_form_path = browser_roster + "/new"
+    assert f'href="{invite_form_path}">Invite Member</a>' in member_page
+    _, invite_form = owner.request(invite_form_path)
+    assert 'name="email"' in invite_form and 'value="member" checked' in invite_form
+    assert "Send invitation" in invite_form and "/accept/" not in invite_form
+    _, invite_error = owner.request(invite_form_path, 422, method="POST", form={
+        "email": "invalid-email", "role": "member",
+    })
+    assert 'role="alert"' in invite_error and "/accept/" not in invite_error
     member_path = f"{session_check.ORGANIZATIONS}{organization['slug']}/members/"
     token = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
         "label": "Organization creation member catalog", "scopes": ["member:read"],

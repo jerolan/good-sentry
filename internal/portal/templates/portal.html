@@ -51,6 +51,7 @@
             <h1>Members</h1>
           </div>
         </div>
+        {{if .CanInvite}}<p><a href="/{{.OrganizationSlug}}/settings/members/new">Invite Member</a></p>{{end}}
         <section class="card" aria-label="Member directory">
           {{if .Members}}
             <div class="table-wrap">
@@ -77,6 +78,57 @@
               {{if .Previous}}<a href="{{.Previous}}">Previous page</a>{{end}}
               {{if .Next}}<a href="{{.Next}}">Next page</a>{{end}}
             </nav>
+          {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "organization-invite-form"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Invite member · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/{{.OrganizationSlug}}/settings/members">Members</a></p>
+            <h1>Invite a member to {{.OrganizationName}}</h1>
+          </div>
+        </div>
+        <section class="card">
+          {{if .Link}}
+            <p role="status">The invitation is ready. Email delivery could not be confirmed. Copy the link to share it with the intended recipient.</p>
+            <div class="signin-form">
+              <label for="invitation-link">Invitation link</label>
+              <input id="invitation-link" type="url" value="{{.Link}}" readonly>
+            </div>
+          {{else}}
+            {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+            <form method="post" action="/{{.OrganizationSlug}}/settings/members/new" class="signin-form organization-invite-form">
+              <label for="invite-email">Email</label>
+              <input id="invite-email" name="email" type="email" autocomplete="off" maxlength="254" value="{{.Email}}" required>
+              <fieldset>
+                <legend>Role</legend>
+                {{range .Roles}}
+                  <label><input type="radio" name="role" value="{{.Value}}" {{if .Selected}}checked{{end}} required> {{.Label}}</label>
+                {{end}}
+              </fieldset>
+              {{if .Teams}}
+                <label for="invite-teams">Add Team</label>
+                <select id="invite-teams" name="team" multiple>
+                  {{range .Teams}}
+                    <option value="{{.Value}}" {{if .Selected}}selected{{end}}>{{.Label}}</option>
+                  {{end}}
+                </select>
+              {{end}}
+              <button type="submit">Send invitation</button>
+            </form>
           {{end}}
         </section>
       </main>

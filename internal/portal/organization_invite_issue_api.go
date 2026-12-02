@@ -134,13 +134,7 @@ func (p *portal) issueOrganizationInvite(w http.ResponseWriter, r *http.Request)
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, emailIssues[0].Message)
 		return
 	}
-	role := -1
-	for index, name := range inviteRoleNames {
-		if input.Role == strings.ToLower(name) {
-			role = index
-			break
-		}
-	}
+	role := organizationInviteRole(input.Role)
 	if role == -1 {
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Choose a valid organization role.")
 		return
@@ -166,15 +160,33 @@ func (p *portal) issueOrganizationInvite(w http.ResponseWriter, r *http.Request)
 	case err != nil:
 		readError(w, r, "issue organization invitation", err)
 	default:
-		if requestEmailDelivery && p.accountEmailSMTP != nil {
-			body := "You have been invited to join " + invite.organization + ".\r\n\r\n" + invite.link + "\r\n"
-			if err := p.accountEmailSMTP.sendMessage(r.Context(), invite.recipient, "Organization invitation from GoodSentry", body); err != nil {
-				slog.WarnContext(r.Context(), "organization invitation mail delivery failed")
-			}
+		if requestEmailDelivery {
+			p.deliverOrganizationInvite(r.Context(), invite)
 		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(invite.document)
 	}
+}
+
+func organizationInviteRole(value string) int {
+	for index, name := range inviteRoleNames {
+		if value == strings.ToLower(name) {
+			return index
+		}
+	}
+	return -1
+}
+
+func (p *portal) deliverOrganizationInvite(ctx context.Context, invite *issuedOrganizationInvite) bool {
+	if p.accountEmailSMTP == nil {
+		return false
+	}
+	body := "You have been invited to join " + invite.organization + ".\r\n\r\n" + invite.link + "\r\n"
+	if err := p.accountEmailSMTP.sendMessage(ctx, invite.recipient, "Organization invitation from GoodSentry", body); err != nil {
+		slog.WarnContext(ctx, "organization invitation mail delivery failed")
+		return false
+	}
+	return true
 }
 
 func (p *portal) createPendingOrganizationInvite(ctx context.Context, tx pgx.Tx, session browserSession,

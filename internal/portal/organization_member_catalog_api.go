@@ -69,6 +69,7 @@ type organizationMemberCatalogData struct {
 	scoped           bool
 	organizationName string
 	organizationSlug string
+	canInvite        bool
 	hits             int
 	items            []datedCatalogItem
 }
@@ -96,6 +97,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	COALESCE((SELECT organization_name FROM organization_member_viewer WHERE permitted), ''),
 	COALESCE((SELECT organization_slug FROM organization_member_viewer WHERE permitted), ''),
+	EXISTS (SELECT 1 FROM organization_member_viewer WHERE permitted AND role IN (2, 3)),
 	(SELECT count(*) FROM (SELECT 1 FROM catalog_members LIMIT %d) AS counted),
 	COALESCE((
 		SELECT jsonb_agg(jsonb_build_object(
@@ -109,7 +111,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	err := p.db.QueryRow(ctx, query, session.accountID, session.passwordVersion[:],
 		token, glitchTipMemberCatalogScopes, orgID, slug, glitchTipMemberReadScope,
 		team, cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
-	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug, &data.hits, &data.items)
+	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug, &data.canInvite, &data.hits, &data.items)
 	return data, err
 }
 

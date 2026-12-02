@@ -18,6 +18,7 @@ type organizationMemberRow struct {
 type organizationMembersPage struct {
 	OrganizationName string
 	OrganizationSlug string
+	CanInvite        bool
 	Members          []organizationMemberRow
 	Previous         string
 	Next             string
@@ -72,6 +73,7 @@ func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request)
 	page := organizationMembersPage{
 		OrganizationName: data.organizationName,
 		OrganizationSlug: data.organizationSlug,
+		CanInvite:        data.canInvite,
 		Members:          make([]organizationMemberRow, len(items)),
 		Previous:         organizationMemberPageLink(query, previous),
 		Next:             organizationMemberPageLink(query, next),

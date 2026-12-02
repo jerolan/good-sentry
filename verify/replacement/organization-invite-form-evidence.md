@@ -1,0 +1,11 @@
+# Send an existing-account invitation from the browser
+
+Pinned GlitchTip v7.0.0 Chromium opened Invite Member from the organization roster, selected Manager and a team, and submitted by keyboard. The form defaults to Member. The member API returned HTTP 201 and the browser returned to the pending row. The local console relay delivered a link that the intended existing account used to accept the same membership and team. [Pinned invitation form](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/members/new-member/new-member.component.html)
+
+The baseline roster lacked the Invite Member entry. GoodSentry exposes the same form path for managers and owners. The form uses the existing scoped issuance transaction and sends the email after commit. If dispatch cannot be confirmed, the authenticated response offers a copy link with no-store and no-referrer headers. GoodSentry displays the roles the inviter can grant and rejects a foreign organization or team selection.
+
+GoodSentry candidate image sha256:c9d8b714872398fdb7968c794d717a56b5458f4d55342735f3854cd1a0ca5e08 completed the same browser flow by keyboard. Refreshing the roster left one message in the SMTP capture. An outside account received 404 on the form and submit, and a foreign origin received 403. Relay rejection showed the pending copy link with no-store and no-referrer and left the mailbox count at one. With GoodSentry stopped, pinned GlitchTip redeemed the mailed link for the intended account and opened the same member, role and team on the original PostgreSQL container and public URL.
+
+The full local candidate image sha256:f0e1da096006ce15140724c716df0bbc1851a2212d2dbcc4098151617ec4a722 passed replacement using the same PostgreSQL container, public URL and SDK DSN. The full suite exercised the authenticated form entry, rejected invalid email, ran the existing copy and SMTP issuance flows by REST, and accepted those links after returning to pinned GlitchTip. Native public smoke, Go tests, Go vet and independent source review passed.
+
+The released pilot retains its configuration. The delivery and redemption proofs use disposable local accounts, shared signing configuration, and a test SMTP relay. Bulk invitations and invitations for new accounts remain in the organization lifecycle scope.

@@ -462,6 +462,19 @@ dd {
   display:grid;
   gap:.6rem;
 }
+.organization-invite-form {
+  max-width:32rem;
+}
+.organization-invite-form fieldset {
+  border:1px solid #cbd5e1;
+  border-radius:5px;
+  margin:0;
+  padding:.5rem .8rem;
+}
+.organization-invite-form fieldset label {
+  display:inline-block;
+  margin-right:.6rem;
+}
 .signin-form button {
   justify-self:start;
   margin-top:.7rem;
