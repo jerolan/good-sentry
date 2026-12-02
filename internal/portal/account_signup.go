@@ -172,13 +172,25 @@ func validateAccountEmailInput(email string, invalidEmail bool) (string, []accou
 	return email, issues
 }
 
+// lockSignupEmail serializes registration with invitations that may precede the account row.
+func lockSignupEmail(ctx context.Context, tx pgx.Tx, email string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('goodsentry:signup-email:' || $1::text, 0))", email)
+	return err
+}
+
 func (s *glitchTipV7Store) createPasswordAccount(ctx context.Context, email, password string) (browserIdentity, int64, error) {
 	hash, err := encodeAccountPassword(password)
 	if err != nil {
 		return browserIdentity{}, 0, err
 	}
 	var id, addressID int64
-	if err := s.db.QueryRow(ctx, createPasswordAccountSQL, email, hash).Scan(&id, &addressID); err != nil {
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockSignupEmail(ctx, tx, email); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, createPasswordAccountSQL, email, hash).Scan(&id, &addressID)
+	})
+	if err != nil {
 		return browserIdentity{}, 0, err
 	}
 	actor := browserIdentity{accountID: id, passwordVersion: sha256.Sum256([]byte(hash))}

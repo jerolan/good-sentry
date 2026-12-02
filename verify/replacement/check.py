@@ -2928,6 +2928,20 @@ def verify_candidate_organization_member_removal(state):
         bulk["memberships"][email] = row["id"]
     assert len(set(bulk["memberships"].values())) == len(bulk["emails"])
     print("GoodSentry sent the bulk browser form and issued each expected pending membership.")
+    new_recipient = "replacement-unregistered-invite@example.com"
+    invitation_payload = {"email": new_recipient, "orgRole": "admin", "sendInvite": False, "reinvite": False,
+                          "teamRoles": [{"teamSlug": bulk["team"]}]}
+    created = client.document(bulk["root"], 201, method="POST", payload=invitation_payload, headers=token)
+    assert created["pending"] and created["user"] is None and created["email"] == new_recipient
+    preview = urlsplit(created["inviteLink"])
+    assert preview.scheme + "://" + preview.netloc == base
+    assert preview.path.startswith(f"/accept/{created['id']}/")
+    client.request(bulk["root"], 409, method="POST", payload=invitation_payload, headers=token)
+    repeat = client.document(bulk["root"], 201, method="POST",
+                             payload={**invitation_payload, "reinvite": True}, headers=token)
+    assert repeat["id"] == created["id"] and repeat["role"] == created["role"] == "admin"
+    bulk["new_recipient"] = {"email": new_recipient, "id": created["id"], "preview": "/api/0" + preview.path}
+    print("GoodSentry issued and reissued the same pending membership for an unregistered address with signup open.")
 
 
 def verify_organization_member_removal_on_return(state):
@@ -2974,6 +2988,16 @@ def verify_organization_member_removal_on_return(state):
         assert member["pending"] and member["email"] == email and member["role"] == "admin"
         assert member["teams"] == [bulk["team"]]
     print("Returning GlitchTip read each pending bulk invitation with its role and team.")
+    recipient = bulk["new_recipient"]
+    returned = public.document(bulk["root"] + recipient["id"] + "/", headers=token)
+    assert returned["id"] == recipient["id"] and returned["pending"] and returned["user"] is None
+    assert returned["email"] == recipient["email"] and returned["role"] == "admin" and returned["teams"] == [bulk["team"]]
+    try:
+        preview = public.document(recipient["preview"])
+    except AssertionError:
+        raise AssertionError("Returning GlitchTip could not preview the GoodSentry invitation") from None
+    assert not preview["acceptInvite"] and preview["orgUser"]["id"] == recipient["id"]
+    print("Returning GlitchTip read and previewed the same pending invitation for the unregistered address.")
 
 
 def update_reference_assignment(state, issue, assigned_to, expected=200):

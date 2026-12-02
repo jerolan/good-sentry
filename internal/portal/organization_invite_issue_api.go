@@ -227,26 +227,38 @@ func (p *portal) createPendingOrganizationInvite(ctx context.Context, tx pgx.Tx,
 		}
 	}
 
+	if p.allowSignup {
+		if err := lockSignupEmail(ctx, tx, email); err != nil {
+			return nil, err
+		}
+	}
+	// Accepting a pending invite holds the recipient account until the membership is attached.
 	var recipientID int64
-	// Accepting a pending invite holds a shared lock on this account until its membership is attached.
-	// The recipient lock serializes issuance with that acceptance and with any other invite for this account.
+	var accountEmail string
+	var active bool
 	err = tx.QueryRow(ctx, `
-SELECT id, email FROM users_user WHERE email COLLATE case_insensitive = $1 AND is_active FOR NO KEY UPDATE`,
-		email).Scan(&recipientID, &email)
-	if errors.Is(err, pgx.ErrNoRows) {
+SELECT id, email, is_active FROM users_user WHERE email COLLATE case_insensitive = $1 FOR NO KEY UPDATE`,
+		email).Scan(&recipientID, &accountEmail, &active)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		if !p.allowSignup {
+			return nil, &organizationMemberWriteError{http.StatusForbidden, "Only existing users may be invited"}
+		}
+	case err != nil:
+		return nil, err
+	case !active:
 		return nil, &organizationMemberWriteError{http.StatusForbidden, "Only existing users may be invited"}
-	}
-	if err != nil {
-		return nil, err
-	}
-	var joined bool
-	if err := tx.QueryRow(ctx, `
+	default:
+		email = accountEmail
+		var joined bool
+		if err := tx.QueryRow(ctx, `
 SELECT EXISTS (SELECT 1 FROM organizations_ext_organizationuser WHERE organization_id = $1 AND user_id = $2)`,
-		organizationID, recipientID).Scan(&joined); err != nil {
-		return nil, err
-	}
-	if joined {
-		return nil, &organizationMemberWriteError{http.StatusConflict, "The user " + email + " is already a member"}
+			organizationID, recipientID).Scan(&joined); err != nil {
+			return nil, err
+		}
+		if joined {
+			return nil, &organizationMemberWriteError{http.StatusConflict, "The user " + email + " is already a member"}
+		}
 	}
 	if !p.inviteAttempts.allow(inviterID, time.Now()) {
 		return nil, &organizationMemberWriteError{http.StatusTooManyRequests, "Try inviting again shortly."}
