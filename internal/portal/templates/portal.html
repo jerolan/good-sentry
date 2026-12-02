@@ -75,7 +75,7 @@
       <tbody>
         {{range .}}
           <tr>
-            <th scope="row">#{{.Slug}}</th>
+            <th scope="row"><a href="{{.MembersPath}}">#{{.Slug}}</a></th>
             <td>{{.MemberCount}} {{if eq .MemberCount 1}}member{{else}}members{{end}}</td>
             <td>{{len .Projects}} {{if eq (len .Projects) 1}}project{{else}}projects{{end}}</td>
           </tr>
@@ -127,6 +127,59 @@
             {{if .Next}}<a href="{{.Next}}">Next page</a>{{end}}
           </nav>
         {{end}}
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "organization-team-members"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>#{{.TeamSlug}} Members · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/{{.OrganizationSlug}}/settings/teams">Teams</a></p>
+            <h1>#{{.TeamSlug}}</h1>
+            <p>Created <time datetime="{{.Created.Format "2006-01-02"}}">{{.Created.Format "Jan 2, 2006"}}</time></p>
+          </div>
+        </div>
+        <section class="card" aria-labelledby="team-members-heading">
+          <h2 id="team-members-heading">Members</h2>
+          {{if .Members}}
+            <div class="table-wrap">
+              <table aria-label="Team members">
+                <thead>
+                  <tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th></tr>
+                </thead>
+                <tbody>
+                  {{range .Members}}
+                    <tr>
+                      <td><a href="/{{$.OrganizationSlug}}/settings/members/{{.ID}}">{{.Email}}</a></td>
+                      <td>{{.RoleName}}</td>
+                      <td>{{if .Pending}}Invite pending{{else if .IsOwner}}Account owner{{else}}Joined{{end}}</td>
+                    </tr>
+                  {{end}}
+                </tbody>
+              </table>
+            </div>
+          {{else if .Empty}}
+            <p class="empty">No team members</p>
+          {{else}}
+            <p class="empty">No members on this page</p>
+          {{end}}
+          {{if or .Previous .Next}}
+            <nav aria-label="Team member pages">
+              {{if .Previous}}<a href="{{.Previous}}">Previous page</a>{{end}}
+              {{if .Next}}<a href="{{.Next}}">Next page</a>{{end}}
+            </nav>
+          {{end}}
+        </section>
       </main>
     </body>
   </html>

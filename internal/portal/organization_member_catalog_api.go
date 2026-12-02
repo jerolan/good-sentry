@@ -35,12 +35,18 @@ visible_members AS NOT MATERIALIZED (
 )`
 
 const organizationMemberCatalogRowsSQL = `,
+catalog_team AS (
+	SELECT team.id, team.created
+	FROM organization_member_viewer viewer
+	JOIN teams_team team ON team.organization_id = viewer.organization_id
+	WHERE viewer.permitted AND team.slug = $8
+),
 catalog_members AS NOT MATERIALIZED (
 	SELECT member.* FROM visible_members member
 	WHERE $8::text = '' OR EXISTS (
 		SELECT 1 FROM teams_team_members membership
-		JOIN teams_team team ON team.id = membership.team_id AND team.organization_id = member.organization_id
-		WHERE membership.organizationuser_id = member.id AND team.slug = $8
+		WHERE membership.organizationuser_id = member.id
+			AND membership.team_id = (SELECT id FROM catalog_team)
 	)
 )`
 
@@ -68,6 +74,7 @@ type organizationMemberCatalogData struct {
 	scoped           bool
 	organizationName string
 	organizationSlug string
+	teamCreated      *time.Time
 	canInvite        bool
 	hits             int
 	items            []datedCatalogItem
@@ -96,6 +103,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	COALESCE((SELECT organization_name FROM organization_member_viewer WHERE permitted), ''),
 	COALESCE((SELECT organization_slug FROM organization_member_viewer WHERE permitted), ''),
+	(SELECT created FROM catalog_team),
 	EXISTS (SELECT 1 FROM organization_member_viewer WHERE permitted AND role IN (2, 3)),
 	(SELECT count(*) FROM (SELECT 1 FROM catalog_members LIMIT %d) AS counted),
 	COALESCE((
@@ -110,7 +118,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	err := p.db.QueryRow(ctx, query, session.accountID, session.passwordVersion[:],
 		token, glitchTipMemberCatalogScopes, orgID, slug, glitchTipMemberReadScope,
 		team, cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
-	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug, &data.canInvite, &data.hits, &data.items)
+	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug, &data.teamCreated, &data.canInvite, &data.hits, &data.items)
 	return data, err
 }
 

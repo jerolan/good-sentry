@@ -9,6 +9,7 @@ const organizationTeamsPortalPath = "/{organization}/settings/teams"
 
 type organizationTeamRow struct {
 	Slug        string
+	MembersPath string
 	IsMember    bool
 	MemberCount int
 	Projects    []json.RawMessage
@@ -65,6 +66,7 @@ func (p *portal) showOrganizationTeams(w http.ResponseWriter, r *http.Request) {
 			readError(w, r, "decode browser organization team", err)
 			return
 		}
+		team.MembersPath = "/" + data.organizationSlug + "/settings/teams/" + team.Slug + "/members"
 		if team.IsMember {
 			page.Joined = append(page.Joined, team)
 		} else {

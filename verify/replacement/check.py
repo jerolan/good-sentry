@@ -6847,6 +6847,12 @@ def verify_candidate_organization_creation(state):
     browser_team_catalog = f"/{organization['slug']}/settings/teams"
     _, teams_page = owner.request(browser_team_catalog)
     assert "Your teams" in teams_page and "#Replacement-Owner_Team" in teams_page and "1 member" in teams_page
+    team_members_page = browser_team_catalog + "/" + team["slug"] + "/members"
+    assert f'href="{team_members_page}"' in teams_page
+    _, roster = owner.request(team_members_page)
+    assert "Team members" in roster and credentials["email"] in roster
+    assert f'href="{browser_detail}"' in roster and f'href="{browser_team_catalog}"' in roster
+    owner.request(browser_team_catalog + "/missing/members", 404)
     owner.request(team_catalog_path, 409, method="POST", payload={"slug": team["slug"]})
     assert owner.document(team_catalog_path) == [team]
     team_detail_root = f"/api/0/teams/{organization['slug']}/"
