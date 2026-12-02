@@ -3,6 +3,7 @@
 
   for (const removal of document.querySelectorAll("[data-key-removal]")) {
     const keyID = removal.dataset.keyId;
+    const lastKey = removal.dataset.lastKey === "true";
     const dialog = removal.querySelector("dialog");
     if (!/^[1-9][0-9]*$/.test(keyID) || typeof dialog.showModal !== "function") continue;
 
@@ -35,7 +36,7 @@
           credentials: "same-origin",
           headers: {"Content-Type": "application/json"},
           // The server-rendered decimal preserves the whole database ID.
-          body: '{"authenticators":[' + keyID + ']}',
+          body: '{"authenticators":[' + keyID + '],"expect_last_key":' + lastKey + '}',
         });
       } catch {
         // The server may already have applied the removal.

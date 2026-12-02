@@ -1745,13 +1745,16 @@
                       <strong class="profile-mfa-key-name">{{.Name}}</strong>
                       <p class="subtitle">{{if .LastUsed.IsZero}}Not used yet{{else}}Last used <time datetime="{{.LastUsed.Format "2006-01-02"}}">{{.LastUsed.Format "Jan 2, 2006"}}</time>{{end}}</p>
                       {{if $.KeyRemovalScriptIntegrity}}
-                        <div class="mfa-removal" data-key-removal data-key-id="{{.ID}}" hidden>
+                        {{$lastKey := and (not $.AppEnabled) (eq (len $.SecurityKeys) 1)}}
+                        <div class="mfa-removal" data-key-removal data-key-id="{{.ID}}" data-last-key="{{$lastKey}}" hidden>
                           <button type="button" aria-haspopup="dialog" aria-label="Remove {{.Name}}" data-key-removal-open>Remove</button>
                           <dialog class="mfa-removal-dialog" aria-labelledby="key-removal-title-{{.ID}}" aria-describedby="key-removal-description-{{.ID}}">
                             <h3 id="key-removal-title-{{.ID}}">Remove {{.Name}}?</h3>
                             <p id="key-removal-description-{{.ID}}">
                               {{if $.AppEnabled}}
                                 After removing this key, sign in with your authenticator app or another enrolled factor.
+                              {{else if $lastKey}}
+                                After removing this key, sign in with your password. This also removes any backup codes.
                               {{else if and $.BackupCodes $.BackupCodes.Remaining}}
                                 Use another security key or a backup code to sign in after removing this key.
                               {{else}}

@@ -48,6 +48,11 @@ func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Reques
 		writeAuthenticatorError(w, http.StatusBadRequest, "required", "This field is required.", "authenticators")
 		return
 	}
+	var expectedLast *bool
+	if raw := fields["expect_last_key"]; raw != nil && json.Unmarshal(raw, &expectedLast) != nil {
+		writeAuthenticatorError(w, http.StatusBadRequest, "invalid", "Enter a boolean value.", "expect_last_key")
+		return
+	}
 
 	ctx := r.Context()
 	tx, err := p.db.Begin(ctx)
@@ -93,6 +98,10 @@ func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Reques
 	}
 
 	dropBackupCodes := !appEnrolled && len(selected) == keyCount
+	if expectedLast != nil && *expectedLast != dropBackupCodes {
+		writeAuthenticatorError(w, http.StatusConflict, "sign_in_methods_changed", "Your sign-in methods have changed.", "")
+		return
+	}
 
 	active, ok := p.sessions.get(token, time.Now())
 	if !ok || active.browserIdentity != session.browserIdentity {

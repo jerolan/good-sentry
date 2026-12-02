@@ -109,7 +109,7 @@ func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
 		page.SetupScriptIntegrity = portalScriptIntegrity(accountTOTPSetupScript)
 		hashes = append(hashes, page.SetupScriptIntegrity)
 	}
-	if len(page.SecurityKeys) > 1 || (page.AppEnabled && len(page.SecurityKeys) > 0) {
+	if len(page.SecurityKeys) > 0 {
 		page.KeyRemovalScriptIntegrity = portalScriptIntegrity(accountSecurityKeyRemovalScript)
 		hashes = append(hashes, page.KeyRemovalScriptIntegrity)
 	}
