@@ -7568,6 +7568,18 @@ elif phase == "candidate":
     verify_candidate_person_assignment(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
+    if candidate_relay_configured():
+        signup = state["session_fixture"]["candidate_signup"]
+        address = signup["credentials"]["email"]
+        messages = [record for record in captured_candidate_email() if record["recipient"] == address]
+        assert len(messages) == 1, "Expected one signup confirmation in the SMTP fixture"
+        key, = re.findall(re.escape(base) + r'/profile/confirm-email/([^/\s"<>]+)/', messages[0]["message"])
+        verification = session_check.Browser(base).document(
+            session_check.ACCOUNT_API + "/email/verify", headers={"X-Email-Verification-Key": key},
+        )
+        assert verification["data"]["email"] == address
+        assert str(verification["data"]["user"]["id"]) == str(signup["id"])
+        print("GoodSentry delivered a usable signup confirmation to the fixture recipient.")
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)

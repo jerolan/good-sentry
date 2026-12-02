@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -31,7 +32,16 @@ WITH created AS (
 )
 INSERT INTO account_emailaddress (user_id, email, "primary", verified)
 SELECT id, $1, true, false FROM created
-RETURNING user_id`
+RETURNING user_id, id`
+
+type passwordSignup struct {
+	accountID int64
+	addressID int64
+	token     string
+	at        time.Time
+}
+
+var errSignupCapacity = errors.New("signup limit reached")
 
 func (p *portal) signupAccount(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
@@ -68,45 +78,56 @@ func (p *portal) signupAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	registration, err := p.registerPasswordAccount(r, email, password)
+	switch {
+	case errors.Is(err, errSignupCapacity):
+		writeSignupStatus(w, http.StatusTooManyRequests)
+		return
+	case errors.Is(err, pgx.ErrNoRows):
+		writeAccountFieldErrors(w, accountFieldError{"email_taken", "An account already exists with this email address.", "email"})
+		return
+	case err != nil:
+		readError(w, r, "register password account", err)
+		return
+	}
+
+	if err := p.deliverEmailConfirmation(r.Context(), registration.addressID, email); err != nil {
+		slog.WarnContext(r.Context(), "signup confirmation delivery failed")
+	}
+
+	p.clearTOTPSignIn(w, r)
+	p.clearPasskeySignIn(w, r)
+	http.SetCookie(w, p.browserCookie(registration.token, int(browserSessionTTL/time.Second)))
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status": http.StatusOK,
+		"data": map[string]any{
+			"user": map[string]any{
+				"id": registration.accountID, "display": email, "email": email, "has_usable_password": true,
+			},
+			"methods": []map[string]any{{"method": "signup", "at": registration.at.Unix()}},
+		},
+		"meta": map[string]bool{"is_authenticated": true},
+	})
+}
+
+func (p *portal) registerPasswordAccount(r *http.Request, email, password string) (passwordSignup, error) {
 	source, _, _ := net.SplitHostPort(r.RemoteAddr)
 	attempt := sha256.Sum256([]byte("signup\x00" + source + "\x00" + email))
 	select {
 	case p.sessions.workers <- struct{}{}:
 		defer func() { <-p.sessions.workers }()
 	default:
-		writeSignupStatus(w, http.StatusTooManyRequests)
-		return
+		return passwordSignup{}, errSignupCapacity
 	}
+	now := time.Now()
 	if !p.sessions.allowLogin(attempt, now) || !p.sessions.reserveSignupSession(now) {
-		writeSignupStatus(w, http.StatusTooManyRequests)
-		return
+		return passwordSignup{}, errSignupCapacity
 	}
 
-	actor, err := p.sharedAccounts.createPasswordAccount(r.Context(), email, password)
+	actor, addressID, err := p.sharedAccounts.createPasswordAccount(r.Context(), email, password)
 	registeredAt := time.Now()
-	token := p.sessions.finishSignupSession(actor, attempt, prior, registeredAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		writeAccountFieldErrors(w, accountFieldError{"email_taken", "An account already exists with this email address.", "email"})
-		return
-	}
-	if err != nil {
-		readError(w, r, "register password account", err)
-		return
-	}
-
-	p.clearTOTPSignIn(w, r)
-	p.clearPasskeySignIn(w, r)
-	http.SetCookie(w, p.browserCookie(token, int(browserSessionTTL/time.Second)))
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status": http.StatusOK,
-		"data": map[string]any{
-			"user": map[string]any{
-				"id": actor.accountID, "display": email, "email": email, "has_usable_password": true,
-			},
-			"methods": []map[string]any{{"method": "signup", "at": registeredAt.Unix()}},
-		},
-		"meta": map[string]bool{"is_authenticated": true},
-	})
+	token := p.sessions.finishSignupSession(actor, attempt, sessionToken(r), registeredAt)
+	return passwordSignup{accountID: actor.accountID, addressID: addressID, token: token, at: registeredAt}, err
 }
 
 func readAccountSignup(w http.ResponseWriter, r *http.Request) (string, string, []accountFieldError, error) {
@@ -150,16 +171,17 @@ func readAccountSignup(w http.ResponseWriter, r *http.Request) (string, string, 
 	return email, password, issues, nil
 }
 
-func (s *glitchTipV7Store) createPasswordAccount(ctx context.Context, email, password string) (browserIdentity, error) {
+func (s *glitchTipV7Store) createPasswordAccount(ctx context.Context, email, password string) (browserIdentity, int64, error) {
 	hash, err := encodeAccountPassword(password)
 	if err != nil {
-		return browserIdentity{}, err
+		return browserIdentity{}, 0, err
 	}
-	var id int64
-	if err := s.db.QueryRow(ctx, createPasswordAccountSQL, email, hash).Scan(&id); err != nil {
-		return browserIdentity{}, err
+	var id, addressID int64
+	if err := s.db.QueryRow(ctx, createPasswordAccountSQL, email, hash).Scan(&id, &addressID); err != nil {
+		return browserIdentity{}, 0, err
 	}
-	return browserIdentity{accountID: id, passwordVersion: sha256.Sum256([]byte(hash))}, nil
+	actor := browserIdentity{accountID: id, passwordVersion: sha256.Sum256([]byte(hash))}
+	return actor, addressID, nil
 }
 
 func (s *sessionRegistry) reserveSignupSession(now time.Time) bool {
