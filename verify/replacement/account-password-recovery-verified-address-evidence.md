@@ -1,0 +1,9 @@
+# Recover an account through a verified alternate address
+
+Pinned GlitchTip v7.0.0 sent recovery mail to a verified secondary address, to a verified address promoted to primary, and to the former primary while it stayed verified. Each request returned HTTP 200 without starting a session. The link preview identified the same user and reported the current primary in its email field and the canonical address as display. [Pinned recovery API](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/api/allauth-schema.d.ts#L463)
+
+The baseline redeemed an incoming link GlitchTip delivered to a verified secondary address but sent no outgoing link to the corresponding verified recipient. The candidate uses the persisted verified recipient for SMTP and binds the link to the canonical account. The preview reads the current primary after validating the link. GoodSentry requires the destination address to be verified before sending any reset link.
+
+The focused candidate image was sha256:20be67ac0f6fd044cb3cd1eb1c0fe83c63203e435276301432fc16be0fa5dee2. GoodSentry redeemed a pinned link sent to a verified secondary address. It then mailed links to separate verified secondary and promoted-primary recipients as well as the still-verified former primary. The preview and profile looked up the same account without changing its address selections. A pending address got a generic response with no mail. Returning GlitchTip redeemed both candidate-issued links and signed in to the original owners over the same PostgreSQL container and public URL.
+
+Go tests, Go vet, and independent review passed. Full CI additionally submits a recovery request for a promoted verified primary and checks the authorized preview, redemption and owner identity on the unchanged PostgreSQL, public URL and SDK DSN.

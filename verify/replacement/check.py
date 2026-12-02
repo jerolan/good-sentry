@@ -6134,13 +6134,23 @@ def reference_mail_key_since(started, pattern):
     raise AssertionError("The pinned console mail did not deliver one account link")
 
 
-def seed_verified_recovery_owner(address):
+def seed_verified_recovery_owner(address, *, promoted_address=None):
+    path = "/api/0/users/me/emails/"
+    verification = session_check.ACCOUNT_API + "/email/verify"
     started = datetime.now(timezone.utc).isoformat()
     owner, credentials = session_check.reference_signup(base, address)
     confirmation = reference_email_confirmation_key_since(started)
-    owner.request(session_check.ACCOUNT_API + "/email/verify", 200, method="POST", payload={"key": confirmation})
-    assert owner.document("/api/0/users/me/emails/") == [{"email": address, "isPrimary": True, "isVerified": True}]
-    return {"credentials": credentials, "id": owner.document("/api/0/users/me/")["id"]}
+    owner.request(verification, 200, method="POST", payload={"key": confirmation})
+    assert owner.document(path) == [{"email": address, "isPrimary": True, "isVerified": True}]
+    if promoted_address:
+        confirmation = delivered_account_email_key(owner, promoted_address)
+        owner.request(verification, 200, method="POST", payload={"key": confirmation})
+        owner.request(path, 200, method="PUT", payload={"email": promoted_address})
+        assert {row["email"]: row["isPrimary"] for row in owner.document(path)} == {
+            address: False, promoted_address: True,
+        }
+    return {"credentials": credentials, "id": owner.document("/api/0/users/me/")["id"],
+            "delivery_address": promoted_address or address}
 
 
 def seed_password_recovery():
@@ -6154,6 +6164,9 @@ def seed_password_recovery():
     actor["key"] = key
     actor["delivery"] = seed_verified_recovery_owner("replacement-reset-delivery@example.com")
     actor["browser_delivery"] = seed_verified_recovery_owner("replacement-browser-reset-delivery@example.com")
+    actor["promoted_delivery"] = seed_verified_recovery_owner(
+        "replacement-promoted-reset-owner@example.com", promoted_address="replacement-promoted-reset-delivery@example.com",
+    )
     return actor
 
 
@@ -6180,7 +6193,7 @@ def verify_candidate_password_recovery(state):
 
 
 def verify_candidate_recovery_delivery(fixture, *, browser_form=False):
-    address = fixture["credentials"]["email"]
+    address = fixture["delivery_address"]
     browser = session_check.Browser(base)
     if browser_form:
         path = "/reset-password"
@@ -6202,6 +6215,10 @@ def verify_candidate_recovery_delivery(fixture, *, browser_form=False):
         assert len(messages) == 1, "Expected one recovery message in the local SMTP fixture"
         key, = re.findall(re.escape(base) + r'/reset-password/set-new-password/([^/\s"<>?#]+)', messages[0]["message"])
         fixture["key"] = unquote(key)
+        headers = {"X-Password-Reset-Key": fixture["key"]}
+        preview = browser.document(session_check.ACCOUNT_API + "/password/reset", headers=headers)["data"]["user"]
+        assert str(preview["id"]) == fixture["id"]
+        assert preview["email"] == address and preview["display"] == fixture["credentials"]["email"]
         print("GoodSentry sent a reset link to the local verified recovery recipient.")
 
 
@@ -6216,14 +6233,16 @@ def verify_reference_password_recovery(state):
     account = owner.document("/api/0/users/me/")
     assert account["id"] == fixture["id"] and account["email"] == fixture["credentials"]["email"]
     print("GlitchTip accepted the new password and rejected the consumed reset link for the same account.")
-    for delivery in (fixture["delivery"], fixture["browser_delivery"]):
+    for delivery in (fixture["delivery"], fixture["browser_delivery"], fixture["promoted_delivery"]):
         if "key" not in delivery:
             continue
         recipient = session_check.Browser(base)
         recipient.request(session_check.SESSION_API, 401)
         reset = session_check.ACCOUNT_API + "/password/reset"
         preview = recipient.document(reset, headers={"X-Password-Reset-Key": delivery["key"]})
-        assert str(preview["data"]["user"]["id"]) == delivery["id"]
+        user = preview["data"]["user"]
+        assert str(user["id"]) == delivery["id"]
+        assert user["email"] == delivery["delivery_address"] and user["display"] == delivery["credentials"]["email"]
         password = token_urlsafe(24)
         recipient.request(reset, 401, method="POST", payload={"key": delivery["key"], "password": password})
         login = session_check.ACCOUNT_API + "/login"
@@ -7739,6 +7758,7 @@ elif phase == "candidate":
     verify_candidate_password_recovery(state)
     verify_candidate_recovery_delivery(state["password_recovery"]["delivery"])
     verify_candidate_recovery_delivery(state["password_recovery"]["browser_delivery"], browser_form=True)
+    verify_candidate_recovery_delivery(state["password_recovery"]["promoted_delivery"])
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)

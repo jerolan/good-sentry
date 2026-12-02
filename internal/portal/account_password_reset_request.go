@@ -21,10 +21,9 @@ const (
 )
 
 const passwordResetRecipientSQL = `
-SELECT u.id, u.email, u.password, u.last_login
+SELECT u.id, u.email, u.password, u.last_login, e.email
 FROM users_user u JOIN account_emailaddress e ON e.user_id = u.id
-WHERE u.is_active AND e.verified AND e."primary"
-	AND e.email COLLATE case_insensitive = $1 AND u.email = e.email`
+WHERE u.is_active AND e.verified AND e.email COLLATE case_insensitive = $1`
 
 const knownRecoveryAddressSQL = `
 SELECT EXISTS (SELECT 1 FROM users_user u WHERE u.is_active AND u.email = $1)
@@ -118,7 +117,11 @@ func (p *portal) deliverPasswordRecovery(ctx context.Context, email string) erro
 	if p.accountEmailSMTP == nil || p.passwordResetKey == nil {
 		return nil
 	}
-	account, err := readPasswordResetAccount(p.db.QueryRow(ctx, passwordResetRecipientSQL, email))
+	var account passwordResetAccount
+	var recipient string
+	err := p.db.QueryRow(ctx, passwordResetRecipientSQL, email).Scan(
+		&account.id, &account.email, &account.password, &account.lastLogin, &recipient,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var known bool
 		if err := p.db.QueryRow(ctx, knownRecoveryAddressSQL, email).Scan(&known); err != nil {
@@ -139,6 +142,6 @@ func (p *portal) deliverPasswordRecovery(ctx context.Context, email string) erro
 	link := p.publicURL
 	link.Path = accountPasswordResetPortalPath + "/" + p.newPasswordResetKey(account, time.Now())
 	link.RawPath = ""
-	return p.accountEmailSMTP.sendMessage(ctx, account.email, "Reset your GoodSentry password",
+	return p.accountEmailSMTP.sendMessage(ctx, recipient, "Reset your GoodSentry password",
 		"Use this link to set a new password:\r\n\r\n"+link.String()+"\r\n")
 }

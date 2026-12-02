@@ -27,6 +27,12 @@ var (
 	errPasswordResetCapacity = errors.New("password recovery capacity exhausted")
 )
 
+const passwordResetPrimaryEmailSQL = `
+SELECT COALESCE((
+	SELECT email FROM account_emailaddress WHERE user_id = $1 AND "primary"
+	ORDER BY id LIMIT 1
+), $2)`
+
 const passwordResetAccountSQL = `
 SELECT id, email, password, last_login FROM users_user WHERE id = $1 AND is_active`
 
@@ -129,10 +135,15 @@ func (p *portal) inspectPasswordReset(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		readError(w, r, "inspect password recovery", err)
 	default:
+		var primaryEmail string
+		if err := p.db.QueryRow(r.Context(), passwordResetPrimaryEmailSQL, account.id, account.email).Scan(&primaryEmail); err != nil {
+			readError(w, r, "load password recovery primary address", err)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status": http.StatusOK,
 			"data": map[string]any{"user": map[string]any{
-				"id": account.id, "email": account.email, "display": account.email,
+				"id": account.id, "email": primaryEmail, "display": account.email,
 				"has_usable_password": !strings.HasPrefix(account.password, "!"),
 			}},
 		})
