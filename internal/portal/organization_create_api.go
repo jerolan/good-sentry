@@ -24,6 +24,11 @@ var (
 	errOrganizationCreateClosed = errors.New("organization creation is not open")
 )
 
+type createdOrganization struct {
+	slug     string
+	document json.RawMessage
+}
+
 var organizationOwnerAccess = append(append([]string{}, glitchTipAccountTokenScopes...), "org:integrations")
 
 const organizationCreateActorSQL = organizationAPICredentialSQL + `
@@ -54,7 +59,7 @@ owner AS (
 	SELECT organization_id, id FROM member
 	RETURNING organization_id
 )
-SELECT ` + organizationCatalogDocumentSQL + ` || jsonb_build_object(
+SELECT o.slug, ` + organizationCatalogDocumentSQL + ` || jsonb_build_object(
 	'openMembership', o.open_membership, 'projects', '[]'::jsonb, 'teams', '[]'::jsonb,
 	'access', to_jsonb($4::text[])
 )
@@ -70,32 +75,10 @@ func (p *portal) createOrganizationAPI(w http.ResponseWriter, r *http.Request) {
 
 	var name *string
 	fields := readGlitchTipAPIFields(w, r, 16<<10)
-	valid := json.Unmarshal(fields["name"], &name) == nil && name != nil &&
-		validGlitchTipAPIText(*name, organizationNameLimit)
-	var document json.RawMessage
-	err := pgx.BeginFunc(r.Context(), p.db, func(tx pgx.Tx) error {
-		var actor int64
-		var scoped, superuser bool
-		if err := tx.QueryRow(r.Context(), organizationCreateActorSQL,
-			session.accountID, session.passwordVersion[:], token, glitchTipOrganizationCreateScopes).
-			Scan(&actor, &scoped, &superuser); err != nil {
-			return err
-		}
-		if !valid {
-			return errOrganizationCreateName
-		}
-		if !scoped {
-			return errOrganizationCreateScope
-		}
-		if !p.allowOrgCreate {
-			if err := checkOrganizationBootstrap(r.Context(), tx, superuser); err != nil {
-				return err
-			}
-		}
-		created, err := insertOrganizationWithOwner(r.Context(), tx, actor, *name)
-		document = created
-		return err
-	})
+	if json.Unmarshal(fields["name"], &name) != nil {
+		name = nil
+	}
+	created, err := p.createOrganization(r.Context(), session, token, name)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
@@ -110,8 +93,36 @@ func (p *portal) createOrganizationAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
 	default:
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(document)
+		_ = json.NewEncoder(w).Encode(created.document)
 	}
+}
+
+func (p *portal) createOrganization(ctx context.Context, session browserSession, token string, name *string) (createdOrganization, error) {
+	var organization createdOrganization
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		var actor int64
+		var scoped, superuser bool
+		if err := tx.QueryRow(ctx, organizationCreateActorSQL,
+			session.accountID, session.passwordVersion[:], token, glitchTipOrganizationCreateScopes).
+			Scan(&actor, &scoped, &superuser); err != nil {
+			return err
+		}
+		if name == nil || !validGlitchTipAPIText(*name, organizationNameLimit) {
+			return errOrganizationCreateName
+		}
+		if !scoped {
+			return errOrganizationCreateScope
+		}
+		if !p.allowOrgCreate {
+			if err := checkOrganizationBootstrap(ctx, tx, superuser); err != nil {
+				return err
+			}
+		}
+		created, err := insertOrganizationWithOwner(ctx, tx, actor, *name)
+		organization = created
+		return err
+	})
+	return organization, err
 }
 
 func checkOrganizationBootstrap(ctx context.Context, tx pgx.Tx, superuser bool) error {
@@ -132,20 +143,20 @@ func checkOrganizationBootstrap(ctx context.Context, tx pgx.Tx, superuser bool) 
 	return nil
 }
 
-func insertOrganizationWithOwner(ctx context.Context, tx pgx.Tx, actor int64, name string) (json.RawMessage, error) {
+func insertOrganizationWithOwner(ctx context.Context, tx pgx.Tx, actor int64, name string) (createdOrganization, error) {
 	base := organizationSlugFromName(name)
 	slug := base
 	for suffixLength := 2; suffixLength < organizationNameLimit; suffixLength++ {
-		var document json.RawMessage
+		var organization createdOrganization
 		err := tx.QueryRow(ctx, insertOrganizationWithOwnerSQL, name, slug, actor, organizationOwnerAccess).
-			Scan(&document)
+			Scan(&organization.slug, &organization.document)
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return document, err
+			return organization, err
 		}
 		suffix := "-" + hex.EncodeToString(randomBytes((suffixLength + 1) / 2))[:suffixLength]
 		slug = strings.TrimRight(base[:min(len(base), organizationNameLimit-len(suffix))], "-") + suffix
 	}
-	return nil, errors.New("could not assign an organization slug")
+	return createdOrganization{}, errors.New("could not assign an organization slug")
 }
 
 func organizationSlugFromName(name string) string {

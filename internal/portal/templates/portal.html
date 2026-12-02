@@ -16,6 +16,7 @@
           {{if .BackupCodeUsed}}<p role="status">The backup code was used. Sign in with another code or your authenticator app.</p>{{end}}
           <form action="/login" method="post" class="signin-form">
             {{if .ResumeEmailConfirmation}}<input type="hidden" name="resume_email_confirmation" value="yes">{{end}}
+            {{if .ResumeOrganizationCreation}}<input type="hidden" name="continue" value="organization-creation">{{end}}
             <label for="identity">Email or operator name</label>
             <input id="identity" name="identity" type="text" autocomplete="username" required maxlength="254">
             <label for="password">Password</label>
@@ -45,6 +46,36 @@
             <input type="hidden" name="key" value="{{.Key}}">
             <button type="submit">Confirm email address</button>
           </form>
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "organization-create"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>New organization · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="signin-page">
+        <section class="card signin-card" aria-labelledby="organization-create-heading">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <h1 id="organization-create-heading">New organization</h1>
+          {{if .CanCreate}}
+            {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+            <form method="post" action="/organizations/new" class="signin-form">
+              <label for="organization-name">Organization name</label>
+              <input id="organization-name" name="name" value="{{.Name}}" required maxlength="200" autofocus>
+              <button type="submit">Create organization</button>
+            </form>
+          {{else}}
+            <p>Organization creation is closed. Ask an administrator for an invitation.</p>
+          {{end}}
+          <a href="/">Back to projects</a>
         </section>
       </main>
     </body>
@@ -89,10 +120,27 @@
           <main class="content">
             <div class="page-heading">
               <div>
-                <h1>Projects</h1>
-                <p class="subtitle">Monitor application errors across your projects.</p>
+                <h1>{{if .ActiveOrganization}}{{.ActiveOrganization.Name}}{{else}}Projects{{end}}</h1>
+                {{if not .ActiveOrganization}}<p class="subtitle">Monitor application errors across your projects.</p>{{end}}
               </div>
             </div>
+            {{if .SharedAccount}}
+            <section class="card" aria-labelledby="organizations-heading">
+              <div class="card-heading">
+                <h2 id="organizations-heading">Organizations</h2>
+                <a href="/organizations/new">New organization</a>
+              </div>
+              {{if .Organizations}}
+                <ul class="item-list">
+                  {{range .Organizations}}
+                    <li><a class="item-link" href="/?organization={{.Slug | urlquery}}"{{if and $.ActiveOrganization (eq $.ActiveOrganization.Slug .Slug)}} aria-current="page"{{end}}>{{.Name}}</a></li>
+                  {{end}}
+                </ul>
+              {{else}}
+                <p class="empty">No organizations yet</p>
+              {{end}}
+            </section>
+            {{end}}
             {{if .Organizations}}
             <section class="card create-card" aria-labelledby="lookup-heading">
               <h2 id="lookup-heading">Find an issue by ID</h2>

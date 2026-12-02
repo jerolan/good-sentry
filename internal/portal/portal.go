@@ -14,6 +14,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -202,6 +203,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET /api/0/organizations/{organization}/projects/{$}", p.projectCatalogAPI)
 		mux.HandleFunc("GET /api/0/organizations/{$}", p.organizationCatalogAPI)
 		mux.Handle("POST /api/0/organizations/{$}", crossOrigin.Handler(http.HandlerFunc(p.createOrganizationAPI)))
+		mux.HandleFunc("GET "+organizationCreatePortalPath, p.showOrganizationCreate)
+		mux.Handle("POST "+organizationCreatePortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitOrganizationCreate)))
 		mux.HandleFunc("GET /api/0/projects/{$}", p.projectCatalogAPI)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
 		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
@@ -361,32 +364,52 @@ func (p *portal) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
-	projects, err := p.projects(r.Context())
+	organizations, err := p.issueOrganizations(r.Context())
+	if err != nil {
+		readError(w, r, "list issue organizations", err)
+		return
+	}
+	sharedAccount := currentAccountID(r.Context()) > 0
+	var selected *issueOrganization
+	if query := r.URL.Query(); sharedAccount && query.Has("organization") {
+		slug := query.Get("organization")
+		index := slices.IndexFunc(organizations, func(organization issueOrganization) bool {
+			return organization.Slug == slug
+		})
+		if index < 0 {
+			http.NotFound(w, r)
+			return
+		}
+		selected = &organizations[index]
+	}
+
+	var projects []project
+	if selected != nil {
+		projects, err = p.sharedAccounts.projectsForOrganization(r.Context(), &selected.Slug)
+	} else {
+		projects, err = p.projects(r.Context())
+	}
 	if err != nil {
 		readError(w, r, "list projects", err)
 		return
 	}
 	var teams []projectTeam
-	if p.projectManager != nil && currentAccountID(r.Context()) == 0 {
+	if p.projectManager != nil && !sharedAccount {
 		teams, err = p.projectManager.projectTeams(r.Context())
 		if err != nil {
 			readError(w, r, "list teams", err)
 			return
 		}
 	}
-	organizations, err := p.issueOrganizations(r.Context())
-	if err != nil {
-		readError(w, r, "list issue organizations", err)
-		return
-	}
 	_, signedIn := currentBrowserSession(r.Context())
 	render(w, "projects", struct {
-		Projects      []project
-		Teams         []projectTeam
-		Organizations []issueOrganization
-		SignedIn      bool
-		SharedAccount bool
-	}{projects, teams, organizations, signedIn, currentAccountID(r.Context()) > 0})
+		Projects           []project
+		Teams              []projectTeam
+		Organizations      []issueOrganization
+		ActiveOrganization *issueOrganization
+		SignedIn           bool
+		SharedAccount      bool
+	}{projects, teams, organizations, selected, signedIn, sharedAccount})
 }
 
 func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {

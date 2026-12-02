@@ -62,13 +62,18 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 }
 
 func (s *glitchTipV7Store) projects(ctx context.Context) ([]project, error) {
+	return s.projectsForOrganization(ctx, nil)
+}
+
+func (s *glitchTipV7Store) projectsForOrganization(ctx context.Context, slug *string) ([]project, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT p.id, p.name FROM projects_project p
 		JOIN organizations_ext_organization o ON o.id = p.organization_id
-		WHERE NOT p.is_deleted AND NOT o.is_deleted AND ($1::bigint = 0 OR EXISTS (
+		WHERE NOT p.is_deleted AND NOT o.is_deleted AND ($2::text IS NULL OR o.slug = $2)
+		AND ($1::bigint = 0 OR EXISTS (
 			SELECT 1 FROM organizations_ext_organizationuser m
 			WHERE m.organization_id = o.id AND m.user_id = $1
-		)) ORDER BY p.id`, currentAccountID(ctx))
+		)) ORDER BY p.id`, currentAccountID(ctx), slug)
 	if err != nil {
 		return nil, err
 	}

@@ -397,13 +397,15 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render(w, "signin", struct {
-		ResumeEmailConfirmation bool
-		PasswordChanged         bool
-		BackupCodeUsed          bool
+		ResumeEmailConfirmation    bool
+		ResumeOrganizationCreation bool
+		PasswordChanged            bool
+		BackupCodeUsed             bool
 	}{
-		ResumeEmailConfirmation: p.sharedAccounts != nil && r.URL.Query().Get("continue") == "email-confirmation",
-		PasswordChanged:         p.sharedAccounts != nil && r.URL.Query().Get("password") == "changed",
-		BackupCodeUsed:          p.sharedAccounts != nil && r.URL.Query().Get("backup") == "used",
+		ResumeEmailConfirmation:    p.sharedAccounts != nil && r.URL.Query().Get("continue") == "email-confirmation",
+		ResumeOrganizationCreation: p.sharedAccounts != nil && r.URL.Query().Get("continue") == organizationCreateContinuation,
+		PasswordChanged:            p.sharedAccounts != nil && r.URL.Query().Get("password") == "changed",
+		BackupCodeUsed:             p.sharedAccounts != nil && r.URL.Query().Get("backup") == "used",
 	})
 }
 
@@ -471,6 +473,8 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 	destination := "/"
 	if p.sharedAccounts != nil && r.PostForm.Get("resume_email_confirmation") == "yes" {
 		destination = accountProfileEmailConfirmationPath
+	} else if p.sharedAccounts != nil && r.PostForm.Get("continue") == organizationCreateContinuation {
+		destination = organizationCreatePortalPath
 	}
 	var actor browserAccountLogin
 	if p.sharedAccounts != nil {

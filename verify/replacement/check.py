@@ -6455,6 +6455,7 @@ def verify_candidate_organization_creation(state):
     credentials = {"email": "candidate-new-organization-owner@example.com", "password": token_urlsafe(24)}
     owner.document(session_check.ACCOUNT_API + "/signup", method="POST", payload=credentials)
     assert owner.document(session_check.ORGANIZATIONS) == []
+    owner.request(session_check.ORGANIZATIONS, 422, method="POST", payload={"name": 1})
     organization = owner.document(session_check.ORGANIZATIONS, 201, method="POST",
                                   payload={"name": "Replacement Owner Organization"})
     assert organization["slug"] == "replacement-owner-organization"
@@ -6463,6 +6464,10 @@ def verify_candidate_organization_creation(state):
     brief = {field: value for field, value in organization.items()
              if field not in {"access", "openMembership", "projects", "teams"}}
     assert owner.document(session_check.ORGANIZATIONS) == [brief]
+    _, form = owner.request("/organizations/new")
+    assert 'id="organization-name"' in form and "Create organization" in form
+    _, selected = owner.request("/?organization=" + organization["slug"])
+    assert "<h1>Replacement Owner Organization</h1>" in selected and "No projects yet" in selected
     state["organization_creation"] = {"credentials": credentials, "organization": organization}
     print("GoodSentry created an isolated organization for a newly registered owner.")
 
