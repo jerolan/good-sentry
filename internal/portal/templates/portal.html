@@ -185,7 +185,7 @@
     <body>
       <main class="content">
         {{template "organization-team-heading" .}}
-        {{if .CanAddProject}}
+        {{if .CanEditProjects}}
           <section class="card" aria-labelledby="team-add-project-heading">
             <h2 id="team-add-project-heading">Add project</h2>
             {{if .AvailableProjects}}
@@ -208,13 +208,16 @@
             <div class="table-wrap">
               <table aria-label="Team projects">
                 <thead>
-                  <tr><th scope="col">Project</th><th scope="col">Platform</th></tr>
+                  <tr><th scope="col">Project</th><th scope="col">Platform</th>{{if .CanEditProjects}}<th scope="col">Actions</th>{{end}}</tr>
                 </thead>
                 <tbody>
                   {{range .Projects}}
                     <tr>
                       <th scope="row"><a href="/projects/{{.ID}}">{{.Name}}</a></th>
                       <td>{{.Platform}}</td>
+                      {{if $.CanEditProjects}}
+                        <td><a href="/{{$.OrganizationSlug}}/settings/teams/{{$.TeamSlug}}/projects/{{.ID}}/remove" aria-label="Remove {{.Name}}">Remove</a></td>
+                      {{end}}
                     </tr>
                   {{end}}
                 </tbody>
@@ -223,6 +226,32 @@
           {{else}}
             <p class="empty">No team projects</p>
           {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "organization-team-project-remove"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Remove project from #{{.TeamSlug}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <section class="card" aria-labelledby="team-remove-project-heading">
+          <h1 id="team-remove-project-heading">Remove {{.Project.Name}} from #{{.TeamSlug}}?</h1>
+          <p id="team-remove-project-effect">The team stops receiving this project's team alerts. The project and its key stay active.</p>
+          <form method="post" action="{{.Projects}}/{{.Project.ID}}/remove" aria-labelledby="team-remove-project-heading" aria-describedby="team-remove-project-effect">
+            <input type="hidden" name="team_id" value="{{.TeamID}}">
+            <div class="form-row project-settings-actions">
+              <a href="{{.Projects}}">Cancel</a>
+              <button type="submit">Remove</button>
+            </div>
+          </form>
         </section>
       </main>
     </body>

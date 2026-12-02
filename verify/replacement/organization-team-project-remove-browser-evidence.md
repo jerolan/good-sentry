@@ -1,0 +1,9 @@
+# Confirm removal of a project from Team Projects
+
+Pinned GlitchTip v7.0.0 Chromium hid Remove for a regular Member. The Owner canceled without sending DELETE, then confirmed a single removal with HTTP 200. The project disappeared from the selected team after reload. Its other team and original key and DSN remained. [Pinned Team Projects removal](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/teams/team-projects/team-projects.component.ts#L92)
+
+GoodSentry baseline `e89a0845` loaded the scoped project and its original key and existing team link. The Team Projects view lacked a Remove control. The new page names the team and project and opens a read-only confirmation. The POST uses current `org:write` through Manager or Owner membership and matches the confirmed team ID, URL project ID, and active same-organization relation. A repeated removal returns 404.
+
+Focused Chromium candidate sha256:f048598b3ad114c3c345cf4a291fb81fd978ed0ff627e8d8b2a4f3c1ae2e06be canceled by keyboard, checked HEAD, rejected a foreign project and cross-origin request, rejected a demoted Manager and a stale ID after real slug reuse, then confirmed the last link. The project became eligible for the picker again, its key and DSN stayed active, and the team showed its empty state. GoodSentry accepted a new SDK event using the retained DSN. Returning GlitchTip read the old event and the GoodSentry event alongside both applied removals on the same PostgreSQL container and public URL. The focused Add regression used sha256:d79c9ec8ade23aa8fc37c92e7dcd57eb86b4ddddbb9bab5124975dbf490e4193.
+
+Exact CI also replays the project-side unlink and the existing REST operation. All writes and SDK packets in this verification used disposable local fixtures.

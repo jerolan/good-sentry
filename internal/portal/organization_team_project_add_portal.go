@@ -17,22 +17,29 @@ SELECT COALESCE((
 ), '[]'::jsonb)
 `
 
-const organizationTeamAddProjectSQL = organizationScopedViewerSQL + `,
+const organizationTeamProjectTargetSQL = organizationScopedViewerSQL + `,
 team_target AS (
 	SELECT t.id AS team_id, p.id AS project_id
 	FROM organization_scope scope
 	JOIN organizations_ext_organizationuser actor ON actor.id = scope.viewer_member_id
-	JOIN teams_team t ON t.organization_id = scope.id AND t.slug = $7
+	JOIN teams_team t ON t.organization_id = scope.id AND t.slug = $7 AND ($10::bigint = 0 OR t.id = $10)
 	JOIN projects_project p ON p.organization_id = scope.id AND p.id = $9 AND NOT p.is_deleted
 	WHERE scope.viewer_allowed AND COALESCE(($8::bigint[])[actor.role + 1], 0) & $4::bigint <> 0
 	FOR SHARE OF actor, t, p
-),
-` + glitchTipProjectTeamAttachChangeSQL + `
+)
+`
+
+const organizationTeamProjectResultSQL = `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM organization_scope),
 	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	COALESCE((SELECT slug FROM organization_scope WHERE viewer_allowed), ''),
-	EXISTS (SELECT 1 FROM team_target)
 `
+
+const organizationTeamAddProjectSQL = organizationTeamProjectTargetSQL + ",\n" + glitchTipProjectTeamAttachChangeSQL +
+	organizationTeamProjectResultSQL + "EXISTS (SELECT 1 FROM team_target)"
+
+const organizationTeamRemoveProjectSQL = organizationTeamProjectTargetSQL + ",\n" + glitchTipProjectTeamDetachChangeSQL +
+	organizationTeamProjectResultSQL + "EXISTS (SELECT 1 FROM detached)"
 
 func canEditOrganizationTeamProjects(role int) bool {
 	scopes := organizationDetailScopeByRole
@@ -62,20 +69,26 @@ func (p *portal) addOrganizationTeamProject(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Choose a project.", http.StatusBadRequest)
 		return
 	}
+	p.writeOrganizationTeamProject(w, r, session, orgID, orgSlug, team, projectID, 0, organizationTeamAddProjectSQL)
+}
+
+func (p *portal) writeOrganizationTeamProject(w http.ResponseWriter, r *http.Request, session browserSession,
+	orgID int, orgSlug, team string, projectID, teamID int64, query string,
+) {
 	var authenticated, member, permitted, found bool
 	var canonicalOrganization string
-	err := p.db.QueryRow(r.Context(), organizationTeamAddProjectSQL, session.accountID, session.passwordVersion[:],
-		"", glitchTipOrganizationWriteScope, orgID, orgSlug, team, organizationDetailScopeByRole[:], projectID,
+	err := p.db.QueryRow(r.Context(), query, session.accountID, session.passwordVersion[:],
+		"", glitchTipOrganizationWriteScope, orgID, orgSlug, team, organizationDetailScopeByRole[:], projectID, teamID,
 	).Scan(&authenticated, &member, &permitted, &canonicalOrganization, &found)
 	switch {
 	case err != nil:
-		readError(w, r, "add project from team Projects", err)
+		readError(w, r, "change project link from team Projects", err)
 	case !authenticated:
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 	case !member:
 		http.NotFound(w, r)
 	case !permitted:
-		http.Error(w, "Managers and owners can add projects to this team.", http.StatusForbidden)
+		http.Error(w, "Managers and owners can change projects on this team.", http.StatusForbidden)
 	case !found:
 		http.NotFound(w, r)
 	default:

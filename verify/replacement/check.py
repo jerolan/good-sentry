@@ -2351,6 +2351,73 @@ def verify_team_projects_browser_add_on_return(state):
     print("Returning GlitchTip read the two project attachments and original project DSNs.")
 
 
+def seed_team_projects_browser_remove(state):
+    org = state["org"]
+    team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "remove-project-target"}))
+    fixture = {"team": team}
+    for label in ("reference", "candidate"):
+        project = json.loads(request(f"/api/0/teams/{org}/{team['slug']}/projects/", 201, payload={
+            "name": f"Team Project Unlink {label.title()}", "platform": "go",
+        }))
+        path = f"/api/0/projects/{org}/{project['slug']}/"
+        key, = json.loads(request(path + "keys/"))
+        project["dsn"] = key["dsn"]["public"]
+        event = send_exception(project)
+        issue = grouping_reference_event(state, project, event)
+        fixture[label] = {"project": project, "path": path, "key": key, "event": event, "issue": issue}
+    chosen = fixture["reference"]
+    result = json.loads(request(chosen["path"] + f"teams/{team['slug']}/", method="DELETE", payload={}))
+    assert result["teams"] == []
+    state["team_projects_browser_remove"] = fixture
+    print("GlitchTip removed the reference project's last team link and retained its historical event and DSN.")
+
+
+def verify_candidate_team_projects_browser_remove(state):
+    fixture = state["team_projects_browser_remove"]
+    candidate = fixture["candidate"]
+    team = fixture["team"]
+    project = candidate["project"]
+    path = f"/{state['org']}/settings/teams/{team['slug']}/projects"
+    review = path + f"/{project['id']}/remove"
+    browser = sign_in_for_account_token_catalog({"credentials": {
+        "email": "reference@example.com", "password": (run / "admin-password").read_text().strip(),
+    }}, "candidate")
+    headers = release_bearer(state["token"])
+    _, fresh = browser.request(path)
+    assert f'href="{review}"' in fresh
+    _, confirmation = browser.request(review)
+    assert f'href="{path}">Cancel</a>' in confirmation
+    assert f'name="team_id" value="{team["id"]}"' in confirmation
+    old_links = browser.document(candidate["path"] + "teams/", headers=headers)
+    assert [link["slug"] for link in old_links] == [team["slug"]]
+    browser.request(review, 404, method="POST", form={"team_id": "9223372036854775807"})
+    _, updated = browser.request(review, method="POST", form={"team_id": team["id"]})
+    assert "No team projects" in updated
+    assert browser.document(candidate["path"] + "teams/", headers=headers) == []
+    browser.request(review, 404, method="POST", form={"team_id": team["id"]})
+    key, = browser.document(candidate["path"] + "keys/", headers=headers)
+    assert key["id"] == candidate["key"]["id"] and key["dsn"]["public"] == project["dsn"]
+    candidate["new_event"] = send_exception(project)
+    print("GoodSentry Team Projects removed only the selected link and accepted another SDK event on the original DSN.")
+
+
+def verify_team_projects_browser_remove_on_return(state):
+    fixture = state["team_projects_browser_remove"]
+    public = session_check.Browser(base)
+    headers = release_bearer(state["token"])
+    for label in ("reference", "candidate"):
+        record = fixture[label]
+        project = record["project"]
+        assert public.document(record["path"] + "teams/", headers=headers) == []
+        assert public.document(record["path"], headers=headers)["id"] == project["id"]
+        key, = public.document(record["path"] + "keys/", headers=headers)
+        assert key["id"] == record["key"]["id"] and key["dsn"]["public"] == project["dsn"]
+        assert grouping_reference_event(state, project, record["event"]) == record["issue"]
+        if label == "candidate":
+            assert grouping_reference_event(state, project, record["new_event"]) == record["issue"]
+    print("Returning GlitchTip read both removals and the old and new project events on the original DSNs.")
+
+
 def update_reference_assignment(state, issue, assigned_to, expected=200):
     body = request(issue_detail_path(state, issue), expected, method="PUT", payload={"assignedTo": assigned_to})
     return json.loads(body) if expected == 200 else None
@@ -8169,6 +8236,7 @@ if phase == "reference":
     seed_team_assignment(state)
     seed_team_delete_api(state)
     seed_team_projects_browser_add(state)
+    seed_team_projects_browser_remove(state)
     seed_named_release_resolution(state)
     seed_issue_comments(state)
     seed_comment_moderation(state)
@@ -8313,6 +8381,7 @@ elif phase == "candidate":
     verify_candidate_team_assignment(state)
     verify_candidate_team_delete_api(state)
     verify_candidate_team_projects_browser_add(state)
+    verify_candidate_team_projects_browser_remove(state)
     verify_candidate_named_resolution(state)
     verify_candidate_issue_comments(state)
     verify_candidate_comment_moderation(state)
@@ -8467,6 +8536,7 @@ elif phase == "return":
     verify_team_assignment_on_return(state)
     verify_team_delete_api_on_return(state)
     verify_team_projects_browser_add_on_return(state)
+    verify_team_projects_browser_remove_on_return(state)
     verify_named_resolution_on_return(state)
     verify_issue_comments_on_return(state)
     verify_comment_moderation_on_return(state)

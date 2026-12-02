@@ -238,6 +238,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.Handle("POST "+organizationTeamRemoveMemberPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamRemoveMemberPortal), true)))
 		teamDirectory.Handle("GET "+organizationTeamProjectsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamProjects), false))
 		mux.Handle("POST "+organizationTeamProjectsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationTeamProjects), true)))
+		teamDirectory.Handle("GET "+organizationTeamProjectRemovePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamProjectRemovePortal), false))
+		mux.Handle("POST "+organizationTeamProjectRemovePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamProjectRemovePortal), true)))
 		teamDirectory.Handle("GET "+organizationTeamSettingsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamSettings), false))
 		mux.Handle("POST "+organizationTeamSettingsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationTeamSettings), true)))
 		teamDirectory.Handle("GET "+organizationTeamDeletePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamDeletePortal), false))

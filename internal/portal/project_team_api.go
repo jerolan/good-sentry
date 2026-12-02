@@ -81,13 +81,15 @@ project_result AS (
 )
 ` + glitchTipProjectTeamResultSQL
 
-const glitchTipProjectTeamDetachSQL = glitchTipProjectTeamTargetSQL + `,
-detached AS (
+const glitchTipProjectTeamDetachChangeSQL = `detached AS (
 	DELETE FROM teams_team_projects tp
 	USING team_target target
 	WHERE tp.project_id = target.project_id AND tp.team_id = target.team_id
 	RETURNING tp.project_id, tp.team_id
-),
+)`
+
+const glitchTipProjectTeamDetachSQL = glitchTipProjectTeamTargetSQL + `,
+` + glitchTipProjectTeamDetachChangeSQL + `,
 effective_teams AS (
 	SELECT tp.team_id
 	FROM detached d JOIN teams_team_projects tp ON tp.project_id = d.project_id

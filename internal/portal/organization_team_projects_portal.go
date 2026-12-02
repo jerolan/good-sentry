@@ -16,10 +16,16 @@ type organizationTeamProjectRow struct {
 	Platform string
 }
 
+type organizationTeamProjectsDocument struct {
+	ID          string
+	DateCreated time.Time
+	Projects    []organizationTeamProjectRow
+}
+
 type organizationTeamProjectsPage struct {
 	organizationTeamPageHeader
 	Projects          []organizationTeamProjectRow
-	CanAddProject     bool
+	CanEditProjects   bool
 	AvailableProjects []organizationTeamProjectRow
 }
 
@@ -51,10 +57,7 @@ func (p *portal) showOrganizationTeamProjects(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	var detail struct {
-		DateCreated time.Time
-		Projects    []organizationTeamProjectRow
-	}
+	var detail organizationTeamProjectsDocument
 	if err := json.Unmarshal(data.document, &detail); err != nil {
 		readError(w, r, "decode browser team projects", err)
 		return
@@ -69,10 +72,10 @@ func (p *portal) showOrganizationTeamProjects(w http.ResponseWriter, r *http.Req
 			Created:          detail.DateCreated.UTC(),
 			View:             "projects",
 		},
-		Projects:      detail.Projects,
-		CanAddProject: canEditOrganizationTeamProjects(data.viewerRole),
+		Projects:        detail.Projects,
+		CanEditProjects: canEditOrganizationTeamProjects(data.viewerRole),
 	}
-	if page.CanAddProject {
+	if page.CanEditProjects {
 		page.AvailableProjects, err = p.organizationTeamAvailableProjects(r.Context(), session, orgID, orgSlug, teamSlug)
 		if err != nil {
 			readError(w, r, "list eligible team project choices", err)
