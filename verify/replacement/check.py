@@ -6777,6 +6777,11 @@ def verify_candidate_organization_creation(state):
     assert 'id="organization-name"' in form and "Create organization" in form
     _, selected = owner.request("/?organization=" + organization["slug"])
     assert "<h1>Replacement Owner Organization</h1>" in selected and "No projects yet" in selected
+    browser_roster = f"/{organization['slug']}/settings/members"
+    assert f'href="{browser_roster}"' in selected
+    _, member_page = owner.request(browser_roster)
+    assert "<h1>Members</h1>" in member_page and "Account owner" in member_page
+    assert credentials["email"] in member_page and "/accept/" not in member_page
     member_path = f"{session_check.ORGANIZATIONS}{organization['slug']}/members/"
     token = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
         "label": "Organization creation member catalog", "scopes": ["member:read"],

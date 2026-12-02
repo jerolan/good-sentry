@@ -34,6 +34,55 @@
     </body>
   </html>
 {{end}}
+{{define "organization-members"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Members · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/?organization={{.OrganizationSlug | urlquery}}">{{.OrganizationName}}</a></p>
+            <h1>Members</h1>
+          </div>
+        </div>
+        <section class="card" aria-label="Member directory">
+          {{if .Members}}
+            <div class="table-wrap">
+              <table aria-label="Organization members">
+                <thead>
+                  <tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th></tr>
+                </thead>
+                <tbody>
+                  {{range .Members}}
+                    <tr>
+                      <td>{{.Email}}</td>
+                      <td>{{.RoleName}}</td>
+                      <td>{{if .Pending}}Invite pending{{else if .IsOwner}}Account owner{{else}}Joined{{end}}</td>
+                    </tr>
+                  {{end}}
+                </tbody>
+              </table>
+            </div>
+          {{else}}
+            <p class="empty">No members on this page</p>
+          {{end}}
+          {{if or .Previous .Next}}
+            <nav aria-label="Member pages">
+              {{if .Previous}}<a href="{{.Previous}}">Previous page</a>{{end}}
+              {{if .Next}}<a href="{{.Next}}">Next page</a>{{end}}
+            </nav>
+          {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
 {{define "organization-invitation"}}
   <!doctype html>
   <html lang="en">
@@ -275,6 +324,7 @@
               <div>
                 <h1>{{if .ActiveOrganization}}{{.ActiveOrganization.Name}}{{else}}Projects{{end}}</h1>
                 {{if not .ActiveOrganization}}<p class="subtitle">Monitor application errors across your projects.</p>{{end}}
+                {{if .ActiveOrganization}}<p><a href="/{{.ActiveOrganization.Slug}}/settings/members">Members</a></p>{{end}}
               </div>
             </div>
             {{if .SharedAccount}}

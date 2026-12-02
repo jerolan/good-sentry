@@ -1,11 +1,13 @@
 package portal
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
+	"time"
 )
 
 const glitchTipMemberReadScope = 1 << 13
@@ -16,7 +18,7 @@ const glitchTipMemberMissingScope = "Permission denied. This endpoint requires o
 
 const organizationMemberAccessSQL = organizationAPICredentialSQL + `,
 organization_member_viewer AS NOT MATERIALIZED (
-	SELECT o.id AS organization_id, viewer.role,
+	SELECT o.id AS organization_id, o.name AS organization_name, o.slug AS organization_slug, viewer.role,
 		(viewer.role IN (2, 3) OR (viewer.role IN (0, 1) AND (c.scopes & $7::bigint) <> 0)) AS permitted
 	FROM credential c
 	JOIN organizations_ext_organizationuser viewer ON viewer.user_id = c.user_id
@@ -62,16 +64,18 @@ var organizationMemberDocumentSQL = fmt.Sprintf(`jsonb_build_object(
 	'user', CASE WHEN u.id IS NULL THEN NULL ELSE %s END
 )`, fmt.Sprintf(accountProfileDateSQL, "member.created"), accountProfileDocumentSQL)
 
-func (p *portal) organizationMemberCatalogAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	session, token := p.accountAPICredentials(r)
-	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
+type organizationMemberCatalogData struct {
+	authenticated    bool
+	scoped           bool
+	organizationName string
+	organizationSlug string
+	hits             int
+	items            []datedCatalogItem
+}
 
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
-	limit, cursor, valid := catalogQuery(r.URL.Query())
+func (p *portal) readOrganizationMemberCatalog(ctx context.Context, session browserSession, token string,
+	orgID int, slug, team string, limit int, cursor catalogCursor[time.Time],
+) (organizationMemberCatalogData, error) {
 	order, seek := "DESC", "<"
 	if cursor.Reverse {
 		order, seek = "ASC", ">"
@@ -90,6 +94,8 @@ page AS (
 )
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
+	COALESCE((SELECT organization_name FROM organization_member_viewer WHERE permitted), ''),
+	COALESCE((SELECT organization_slug FROM organization_member_viewer WHERE permitted), ''),
 	(SELECT count(*) FROM (SELECT 1 FROM catalog_members LIMIT %d) AS counted),
 	COALESCE((
 		SELECT jsonb_agg(jsonb_build_object(
@@ -99,38 +105,56 @@ SELECT EXISTS (SELECT 1 FROM credential),
 		`+organizationMemberDocumentJoinsSQL+`
 	), '[]'::jsonb)`, seek, seek, order, order, catalogMaxHits, order, order)
 
-	var authenticated, scoped bool
-	var hits int
-	var items []datedCatalogItem
-	err := p.db.QueryRow(r.Context(), query, session.accountID, session.passwordVersion[:],
+	var data organizationMemberCatalogData
+	err := p.db.QueryRow(ctx, query, session.accountID, session.passwordVersion[:],
 		token, glitchTipMemberCatalogScopes, orgID, slug, glitchTipMemberReadScope,
-		r.PathValue("team"), cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
-	).Scan(&authenticated, &scoped, &hits, &items)
-	switch {
-	case err != nil:
-		slog.ErrorContext(r.Context(), "organization member catalog database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
-		return
-	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
-		return
-	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, glitchTipMemberMissingScope)
-		return
-	}
+		team, cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
+	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug, &data.hits, &data.items)
+	return data, err
+}
 
+func organizationMemberPage(items []datedCatalogItem, limit int, cursor catalogCursor[time.Time]) (
+	[]datedCatalogItem, *catalogCursor[time.Time], *catalogCursor[time.Time],
+) {
 	page := items[:min(len(items), limit)]
 	previous, next := catalogLinks(page, items[len(page):], cursor)
 	if cursor.Reverse {
 		slices.Reverse(page)
 	}
+	return page, previous, next
+}
+
+func (p *portal) organizationMemberCatalogAPI(w http.ResponseWriter, r *http.Request) {
+	setGlitchTipAPIHeaders(w)
+	session, token := p.accountAPICredentials(r)
+	if token == "" && session.accountID <= 0 {
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	limit, cursor, valid := catalogQuery(r.URL.Query())
+	data, err := p.readOrganizationMemberCatalog(r.Context(), session, token, orgID, slug, r.PathValue("team"), limit, cursor)
+	switch {
+	case err != nil:
+		slog.ErrorContext(r.Context(), "organization member catalog database read failed")
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		return
+	case !data.authenticated:
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	case !valid:
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		return
+	case !data.scoped:
+		writeGlitchTipAPIError(w, http.StatusForbidden, glitchTipMemberMissingScope)
+		return
+	}
+
+	page, previous, next := organizationMemberPage(data.items, limit, cursor)
 	documents := make([]json.RawMessage, 0, len(page))
 	for _, item := range page {
 		documents = append(documents, item.Document)
 	}
-	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next, formatCatalogTime)
+	writeCatalogHeaders(w, r, p.publicURL, data.hits, previous, next, formatCatalogTime)
 	_ = json.NewEncoder(w).Encode(documents)
 }
