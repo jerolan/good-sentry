@@ -6213,8 +6213,14 @@ def verify_reference_password_recovery(state):
         assert str(preview["data"]["user"]["id"]) == delivery["id"]
         password = token_urlsafe(24)
         recipient.request(reset, 401, method="POST", payload={"key": delivery["key"], "password": password})
-        recipient.request(session_check.ACCOUNT_API + "/login", 200, method="POST",
-                          payload=dict(delivery["credentials"], password=password))
+        login = session_check.ACCOUNT_API + "/login"
+        credentials = dict(delivery["credentials"], password=password)
+        status, _ = recipient.request(login, (200, 429), method="POST", payload=credentials)
+        if status == 429:
+            # The shared fixture source can use its pinned 30-per-minute sign-in budget.
+            print("Waiting for the pinned sign-in window before the final recovery login.")
+            time.sleep(61)
+            recipient.request(login, 200, method="POST", payload=credentials)
         assert recipient.document("/api/0/users/me/")["id"] == delivery["id"]
         print("GlitchTip used the reset link mailed by GoodSentry and reopened the verified owner.")
 
