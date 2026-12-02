@@ -2174,7 +2174,7 @@ def seed_team_delete_api(state):
     }))
     token = release_bearer(grant["token"])
     fixture = {"org_id": org_id, "token": token, "wrong_scope": release_bearer(write_only["token"])}
-    for phase in ("reference", "candidate"):
+    for phase in ("reference", "candidate", "browser"):
         team_slug = f"detach-{phase}"
         team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": team_slug}))
         project = json.loads(request(f"/api/0/teams/{org}/{team_slug}/projects/", 201, payload={
@@ -2249,6 +2249,24 @@ def verify_candidate_team_delete_api(state):
         record["candidate_event"] = send_exception(project)
     print("GoodSentry deleted exactly one scoped team under concurrent requests, then ingested on unchanged DSNs.")
 
+    browser = sign_in_for_account_token_catalog({"credentials": {
+        "email": "reference@example.com", "password": (run / "admin-password").read_text().strip(),
+    }}, "candidate")
+    selected = fixture["browser"]
+    settings = f"/{state['org']}/settings/teams/{selected['team']}/settings"
+    review = settings + "/delete"
+    _, page = browser.request(settings)
+    assert f'href="{review}">Review deletion</a>' in page
+    _, confirm = browser.request(review)
+    assert f'href="{settings}">Cancel</a>' in confirm
+    assert f'name="team_id" value="{selected["team_id"]}"' in confirm
+    assert browser.document(team_delete_path(state["org"], selected["team"]))["id"] == selected["team_id"]
+    browser.request(review, 404, method="POST", form={"team_id": candidate["team_id"]})
+    _, directory = browser.request(review, method="POST", form={"team_id": selected["team_id"]})
+    assert "<h1>Teams</h1>" in directory
+    browser.request(team_delete_path(state["org"], selected["team"]), 404)
+    print("GoodSentry browser confirmation removed its selected team and returned to Teams.")
+
 
 def verify_team_delete_api_on_return(state):
     fixture = state["team_delete_api"]
@@ -2269,6 +2287,14 @@ def verify_team_delete_api_on_return(state):
         assert grouping_reference_event(state, project, record["candidate_event"]) == record["issue"]
         assert grouping_reference_event(state, project, new_event) == record["issue"]
     print("Returning GlitchTip read the candidate deletion, retained issues and bidirectional SDK events.")
+    selected = fixture["browser"]
+    client.request(team_delete_path(state["org"], selected["team"]), 404, headers=read_headers)
+    key, = client.document(team_delete_project_keys(state, selected["project"]), headers=read_headers)
+    assert key["dsn"]["public"] == selected["project"]["dsn"]
+    earlier = reference_status(state, selected["issue"])
+    assert earlier["status"] == "resolved" and earlier["assignedTo"] is None
+    assert grouping_reference_event(state, selected["project"], selected["event"]) == selected["issue"]
+    print("Returning GlitchTip read the team deletion via browser, preserving the original project, DSN and issue.")
 
 
 def update_reference_assignment(state, issue, assigned_to, expected=200):

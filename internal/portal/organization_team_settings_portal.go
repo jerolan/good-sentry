@@ -23,6 +23,7 @@ type organizationTeamSettingsPage struct {
 	organizationTeamPageHeader
 	Draft     string
 	CanRename bool
+	CanDelete bool
 	Error     string
 	Integrity string
 }
@@ -67,6 +68,7 @@ func (p *portal) showOrganizationTeamSettings(w http.ResponseWriter, r *http.Req
 		},
 		Draft:     teamSlug,
 		CanRename: data.viewerRole >= 0 && data.viewerRole < len(roles) && roles[data.viewerRole]&glitchTipTeamWriteScopes != 0,
+		CanDelete: canDeleteOrganizationTeam(data.viewerRole),
 	}
 	if page.CanRename {
 		page.Integrity = setPortalScriptPolicy(w, organizationTeamSlugEditorScript)

@@ -237,6 +237,38 @@
             <p>#{{.TeamSlug}}</p>
           {{end}}
         </section>
+        {{if .CanDelete}}
+          <section class="card" aria-labelledby="team-delete-heading">
+            <h2 id="team-delete-heading">Delete team</h2>
+            <a class="project-delete-link" href="/{{.OrganizationSlug}}/settings/teams/{{.TeamSlug}}/settings/delete">Review deletion</a>
+          </section>
+        {{end}}
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "organization-team-delete"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Delete #{{.TeamSlug}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <section class="card" aria-labelledby="delete-team-heading">
+          <h1 id="delete-team-heading">Delete #{{.TeamSlug}}?</h1>
+          <p id="delete-team-effect">This permanently deletes the team. Its projects and members stay in the organization.</p>
+          <form method="post" action="{{.Settings}}/delete" aria-labelledby="delete-team-heading" aria-describedby="delete-team-effect">
+            <input type="hidden" name="team_id" value="{{.TeamID}}">
+            <div class="form-row project-settings-actions">
+              <a href="{{.Settings}}">Cancel</a>
+              <button type="submit" class="project-delete-button">Delete team</button>
+            </div>
+          </form>
+        </section>
       </main>
     </body>
   </html>
