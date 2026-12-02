@@ -133,12 +133,14 @@ func consumeRecoveryCode(ctx context.Context, tx pgx.Tx, actor browserIdentity, 
 	}
 	var id int64
 	var stored json.RawMessage
-	err := tx.QueryRow(ctx, `
-		SELECT r.id, r.data FROM users_user u
-		JOIN mfa_authenticator m ON m.user_id = u.id AND m.type = 'totp'
-		JOIN mfa_authenticator r ON r.user_id = u.id AND r.type = 'recovery_codes'
-		WHERE u.id = $1 AND u.is_active AND `+accountTOTPVersionSQL+` = $2
-		FOR NO KEY UPDATE OF m, r`, actor.accountID, actor.passwordVersion[:]).Scan(&id, &stored)
+	err := tx.QueryRow(ctx, sharedAccountSessionSQL+`
+		SELECT r.id, r.data FROM current_account a
+		JOIN mfa_authenticator r ON r.user_id = a.id AND r.type = 'recovery_codes'
+		WHERE EXISTS (
+			SELECT 1 FROM mfa_authenticator factor
+			WHERE factor.user_id = a.id AND factor.type IN ('totp', 'webauthn')
+		)
+		FOR NO KEY UPDATE OF r`, actor.accountID, actor.passwordVersion[:]).Scan(&id, &stored)
 	if err != nil {
 		return err
 	}

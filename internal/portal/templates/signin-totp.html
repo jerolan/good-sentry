@@ -27,7 +27,7 @@
             <button type="submit">Sign in</button>
           </form>
           {{if .UsingRecovery}}
-            <p><a class="signin-method" href="/login/totp">Use your authenticator app</a></p>
+            <p><a class="signin-method" href="/login/totp">{{if .WebAuthn}}Use security key{{else}}Use your authenticator app{{end}}</a></p>
           {{else if .RecoveryAvailable}}
             <p><a class="signin-method" href="/login/totp?method=recovery">Use a backup code</a></p>
           {{end}}

@@ -164,18 +164,21 @@ func (p *portal) requireTOTPSignIn(w http.ResponseWriter, r *http.Request) (totp
 type factorPrompt struct {
 	RecoveryAvailable bool
 	UsingRecovery     bool
+	WebAuthn          bool
 	Error             string
 }
 
 func (p *portal) showTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 	if pending, found := p.requireTOTPSignIn(w, r); found {
-		if pending.webAuthn {
-			showSecurityKeySignIn(w)
+		usingRecovery := pending.recovery && r.URL.Query().Get("method") == "recovery"
+		if pending.webAuthn && !usingRecovery {
+			showSecurityKeySignIn(w, pending.recovery)
 			return
 		}
 		render(w, "signin-totp", factorPrompt{
 			RecoveryAvailable: pending.recovery,
-			UsingRecovery:     pending.recovery && r.URL.Query().Get("method") == "recovery",
+			UsingRecovery:     usingRecovery,
+			WebAuthn:          pending.webAuthn,
 		})
 	}
 }
@@ -195,13 +198,14 @@ func (p *portal) submitTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	if pending.webAuthn {
-		http.Redirect(w, r, totpSignInPath, http.StatusSeeOther)
-		return
-	}
 	prompt := factorPrompt{
 		RecoveryAvailable: pending.recovery,
 		UsingRecovery:     pending.recovery && r.PostForm.Get("factor") == "recovery",
+		WebAuthn:          pending.webAuthn,
+	}
+	if pending.webAuthn && !prompt.UsingRecovery {
+		http.Redirect(w, r, totpSignInPath, http.StatusSeeOther)
+		return
 	}
 	if !p.sessions.allowTOTP(pending.actor.accountID, time.Now()) {
 		prompt.Error = "Too many attempts. Try again shortly."
