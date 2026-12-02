@@ -84,7 +84,7 @@ func (s *sessionRegistry) finishKeyRegistration(token string, pending *keyRegist
 const accountKeyRegistrationScopeSQL = sharedAccountSessionSQL + `
 SELECT (` + accountAddressesVerifiedSQL + `) AND (m.id IS NOT NULL OR EXISTS (
 	SELECT 1 FROM account_emailaddress e WHERE e.user_id = a.id AND e.verified
-)), m.id IS NOT NULL, ` + accountWithoutPrimaryFactorSQL + `
+)), m.id IS NULL
 FROM current_account a JOIN users_user u ON u.id = a.id ` + accountTOTPJoinSQL
 
 type keyRegistrationDB interface {
@@ -94,13 +94,13 @@ type keyRegistrationDB interface {
 
 type keyRegistrationOwner struct {
 	securityKeyUser
-	passwordOnly bool
+	needsSessionVersion bool
 }
 
 func accountKeyRegistrationUser(w http.ResponseWriter, r *http.Request, db keyRegistrationDB, actor browserIdentity) (keyRegistrationOwner, bool) {
-	var addressesVerified, appEnrolled, passwordOnly bool
+	var addressesVerified, needsSessionVersion bool
 	err := db.QueryRow(r.Context(), accountKeyRegistrationScopeSQL, actor.accountID, actor.passwordVersion[:]).
-		Scan(&addressesVerified, &appEnrolled, &passwordOnly)
+		Scan(&addressesVerified, &needsSessionVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
 		return keyRegistrationOwner{}, false
@@ -113,10 +113,6 @@ func accountKeyRegistrationUser(w http.ResponseWriter, r *http.Request, db keyRe
 		writeAuthenticatorError(w, http.StatusConflict, "registration_unavailable", "Verify your email addresses before adding a security key.", "")
 		return keyRegistrationOwner{}, false
 	}
-	if !appEnrolled && !passwordOnly {
-		writeAuthenticatorError(w, http.StatusConflict, "registration_unavailable", "Adding another key requires an active authenticator app.", "")
-		return keyRegistrationOwner{}, false
-	}
 	user, err := readAccountSecurityKeys(r.Context(), db, actor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
@@ -126,7 +122,7 @@ func accountKeyRegistrationUser(w http.ResponseWriter, r *http.Request, db keyRe
 		readError(w, r, "read registered security keys", err)
 		return keyRegistrationOwner{}, false
 	}
-	return keyRegistrationOwner{securityKeyUser: user, passwordOnly: passwordOnly}, true
+	return keyRegistrationOwner{securityKeyUser: user, needsSessionVersion: needsSessionVersion}, true
 }
 
 func (p *portal) beginSecurityKeyRegistration(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +254,7 @@ func (p *portal) completeSecurityKeyRegistration(w http.ResponseWriter, r *http.
 
 	var sessions []string
 	finished := false
-	if user.passwordOnly {
+	if user.needsSessionVersion {
 		snapshot, claimed := p.sessions.claimAccountFactorChange(token, session.browserIdentity, time.Now())
 		if !claimed {
 			writeAccountUnauthenticated(w, http.StatusUnauthorized)
@@ -284,7 +280,7 @@ func (p *portal) completeSecurityKeyRegistration(w http.ResponseWriter, r *http.
 		return
 	}
 	var version []byte
-	if user.passwordOnly {
+	if user.needsSessionVersion {
 		if err := tx.QueryRow(ctx, accountVersionAfterKeyChangeSQL, user.id).Scan(&version); err != nil {
 			readError(w, r, "read account session version after key enrollment", err)
 			return
@@ -298,7 +294,7 @@ func (p *portal) completeSecurityKeyRegistration(w http.ResponseWriter, r *http.
 		readError(w, r, "finish security key registration", err)
 		return
 	}
-	if user.passwordOnly {
+	if user.needsSessionVersion {
 		p.sessions.finishTOTPChange(sessions, session.browserIdentity, [sha256.Size]byte(version), time.Now())
 		finished = true
 	}
