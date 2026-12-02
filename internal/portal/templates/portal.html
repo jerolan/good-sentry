@@ -17,6 +17,10 @@
           <form action="/login" method="post" class="signin-form">
             {{if .ResumeEmailConfirmation}}<input type="hidden" name="resume_email_confirmation" value="yes">{{end}}
             {{if .ResumeOrganizationCreation}}<input type="hidden" name="continue" value="organization-creation">{{end}}
+            {{if .OrganizationInvitation}}
+              <input type="hidden" name="continue" value="organization-invitation">
+              <input type="hidden" name="invitation" value="{{.OrganizationInvitation}}">
+            {{end}}
             <label for="identity">Email or operator name</label>
             <input id="identity" name="identity" type="text" autocomplete="username" required maxlength="254">
             <label for="password">Password</label>
@@ -25,6 +29,37 @@
           </form>
           {{if .PasswordRecoveryEnabled}}<p><a href="/reset-password">Reset password</a></p>{{end}}
           {{if .SignupEnabled}}<p><a href="/register">Create an account</a></p>{{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "organization-invitation"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Organization invitation · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="signin-page">
+        <section class="card signin-card" aria-labelledby="organization-invite-heading">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <h1 id="organization-invite-heading">Organization invitation</h1>
+          {{if .Name}}<p>You’ve been invited to join <strong>{{.Name}}</strong>.</p>{{end}}
+          {{if .Issue}}<p role="alert">{{.Issue}}</p>{{end}}
+          {{if .CanAccept}}
+            <form class="signin-form" method="post" action="/accept">
+              <input type="hidden" name="invitation" value="{{.MemberID}}">
+              <button type="submit">Accept invitation</button>
+            </form>
+          {{else if .SignInURL}}
+            <p><a href="{{.SignInURL}}">{{.SignInLabel}}</a></p>
+          {{else}}
+            <a href="/">Open GoodSentry</a>
+          {{end}}
         </section>
       </main>
     </body>

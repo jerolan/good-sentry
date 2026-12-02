@@ -52,17 +52,20 @@ func (p *portal) organizationInviteTransportAllowed(w http.ResponseWriter, r *ht
 	return true
 }
 
-func (p *portal) organizationInviteMember(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id := positiveID(r.PathValue("member"))
-	issued, actual, parsed := parseDjangoAccountToken(r.PathValue("token"))
-	current := time.Now().Unix() - djangoAccountTokenEpoch.Unix()
-	if id == 0 || !parsed || p.djangoTokenKey == nil ||
+func (p *portal) validOrganizationInviteToken(id int64, token string, now time.Time) bool {
+	issued, actual, parsed := parseDjangoAccountToken(token)
+	current := now.Unix() - djangoAccountTokenEpoch.Unix()
+	if id <= 0 || !parsed || p.djangoTokenKey == nil ||
 		issued > current || current-issued > int64(organizationInviteMaxAge/time.Second) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Invalid invite token")
-		return 0, false
+		return false
 	}
 	expected := p.djangoAccountTokenSignature(strconv.FormatInt(id, 10) + strconv.FormatInt(issued, 10))
-	if !hmac.Equal(expected[:], []byte(actual)) {
+	return hmac.Equal(expected[:], []byte(actual))
+}
+
+func (p *portal) organizationInviteMember(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id := positiveID(r.PathValue("member"))
+	if !p.validOrganizationInviteToken(id, r.PathValue("token"), time.Now()) {
 		writeGlitchTipAPIError(w, http.StatusForbidden, "Invalid invite token")
 		return 0, false
 	}

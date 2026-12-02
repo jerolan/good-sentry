@@ -6649,7 +6649,19 @@ def verify_candidate_existing_organization_invite(state):
     fixture = state["existing_organization_invite"]
     credentials = fixture["credentials"]
     actor = session_check.Browser(base)
-    actor.request("/login", method="POST", form={"identity": credentials["email"], "password": credentials["password"]})
+    invitation_page = fixture["path"].removeprefix("/api/0")
+    try:
+        _, preview = actor.request(invitation_page)
+    except AssertionError:
+        raise AssertionError("Browser invitation preview failed") from None
+    raw_proof = invitation_page.rstrip("/").rsplit("/", 1)[1]
+    assert "Organization invitation" in preview and raw_proof not in preview
+    member_id = fixture["preview"]["orgUser"]["id"]
+    _, restored = actor.request("/login", method="POST", form={
+        "identity": credentials["email"], "password": credentials["password"],
+        "continue": "organization-invitation", "invitation": member_id,
+    })
+    assert "Accept invitation" in restored and raw_proof not in restored
     assert actor.document(session_check.ORGANIZATIONS) == []
     assert invitation_api_document(session_check.Browser(base), fixture["path"]) == fixture["preview"]
     response = invitation_api_document(actor, fixture["path"], choice=True)

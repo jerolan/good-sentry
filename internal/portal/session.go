@@ -396,11 +396,16 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign-in requires HTTPS", http.StatusForbidden)
 		return
 	}
+	var invitationID int64
+	if p.sharedAccounts != nil && r.URL.Query().Get("continue") == organizationInviteContinuation {
+		invitationID = positiveID(r.URL.Query().Get("invitation"))
+	}
 	render(w, "signin", struct {
 		ResumeEmailConfirmation    bool
 		ResumeOrganizationCreation bool
 		SignupEnabled              bool
 		PasswordRecoveryEnabled    bool
+		OrganizationInvitation     int64
 		PasswordChanged            bool
 		BackupCodeUsed             bool
 	}{
@@ -408,6 +413,7 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		ResumeOrganizationCreation: p.sharedAccounts != nil && r.URL.Query().Get("continue") == organizationCreateContinuation,
 		SignupEnabled:              p.sharedAccounts != nil && p.allowSignup,
 		PasswordRecoveryEnabled:    p.sharedAccounts != nil,
+		OrganizationInvitation:     invitationID,
 		PasswordChanged:            p.sharedAccounts != nil && r.URL.Query().Get("password") == "changed",
 		BackupCodeUsed:             p.sharedAccounts != nil && r.URL.Query().Get("backup") == "used",
 	})
@@ -443,7 +449,7 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	formLimit := int64(8192)
 	if p.sharedAccounts != nil {
-		formLimit = 3*(maxBrowserPasswordBytes+254) + 64
+		formLimit = 3*(maxBrowserPasswordBytes+254) + 128
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
 	if r.ParseForm() != nil {
@@ -479,6 +485,10 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		destination = accountProfileEmailConfirmationPath
 	} else if p.sharedAccounts != nil && r.PostForm.Get("continue") == organizationCreateContinuation {
 		destination = organizationCreatePortalPath
+	} else if p.sharedAccounts != nil && r.PostForm.Get("continue") == organizationInviteContinuation {
+		if id := positiveID(r.PostForm.Get("invitation")); id > 0 {
+			destination = organizationInviteResumeURL(id)
+		}
 	}
 	var actor browserAccountLogin
 	if p.sharedAccounts != nil {
