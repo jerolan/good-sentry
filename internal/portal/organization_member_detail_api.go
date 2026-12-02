@@ -8,6 +8,13 @@ import (
 	"strings"
 )
 
+var organizationMemberDetailDocumentSQL = organizationMemberDocumentSQL + ` || jsonb_build_object('teams', COALESCE((
+	SELECT jsonb_agg(team.slug ORDER BY team.id)
+	FROM teams_team_members membership
+	JOIN teams_team team ON team.id = membership.team_id AND team.organization_id = member.organization_id
+	WHERE membership.organizationuser_id = member.id
+), '[]'::jsonb))`
+
 var organizationMemberDetailSQL = organizationMemberAccessSQL + visibleOrganizationMembersSQL + `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -15,12 +22,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	COALESCE((SELECT permitted FROM organization_member_viewer), false),
 	COALESCE((SELECT organization_slug FROM organization_member_viewer WHERE permitted), ''),
 	(
-		SELECT ` + organizationMemberDocumentSQL + ` || jsonb_build_object('teams', COALESCE((
-			SELECT jsonb_agg(team.slug ORDER BY team.id)
-			FROM teams_team_members membership
-			JOIN teams_team team ON team.id = membership.team_id AND team.organization_id = member.organization_id
-			WHERE membership.organizationuser_id = member.id
-		), '[]'::jsonb))
+		SELECT ` + organizationMemberDetailDocumentSQL + `
 		FROM visible_members member
 		` + organizationMemberDocumentJoinsSQL + `
 		WHERE member.id = $8

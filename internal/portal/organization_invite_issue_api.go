@@ -16,7 +16,7 @@ import (
 )
 
 const glitchTipMemberWriteScopes = 3 << 14
-const organizationInviteWriteScopeMessage = "Permission denied. This endpoint requires one of ['member:admin', 'member:write']; "
+const organizationMemberWriteScopeMessage = "Permission denied. This endpoint requires one of ['member:admin', 'member:write']; "
 
 const inviteIssuerSQL = organizationAPICredentialSQL + `,
 inviter AS (
@@ -52,7 +52,7 @@ SELECT ` + organizationMemberDocumentSQL + ` || jsonb_build_object('inviteLink',
 WHERE member.id = $1
 `
 
-var inviteRoleNames = [...]string{"Member", "Admin", "Manager", "Owner"}
+var organizationRoleNames = [...]string{"Member", "Admin", "Manager", "Owner"}
 
 type organizationInviteInput struct {
 	Email      string `json:"email"`
@@ -71,12 +71,12 @@ type issuedOrganizationInvite struct {
 	link         string
 }
 
-type organizationInviteIssueError struct {
+type organizationMemberWriteError struct {
 	status int
 	detail string
 }
 
-func (e *organizationInviteIssueError) Error() string { return e.detail }
+func (e *organizationMemberWriteError) Error() string { return e.detail }
 
 type organizationInviteLimiter struct {
 	mu       sync.Mutex
@@ -134,7 +134,7 @@ func (p *portal) issueOrganizationInvite(w http.ResponseWriter, r *http.Request)
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, emailIssues[0].Message)
 		return
 	}
-	role := organizationInviteRole(input.Role)
+	role := organizationMemberRole(input.Role)
 	if role == -1 {
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Choose a valid organization role.")
 		return
@@ -153,7 +153,7 @@ func (p *portal) issueOrganizationInvite(w http.ResponseWriter, r *http.Request)
 			email, role, teams, acceptResend)
 		return err
 	})
-	var failure *organizationInviteIssueError
+	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
 		writeGlitchTipAPIError(w, failure.status, failure.detail)
@@ -168,8 +168,8 @@ func (p *portal) issueOrganizationInvite(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-func organizationInviteRole(value string) int {
-	for index, name := range inviteRoleNames {
+func organizationMemberRole(value string) int {
+	for index, name := range organizationRoleNames {
 		if value == strings.ToLower(name) {
 			return index
 		}
@@ -201,21 +201,21 @@ func (p *portal) createPendingOrganizationInvite(ctx context.Context, tx pgx.Tx,
 	case err != nil:
 		return nil, err
 	case !authenticated:
-		return nil, &organizationInviteIssueError{http.StatusUnauthorized, "Unauthorized"}
+		return nil, &organizationMemberWriteError{http.StatusUnauthorized, "Unauthorized"}
 	case !permitted:
-		return nil, &organizationInviteIssueError{http.StatusForbidden,
-			organizationInviteWriteScopeMessage + "your token grants none of them."}
+		return nil, &organizationMemberWriteError{http.StatusForbidden,
+			organizationMemberWriteScopeMessage + "your token grants none of them."}
 	case organizationID == 0:
-		return nil, &organizationInviteIssueError{http.StatusNotFound, "Organization not found."}
-	case inviterRole < 0 || inviterRole >= len(inviteRoleNames):
-		return nil, &organizationInviteIssueError{http.StatusForbidden, "Permission denied."}
+		return nil, &organizationMemberWriteError{http.StatusNotFound, "Organization not found."}
+	case inviterRole < 0 || inviterRole >= len(organizationRoleNames):
+		return nil, &organizationMemberWriteError{http.StatusForbidden, "Permission denied."}
 	case inviterRole < 2:
-		return nil, &organizationInviteIssueError{http.StatusForbidden,
-			organizationInviteWriteScopeMessage + "your role in this organization (" + inviteRoleNames[inviterRole] + ") holds none of them."}
+		return nil, &organizationMemberWriteError{http.StatusForbidden,
+			organizationMemberWriteScopeMessage + "your role in this organization (" + organizationRoleNames[inviterRole] + ") holds none of them."}
 	case role > inviterRole:
-		return nil, inviteRoleCeiling(inviterRole, role)
+		return nil, organizationMemberRoleCeiling(inviterRole, role)
 	case p.djangoTokenKey == nil:
-		return nil, &organizationInviteIssueError{http.StatusServiceUnavailable, "Invitation signing is unavailable."}
+		return nil, &organizationMemberWriteError{http.StatusServiceUnavailable, "Invitation signing is unavailable."}
 	}
 	if p.accountEmailSMTP != nil && p.verifyInviter {
 		var verified bool
@@ -223,7 +223,7 @@ func (p *portal) createPendingOrganizationInvite(ctx context.Context, tx pgx.Tx,
 			return nil, err
 		}
 		if !verified {
-			return nil, &organizationInviteIssueError{http.StatusForbidden, "User must have a verified email address"}
+			return nil, &organizationMemberWriteError{http.StatusForbidden, "User must have a verified email address"}
 		}
 	}
 
@@ -234,7 +234,7 @@ func (p *portal) createPendingOrganizationInvite(ctx context.Context, tx pgx.Tx,
 SELECT id, email FROM users_user WHERE email COLLATE case_insensitive = $1 AND is_active FOR NO KEY UPDATE`,
 		email).Scan(&recipientID, &email)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, &organizationInviteIssueError{http.StatusForbidden, "Only existing users may be invited"}
+		return nil, &organizationMemberWriteError{http.StatusForbidden, "Only existing users may be invited"}
 	}
 	if err != nil {
 		return nil, err
@@ -246,10 +246,10 @@ SELECT EXISTS (SELECT 1 FROM organizations_ext_organizationuser WHERE organizati
 		return nil, err
 	}
 	if joined {
-		return nil, &organizationInviteIssueError{http.StatusConflict, "The user " + email + " is already a member"}
+		return nil, &organizationMemberWriteError{http.StatusConflict, "The user " + email + " is already a member"}
 	}
 	if !p.inviteAttempts.allow(inviterID, time.Now()) {
-		return nil, &organizationInviteIssueError{http.StatusTooManyRequests, "Try inviting again shortly."}
+		return nil, &organizationMemberWriteError{http.StatusTooManyRequests, "Try inviting again shortly."}
 	}
 	memberID, err := pendingOrganizationInvite(ctx, tx, organizationID, email, role, inviterRole, reinvite)
 	if err != nil {
@@ -272,7 +272,7 @@ func pendingOrganizationInvite(ctx context.Context, tx pgx.Tx, organizationID in
 		return memberID, err
 	}
 	if !reinvite {
-		return 0, &organizationInviteIssueError{http.StatusConflict, "The user " + email + " is already invited"}
+		return 0, &organizationMemberWriteError{http.StatusConflict, "The user " + email + " is already invited"}
 	}
 	var existingRole int
 	err = tx.QueryRow(ctx, `
@@ -280,23 +280,23 @@ SELECT id, role FROM organizations_ext_organizationuser
 WHERE organization_id = $1 AND email = $2 AND user_id IS NULL FOR UPDATE`,
 		organizationID, email).Scan(&memberID, &existingRole)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, &organizationInviteIssueError{http.StatusConflict, "The pending invitation changed. Try again."}
+		return 0, &organizationMemberWriteError{http.StatusConflict, "The pending invitation changed. Try again."}
 	}
 	if err != nil {
 		return 0, err
 	}
-	if existingRole < 0 || existingRole >= len(inviteRoleNames) {
-		return 0, &organizationInviteIssueError{http.StatusConflict, "The pending invitation has an unknown role."}
+	if existingRole < 0 || existingRole >= len(organizationRoleNames) {
+		return 0, &organizationMemberWriteError{http.StatusConflict, "The pending invitation has an unknown role."}
 	}
 	if existingRole > inviterRole {
-		return 0, inviteRoleCeiling(inviterRole, existingRole)
+		return 0, organizationMemberRoleCeiling(inviterRole, existingRole)
 	}
 	return memberID, nil
 }
 
-func inviteRoleCeiling(inviter, requested int) error {
-	return &organizationInviteIssueError{http.StatusForbidden, "Permission denied. Your role (" +
-		inviteRoleNames[inviter] + ") can't grant or manage the " + inviteRoleNames[requested] + " role."}
+func organizationMemberRoleCeiling(inviter, requested int) error {
+	return &organizationMemberWriteError{http.StatusForbidden, "Permission denied. Your role (" +
+		organizationRoleNames[inviter] + ") can't grant or manage the " + organizationRoleNames[requested] + " role."}
 }
 
 func (p *portal) organizationInviteURL(memberID int64, now time.Time) string {

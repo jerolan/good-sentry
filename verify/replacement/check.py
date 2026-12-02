@@ -6681,8 +6681,11 @@ def verify_candidate_existing_organization_invite(state):
     detail = session_check.Browser(base).document(fixture["detail_path"], headers=headers)
     assert detail["teams"] == [fixture["team"]]
     assert any(org["slug"] == fixture["organization"] for org in actor.document(session_check.ORGANIZATIONS))
-    fixture["detail"] = detail
-    print("GoodSentry accepted the pinned invitation for the intended account and preserved its role and team.")
+    updated = session_check.Browser(base).document(fixture["detail_path"], method="PUT",
+        headers=release_bearer(fixture["copy_writer"]), payload={"orgRole": "admin"})
+    assert updated == detail | {"role": "admin", "roleName": "Admin"}
+    fixture["detail"] = updated
+    print("GoodSentry accepted the pinned invitation and changed the role without changing the member or team.")
 
     public = session_check.Browser(base)
     writer = release_bearer(fixture["copy_writer"])
@@ -6812,6 +6815,8 @@ def verify_candidate_organization_creation(state):
     detail_path = f"{member_path}{member['id']}/"
     detail = owner.document(detail_path)
     assert detail == member | {"teams": []}
+    _, denied = owner.request(detail_path, 422, method="PUT", payload={"orgRole": "member"})
+    assert "at least one owner" in denied
     assert owner.document(detail_path, headers=member_auth) == detail
     state["organization_creation"] = {"credentials": credentials, "organization": organization,
                                       "member_catalog": {"path": member_path, "headers": member_auth, "rows": members,

@@ -70,7 +70,7 @@ func (p *portal) organizationInviteFormPage(w http.ResponseWriter, r *http.Reque
 		selectedRole = r.PostForm.Get("role")
 		selectedTeams = r.PostForm["team"]
 	}
-	for _, name := range inviteRoleNames[:inviterRole+1] {
+	for _, name := range organizationRoleNames[:inviterRole+1] {
 		value := strings.ToLower(name)
 		page.Roles = append(page.Roles, organizationInviteChoice{Value: value, Label: name, Selected: value == selectedRole})
 	}
@@ -88,7 +88,7 @@ func (p *portal) organizationInviteFormPage(w http.ResponseWriter, r *http.Reque
 		renderStatus(w, http.StatusUnprocessableEntity, "organization-invite-form", page)
 		return
 	}
-	role := organizationInviteRole(selectedRole)
+	role := organizationMemberRole(selectedRole)
 	if role < 0 {
 		page.Error = "Choose a valid organization role."
 		renderStatus(w, http.StatusUnprocessableEntity, "organization-invite-form", page)
@@ -109,7 +109,7 @@ func (p *portal) organizationInviteFormPage(w http.ResponseWriter, r *http.Reque
 			email, role, selectedTeams, true)
 		return err
 	})
-	var failure *organizationInviteIssueError
+	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
 		page.Error = failure.detail
