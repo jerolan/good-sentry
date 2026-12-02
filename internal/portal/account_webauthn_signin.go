@@ -294,14 +294,14 @@ func (p *portal) completeSecurityKeyChallenge(w http.ResponseWriter, r *http.Req
 	})
 }
 
-func showSecurityKeySignIn(w http.ResponseWriter, recoveryAvailable bool) {
+func showSecurityKeySignIn(w http.ResponseWriter, prompt factorPrompt) {
 	integrity := setPortalScriptPolicy(w, securityKeySignInScript)
 	const csp = "Content-Security-Policy"
 	w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'")
 	render(w, "signin-security-key", struct {
-		Integrity         string
-		RecoveryAvailable bool
-	}{Integrity: integrity, RecoveryAvailable: recoveryAvailable})
+		factorPrompt
+		Integrity string
+	}{factorPrompt: prompt, Integrity: integrity})
 }
 
 func serveSecurityKeySignInScript(w http.ResponseWriter, _ *http.Request) {

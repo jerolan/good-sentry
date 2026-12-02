@@ -19,6 +19,9 @@
             <p id="security-key-error" role="alert"></p>
             <noscript>Enable JavaScript to sign in with a security key.</noscript>
           </div>
+          {{if .TOTPAvailable}}
+            <p><a class="signin-method" href="/login/totp?method=totp">Use your authenticator app</a></p>
+          {{end}}
           {{if .RecoveryAvailable}}
             <p><a class="signin-method" href="/login/totp?method=recovery">Use a backup code</a></p>
           {{end}}

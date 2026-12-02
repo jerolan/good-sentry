@@ -33,6 +33,7 @@ type totpChallenge struct {
 	loginIdentity  [sha256.Size]byte
 	destination    string
 	recovery       bool
+	totp           bool
 	webAuthn       bool
 	keyCeremony    *webauthn.SessionData
 	cancelRecovery context.CancelFunc
@@ -132,7 +133,7 @@ func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, account
 	now := time.Now()
 	pending := totpChallenge{
 		actor: account.browserIdentity, loginIdentity: loginIdentity, destination: destination,
-		recovery: account.Recovery, webAuthn: account.WebAuthn && !account.TOTP, expires: now.Add(totpSignInTTL),
+		recovery: account.Recovery, totp: account.TOTP, webAuthn: account.WebAuthn, expires: now.Add(totpSignInTTL),
 	}
 	token := p.sessions.openTOTP(totpChallengeToken(r), pending, now)
 	if token == "" {
@@ -163,6 +164,7 @@ func (p *portal) requireTOTPSignIn(w http.ResponseWriter, r *http.Request) (totp
 
 type factorPrompt struct {
 	RecoveryAvailable bool
+	TOTPAvailable     bool
 	UsingRecovery     bool
 	WebAuthn          bool
 	Error             string
@@ -170,16 +172,18 @@ type factorPrompt struct {
 
 func (p *portal) showTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 	if pending, found := p.requireTOTPSignIn(w, r); found {
-		usingRecovery := pending.recovery && r.URL.Query().Get("method") == "recovery"
-		if pending.webAuthn && !usingRecovery {
-			showSecurityKeySignIn(w, pending.recovery)
+		method := r.URL.Query().Get("method")
+		prompt := factorPrompt{
+			RecoveryAvailable: pending.recovery,
+			TOTPAvailable:     pending.totp,
+			UsingRecovery:     pending.recovery && method == "recovery",
+			WebAuthn:          pending.webAuthn,
+		}
+		if pending.webAuthn && !prompt.UsingRecovery && !(pending.totp && method == "totp") {
+			showSecurityKeySignIn(w, prompt)
 			return
 		}
-		render(w, "signin-totp", factorPrompt{
-			RecoveryAvailable: pending.recovery,
-			UsingRecovery:     usingRecovery,
-			WebAuthn:          pending.webAuthn,
-		})
+		render(w, "signin-totp", prompt)
 	}
 }
 
@@ -200,10 +204,11 @@ func (p *portal) submitTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	prompt := factorPrompt{
 		RecoveryAvailable: pending.recovery,
+		TOTPAvailable:     pending.totp,
 		UsingRecovery:     pending.recovery && r.PostForm.Get("factor") == "recovery",
 		WebAuthn:          pending.webAuthn,
 	}
-	if pending.webAuthn && !prompt.UsingRecovery {
+	if pending.webAuthn && !pending.totp && !prompt.UsingRecovery {
 		http.Redirect(w, r, totpSignInPath, http.StatusSeeOther)
 		return
 	}
