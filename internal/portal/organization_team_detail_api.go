@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 )
@@ -15,6 +16,7 @@ var organizationTeamDetailSQL = organizationScopedViewerSQL + `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	COALESCE((SELECT viewer_role FROM organization_scope), -1),
 	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
+	COALESCE((SELECT slug FROM organization_scope WHERE viewer_allowed), ''),
 	(
 		SELECT ` + organizationTeamProjectsDocumentSQL + `
 		FROM organization_scope o
@@ -22,6 +24,21 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 		CROSS JOIN credential c
 		WHERE o.viewer_allowed AND t.slug = $7
 	)`
+
+type organizationTeamDetailData struct {
+	scopedOrganizationResult
+	organizationSlug string
+}
+
+func (p *portal) readOrganizationTeamDetail(ctx context.Context, session browserSession, token string,
+	orgID int, orgSlug, teamSlug string,
+) (organizationTeamDetailData, error) {
+	var data organizationTeamDetailData
+	err := p.db.QueryRow(ctx, organizationTeamDetailSQL, session.accountID, session.passwordVersion[:],
+		token, organizationTeamDetailReadScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
+	).Scan(&data.authenticated, &data.scoped, &data.viewerRole, &data.roleAllowed, &data.organizationSlug, &data.document)
+	return data, err
+}
 
 func (p *portal) organizationTeamDetailAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
@@ -36,10 +53,7 @@ func (p *portal) organizationTeamDetailAPI(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
-	var data scopedOrganizationResult
-	err := p.db.QueryRow(r.Context(), organizationTeamDetailSQL, session.accountID, session.passwordVersion[:],
-		token, organizationTeamDetailReadScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
-	).Scan(&data.authenticated, &data.scoped, &data.viewerRole, &data.roleAllowed, &data.document)
+	data, err := p.readOrganizationTeamDetail(r.Context(), session, token, orgID, orgSlug, teamSlug)
 	switch {
 	case err != nil:
 		readError(w, r, "read organization team detail", err)

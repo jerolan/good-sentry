@@ -8,14 +8,19 @@ import (
 
 const organizationTeamMembersPortalPath = "/{organization}/settings/teams/{team}/members"
 
-type organizationTeamMembersPage struct {
+type organizationTeamPageHeader struct {
 	OrganizationSlug string
 	TeamSlug         string
 	Created          time.Time
-	Members          []organizationMemberRow
-	Empty            bool
-	Previous         string
-	Next             string
+	ProjectsSelected bool
+}
+
+type organizationTeamMembersPage struct {
+	organizationTeamPageHeader
+	Members  []organizationMemberRow
+	Empty    bool
+	Previous string
+	Next     string
 }
 
 func (p *portal) showOrganizationTeamMembers(w http.ResponseWriter, r *http.Request) {
@@ -50,13 +55,15 @@ func (p *portal) showOrganizationTeamMembers(w http.ResponseWriter, r *http.Requ
 
 	items, previous, next := datedCatalogPage(data.items, limit, cursor)
 	page := organizationTeamMembersPage{
-		OrganizationSlug: data.organizationSlug,
-		TeamSlug:         teamSlug,
-		Created:          data.teamCreated.UTC(),
-		Members:          make([]organizationMemberRow, len(items)),
-		Empty:            data.hits == 0,
-		Previous:         datedCatalogPageLink(query, previous),
-		Next:             datedCatalogPageLink(query, next),
+		organizationTeamPageHeader: organizationTeamPageHeader{
+			OrganizationSlug: data.organizationSlug,
+			TeamSlug:         teamSlug,
+			Created:          data.teamCreated.UTC(),
+		},
+		Members:  make([]organizationMemberRow, len(items)),
+		Empty:    data.hits == 0,
+		Previous: datedCatalogPageLink(query, previous),
+		Next:     datedCatalogPageLink(query, next),
 	}
 	for i, item := range items {
 		if err := json.Unmarshal(item.Document, &page.Members[i]); err != nil {

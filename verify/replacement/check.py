@@ -6852,6 +6852,10 @@ def verify_candidate_organization_creation(state):
     _, roster = owner.request(team_members_page)
     assert "Team members" in roster and credentials["email"] in roster
     assert f'href="{browser_detail}"' in roster and f'href="{browser_team_catalog}"' in roster
+    team_projects_page = browser_team_catalog + "/" + team["slug"] + "/projects"
+    assert f'href="{team_projects_page}"' in roster
+    _, projects = owner.request(team_projects_page)
+    assert "No team projects" in projects and f'href="{team_members_page}"' in projects
     owner.request(browser_team_catalog + "/missing/members", 404)
     owner.request(team_catalog_path, 409, method="POST", payload={"slug": team["slug"]})
     assert owner.document(team_catalog_path) == [team]

@@ -1,0 +1,9 @@
+# Read a team's projects in the browser
+
+Pinned GlitchTip v7.0.0 Chromium opened Projects by keyboard, showed the linked projects in name order, and opened the issue view filtered to the chosen project. A team without linked projects showed its empty state. [Pinned Team Projects page](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/teams/team-projects/team-projects.component.html)
+
+The previous GoodSentry Members view lacked the Projects link. GoodSentry now shares team detail authorization across its browser and REST entry points and shows the linked active projects and platforms. Project links use GoodSentry's existing project-scoped issue page.
+
+Focused candidate image sha256:6a349ad17caded17dce1adbcc2066040c98e110c9af8c1b4c0af7d9fd5f37e2a verified both view links by keyboard, the active view, project ordering and platforms, the existing issue page, the empty state, missing team, HEAD and organization isolation. A separate organization with the same team slug remained independently scoped. The REST project catalog matched the pinned fixture. Team detail also matched after using actual project memberships from the pinned project catalog, as established in [the REST team detail evidence](organization-team-detail-evidence.md). Returning GlitchTip read the original projects and team links on one PostgreSQL container and public URL.
+
+Focused team detail and Members regressions passed with images sha256:7dde308210b10d97c386a62e5b620df74c1af33a43d210cd37443e9e84fd4333 and sha256:6d3ca6bd3c41be62438ca97077b8d572849fd41752324c884a1a5c210097a4f0. Go tests, Go vet and independent scope review passed. Full CI exercises the browser view and runs replacement with the same PostgreSQL container, public URL and SDK DSN.
