@@ -530,9 +530,26 @@
             </div>
           {{else}}
             {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+            {{if .Results}}
+              <h2>Invitation results</h2>
+              <ul aria-label="Invitation results">
+                {{range .Results}}
+                  <li>
+                    <strong>{{.Email}}</strong>
+                    {{if .Delivered}} Email sent.
+                    {{else if .Link}}
+                      <p>Email delivery could not be confirmed.</p>
+                      <label>Invitation link for {{.Email}} <input type="url" value="{{.Link}}" readonly></label>
+                    {{else}} {{.Error}}
+                    {{end}}
+                  </li>
+                {{end}}
+              </ul>
+            {{end}}
             <form method="post" action="/{{.OrganizationSlug}}/settings/members/new" class="signin-form organization-member-form">
               <label for="invite-email">Email</label>
-              <input id="invite-email" name="email" type="email" autocomplete="off" maxlength="254" value="{{.Email}}" required>
+              <p id="invite-email-help">Separate addresses with commas.</p>
+              <input id="invite-email" name="email" type="email" multiple autocomplete="off" value="{{.Email}}" aria-describedby="invite-email-help" required>
               <fieldset>
                 <legend>Role</legend>
                 {{range .Roles}}

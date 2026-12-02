@@ -2715,6 +2715,11 @@ def seed_organization_member_removal(state):
     original_owner, = [member for member in json.loads(request(ownership_root)) if member["isOwner"]]
     ownership = {"old": ownership_root + original_owner["id"] + "/", "slug": ownership_org["slug"]}
     users = json.loads((scratch / "linked-removal-fixture").read_text())
+    bulk = json.loads(request("/api/0/organizations/", 201, payload={"name": "Bulk Browser Invitation Contract"}))
+    bulk_root = f"/api/0/organizations/{bulk['slug']}/"
+    bulk_team = json.loads(request(bulk_root + "teams/", 201, payload={"slug": "bulk-browser-invites"}))
+    fixture["bulk_invites"] = {"slug": bulk["slug"], "root": bulk_root + "members/", "team": bulk_team["slug"],
+                               "emails": [credentials["email"] for credentials in users.values()]}
     for label, credentials in users.items():
         browser = sign_in_removal_fixture_user({"credentials": credentials}, "reference")
         invite = json.loads(request(root + "members/", 201, payload={
@@ -2907,6 +2912,22 @@ def verify_candidate_organization_member_removal(state):
     assert member["id"] == signup["id"] and member["role"] == "member"
     assert not member["pending"] and member["user"]["id"] == signup["account"]
     print("GoodSentry resumed the invitation after signup and linked the original membership after explicit acceptance.")
+    bulk = fixture["bulk_invites"]
+    form = f"/{bulk['slug']}/settings/members/new"
+    _, roster = browser.request(form, method="POST", form={
+        "email": ", ".join(bulk["emails"]), "role": "admin", "team": bulk["team"],
+    })
+    rows = client.document(bulk["root"], headers=token)
+    bulk["memberships"] = {}
+    for email in bulk["emails"]:
+        assert email in roster
+        row, = [member for member in rows if member["email"] == email]
+        assert row["pending"] and row["role"] == "admin"
+        details = client.document(bulk["root"] + row["id"] + "/", headers=token)
+        assert details["teams"] == [bulk["team"]]
+        bulk["memberships"][email] = row["id"]
+    assert len(set(bulk["memberships"].values())) == len(bulk["emails"])
+    print("GoodSentry sent the bulk browser form and issued each expected pending membership.")
 
 
 def verify_organization_member_removal_on_return(state):
@@ -2947,6 +2968,12 @@ def verify_organization_member_removal_on_return(state):
     assert member["id"] == signup["id"] and member["role"] == "member"
     assert not member["pending"] and member["user"]["id"] == signup["account"]
     print("Returning GlitchTip read the invited account and its original membership.")
+    bulk = fixture["bulk_invites"]
+    for email, member_id in bulk["memberships"].items():
+        member = public.document(bulk["root"] + member_id + "/", headers=token)
+        assert member["pending"] and member["email"] == email and member["role"] == "admin"
+        assert member["teams"] == [bulk["team"]]
+    print("Returning GlitchTip read each pending bulk invitation with its role and team.")
 
 
 def update_reference_assignment(state, issue, assigned_to, expected=200):

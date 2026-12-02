@@ -2,6 +2,7 @@ package portal
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -33,6 +34,14 @@ type organizationInviteForm struct {
 	Teams            []organizationMemberFormChoice
 	Error            string
 	Link             string
+	Results          []organizationInviteFormResult
+}
+
+type organizationInviteFormResult struct {
+	Email     string
+	Delivered bool
+	Link      string
+	Error     string
 }
 
 func organizationRoleChoices(highest int, selected string) []organizationMemberFormChoice {
@@ -88,9 +97,9 @@ func (p *portal) organizationInviteFormPage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	email, issues := validateAccountEmailInput(page.Email, false)
-	if len(issues) != 0 {
-		page.Error = issues[0].Message
+	addresses, issue := organizationInviteFormAddresses(page.Email)
+	if issue != "" {
+		page.Error = issue
 		renderStatus(w, http.StatusUnprocessableEntity, "organization-invite-form", page)
 		return
 	}
@@ -108,24 +117,87 @@ func (p *portal) organizationInviteFormPage(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	var invite *issuedOrganizationInvite
-	err = pgx.BeginFunc(r.Context(), p.db, func(tx pgx.Tx) error {
-		var err error
-		invite, err = p.createPendingOrganizationInvite(r.Context(), tx, session, "", orgID, orgSlug,
-			email, role, selectedTeams, true)
-		return err
-	})
-	var failure *organizationMemberWriteError
-	switch {
-	case errors.As(err, &failure):
-		page.Error = failure.detail
-		renderStatus(w, failure.status, "organization-invite-form", page)
-	case err != nil:
-		readError(w, r, "issue organization invitation from the browser", err)
-	case p.deliverOrganizationInvite(r.Context(), invite):
-		http.Redirect(w, r, "/"+page.OrganizationSlug+"/settings/members", http.StatusSeeOther)
-	default:
-		page.Link = invite.link
-		renderStatus(w, http.StatusCreated, "organization-invite-form", page)
+	p.submitOrganizationInviteForm(w, r, page, session, orgID, orgSlug, addresses, role, selectedTeams)
+}
+
+func organizationInviteFormAddresses(input string) ([]string, string) {
+	values := strings.Split(input, ",")
+	addresses := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		address, issues := validateAccountEmailInput(value, false)
+		if len(issues) != 0 {
+			return nil, issues[0].Message
+		}
+		if _, duplicate := seen[address]; duplicate {
+			continue
+		}
+		seen[address] = struct{}{}
+		addresses = append(addresses, address)
 	}
+	return addresses, ""
+}
+
+func (p *portal) submitOrganizationInviteForm(w http.ResponseWriter, r *http.Request, page organizationInviteForm,
+	session browserSession, orgID int, orgSlug string, addresses []string, role int, selectedTeams []string,
+) {
+	ctx := r.Context()
+	results := make([]organizationInviteFormResult, 0, len(addresses))
+	retry := make([]string, 0, len(addresses))
+	created := 0
+	failureStatus := 0
+	for _, address := range addresses {
+		outcome := organizationInviteFormResult{Email: address}
+		var invite *issuedOrganizationInvite
+		err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+			var err error
+			invite, err = p.createPendingOrganizationInvite(ctx, tx, session, "", orgID, orgSlug,
+				address, role, selectedTeams, true)
+			return err
+		})
+		var failure *organizationMemberWriteError
+		switch {
+		case errors.As(err, &failure):
+			if failureStatus == 0 {
+				failureStatus = failure.status
+			}
+			outcome.Error = failure.detail
+		case err != nil:
+			if len(addresses) == 1 {
+				readError(w, r, "issue organization invitation from the browser", err)
+				return
+			}
+			slog.ErrorContext(ctx, "issue organization invitation from the browser", "error", err)
+			if failureStatus == 0 {
+				failureStatus = http.StatusInternalServerError
+			}
+			outcome.Error = "Could not issue the invitation."
+		default:
+			created++
+			outcome.Delivered = p.deliverOrganizationInvite(ctx, invite)
+			if !outcome.Delivered {
+				outcome.Link = invite.link
+			}
+		}
+		if !outcome.Delivered {
+			retry = append(retry, address)
+		}
+		results = append(results, outcome)
+	}
+
+	if len(retry) == 0 {
+		http.Redirect(w, r, "/"+page.OrganizationSlug+"/settings/members", http.StatusSeeOther)
+		return
+	}
+	status := failureStatus
+	if created > 0 {
+		status = http.StatusCreated
+	}
+	if len(addresses) == 1 {
+		page.Error, page.Link = results[0].Error, results[0].Link
+	} else {
+		page.Results = results
+		page.Email = strings.Join(retry, ", ")
+	}
+	renderStatus(w, status, "organization-invite-form", page)
 }
