@@ -12,7 +12,7 @@ import (
 
 const organizationTeamMembershipPath = "/api/0/organizations/{organization}/members/{member}/teams/{team}/{$}"
 
-const organizationTeamAdditionSQL = organizationScopedViewerSQL + `,
+const organizationTeamMembershipTargetSQL = organizationScopedViewerSQL + `,
 team_assignment AS (
 	SELECT t.id AS team_id, m.id AS member_id,
 		(
@@ -20,36 +20,50 @@ team_assignment AS (
 				SELECT 1 FROM teams_team_members membership
 				WHERE membership.team_id = t.id AND membership.organizationuser_id = o.viewer_member_id
 			) THEN 1 ELSE 2 END
-		) IS TRUE AS can_assign
+		) IS TRUE AS can_change
 	FROM organization_scope o
 	CROSS JOIN credential c
 	JOIN teams_team t ON t.organization_id = o.id AND t.slug = $7
 	JOIN organizations_ext_organizationuser m ON m.organization_id = o.id
 		AND (($9::boolean AND m.user_id = c.user_id) OR (NOT $9::boolean AND m.id = $10::bigint))
 	WHERE o.viewer_allowed AND (c.scopes & $11::bigint) <> 0
-),
+),`
+
+const organizationTeamAdditionSQL = organizationTeamMembershipTargetSQL + `
 added AS (
 	INSERT INTO teams_team_members (team_id, organizationuser_id)
-	SELECT team_id, member_id FROM team_assignment WHERE can_assign
+	SELECT team_id, member_id FROM team_assignment WHERE can_change
 	ON CONFLICT (team_id, organizationuser_id) DO NOTHING
 )
+` + organizationTeamMembershipResultSQL
+
+const organizationTeamRemovalSQL = organizationTeamMembershipTargetSQL + `
+removed AS (
+	DELETE FROM teams_team_members link
+	USING team_assignment candidate
+	WHERE candidate.can_change AND link.team_id = candidate.team_id
+		AND link.organizationuser_id = candidate.member_id
+)
+` + organizationTeamMembershipResultSQL
+
+const organizationTeamMembershipResultSQL = `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE (scopes & $11::bigint) <> 0),
 	COALESCE((SELECT viewer_role FROM organization_scope), -1),
 	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	EXISTS (SELECT 1 FROM team_assignment),
-	EXISTS (SELECT 1 FROM team_assignment WHERE can_assign)`
+	EXISTS (SELECT 1 FROM team_assignment WHERE can_change)`
 
-type organizationTeamAdditionAccess struct {
+type organizationTeamMembershipAccess struct {
 	authenticated bool
 	writeScope    bool
 	viewerRole    int
 	roleAllowed   bool
 	targetFound   bool
-	canAssign     bool
+	canChange     bool
 }
 
-func (p *portal) organizationTeamJoinAPI(w http.ResponseWriter, r *http.Request) {
+func (p *portal) organizationTeamMembershipAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	teamSlug, rawTarget := r.PathValue("team"), r.PathValue("member")
 	if !projectRESTSlugPattern.MatchString(teamSlug) || !projectRESTSlugPattern.MatchString(rawTarget) {
@@ -77,15 +91,20 @@ func (p *portal) organizationTeamJoinAPI(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
-	document, err := p.addOrganizationTeamMember(r.Context(), session, token, orgID, orgSlug, teamSlug, self, memberID)
+	remove := r.Method == http.MethodDelete
+	document, err := p.changeOrganizationTeamMembership(r.Context(), session, token, orgID, orgSlug, teamSlug, self, memberID, remove)
 	var denied *organizationMemberWriteError
 	switch {
 	case errors.As(err, &denied):
 		writeGlitchTipAPIError(w, denied.status, denied.detail)
 	case err != nil:
-		readError(w, r, "add organization team member", err)
+		readError(w, r, "change organization team membership", err)
 	default:
-		w.WriteHeader(http.StatusCreated)
+		status := http.StatusCreated
+		if remove {
+			status = http.StatusOK
+		}
+		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(document)
 	}
 }
@@ -100,17 +119,21 @@ func writeOrganizationTeamMemberTargetIssue(w http.ResponseWriter) {
 	}})
 }
 
-func (p *portal) addOrganizationTeamMember(ctx context.Context, session browserSession, token string,
-	orgID int, orgSlug, teamSlug string, self bool, memberID int64,
+func (p *portal) changeOrganizationTeamMembership(ctx context.Context, session browserSession, token string,
+	orgID int, orgSlug, teamSlug string, self bool, memberID int64, remove bool,
 ) (json.RawMessage, error) {
+	query := organizationTeamAdditionSQL
+	if remove {
+		query = organizationTeamRemovalSQL
+	}
 	var document json.RawMessage
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
-		var access organizationTeamAdditionAccess
-		err := tx.QueryRow(ctx, organizationTeamAdditionSQL, session.accountID, session.passwordVersion[:],
+		var access organizationTeamMembershipAccess
+		err := tx.QueryRow(ctx, query, session.accountID, session.passwordVersion[:],
 			token, organizationTeamDetailReadScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
-			self, memberID, organizationTeamRenameScopes,
+			self, memberID, glitchTipTeamWriteScopes,
 		).Scan(&access.authenticated, &access.writeScope, &access.viewerRole, &access.roleAllowed,
-			&access.targetFound, &access.canAssign)
+			&access.targetFound, &access.canChange)
 		switch {
 		case err != nil:
 			return err
@@ -125,7 +148,7 @@ func (p *portal) addOrganizationTeamMember(ctx context.Context, session browserS
 				organizationTeamCatalogScopesByRole[:], organizationTeamDetailReadScopes, organizationTeamDetailScopeNames)}
 		case !access.targetFound:
 			return &organizationMemberWriteError{http.StatusNotFound, "Not Found"}
-		case !access.canAssign:
+		case !access.canChange:
 			return &organizationMemberWriteError{http.StatusForbidden, "Must be admin to modify teams"}
 		}
 

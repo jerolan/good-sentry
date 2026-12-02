@@ -10,7 +10,6 @@ import (
 )
 
 const (
-	organizationTeamRenameScopes     = 3 << 5
 	organizationTeamRenameScopeNames = "['team:admin', 'team:write']"
 )
 
@@ -66,7 +65,7 @@ func (p *portal) organizationTeamRenameAPI(w http.ResponseWriter, r *http.Reques
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !data.roleAllowed:
 		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(data.viewerRole,
-			organizationTeamCatalogScopesByRole[:], organizationTeamRenameScopes, organizationTeamRenameScopeNames))
+			organizationTeamCatalogScopesByRole[:], glitchTipTeamWriteScopes, organizationTeamRenameScopeNames))
 	case validation != nil:
 		writeOrganizationTeamSlugIssue(w, validation)
 	case len(data.document) == 0:
@@ -86,7 +85,7 @@ func (p *portal) renameOrganizationTeam(ctx context.Context, session browserSess
 ) (scopedOrganizationResult, error) {
 	var data scopedOrganizationResult
 	err := p.db.QueryRow(ctx, organizationTeamRenameSQL, session.accountID, session.passwordVersion[:],
-		token, organizationTeamRenameScopes, orgID, orgSlug, oldSlug, organizationTeamCatalogScopesByRole[:], newSlug,
+		token, glitchTipTeamWriteScopes, orgID, orgSlug, oldSlug, organizationTeamCatalogScopesByRole[:], newSlug,
 	).Scan(&data.authenticated, &data.scoped, &data.viewerRole, &data.roleAllowed, &data.document)
 	return data, err
 }

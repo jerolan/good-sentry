@@ -26,6 +26,7 @@ const glitchTipProjectReadScope = 1 << 0
 const glitchTipProjectReadScopes = glitchTipProjectReadScope | glitchTipProjectWriteScopes
 const glitchTipOrganizationWriteScope = 1 << 11
 const glitchTipTeamCatalogReadScopes = (7 << 4) | (7 << 10)
+const glitchTipTeamWriteScopes = 3 << 5
 
 const glitchTipOrganizationMembershipSQL = glitchTipAPICredential + `,
 membership AS (

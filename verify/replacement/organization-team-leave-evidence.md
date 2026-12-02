@@ -1,0 +1,9 @@
+# Remove an organization member from a team over REST
+
+Pinned GlitchTip v7.0.0 allowed self-leave under open membership and rejected it for a regular Member under closed membership. An Admin on the team and a Manager outside the team could remove another member. An open self-leave returned the prior isMember true and count 2. Its following GET returned false and count 1. Repeating a permitted removal kept the relation absent. [Pinned team membership DELETE](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/teams/api.py#L242)
+
+The previous GoodSentry release returned 403 on a permitted DELETE. GoodSentry now shares the existing membership assignment gates, removes the scoped relation and returns the fresh team projection in one transaction. It keeps the same organization membership and project records.
+
+Focused candidate sha256:adab8971ed25b8b87d915b0cd9ccdd88cb7971298d13c3fff40d00a8e62d76c3 observed the reference's earlier removals, verified both token gates, invalid and outside targets, closed membership, repeated and coordinated requests, and the Admin and Manager role cases. It verified the resulting team rosters, organization memberships and linked project key and DSN. Returning GlitchTip read the same data on the unchanged PostgreSQL container and public URL. The POST regression passed with image sha256:b209a295e701429fbe786f42d704df669cf1172de502c996331b77795637200a.
+
+Full local replacement with candidate sha256:cec26333fc190f1efcdddd12ac7f6e2d35c683b1fb0e855659e79ec232008579 exchanged existing and newly written records in both directions using one PostgreSQL container, public URL and SDK DSN. Its tracked replay verifies initial join, repeated leave on another team and return reads. Native smoke, Go tests, Go vet and independent scope review passed.

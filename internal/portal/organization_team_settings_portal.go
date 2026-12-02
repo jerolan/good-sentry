@@ -66,7 +66,7 @@ func (p *portal) showOrganizationTeamSettings(w http.ResponseWriter, r *http.Req
 			View:             "settings",
 		},
 		Draft:     teamSlug,
-		CanRename: data.viewerRole >= 0 && data.viewerRole < len(roles) && roles[data.viewerRole]&organizationTeamRenameScopes != 0,
+		CanRename: data.viewerRole >= 0 && data.viewerRole < len(roles) && roles[data.viewerRole]&glitchTipTeamWriteScopes != 0,
 	}
 	if page.CanRename {
 		page.Integrity = setPortalScriptPolicy(w, organizationTeamSlugEditorScript)

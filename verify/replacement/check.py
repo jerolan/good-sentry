@@ -6636,6 +6636,8 @@ def seed_existing_organization_invite():
     request(root + "teams/", 201, payload={"slug": team})
     open_team = "shared-joinable"
     request(root + "teams/", 201, payload={"slug": open_team})
+    leave_team = "shared-leavable"
+    request(root + "teams/", 201, payload={"slug": leave_team})
     member_path = root + "members/"
     pending = json.loads(request(member_path, 201, payload={
         "email": credentials["email"], "orgRole": "manager",
@@ -6651,7 +6653,7 @@ def seed_existing_organization_invite():
     return {"credentials": credentials, "path": path, "preview": preview,
             "detail_path": f"{member_path}{pending['id']}/", "organization": slug, "team": team,
             "copy_recipient": copy_recipient, "mail_recipient": mail_recipient,
-            "copy_writer": writer, "member_path": member_path, "open_team": open_team}
+            "copy_writer": writer, "member_path": member_path, "open_team": open_team, "leave_team": leave_team}
 
 
 def verify_candidate_existing_organization_invite(state):
@@ -6699,6 +6701,13 @@ def verify_candidate_existing_organization_invite(state):
     assert actor.document(join_path, 201, method="POST") == joined
     assert actor.document(team_path) == joined
     fixture["joined_team"] = joined
+    leave_path = fixture["member_path"] + f"me/teams/{fixture['leave_team']}/"
+    leavable = actor.document(leave_path, 201, method="POST")
+    assert leavable["isMember"] and leavable["memberCount"] == 2
+    left = actor.document(leave_path, method="DELETE")
+    assert left == leavable | {"isMember": False, "memberCount": 1}
+    assert actor.document(leave_path, method="DELETE") == left
+    fixture["left_team"] = left
     detail_after_join = session_check.Browser(base).document(fixture["detail_path"], headers=headers)
     assert detail_after_join == updated | {"teams": [fixture["team"], open_team]}
     fixture["detail"] = detail_after_join
@@ -6753,6 +6762,8 @@ def verify_reference_existing_organization_invite(state):
     assert any(org["slug"] == fixture["organization"] for org in actor.document(session_check.ORGANIZATIONS))
     team_path = f"/api/0/teams/{fixture['organization']}/{fixture['open_team']}/"
     assert actor.document(team_path) == fixture["joined_team"]
+    leave_team_path = f"/api/0/teams/{fixture['organization']}/{fixture['leave_team']}/"
+    assert actor.document(leave_team_path) == fixture["left_team"]
     print("GlitchTip read the same accepted membership and team and opened the organization for its intended account.")
 
     for mode in ("copy", "mail"):
