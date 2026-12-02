@@ -7,7 +7,7 @@ func (policy EventScrubPolicy) eventFrames(item event) event {
 		return item
 	}
 	item.Frames = policy.scrubFrames(item.Frames)
-	item.GoGrouping.Frames = policy.scrubFrames(item.GoGrouping.Frames)
+	item.Grouping.Frames = policy.scrubFrames(item.Grouping.Frames)
 	return item
 }
 

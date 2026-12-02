@@ -34,12 +34,18 @@ func (policy EventScrubPolicy) eventText(item event) event {
 			item.Type = policy.scrubStringField("type", item.Type)
 		}
 	}
+	if item.Grouping.locationField != "" {
+		item.Grouping.Location = policy.scrubStringField(item.Grouping.locationField, item.Grouping.Location)
+	}
 	return item
 }
 
 func (item event) withFilteredText() event {
 	if item.CSP == nil {
 		item.Message = "[Filtered]"
+		if item.Grouping.locationField != "" {
+			item.Grouping.Location = "[Filtered]"
+		}
 		if !item.MessageOnly && item.Type != "" {
 			item.Type = "[Filtered]"
 		}

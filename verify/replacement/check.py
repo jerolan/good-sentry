@@ -130,12 +130,13 @@ def send_exception(state, environment="reference-test", *, variant="", retry="",
     }).strip()
 
 
-def send_legacy_exception(state):
-    return subprocess.check_output(
-        ["python3", repo / "verify/fixtures/legacy_store.py", "--gzip"],
-        text=True,
-        env={**os.environ, "SENTRY_DSN": state["dsn"]},
-    ).strip()
+def send_legacy_exception(state, *, compressed=True, **fields):
+    command = ["python3", repo / "verify/fixtures/legacy_store.py"]
+    if compressed:
+        command.append("--gzip")
+    env = {**os.environ, "SENTRY_DSN": state["dsn"]}
+    env.update({f"GOODSENTRY_LEGACY_{name.upper()}": value for name, value in fields.items()})
+    return subprocess.check_output(command, text=True, env=env).strip()
 
 
 def read_glitchtip(state, event_id, slug=project_slug):
@@ -661,6 +662,70 @@ def verify_grouping_on_return(state):
         assert_reference_issue_count(state, group["distinct_issue_id"], 1)
         print(f"{side}-first issue {group['issue_id']} kept its identity and count; final SDK event {last}")
 
+
+
+def seed_legacy_grouping(state):
+    fixtures = {}
+    for side in ("reference", "candidate"):
+        project = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+            "name": f"Legacy Grouping {side.title()}", "platform": "python",
+        }))
+        slug = project["slug"]
+        key, = json.loads(request(f"/api/0/projects/{state['org']}/{slug}/keys/"))
+        fixtures[side] = {"id": project["id"], "slug": slug, "dsn": key["dsn"]["public"]}
+    group = fixtures["reference"]
+    matching = [send_legacy_exception(group, compressed=False), send_legacy_exception(group)]
+    default_issue = grouping_reference_event(state, group, matching[0])
+    assert grouping_reference_event(state, group, matching[1]) == default_issue
+    distinct = send_legacy_exception(group, value="a separate synthetic Python exception")
+    distinct_issue = grouping_reference_event(state, group, distinct)
+    wire = send_legacy_exception(group, transaction="legacy-route", culprit="first-caller", default_fingerprint="1")
+    explicit_issue = grouping_reference_event(state, group, wire)
+    assert len({default_issue, distinct_issue, explicit_issue}) == 3
+    group.update(issue=default_issue, matching=matching, distinct=distinct, distinct_issue=distinct_issue,
+                 explicit=[wire], explicit_issue=explicit_issue)
+    for issue, count in ((default_issue, 2), (distinct_issue, 1), (explicit_issue, 1)):
+        assert_reference_issue_count(state, issue, count)
+    state["legacy_grouping"] = fixtures
+    print("GlitchTip grouped the plain and compressed default legacy events and isolated two distinct issue identities.")
+
+
+def verify_candidate_legacy_grouping(state):
+    group = state["legacy_grouping"]["reference"]
+    group["matching"].append(send_legacy_exception(group, transaction="", culprit="ignored-caller"))
+    group["explicit"].append(send_legacy_exception(
+        group, transaction="legacy-route", culprit="second-caller", default_fingerprint="1",
+    ))
+    assert grouping_candidate_issues(group) == {
+        group["issue"]: set(group["matching"]), group["distinct_issue"]: {group["distinct"]},
+        group["explicit_issue"]: set(group["explicit"]),
+    }
+    group = state["legacy_grouping"]["candidate"]
+    group["matching"] = [send_legacy_exception(group, compressed=False), send_legacy_exception(group)]
+    group["distinct"] = send_legacy_exception(group, value="a separate synthetic Python exception")
+    issues = grouping_candidate_issues(group)
+    assert len(issues) == 2
+    group["issue"] = next(key for key, events in issues.items() if events == set(group["matching"]))
+    group["distinct_issue"] = next(key for key, events in issues.items() if events == {group["distinct"]})
+    print("GoodSentry kept the reference legacy IDs, used transaction precedence, and preserved default and distinct candidate groupings.")
+
+
+def verify_legacy_grouping_on_return(state):
+    headers = release_bearer(state["token"])
+    for side, group in state["legacy_grouping"].items():
+        path = f"/api/0/projects/{state['org']}/{group['slug']}/keys/"
+        key, = json.loads(request(path, headers=headers))
+        assert key["dsn"]["public"] == group["dsn"]
+        group["matching"].append(send_legacy_exception(group))
+        assert all(grouping_reference_event(state, group, event) == group["issue"] for event in group["matching"])
+        assert_reference_issue_count(state, group["issue"], len(group["matching"]))
+        assert grouping_reference_event(state, group, group["distinct"]) == group["distinct_issue"]
+        assert_reference_issue_count(state, group["distinct_issue"], 1)
+        if side == "reference":
+            group["explicit"].append(send_legacy_exception(group, culprit="legacy-route", default_fingerprint="1"))
+            assert all(grouping_reference_event(state, group, event) == group["explicit_issue"] for event in group["explicit"])
+            assert_reference_issue_count(state, group["explicit_issue"], len(group["explicit"]))
+    print("Returning GlitchTip verified exact legacy grouping IDs, distinct issues, counts, and original public DSNs.")
 
 
 def observe_short_id_reference(state, group, organization, code, expected=200):
@@ -8129,6 +8194,7 @@ if phase == "reference":
     seed_rotation(state)
     seed_environment(state)
     seed_grouping(state)
+    seed_legacy_grouping(state)
     seed_short_id(state)
     seed_environment_filter(state)
     seed_issue_status_filter(state)
@@ -8261,6 +8327,7 @@ elif phase == "candidate":
     wait_for("/healthz", 204)
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
+    verify_candidate_legacy_grouping(state)
     verify_candidate_short_id(state)
     verify_candidate_status_filters_before_event(state)
     verify_issue_order(state, candidate=True)
@@ -8450,6 +8517,7 @@ elif phase == "return":
     verify_rotation_on_return(state)
     verify_environments_on_return(state)
     verify_grouping_on_return(state)
+    verify_legacy_grouping_on_return(state)
     verify_short_ids_on_return(state)
     verify_environment_filter_on_return(state)
     verify_issue_tag_api(state, recurred=True)

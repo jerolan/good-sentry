@@ -240,7 +240,7 @@ func parseEnvelope(payload []byte) (envelopeCapture, error) {
 			if captured.Event.ID != "" {
 				return envelopeCapture{}, errInvalidEnvelope
 			}
-			occurrence, err := parseEvent(content)
+			occurrence, err := parseEvent(content, envelopeTransport)
 			if err != nil || (header.ID != "" && strings.ToLower(header.ID) != occurrence.ID) {
 				return envelopeCapture{}, errInvalidEnvelope
 			}
@@ -255,8 +255,9 @@ func cutLine(data []byte) (line, remaining []byte, found bool) {
 }
 
 type sentryException struct {
-	Type       string `json:"type"`
-	Value      string `json:"value"`
+	Type       string          `json:"type"`
+	Value      string          `json:"value"`
+	Mechanism  json.RawMessage `json:"mechanism,omitempty"`
 	Stacktrace struct {
 		Frames []frame `json:"frames"`
 	} `json:"stacktrace"`
@@ -360,7 +361,7 @@ func eventLabel(raw json.RawMessage) string {
 	return name
 }
 
-func parseEvent(content []byte) (event, error) {
+func parseEvent(content []byte, transport ingestTransport) (event, error) {
 	var body struct {
 		ID          string          `json:"event_id"`
 		Exception   json.RawMessage `json:"exception"`
@@ -375,6 +376,7 @@ func parseEvent(content []byte) (event, error) {
 		Transaction json.RawMessage `json:"transaction"`
 		Culprit     json.RawMessage `json:"culprit"`
 		Fingerprint json.RawMessage `json:"fingerprint"`
+		Request     json.RawMessage `json:"request"`
 		Tags        json.RawMessage `json:"tags"`
 	}
 	if json.Unmarshal(content, &body) != nil || !validEventID(body.ID) {
@@ -384,15 +386,21 @@ func parseEvent(content []byte) (event, error) {
 	var level, platform, location string
 	_ = json.Unmarshal(body.Level, &level)
 	_ = json.Unmarshal(body.Platform, &platform)
-	if len(body.Transaction) != 0 {
-		_ = json.Unmarshal(body.Transaction, &location)
-	} else {
-		_ = json.Unmarshal(body.Culprit, &location)
+	legacyPython := transport == legacyStoreTransport && platform == "python"
+	rawLocation, locationKey := body.Transaction, "transaction"
+	if len(rawLocation) == 0 {
+		rawLocation, locationKey = body.Culprit, "culprit"
+	}
+	_ = json.Unmarshal(rawLocation, &location)
+	var locationField string
+	if legacyPython && location != "" {
+		locationField = locationKey
 	}
 	var customFingerprint []string
-	_ = json.Unmarshal(body.Fingerprint, &customFingerprint)
+	fingerprintErr := json.Unmarshal(body.Fingerprint, &customFingerprint)
 	usesDefault := len(customFingerprint) == 0 ||
 		(len(customFingerprint) == 1 && customFingerprint[0] == "{{ default }}")
+	legacyDefault := legacyPython && usesDefault && (len(body.Fingerprint) == 0 || fingerprintErr == nil)
 	source := sdkMessageSource{message: body.Message, logentry: body.Logentry}
 	message := source.text()
 	captured := event{
@@ -402,9 +410,10 @@ func parseEvent(content []byte) (event, error) {
 		Environment: eventLabel(body.Environment),
 		Release:     eventLabel(body.Release),
 		Tags:        readSDKTags(body.Tags),
-		GoGrouping: goGroupingHints{
-			Default:  platform == "go" && usesDefault,
-			Location: location,
+		Grouping: issueGroupingHints{
+			Default:       platform == "go" && usesDefault || legacyDefault,
+			Location:      location,
+			locationField: locationField,
 		},
 	}
 
@@ -420,12 +429,24 @@ func parseEvent(content []byte) (event, error) {
 		captured.Type = exception.Type
 		captured.Message = exception.Value
 		captured.Frames = exception.Stacktrace.Frames
-		if captured.GoGrouping.Default {
+		if legacyDefault && !ordinaryLegacyPythonException(exception) {
+			captured.Grouping.Default = false
+		}
+		if captured.Grouping.Default {
 			for index := len(exceptions) - 1; index >= 0; index-- {
 				if frames := exceptions[index].Stacktrace.Frames; len(frames) != 0 {
-					captured.GoGrouping.Frames = frames
+					captured.Grouping.Frames = frames
 					break
 				}
+			}
+		}
+		if legacyDefault && captured.Grouping.Location == "" && len(captured.Grouping.Frames) == 0 {
+			var request struct {
+				URL string `json:"url"`
+			}
+			// A request URL without stack or explicit location needs its own reference contract.
+			if json.Unmarshal(body.Request, &request) == nil && request.URL != "" {
+				captured.Grouping.Default = false
 			}
 		}
 		return captured, nil
@@ -438,6 +459,16 @@ func parseEvent(content []byte) (event, error) {
 	captured.Message = message
 	captured.MessageOnly = true
 	return captured, nil
+}
+
+func ordinaryLegacyPythonException(exception sentryException) bool {
+	if len(exception.Mechanism) == 0 {
+		return true
+	}
+	var mechanism struct {
+		Synthetic bool `json:"synthetic"`
+	}
+	return json.Unmarshal(exception.Mechanism, &mechanism) == nil && !mechanism.Synthetic
 }
 
 func validEventID(id string) bool {

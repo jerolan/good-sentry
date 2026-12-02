@@ -815,7 +815,7 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 	var captured envelopeCapture
 	if err == nil {
 		if transport == legacyStoreTransport {
-			captured.Event, err = parseEvent(payload)
+			captured.Event, err = parseEvent(payload, legacyStoreTransport)
 		} else {
 			captured, err = parseEnvelope(payload)
 		}

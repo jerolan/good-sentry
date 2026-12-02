@@ -92,7 +92,7 @@ type event struct {
 	Release     string
 	ReleaseLink bool
 	Tags        map[string]string
-	GoGrouping  goGroupingHints
+	Grouping    issueGroupingHints
 }
 
 type frame struct {

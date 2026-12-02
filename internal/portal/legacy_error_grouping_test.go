@@ -1,0 +1,25 @@
+package portal
+
+import "testing"
+
+func TestLegacyPythonGroupingScrubsTheSelectedLocation(t *testing.T) {
+	policy, err := ParseEventScrubPolicy(`{"enabled":true,"sensitive_keys":["transaction"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := parseEvent([]byte(`{
+		"event_id":"cf4b3d9b23d646f9a4c059d497aa17d6","platform":"python",
+		"transaction":"synthetic-route","culprit":"another-route",
+		"exception":{"values":[{"type":"RuntimeError","value":"a synthetic exception"}]}
+	}`), legacyStoreTransport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !item.Grouping.Default || item.Grouping.Location != "synthetic-route" {
+		t.Fatal("expected ordinary default grouping with the transaction alias")
+	}
+	_, attributes, _ := glitchTipV7EventData(policy.eventText(item))
+	if attributes.transaction != "[Filtered]" {
+		t.Fatal("expected the selected location to be scrubbed before grouping and storage")
+	}
+}

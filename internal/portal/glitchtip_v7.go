@@ -287,8 +287,8 @@ func glitchTipV7EventData(item event) (glitchTipV7Data, glitchTipV7IssueAttribut
 	}
 	fingerprint := eventFingerprint(item)
 	hash := hex.EncodeToString(fingerprint[:16])
-	if item.GoGrouping.Default && issueAttributes.kind == glitchTipV7Error && item.Type != "" {
-		issueAttributes.title, issueAttributes.transaction, hash = glitchTipGoGrouping(item)
+	if item.Grouping.Default && issueAttributes.kind == glitchTipV7Error && item.Type != "" {
+		issueAttributes.title, issueAttributes.transaction, hash = glitchTipDefaultErrorGrouping(item)
 	}
 	return data, issueAttributes, hash
 }
