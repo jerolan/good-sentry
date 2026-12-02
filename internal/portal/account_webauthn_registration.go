@@ -142,10 +142,6 @@ func (p *portal) beginSecurityKeyRegistration(w http.ResponseWriter, r *http.Req
 		UserVerification: protocol.VerificationDiscouraged,
 	}
 	if r.URL.Query().Has("passwordless") {
-		if user.needsSessionVersion {
-			writeAuthenticatorError(w, http.StatusConflict, "registration_unavailable", "Adding a passkey requires an active authenticator app.", "")
-			return
-		}
 		selection = protocol.AuthenticatorSelection{
 			ResidentKey:        protocol.ResidentKeyRequirementRequired,
 			RequireResidentKey: protocol.ResidentKeyRequired(),
