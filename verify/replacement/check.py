@@ -4381,6 +4381,28 @@ def verify_project_team_catalog(state, phase):
     print(f"REST project team catalog in {phase} preserved documents, scope, totals and both cursor directions.")
 
 
+def verify_team_member_catalog(state, phase):
+    attach = state["project_team_attach_api"]
+    org, team = attach["org"], attach["reference_team"]["slug"]
+    path = f"/api/0/teams/{org}/{team}/members/"
+    if phase == "reference":
+        token = json.loads(request("/api/0/api-tokens/", 201, payload={
+            "scopes": ["member:read"], "label": "Team member catalog",
+        }))["token"]
+    else:
+        token = state["team_member_catalog"]["token"]
+    rows, _, hits = read_catalog_page(path, token)
+    assert hits == len(rows) == 2
+    membership = [{key: row[key] for key in ("id", "email", "role", "pending", "isOwner")} for row in rows]
+    if phase == "reference":
+        state["team_member_catalog"] = {"token": token, "membership": membership}
+    else:
+        assert membership == state["team_member_catalog"]["membership"]
+    empty, _, empty_hits = read_catalog_page(f"/api/0/teams/{org}/absent-member-team/members/", token)
+    assert empty == [] and empty_hits == 0
+    print(f"Team member catalog in {phase} read both original memberships and isolated a missing team.")
+
+
 def seed_team_project_catalog(state):
     attach = state["project_team_attach_api"]
     org = attach["org"]
@@ -7558,6 +7580,7 @@ if phase == "reference":
     verify_project_team_attach(state, "reference")
     verify_project_team_detach(state, "reference")
     verify_project_team_catalog(state, "reference")
+    verify_team_member_catalog(state, "reference")
     verify_team_project_catalog(state, "reference")
     verify_org_project_catalog(state, "reference")
     verify_account_project_catalog(state, "reference")
@@ -7698,6 +7721,7 @@ elif phase == "candidate":
     verify_project_team_attach(state, "candidate")
     verify_project_team_detach(state, "candidate")
     verify_project_team_catalog(state, "candidate")
+    verify_team_member_catalog(state, "candidate")
     verify_team_project_catalog(state, "candidate")
     verify_org_project_catalog(state, "candidate")
     verify_account_project_catalog(state, "candidate")
@@ -7847,6 +7871,7 @@ elif phase == "return":
     verify_project_team_attach(state, "return")
     verify_project_team_detach(state, "return")
     verify_project_team_catalog(state, "return")
+    verify_team_member_catalog(state, "return")
     verify_team_project_catalog(state, "return")
     verify_org_project_catalog(state, "return")
     verify_account_project_catalog(state, "return")

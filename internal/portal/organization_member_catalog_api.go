@@ -33,6 +33,16 @@ visible_members AS NOT MATERIALIZED (
 	WHERE viewer.permitted
 )`
 
+const organizationMemberCatalogRowsSQL = `,
+catalog_members AS NOT MATERIALIZED (
+	SELECT member.* FROM visible_members member
+	WHERE $8::text = '' OR EXISTS (
+		SELECT 1 FROM teams_team_members membership
+		JOIN teams_team team ON team.id = membership.team_id AND team.organization_id = member.organization_id
+		WHERE membership.organizationuser_id = member.id AND team.slug = $8
+	)
+)`
+
 const organizationMemberDocumentJoinsSQL = `
 	LEFT JOIN users_user u ON u.id = member.user_id
 	LEFT JOIN organizations_ext_organizationowner owner ON owner.organization_id = member.organization_id
@@ -70,17 +80,17 @@ func (p *portal) organizationMemberCatalogAPI(w http.ResponseWriter, r *http.Req
 	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
-	query := organizationMemberAccessSQL + visibleOrganizationMembersSQL + fmt.Sprintf(`,
+	query := organizationMemberAccessSQL + visibleOrganizationMembersSQL + organizationMemberCatalogRowsSQL + fmt.Sprintf(`,
 page AS (
-	SELECT member.* FROM visible_members member
-	WHERE ($11::timestamptz IS NULL AND ($8::timestamptz IS NULL OR member.created %s $8))
-		OR ($11 IS NOT NULL AND (member.created, member.id) %s ($11, $12::bigint))
+	SELECT member.* FROM catalog_members member
+	WHERE ($12::timestamptz IS NULL AND ($9::timestamptz IS NULL OR member.created %s $9))
+		OR ($12 IS NOT NULL AND (member.created, member.id) %s ($12, $13::bigint))
 	ORDER BY member.created %s, member.id %s
-	OFFSET $9 LIMIT $10
+	OFFSET $10 LIMIT $11
 )
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
-	(SELECT count(*) FROM (SELECT 1 FROM visible_members LIMIT %d) AS counted),
+	(SELECT count(*) FROM (SELECT 1 FROM catalog_members LIMIT %d) AS counted),
 	COALESCE((
 		SELECT jsonb_agg(jsonb_build_object(
 			'id', member.id, 'position', member.created, 'document', `+organizationMemberDocumentSQL+`
@@ -94,7 +104,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), query, session.accountID, session.passwordVersion[:],
 		token, glitchTipMemberCatalogScopes, orgID, slug, glitchTipMemberReadScope,
-		cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
+		r.PathValue("team"), cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
 	).Scan(&authenticated, &scoped, &hits, &items)
 	switch {
 	case err != nil:
