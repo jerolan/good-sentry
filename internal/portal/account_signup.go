@@ -145,6 +145,13 @@ func readAccountSignup(w http.ResponseWriter, r *http.Request) (string, string, 
 }
 
 func validateAccountSignup(email, password string, invalidEmail, invalidPassword bool) (string, string, []accountFieldError, error) {
+	email, issues := validateAccountEmailInput(email, invalidEmail)
+	password = trimAccountPassword(password)
+	issues, err := appendNewPasswordErrors(issues, password, email, invalidPassword)
+	return email, password, issues, err
+}
+
+func validateAccountEmailInput(email string, invalidEmail bool) (string, []accountFieldError) {
 	email = cases.Lower(language.Und).String(strings.TrimSpace(email))
 	var issues []accountFieldError
 	switch {
@@ -162,9 +169,7 @@ func validateAccountSignup(email, password string, invalidEmail, invalidPassword
 		}
 	}
 
-	password = trimAccountPassword(password)
-	issues, err := appendNewPasswordErrors(issues, password, email, invalidPassword)
-	return email, password, issues, err
+	return email, issues
 }
 
 func (s *glitchTipV7Store) createPasswordAccount(ctx context.Context, email, password string) (browserIdentity, int64, error) {

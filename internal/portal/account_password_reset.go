@@ -66,13 +66,24 @@ func (p *portal) validPasswordResetLink(link passwordResetLink, account password
 		link.timestamp < now.Unix()-passwordResetEpoch.Unix()-int64(passwordResetMaxAge/time.Second) {
 		return false
 	}
+	signature := p.passwordResetSignature(account, link.timestamp)
+	return hmac.Equal(signature[:], []byte(link.signature))
+}
+
+func (p *portal) newPasswordResetKey(account passwordResetAccount, now time.Time) string {
+	timestamp := now.Unix() - passwordResetEpoch.Unix()
+	signature := p.passwordResetSignature(account, timestamp)
+	return strconv.FormatInt(account.id, 36) + "-" + strconv.FormatInt(timestamp, 36) + "-" + string(signature[:])
+}
+
+func (p *portal) passwordResetSignature(account passwordResetAccount, timestamp int64) [sha256.Size]byte {
 	login := ""
 	if account.lastLogin != nil {
 		login = account.lastLogin.UTC().Format("2006-01-02 15:04:05")
 	}
 	// Bind the proof to the account's current password and sign-in timestamp.
 	value := strconv.FormatInt(account.id, 10) + account.password + login +
-		strconv.FormatInt(link.timestamp, 10) + account.email
+		strconv.FormatInt(timestamp, 10) + account.email
 	mac := hmac.New(sha256.New, p.passwordResetKey[:])
 	_, _ = mac.Write([]byte(value))
 	var signature [sha256.Size]byte
@@ -80,7 +91,7 @@ func (p *portal) validPasswordResetLink(link passwordResetLink, account password
 	for i, b := range mac.Sum(nil) {
 		signature[i] = hex[b>>4]
 	}
-	return hmac.Equal(signature[:], []byte(link.signature))
+	return signature
 }
 
 func readPasswordResetAccount(row pgx.Row) (passwordResetAccount, error) {

@@ -161,6 +161,11 @@ func smtpBool(value string) (bool, bool) {
 }
 
 func (m *AccountEmailSMTP) sendConfirmation(ctx context.Context, email, link string) error {
+	return m.sendMessage(ctx, email, "Confirm your GoodSentry email address",
+		"Confirm your email address:\r\n\r\n"+link+"\r\n")
+}
+
+func (m *AccountEmailSMTP) sendMessage(ctx context.Context, email, subject, body string) error {
 	recipient, err := smtpEnvelopeAddress(email)
 	if err != nil {
 		return err
@@ -220,9 +225,9 @@ func (m *AccountEmailSMTP) sendConfirmation(ctx context.Context, email, link str
 		return err
 	}
 	to := (&mail.Address{Address: recipient}).String()
-	if _, err := fmt.Fprintf(message, "From: %s\r\nTo: %s\r\nSubject: Confirm your GoodSentry email address\r\n"+
-		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nConfirm your email address:\r\n\r\n%s\r\n",
-		m.sender.String(), to, link); err != nil {
+	if _, err := fmt.Fprintf(message, "From: %s\r\nTo: %s\r\nSubject: %s\r\n"+
+		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
+		m.sender.String(), to, subject, body); err != nil {
 		return err
 	}
 	if err := message.Close(); err != nil {

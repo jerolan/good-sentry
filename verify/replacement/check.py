@@ -6134,19 +6134,26 @@ def reference_mail_key_since(started, pattern):
     raise AssertionError("The pinned console mail did not deliver one account link")
 
 
-def seed_password_recovery():
-    address = "replacement-password-recovery@example.com"
+def seed_verified_recovery_owner(address):
     started = datetime.now(timezone.utc).isoformat()
     owner, credentials = session_check.reference_signup(base, address)
     confirmation = reference_email_confirmation_key_since(started)
     owner.request(session_check.ACCOUNT_API + "/email/verify", 200, method="POST", payload={"key": confirmation})
-    actor = owner.document("/api/0/users/me/")
+    assert owner.document("/api/0/users/me/emails/") == [{"email": address, "isPrimary": True, "isVerified": True}]
+    return {"credentials": credentials, "id": owner.document("/api/0/users/me/")["id"]}
+
+
+def seed_password_recovery():
+    address = "replacement-password-recovery@example.com"
+    actor = seed_verified_recovery_owner(address)
     request = session_check.Browser(base)
     request.request(session_check.SESSION_API, 401)
     started = datetime.now(timezone.utc).isoformat()
     request.request(session_check.ACCOUNT_API + "/password/request", 200, method="POST", payload={"email": address})
     key = reference_mail_key_since(started, r'/reset-password/set-new-password/([^/\s"<>?#]+)')
-    return {"credentials": credentials, "key": key, "id": actor["id"]}
+    actor["key"] = key
+    actor["delivery"] = seed_verified_recovery_owner("replacement-reset-delivery@example.com")
+    return actor
 
 
 def verify_candidate_password_recovery(state):
@@ -6171,6 +6178,21 @@ def verify_candidate_password_recovery(state):
     print("GoodSentry consumed a pinned password reset link and required a fresh login.")
 
 
+def verify_candidate_recovery_delivery(state):
+    fixture = state["password_recovery"]["delivery"]
+    address = fixture["credentials"]["email"]
+    browser = session_check.Browser(base)
+    result = browser.document(session_check.ACCOUNT_API + "/password/request", method="POST", payload={"email": address})
+    assert result == {"status": 200}
+    browser.request("/api/0/users/me/", 401)
+    if candidate_relay_configured():
+        messages = [record for record in captured_candidate_email() if record["recipient"] == address]
+        assert len(messages) == 1, "Expected one recovery message in the local SMTP fixture"
+        key, = re.findall(re.escape(base) + r'/reset-password/set-new-password/([^/\s"<>?#]+)', messages[0]["message"])
+        fixture["key"] = unquote(key)
+        print("GoodSentry sent a reset link to the local verified recovery recipient.")
+
+
 def verify_reference_password_recovery(state):
     fixture = state["password_recovery"]
     owner = session_check.Browser(base)
@@ -6182,6 +6204,19 @@ def verify_reference_password_recovery(state):
     account = owner.document("/api/0/users/me/")
     assert account["id"] == fixture["id"] and account["email"] == fixture["credentials"]["email"]
     print("GlitchTip accepted the new password and rejected the consumed reset link for the same account.")
+    delivery = fixture["delivery"]
+    if "key" in delivery:
+        recipient = session_check.Browser(base)
+        recipient.request(session_check.SESSION_API, 401)
+        reset = session_check.ACCOUNT_API + "/password/reset"
+        preview = recipient.document(reset, headers={"X-Password-Reset-Key": delivery["key"]})
+        assert str(preview["data"]["user"]["id"]) == delivery["id"]
+        password = token_urlsafe(24)
+        recipient.request(reset, 401, method="POST", payload={"key": delivery["key"], "password": password})
+        recipient.request(session_check.ACCOUNT_API + "/login", 200, method="POST",
+                          payload=dict(delivery["credentials"], password=password))
+        assert recipient.document("/api/0/users/me/")["id"] == delivery["id"]
+        print("GlitchTip used the reset link mailed by GoodSentry and reopened the verified owner.")
 
 
 def verify_secondary_email_confirmation(state, phase, owner, observer):
@@ -7683,6 +7718,7 @@ elif phase == "candidate":
         print("GoodSentry delivered a usable signup confirmation to the fixture recipient.")
     verify_candidate_organization_creation(state)
     verify_candidate_password_recovery(state)
+    verify_candidate_recovery_delivery(state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)
