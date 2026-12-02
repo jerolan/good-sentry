@@ -108,12 +108,7 @@ func (p *portal) changeOrganizationMemberRoleAPI(w http.ResponseWriter, r *http.
 
 	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
 	memberID := positiveID(rawID)
-	var document json.RawMessage
-	err := pgx.BeginTxFunc(r.Context(), p.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		var err error
-		document, err = changeOrganizationMemberRole(r.Context(), tx, session, token, orgID, slug, memberID, role)
-		return err
-	})
+	document, err := p.updateOrganizationMemberRole(r.Context(), session, token, orgID, slug, memberID, role)
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
@@ -123,6 +118,18 @@ func (p *portal) changeOrganizationMemberRoleAPI(w http.ResponseWriter, r *http.
 	default:
 		_ = json.NewEncoder(w).Encode(document)
 	}
+}
+
+func (p *portal) updateOrganizationMemberRole(ctx context.Context, session browserSession,
+	token string, orgID int, slug string, memberID int64, role int,
+) (json.RawMessage, error) {
+	var document json.RawMessage
+	err := pgx.BeginTxFunc(ctx, p.db, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		var err error
+		document, err = changeOrganizationMemberRole(ctx, tx, session, token, orgID, slug, memberID, role)
+		return err
+	})
+	return document, err
 }
 
 func changeOrganizationMemberRole(ctx context.Context, tx pgx.Tx, session browserSession, token string,

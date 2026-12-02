@@ -110,7 +110,7 @@
             </div>
           {{else}}
             {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
-            <form method="post" action="/{{.OrganizationSlug}}/settings/members/new" class="signin-form organization-invite-form">
+            <form method="post" action="/{{.OrganizationSlug}}/settings/members/new" class="signin-form organization-member-form">
               <label for="invite-email">Email</label>
               <input id="invite-email" name="email" type="email" autocomplete="off" maxlength="254" value="{{.Email}}" required>
               <fieldset>
@@ -158,7 +158,19 @@
         </div>
         <section class="card" aria-labelledby="member-role-heading">
           <h2 id="member-role-heading">Role</h2>
-          <p>{{.RoleName}}</p>
+          {{if .RoleChoices}}
+            {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+            <form method="post" action="/{{.OrganizationSlug}}/settings/members/{{.ID}}" class="signin-form organization-member-form">
+              <fieldset aria-labelledby="member-role-heading">
+                {{range .RoleChoices}}
+                  <label><input type="radio" name="role" value="{{.Value}}" {{if .Selected}}checked{{end}} required> {{.Label}}</label>
+                {{end}}
+              </fieldset>
+              <button type="submit">Save role</button>
+            </form>
+          {{else}}
+            <p>{{.RoleName}}</p>
+          {{end}}
         </section>
         <section class="card" aria-labelledby="member-teams-heading">
           <h2 id="member-teams-heading">Teams</h2>

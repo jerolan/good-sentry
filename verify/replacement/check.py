@@ -6811,6 +6811,9 @@ def verify_candidate_organization_creation(state):
     _, person = owner.request(browser_detail)
     assert credentials["email"] in person and "Account owner" in person and "No teams" in person
     assert f'href="{browser_roster}"' in person and "<time datetime=" in person
+    assert 'value="owner" checked' in person and "Save role" in person
+    _, denied_browser_role = owner.request(browser_detail, 422, method="POST", form={"role": "member"})
+    assert "at least one owner" in denied_browser_role and 'value="owner" checked' in denied_browser_role
 
     detail_path = f"{member_path}{member['id']}/"
     detail = owner.document(detail_path)

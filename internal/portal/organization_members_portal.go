@@ -2,10 +2,13 @@ package portal
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
 )
+
+const organizationMemberPortalPath = "/{organization}/settings/members/{member}"
 
 type organizationMemberRow struct {
 	ID       string
@@ -27,8 +30,11 @@ type organizationMembersPage struct {
 type organizationMemberDetailPage struct {
 	organizationMemberRow
 	OrganizationSlug string
+	Role             string
 	DateCreated      time.Time
 	Teams            []string
+	RoleChoices      []organizationMemberFormChoice
+	Error            string
 }
 
 func (p *portal) organizationMemberBrowserSession(w http.ResponseWriter, r *http.Request) (browserSession, bool) {
@@ -116,7 +122,49 @@ func (p *portal) showOrganizationMember(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	page.OrganizationSlug = data.organizationSlug
+	targetRole := organizationMemberRole(page.Role)
+	if data.role >= 2 && data.role < len(organizationRoleNames) && targetRole >= 0 && targetRole <= data.role {
+		page.RoleChoices = organizationRoleChoices(data.role, page.Role)
+	}
+	if r.Method == http.MethodPost {
+		p.submitOrganizationMemberRole(w, r, session, orgID, slug, memberID, page)
+		return
+	}
 	render(w, "organization-member", page)
+}
+
+func (p *portal) submitOrganizationMemberRole(w http.ResponseWriter, r *http.Request, session browserSession,
+	orgID int, slug string, memberID int64, page organizationMemberDetailPage,
+) {
+	if len(page.RoleChoices) == 0 {
+		http.Error(w, "You do not have permission to change this role.", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	role := -1
+	if r.ParseForm() == nil {
+		role = organizationMemberRole(r.PostForm.Get("role"))
+	}
+	if role < 0 {
+		page.Error = "Choose a valid organization role."
+		renderStatus(w, http.StatusUnprocessableEntity, "organization-member", page)
+		return
+	}
+	_, err := p.updateOrganizationMemberRole(r.Context(), session, "", orgID, slug, memberID, role)
+	var failure *organizationMemberWriteError
+	switch {
+	case errors.As(err, &failure):
+		if failure.status == http.StatusUnprocessableEntity {
+			page.Error = failure.detail
+			renderStatus(w, failure.status, "organization-member", page)
+			return
+		}
+		http.Error(w, failure.detail, failure.status)
+	case err != nil:
+		readError(w, r, "change organization member role from the browser", err)
+	default:
+		http.Redirect(w, r, "/"+page.OrganizationSlug+"/settings/members/"+page.ID, http.StatusSeeOther)
+	}
 }
 
 func organizationMemberPageLink(query url.Values, cursor *catalogCursor[time.Time]) string {

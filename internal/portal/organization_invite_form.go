@@ -19,7 +19,7 @@ FROM organization_member_viewer viewer
 WHERE viewer.role IN (2, 3)
 `
 
-type organizationInviteChoice struct {
+type organizationMemberFormChoice struct {
 	Value    string
 	Label    string
 	Selected bool
@@ -29,10 +29,19 @@ type organizationInviteForm struct {
 	OrganizationName string
 	OrganizationSlug string
 	Email            string
-	Roles            []organizationInviteChoice
-	Teams            []organizationInviteChoice
+	Roles            []organizationMemberFormChoice
+	Teams            []organizationMemberFormChoice
 	Error            string
 	Link             string
+}
+
+func organizationRoleChoices(highest int, selected string) []organizationMemberFormChoice {
+	choices := make([]organizationMemberFormChoice, 0, highest+1)
+	for _, name := range organizationRoleNames[:highest+1] {
+		value := strings.ToLower(name)
+		choices = append(choices, organizationMemberFormChoice{Value: value, Label: name, Selected: value == selected})
+	}
+	return choices
 }
 
 func (p *portal) organizationInviteFormPage(w http.ResponseWriter, r *http.Request) {
@@ -70,12 +79,9 @@ func (p *portal) organizationInviteFormPage(w http.ResponseWriter, r *http.Reque
 		selectedRole = r.PostForm.Get("role")
 		selectedTeams = r.PostForm["team"]
 	}
-	for _, name := range organizationRoleNames[:inviterRole+1] {
-		value := strings.ToLower(name)
-		page.Roles = append(page.Roles, organizationInviteChoice{Value: value, Label: name, Selected: value == selectedRole})
-	}
+	page.Roles = organizationRoleChoices(inviterRole, selectedRole)
 	for _, team := range availableTeams {
-		page.Teams = append(page.Teams, organizationInviteChoice{Value: team, Label: team, Selected: slices.Contains(selectedTeams, team)})
+		page.Teams = append(page.Teams, organizationMemberFormChoice{Value: team, Label: team, Selected: slices.Contains(selectedTeams, team)})
 	}
 	if r.Method != http.MethodPost {
 		render(w, "organization-invite-form", page)
