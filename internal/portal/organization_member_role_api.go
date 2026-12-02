@@ -21,15 +21,18 @@ member_role_scope AS (
 )
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	COALESCE((SELECT id FROM member_role_scope), 0), COALESCE((SELECT member_id FROM member_role_scope), 0),
-	COALESCE((SELECT role FROM member_role_scope), -1)
+	COALESCE((SELECT role FROM member_role_scope), -1),
+	COALESCE((SELECT scopes FROM api_token), 0)
 `
 
-const organizationMemberRoleTargetSQL = `
-SELECT member.role, EXISTS (
+const anotherActiveOrganizationOwnerSQL = `EXISTS (
 	SELECT 1 FROM organizations_ext_organizationuser peer
 	JOIN users_user account ON account.id = peer.user_id AND account.is_active
 	WHERE peer.organization_id = member.organization_id AND peer.id <> member.id AND peer.role = 3
-)
+)`
+
+const organizationMemberRoleTargetSQL = `
+SELECT member.role, ` + anotherActiveOrganizationOwnerSQL + `
 FROM organizations_ext_organizationuser member
 WHERE member.organization_id = $1 AND member.id = $2
 FOR NO KEY UPDATE OF member
@@ -50,6 +53,7 @@ type organizationMemberRoleScope struct {
 	organizationID int64
 	memberID       int64
 	role           int
+	tokenScopes    int64
 }
 
 func queryOrganizationMemberRoleScope(ctx context.Context, tx pgx.Tx, session browserSession,
@@ -58,7 +62,7 @@ func queryOrganizationMemberRoleScope(ctx context.Context, tx pgx.Tx, session br
 	var scope organizationMemberRoleScope
 	err := tx.QueryRow(ctx, organizationMemberRoleScopeSQL, session.accountID, session.passwordVersion[:],
 		token, requiredScope, orgID, slug,
-	).Scan(&scope.authenticated, &scope.scoped, &scope.organizationID, &scope.memberID, &scope.role)
+	).Scan(&scope.authenticated, &scope.scoped, &scope.organizationID, &scope.memberID, &scope.role, &scope.tokenScopes)
 	return scope, err
 }
 

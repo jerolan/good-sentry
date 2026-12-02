@@ -2639,6 +2639,29 @@ def verify_team_projects_browser_remove_on_return(state):
     print("Returning GlitchTip read both removals and the old and new project events on the original DSNs.")
 
 
+def seed_organization_member_self_departure(browser, credentials):
+    organization = json.loads(request("/api/0/organizations/", 201, payload={
+        "name": "Organization REST Self Departure",
+    }))
+    root = f"/api/0/organizations/{organization['slug']}/"
+    invitation = json.loads(request(root + "members/", 201, method="POST", payload={
+        "email": credentials["email"], "orgRole": "member", "sendInvite": False,
+    }))
+    link = urlsplit(invitation["inviteLink"])
+    assert link.scheme + "://" + link.netloc == base
+    try:
+        accepted = browser.document("/api/0" + link.path, method="POST", payload={"acceptInvite": True})
+    except AssertionError:
+        raise AssertionError("The intended self-departure fixture failed to accept its invitation") from None
+    assert accepted["acceptInvite"] and accepted["orgUser"]["id"] == invitation["id"]
+    personal_token = browser.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "label": "Self departure contract", "scopes": ["member:admin", "member:read"],
+    })
+    path = f"/api/0/organizations/{organization['id']}/members/{invitation['id']}/"
+    return {"path": path, "token": release_bearer(personal_token["token"]), "id": invitation["id"]}
+
+
+
 def seed_organization_member_removal(state):
     organization = json.loads(request("/api/0/organizations/", 201, payload={"name": "Linked Member Removal"}))
     org = organization["slug"]
@@ -2677,6 +2700,8 @@ def seed_organization_member_removal(state):
         issue_path = f"/api/0/organizations/{org}/issues/{issue}/"
         assigned = json.loads(request(issue_path, method="PUT", payload={"assignedTo": credentials["email"]}))
         assert assigned["assignedTo"]["email"] == credentials["email"]
+        if label == "candidate":
+            fixture["self_departure"] = seed_organization_member_self_departure(browser, credentials)
         fixture[label] = {"credentials": credentials, "retained": retained,
                           "account": identity["id"], "id": invite["id"],
                           "member_path": f"{root}members/{invite['id']}/", "project": project,
@@ -2751,6 +2776,11 @@ def verify_candidate_organization_member_removal(state):
         assert 'data-assigned-person-id="0"' in page and record["event"] in page
         record["new_event"] = send_exception(scoped_project)
     print("GoodSentry removed the selected membership and accepted new events on the two original DSNs.")
+    self_departure = fixture["self_departure"]
+    assert client.document(self_departure["path"], headers=self_departure["token"])["id"] == self_departure["id"]
+    assert client.request(self_departure["path"], 204, method="DELETE", headers=self_departure["token"])[1] == ""
+    client.request(self_departure["path"], 404, method="DELETE", headers=self_departure["token"])
+    print("GoodSentry accepted the scoped Member's departure and retained the preexisting delegated proof.")
 
 
 def verify_organization_member_removal_on_return(state):
@@ -2769,6 +2799,10 @@ def verify_organization_member_removal_on_return(state):
         for event in (record["event"], record["new_event"]):
             assert grouping_reference_event(scoped_state, record["project"], event) == record["issue"]
     print("Returning GlitchTip verified the removed memberships, preserved user accounts, original DSNs and old and new events.")
+    self_departure = fixture["self_departure"]
+    public.request(self_departure["path"], 404, headers=self_departure["token"])
+    public.request(self_departure["path"], 404, headers=token)
+    print("Returning GlitchTip confirmed the scoped Member's self-departure and the existing personal credential.")
 
 
 def update_reference_assignment(state, issue, assigned_to, expected=200):

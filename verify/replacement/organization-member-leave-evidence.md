@@ -1,0 +1,11 @@
+# Leave your own organization over REST
+
+Pinned GlitchTip v7.0.0 returned 204 to an Admin removing their own linked membership with a session and to a Member using a bearer token and numeric organization ID. Each retry returned 404. The Member needed both `member:admin` on the endpoint and `member:read` for their role. The primary Owner received a transfer-required 400. The signed-in account, its independent organization, original project key and public DSN survived. The former team link disappeared and the issue became unassigned. [Pinned DELETE route](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/organizations_ext/api.py#L302) · [Pinned token contract](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/organizations_ext/tests/test_api_permissions.py#L108)
+
+GoodSentry baseline 24ff7b89437a02a8eb9cc147b2650da9b05a6909 returned 404 to the compatible Member bearer for its own membership. Focused candidate sha256:fd2f0e1355a94426d49f585155098466f1e30c0fe4773b3ee3c5381f6a28597f returned one 204 and one 404 to concurrent self-departure requests. It retained the current session, account, other organization and keys. It rejected inadequate scopes, a request targeting another member as Member and the existing delegated browser form for the actor's own ID.
+
+Removal uses the same organization membership lock as role changes. GoodSentry retains its existing rule requiring an active linked Owner. A nonprimary Owner could leave after another active Owner role was restored. The primary Owner and PostgreSQL's final-membership constraint remain protected.
+
+The two applications took turns on one unchanged PostgreSQL container, public URL and SDK DSNs. Returning GlitchTip saw both applications' self-departures, preserved accounts and independent organizations, empty assignments, and the original and new SDK events. Full local replacement candidate sha256:00f378698c41e9e4c7abd2ee551fd5e2454f8b6ead83d202d86f636f8f5a5c3f and native public smoke passed, including the earlier delegated browser and REST contracts.
+
+This flow is the REST self-departure. Browser Leave, pending invitations, and ownership transfer remain separate.

@@ -12,12 +12,17 @@ import (
 
 const glitchTipMemberRemoveScope = 1 << 15
 
+type organizationMemberRemovalTarget struct {
+	memberID  int64
+	allowSelf bool
+}
+
 const organizationMemberRemovalTargetSQL = `
 SELECT member.role, EXISTS (
 	SELECT 1 FROM organizations_ext_organizationowner owner WHERE owner.organization_user_id = member.id
-)
+), ` + anotherActiveOrganizationOwnerSQL + `
 FROM organizations_ext_organizationuser member
-WHERE member.organization_id = $1 AND member.id = $2 AND member.id <> $3 AND member.user_id IS NOT NULL
+WHERE member.organization_id = $1 AND member.id = $2 AND (member.id <> $3 OR $4) AND member.user_id IS NOT NULL
 FOR UPDATE OF member
 `
 
@@ -38,7 +43,10 @@ func (p *portal) removeOrganizationMemberAPI(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
-	err := p.removeLinkedOrganizationMember(r.Context(), session, token, orgID, slug, positiveID(rawID))
+	err := p.removeLinkedOrganizationMember(r.Context(), session, token, orgID, slug, organizationMemberRemovalTarget{
+		memberID:  positiveID(rawID),
+		allowSelf: true,
+	})
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
@@ -65,31 +73,40 @@ func readOrganizationMemberRemovalScope(ctx context.Context, tx pgx.Tx, session 
 		return scope, &organizationMemberWriteError{http.StatusNotFound, "Organization not found."}
 	case scope.role < 0 || scope.role >= len(organizationRoleNames):
 		return scope, &organizationMemberWriteError{http.StatusForbidden, "Permission denied"}
+	case scope.role < 2 && scope.tokenScopes != 0 && scope.tokenScopes&glitchTipMemberReadScope == 0:
+		return scope, &organizationMemberWriteError{http.StatusForbidden,
+			"Permission denied. This endpoint requires one of " + glitchTipMemberRequiredScopes +
+				"; your role (" + organizationRoleNames[scope.role] + ") grants them but the API token you used does not."}
 	default:
 		return scope, nil
 	}
 }
 
 func (p *portal) removeLinkedOrganizationMember(ctx context.Context, session browserSession,
-	token string, orgID int, slug string, memberID int64,
+	token string, orgID int, slug string, target organizationMemberRemovalTarget,
 ) error {
 	attempt := func() error {
 		return pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
-			return removeLinkedMember(ctx, tx, session, token, orgID, slug, memberID)
+			return removeLinkedMember(ctx, tx, session, token, orgID, slug, target)
 		})
 	}
 	err := attempt()
 	var conflict *pgconn.PgError
 	// An issue assignment can hold its issue row while waiting on the membership foreign key.
 	if errors.As(err, &conflict) && conflict.Code == "40P01" {
-		return attempt()
+		err = attempt()
+	}
+	if errors.As(err, &conflict) && conflict.Code == "23514" && conflict.ConstraintName == "organization_has_members" {
+		return &organizationMemberWriteError{http.StatusBadRequest,
+			"Cannot remove the last member of an organization. Delete the organization instead."}
 	}
 	return err
 }
 
 func removeLinkedMember(ctx context.Context, tx pgx.Tx, session browserSession,
-	token string, orgID int, slug string, memberID int64,
+	token string, orgID int, slug string, target organizationMemberRemovalTarget,
 ) error {
+	memberID := target.memberID
 	scope, err := readOrganizationMemberRemovalScope(ctx, tx, session, token, orgID, slug)
 	if err != nil {
 		return err
@@ -98,9 +115,9 @@ func removeLinkedMember(ctx context.Context, tx pgx.Tx, session browserSession,
 		return err
 	}
 	var role int
-	var primary bool
-	targetErr := tx.QueryRow(ctx, organizationMemberRemovalTargetSQL, scope.organizationID, memberID, scope.memberID).
-		Scan(&role, &primary)
+	var primary, anotherActiveOwner bool
+	targetErr := tx.QueryRow(ctx, organizationMemberRemovalTargetSQL, scope.organizationID, memberID, scope.memberID, target.allowSelf).
+		Scan(&role, &primary, &anotherActiveOwner)
 	if targetErr != nil && !errors.Is(targetErr, pgx.ErrNoRows) {
 		return targetErr
 	}
@@ -108,17 +125,20 @@ func removeLinkedMember(ctx context.Context, tx pgx.Tx, session browserSession,
 	if err != nil {
 		return err
 	}
+	self := current.memberID == memberID
 	switch {
 	case current.organizationID != scope.organizationID || current.memberID != scope.memberID:
 		return &organizationMemberWriteError{http.StatusNotFound, "Organization not found."}
 	case errors.Is(targetErr, pgx.ErrNoRows):
 		return &organizationMemberWriteError{http.StatusNotFound, "Not Found"}
-	case current.role < 2:
+	case !self && current.role < 2:
 		return &organizationMemberWriteError{http.StatusForbidden, "Removing another member requires the manager role or above."}
-	case role > current.role:
+	case !self && role > current.role:
 		return organizationMemberRoleCeiling(current.role, role)
 	case primary:
 		return &organizationMemberWriteError{http.StatusBadRequest, "User is organization owner. Transfer ownership first."}
+	case role == 3 && !anotherActiveOwner:
+		return &organizationMemberWriteError{http.StatusBadRequest, "Organization must have at least one owner."}
 	}
 
 	var changes pgx.Batch
