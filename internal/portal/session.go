@@ -249,12 +249,16 @@ const accountWithoutPrimaryFactorSQL = "NOT EXISTS (SELECT 1 FROM mfa_authentica
 const accountWebAuthnKeysSQL = `(SELECT string_agg(key.id::text, ',' ORDER BY key.id)
 	FROM mfa_authenticator key WHERE key.user_id = u.id AND key.type = 'webauthn')`
 
+const accountPasswordSessionVersionSQL = `sha256(convert_to(u.password, 'UTF8'))`
+
+const accountWebAuthnSessionVersionSQL = `sha256(convert_to(u.password || ':webauthn:' || ` + accountWebAuthnKeysSQL + `, 'UTF8'))`
+
 const accountSessionVersionSQL = `CASE
 	WHEN m.id IS NOT NULL THEN ` + accountTOTPVersionSQL + `
 	WHEN ` + accountWithoutPrimaryFactorSQL + `
-	THEN sha256(convert_to(u.password, 'UTF8'))
+	THEN ` + accountPasswordSessionVersionSQL + `
 	WHEN NOT EXISTS (SELECT 1 FROM mfa_authenticator a WHERE a.user_id = u.id AND a.type NOT IN ('webauthn', 'recovery_codes'))
-	THEN sha256(convert_to(u.password || ':webauthn:' || ` + accountWebAuthnKeysSQL + `, 'UTF8'))
+	THEN ` + accountWebAuthnSessionVersionSQL + `
 END `
 
 const passwordLoginCandidatesSQL = `

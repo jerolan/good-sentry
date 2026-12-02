@@ -13,8 +13,9 @@ import (
 const accountTOTPRemovalSQL = sharedAccountSessionSQL + `
 SELECT m.id IS NOT NULL, NOT EXISTS (
 	SELECT 1 FROM mfa_authenticator factor
-	WHERE factor.user_id = u.id AND factor.type NOT IN ('totp', 'recovery_codes')
-), sha256(convert_to(u.password, 'UTF8'))
+	WHERE factor.user_id = u.id AND factor.type NOT IN ('totp', 'webauthn', 'recovery_codes')
+), ` + accountWebAuthnKeysSQL + ` IS NOT NULL,
+COALESCE(` + accountWebAuthnSessionVersionSQL + `, ` + accountPasswordSessionVersionSQL + `)
 FROM current_account a JOIN users_user u ON u.id = a.id ` + accountTOTPJoinSQL
 
 func (s *sessionRegistry) claimTOTPRemoval(token string, actor browserIdentity, now time.Time) ([]string, bool) {
@@ -46,11 +47,11 @@ func (p *portal) removeAccountTOTP(w http.ResponseWriter, r *http.Request) {
 
 	// Use the account lock shared with the enrollment and backup-code changes.
 	err = lockRecoveryAccount(ctx, tx, session.accountID)
-	var enrolled, lastFactor bool
-	var passwordVersion []byte
+	var enrolled, supportedFactors, remainingKey bool
+	var nextVersion []byte
 	if err == nil {
 		err = tx.QueryRow(ctx, accountTOTPRemovalSQL, session.accountID, session.passwordVersion[:]).
-			Scan(&enrolled, &lastFactor, &passwordVersion)
+			Scan(&enrolled, &supportedFactors, &remainingKey, &nextVersion)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
@@ -64,9 +65,9 @@ func (p *portal) removeAccountTOTP(w http.ResponseWriter, r *http.Request) {
 		writeTOTPRemoved(w)
 		return
 	}
-	if !lastFactor {
+	if !supportedFactors {
 		writeAuthenticatorError(w, http.StatusConflict, "additional_authenticator",
-			"The authenticator app cannot be removed while another sign-in factor is registered.", "")
+			"The authenticator app cannot be removed while an unsupported sign-in factor is registered.", "")
 		return
 	}
 
@@ -82,15 +83,15 @@ func (p *portal) removeAccountTOTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	if _, err := tx.Exec(ctx, `DELETE FROM mfa_authenticator
-		WHERE user_id = $1 AND type IN ('totp', 'recovery_codes')`, session.accountID); err != nil {
-		readError(w, r, "remove authenticator and backup codes", err)
+		WHERE user_id = $1 AND (type = 'totp' OR (NOT $2 AND type = 'recovery_codes'))`, session.accountID, remainingKey); err != nil {
+		readError(w, r, "remove authenticator app", err)
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {
 		readError(w, r, "finish authenticator removal", err)
 		return
 	}
-	p.sessions.finishTOTPChange(preexisting, session.browserIdentity, [sha256.Size]byte(passwordVersion), time.Now())
+	p.sessions.finishTOTPChange(preexisting, session.browserIdentity, [sha256.Size]byte(nextVersion), time.Now())
 	committed = true
 	writeTOTPRemoved(w)
 }
