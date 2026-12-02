@@ -18,7 +18,7 @@ SELECT m.id IS NOT NULL, NOT EXISTS (
 COALESCE(` + accountWebAuthnSessionVersionSQL + `, ` + accountPasswordSessionVersionSQL + `)
 FROM current_account a JOIN users_user u ON u.id = a.id ` + accountTOTPJoinSQL
 
-func (s *sessionRegistry) claimTOTPRemoval(token string, actor browserIdentity, now time.Time) ([]string, bool) {
+func (s *sessionRegistry) claimAccountFactorRemoval(token string, actor browserIdentity, now time.Time) ([]string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, present := s.sessions[token]
@@ -71,7 +71,7 @@ func (p *portal) removeAccountTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	preexisting, claimed := p.sessions.claimTOTPRemoval(token, session.browserIdentity, time.Now())
+	preexisting, claimed := p.sessions.claimAccountFactorRemoval(token, session.browserIdentity, time.Now())
 	if !claimed {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
 		return

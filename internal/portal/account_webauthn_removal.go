@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,8 +12,12 @@ import (
 )
 
 const accountSecurityKeyRemovalStateSQL = sharedAccountSessionSQL + `
-SELECT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = a.id AND m.type = 'totp')
+SELECT EXISTS (SELECT 1 FROM mfa_authenticator m WHERE m.user_id = a.id AND m.type = 'totp'),
+	(SELECT COUNT(*) FROM mfa_authenticator m WHERE m.user_id = a.id AND m.type = 'webauthn')
 FROM current_account a`
+
+const accountVersionAfterKeyRemovalSQL = `SELECT ` + accountWebAuthnSessionVersionSQL + `
+FROM users_user u WHERE u.id = $1`
 
 const selectedAccountSecurityKeysSQL = `
 SELECT id FROM mfa_authenticator
@@ -50,8 +55,9 @@ func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Reques
 	defer tx.Rollback(ctx)
 	err = lockRecoveryAccount(ctx, tx, session.accountID)
 	var appEnrolled bool
+	var keyCount int
 	if err == nil {
-		err = tx.QueryRow(ctx, accountSecurityKeyRemovalStateSQL, session.accountID, session.passwordVersion[:]).Scan(&appEnrolled)
+		err = tx.QueryRow(ctx, accountSecurityKeyRemovalStateSQL, session.accountID, session.passwordVersion[:]).Scan(&appEnrolled, &keyCount)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
@@ -61,11 +67,6 @@ func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Reques
 		readError(w, r, "verify security key removal owner", err)
 		return
 	}
-	if !appEnrolled {
-		writeAuthenticatorError(w, http.StatusConflict, "removal_unavailable", "Removing a security key requires an active authenticator app.", "")
-		return
-	}
-
 	rows, err := tx.Query(ctx, selectedAccountSecurityKeysSQL, session.accountID, ids)
 	if err != nil {
 		readError(w, r, "read security keys to remove", err)
@@ -88,18 +89,53 @@ func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	if !appEnrolled && len(selected) == keyCount {
+		writeAuthenticatorError(w, http.StatusConflict, "removal_unavailable", "Keep at least one security key when an authenticator app is unavailable.", "")
+		return
+	}
+
 	active, ok := p.sessions.get(token, time.Now())
 	if !ok || active.browserIdentity != session.browserIdentity {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
 		return
 	}
+	var sessions []string
+	finished := false
+	if !appEnrolled {
+		snapshot, claimed := p.sessions.claimAccountFactorRemoval(token, session.browserIdentity, time.Now())
+		if !claimed {
+			writeAccountUnauthenticated(w, http.StatusUnauthorized)
+			return
+		}
+		sessions = snapshot
+		defer func() {
+			if !finished {
+				p.sessions.abortTOTPChange(session.accountID)
+			}
+		}()
+	}
 	if _, err := tx.Exec(ctx, deleteAccountSecurityKeysSQL, session.accountID, selected); err != nil {
 		readError(w, r, "remove selected security keys", err)
 		return
 	}
+	var version []byte
+	if !appEnrolled {
+		if err := tx.QueryRow(ctx, accountVersionAfterKeyRemovalSQL, session.accountID).Scan(&version); err != nil {
+			readError(w, r, "read remaining security key session version", err)
+			return
+		}
+		if len(version) != sha256.Size {
+			readError(w, r, "read remaining security key session version", errors.New("invalid account session version"))
+			return
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		readError(w, r, "finish security key removal", err)
 		return
+	}
+	if !appEnrolled {
+		p.sessions.finishTOTPChange(sessions, session.browserIdentity, [sha256.Size]byte(version), time.Now())
+		finished = true
 	}
 	writeAuthenticatorRemoved(w)
 }
