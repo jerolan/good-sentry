@@ -1,0 +1,11 @@
+# Register a password account via browser REST
+
+Pinned GlitchTip v7.0.0 returned HTTP 200 from `POST /_allauth/browser/v1/auth/signup` with an authenticated session and the `signup` method. It lowercased the submitted email, saved an unverified primary address, and left the account without organizations. The duplicate, missing-field and invalid-field fixtures returned HTTP 400 with field codes. With registration disabled and an existing user in PostgreSQL, the same route returned HTTP 403. [Pinned signup contract](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/api/allauth-schema.d.ts)
+
+Baseline GoodSentry eb3e5e72 returned HTTP 401 even when the test supplied the new registration setting. The candidate implements signup for GlitchTip-backed storage. Operators enable it with `GOODSENTRY_ENABLE_USER_REGISTRATION=true`. Registration is closed by default to preserve the pilot's access policy. One PostgreSQL statement saves the ordinary active user and the primary address. The browser session binds to the stored Django-compatible password hash. This proof covers registration without outbound mail. Signup confirmation delivery, the signup page and recovery remain pending in the feature map.
+
+The focused replay signed in the original GlitchTip-created account from GoodSentry before exercising signup. With the candidate flag unset, the route returned HTTP 403 and created no session. With the flag enabled, it issued a live session for a newly created account, accepted a fresh login and rejected the measured invalid and duplicate inputs. After switching back over the same PostgreSQL container and public URL, GlitchTip reopened both owners with their original IDs and passwords, returned their unverified primary addresses and found no organization membership.
+
+Go tests, Go vet and independent source review passed.
+
+The focused final replay passed with candidate sha256:b610574d2b2f55778fe3e1511e648d43d2abf7f47dc21c541fdf77da83a96463. Native public functional smoke passed. The full replacement replay passed with candidate sha256:12d9d919f0c622e66d4a1a5d0903cc876ccf36738fcbf0c477ebb4d2f2153c0e and includes signup and return sign-in as permanent public checks. It reused the same PostgreSQL container, public URL and SDK DSN.

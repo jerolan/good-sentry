@@ -38,22 +38,22 @@ func trimAccountPassword(value string) string {
 	})
 }
 
-func appendPasswordPolicyErrors(issues []accountFieldError, password, email string, common map[string]struct{}) []accountFieldError {
+func appendPasswordPolicyErrors(issues []accountFieldError, password, email, field string, common map[string]struct{}) []accountFieldError {
 	lower := cases.Lower(language.Und)
 	lowered := lower.String(password)
 	if similarAccountPassword(lowered, lower.String(email)) {
-		issues = append(issues, accountFieldError{"password_too_similar", "The password is too similar to the username.", "new_password"})
+		issues = append(issues, accountFieldError{"password_too_similar", "The password is too similar to the username.", field})
 	}
 	if utf8.RuneCountInString(password) < 8 {
-		issues = append(issues, accountFieldError{"password_too_short", "This password is too short. It must contain at least 8 characters.", "new_password"})
+		issues = append(issues, accountFieldError{"password_too_short", "This password is too short. It must contain at least 8 characters.", field})
 	}
 	if _, exists := common[lowered]; exists {
-		issues = append(issues, accountFieldError{"password_too_common", "This password is too common.", "new_password"})
+		issues = append(issues, accountFieldError{"password_too_common", "This password is too common.", field})
 	}
 	if strings.IndexFunc(password, func(r rune) bool {
 		return !unicode.IsDigit(r) && !unicode.Is(passwordNonDecimalDigits, r)
 	}) < 0 {
-		issues = append(issues, accountFieldError{"password_entirely_numeric", "This password is entirely numeric.", "new_password"})
+		issues = append(issues, accountFieldError{"password_entirely_numeric", "This password is entirely numeric.", field})
 	}
 	return issues
 }

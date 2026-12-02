@@ -9,6 +9,7 @@ services:
       DATA_UPLOAD_MAX_MEMORY_SIZE:
       DATABASE_URL: postgres://postgres:${REFERENCE_DATABASE_PASSWORD:?Use replacement.sh}@postgres:5432/postgres
       GOODSENTRY_STORAGE: glitchtip-v7
+      GOODSENTRY_ENABLE_USER_REGISTRATION: "true"
       GOODSENTRY_GLITCHTIP_SECRET_KEY: ${REFERENCE_SECRET_KEY:?Use replacement.sh}
       EMAIL_URL: "${REPLACEMENT_ACCOUNT_EMAIL_URL-smtp://smtp:1025}"
       EMAIL_HOST: "${REPLACEMENT_ACCOUNT_EMAIL_HOST:-}"

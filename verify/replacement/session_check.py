@@ -191,8 +191,35 @@ def observe_reference_event(browser, state):
     raise AssertionError(f"Scoped reference event {event} did not become visible")
 
 
+def verify_signup_profile(browser, account):
+    profile = browser.document("/api/0/users/me/")
+    assert str(profile["id"]) == str(account["id"])
+    assert profile["email"] == account["credentials"]["email"]
+    assert profile["isActive"] and profile["hasPasswordAuth"] and not profile["isSuperuser"]
+    assert browser.document("/api/0/users/me/emails/") == [
+        {"email": profile["email"], "isPrimary": True, "isVerified": False}
+    ]
+
+
+def verify_candidate_signup(base):
+    browser = Browser(base)
+    credentials = {"email": "candidate-replacement-signup@example.com", "password": token_urlsafe(24)}
+    result = browser.document(ACCOUNT_API + "/signup", method="POST", payload=credentials)
+    assert result["status"] == 200 and result["meta"]["is_authenticated"]
+    assert [method["method"] for method in result["data"]["methods"]] == ["signup"]
+    user = result["data"]["user"]
+    assert isinstance(user["id"], int) and user["email"] == credentials["email"]
+    account = {"id": user["id"], "credentials": credentials}
+    verify_signup_profile(browser, account)
+    browser.request("/logout", method="POST", form={})
+    print("GoodSentry opened a session for a new password account and saved the unverified primary email.")
+    return account
+
+
 def verify_candidate(base, state):
-    account = state["session_fixture"]["account"]
+    fixture = state["session_fixture"]
+    fixture["candidate_signup"] = verify_candidate_signup(base)
+    account = fixture["account"]
     browser = Browser(base)
     _, page = browser.request("/login")
     assert 'name="identity"' in page and 'name="password"' in page
@@ -329,6 +356,14 @@ def verify_candidate(base, state):
 
 
 def verify_reference_return(base, fixture):
+    new_account = fixture["candidate_signup"]
+    recent_signup = Browser(base)
+    recent_signup.request(SESSION_API, 401)
+    recent_signup.request(ACCOUNT_API + "/login", method="POST", payload=new_account["credentials"])
+    verify_signup_profile(recent_signup, new_account)
+    assert recent_signup.document(ORGANIZATIONS) == []
+    reference_logout(recent_signup)
+    print("GlitchTip signed in the account created by GoodSentry and preserved its identity and primary email.")
     browser = Browser(base)
     browser.request(SESSION_API, 401)
     account = fixture["account"]

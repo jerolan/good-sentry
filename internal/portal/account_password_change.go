@@ -48,8 +48,8 @@ func (p *portal) changeAccountPasswordAPI(w http.ResponseWriter, r *http.Request
 	setGlitchTipAPIHeaders(w)
 	result := p.applyAccountPasswordChange(w, r, func() accountPasswordChangeInput {
 		fields := readGlitchTipAPIFields(w, r, 16<<10)
-		current, invalidCurrent := readPasswordChangeField(fields["current_password"])
-		replacement, invalidReplacement := readPasswordChangeField(fields["new_password"])
+		current, invalidCurrent := readAccountFormField(fields["current_password"])
+		replacement, invalidReplacement := readAccountFormField(fields["new_password"])
 		return accountPasswordChangeInput{
 			current: current, replacement: replacement,
 			invalidCurrent: invalidCurrent, invalidReplacement: invalidReplacement,
@@ -174,12 +174,12 @@ func validatePasswordChange(input accountPasswordChangeInput, email, previousHas
 	case len(replacement) > maxBrowserPasswordBytes:
 		issues = append(issues, accountFieldError{"max_length", "This password must be at most 4096 bytes.", "new_password"})
 	default:
-		issues = appendPasswordPolicyErrors(issues, replacement, email, common)
+		issues = appendPasswordPolicyErrors(issues, replacement, email, "new_password", common)
 	}
 	return replacement, issues
 }
 
-func readPasswordChangeField(raw json.RawMessage) (string, bool) {
+func readAccountFormField(raw json.RawMessage) (string, bool) {
 	var value string
 	if len(raw) == 0 {
 		return "", false

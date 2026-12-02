@@ -73,6 +73,12 @@ type projectEditor interface {
 	changeIssueComment(context.Context, int64, int64, int64, *string) error
 }
 
+// AccountConfig controls account features for GlitchTip-backed storage.
+type AccountConfig struct {
+	Email               AccountEmailConfig
+	RegistrationEnabled bool
+}
+
 type portal struct {
 	eventStore
 	managedProjects  *nativeStore
@@ -84,6 +90,7 @@ type portal struct {
 	loginTransport   LoginTransport
 	emailConfirmKey  *[sha256.Size]byte
 	accountEmailSMTP *AccountEmailSMTP
+	allowSignup      bool
 	ingestLimits     IngestLimits
 	publicURL        url.URL
 	operator         [32]byte
@@ -91,7 +98,7 @@ type portal struct {
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accountEmail AccountEmailConfig) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig) http.Handler {
 	p := &portal{
 		db:             db,
 		sessions:       newSessionRegistry(),
@@ -130,11 +137,13 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+accountMFAProfilePath+"/setup-preview", p.inspectTOTPSetup)
 		mux.Handle("POST "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.activateAccountTOTP)))
 		mux.Handle("DELETE "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.removeAccountTOTP)))
-		if accountEmail.SigningSecret != "" {
-			key := sha256.Sum256([]byte("accountsigner" + accountEmail.SigningSecret))
+		p.allowSignup = accounts.RegistrationEnabled
+		mux.Handle("POST "+accountSignupPath, crossOrigin.Handler(http.HandlerFunc(p.signupAccount)))
+		if accounts.Email.SigningSecret != "" {
+			key := sha256.Sum256([]byte("accountsigner" + accounts.Email.SigningSecret))
 			p.emailConfirmKey = &key
 		}
-		p.accountEmailSMTP = accountEmail.SMTP
+		p.accountEmailSMTP = accounts.Email.SMTP
 		mux.HandleFunc("GET "+emailVerificationPath, p.inspectEmailVerification)
 		mux.Handle("POST "+emailVerificationPath, crossOrigin.Handler(http.HandlerFunc(p.verifyEmail)))
 		mux.Handle("POST "+accountPasswordChangePath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountPasswordAPI)))
