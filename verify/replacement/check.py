@@ -2721,6 +2721,20 @@ def verify_candidate_organization_member_removal(state):
     ref_path = fixture["reference"]["member_path"]
     client.request(ref_path, 404, headers=token)
     assert client.document(candidate["member_path"], headers=token)["user"]["id"] == candidate["account"]
+    browser = sign_in_for_account_token_catalog({"credentials": {
+        "email": "reference@example.com", "password": (run / "admin-password").read_text().strip(),
+    }}, "candidate")
+    roster = f"/{fixture['organization']['slug']}/settings/members"
+    review = roster + f"/{candidate['id']}/remove"
+    _, members = browser.request(roster)
+    assert f'href="{review}"' in members
+    _, confirmation = browser.request(review)
+    assert f'href="{roster}">Cancel</a>' in confirmation
+    assert f'name="member_id" value="{candidate["id"]}"' in confirmation
+    browser.request(review, method="HEAD")
+    browser.request(review, 400, method="POST", form={"member_id": "9223372036854775807"})
+    assert client.document(candidate["member_path"], headers=token)["id"] == candidate["id"]
+    print("GoodSentry Members confirmation left the selected membership intact after GET, HEAD and an invalid form.")
     route = f"/api/0/organizations/{fixture['organization']['id']}/members/{candidate['id']}/"
     assert client.request(route, 204, method="DELETE", headers=token)[1] == ""
     client.request(route, 404, method="DELETE", headers=token)

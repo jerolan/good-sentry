@@ -21,6 +21,8 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	COALESCE((SELECT role FROM organization_member_viewer), -1),
 	COALESCE((SELECT permitted FROM organization_member_viewer), false),
 	COALESCE((SELECT organization_slug FROM organization_member_viewer WHERE permitted), ''),
+	COALESCE((SELECT organization_name FROM organization_member_viewer WHERE permitted), ''),
+	COALESCE((SELECT viewer_member_id::text FROM organization_member_viewer WHERE permitted), ''),
 	(
 		SELECT ` + organizationMemberDetailDocumentSQL + `
 		FROM visible_members member
@@ -34,6 +36,8 @@ type organizationMemberDetailData struct {
 	permitted        bool
 	role             int
 	organizationSlug string
+	organizationName string
+	viewerMemberID   string
 	document         json.RawMessage
 }
 
@@ -43,7 +47,7 @@ func (p *portal) readOrganizationMemberDetail(ctx context.Context, session brows
 	var data organizationMemberDetailData
 	err := p.db.QueryRow(ctx, organizationMemberDetailSQL, session.accountID, session.passwordVersion[:],
 		token, glitchTipMemberCatalogScopes, orgID, slug, glitchTipMemberReadScope, memberID).
-		Scan(&data.authenticated, &data.scoped, &data.role, &data.permitted, &data.organizationSlug, &data.document)
+		Scan(&data.authenticated, &data.scoped, &data.role, &data.permitted, &data.organizationSlug, &data.organizationName, &data.viewerMemberID, &data.document)
 	return data, err
 }
 

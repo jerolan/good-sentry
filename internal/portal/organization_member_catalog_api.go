@@ -94,7 +94,7 @@ type organizationMemberCatalogData struct {
 	organizationSlug string
 	viewerMemberID   string
 	teamCreated      *time.Time
-	canInvite        bool
+	viewerRole       int
 	canAssignTeam    bool
 	memberChoices    []organizationTeamMemberChoice
 	hits             int
@@ -127,7 +127,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	COALESCE((SELECT organization_slug FROM organization_member_viewer WHERE permitted), ''),
 	COALESCE((SELECT viewer_member_id::text FROM organization_member_viewer WHERE permitted), ''),
 	(SELECT created FROM catalog_team),
-	EXISTS (SELECT 1 FROM organization_member_viewer WHERE permitted AND role IN (2, 3)),
+	COALESCE((SELECT role FROM organization_member_viewer WHERE permitted), -1),
 	EXISTS (SELECT 1 FROM assignable_team),
 	COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('id', member.id::text, 'email', COALESCE(u.email, member.email))
@@ -153,7 +153,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 		token, glitchTipMemberCatalogScopes, orgID, slug, glitchTipMemberReadScope,
 		team, cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID, includeMemberChoices,
 	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug,
-		&data.viewerMemberID, &data.teamCreated, &data.canInvite,
+		&data.viewerMemberID, &data.teamCreated, &data.viewerRole,
 		&data.canAssignTeam, &data.memberChoices, &data.hits, &data.items)
 	return data, err
 }

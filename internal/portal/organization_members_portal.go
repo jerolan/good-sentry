@@ -11,11 +11,13 @@ import (
 const organizationMemberPortalPath = "/{organization}/settings/members/{member}"
 
 type organizationMemberRow struct {
-	ID       string
-	Email    string
-	RoleName string
-	Pending  bool
-	IsOwner  bool
+	ID         string
+	Email      string
+	Role       string
+	RoleName   string
+	Pending    bool
+	IsOwner    bool
+	RemovePath string `json:"-"`
 }
 
 type organizationMembersPage struct {
@@ -30,7 +32,6 @@ type organizationMembersPage struct {
 type organizationMemberDetailPage struct {
 	organizationMemberRow
 	OrganizationSlug string
-	Role             string
 	DateCreated      time.Time
 	Teams            []string
 	RoleChoices      []organizationMemberFormChoice
@@ -79,15 +80,20 @@ func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request)
 	page := organizationMembersPage{
 		OrganizationName: data.organizationName,
 		OrganizationSlug: data.organizationSlug,
-		CanInvite:        data.canInvite,
+		CanInvite:        data.viewerRole >= 2,
 		Members:          make([]organizationMemberRow, len(items)),
 		Previous:         datedCatalogPageLink(query, previous),
 		Next:             datedCatalogPageLink(query, next),
 	}
+	roster := "/" + data.organizationSlug + "/settings/members"
+	pageQuery := organizationTeamsPageQuery(query)
 	for i, item := range items {
 		if err := json.Unmarshal(item.Document, &page.Members[i]); err != nil {
 			readError(w, r, "decode organization members", err)
 			return
+		}
+		if canRemoveOtherLinkedOrganizationMember(data.viewerRole, data.viewerMemberID, page.Members[i]) {
+			page.Members[i].RemovePath = roster + "/" + page.Members[i].ID + "/remove" + pageQuery
 		}
 	}
 	render(w, "organization-members", page)

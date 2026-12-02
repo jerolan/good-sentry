@@ -468,7 +468,7 @@
             <div class="table-wrap">
               <table aria-label="Organization members">
                 <thead>
-                  <tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th></tr>
+                  <tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th>{{if .CanInvite}}<th scope="col">Actions</th>{{end}}</tr>
                 </thead>
                 <tbody>
                   {{range .Members}}
@@ -476,6 +476,9 @@
                       <td><a href="/{{$.OrganizationSlug}}/settings/members/{{.ID}}">{{.Email}}</a></td>
                       <td>{{.RoleName}}</td>
                       <td>{{if .Pending}}Invite pending{{else if .IsOwner}}Account owner{{else}}Joined{{end}}</td>
+                      {{if $.CanInvite}}
+                        <td>{{if .RemovePath}}<a href="{{.RemovePath}}" aria-label="Remove {{.Email}}">Remove</a>{{end}}</td>
+                      {{end}}
                     </tr>
                   {{end}}
                 </tbody>
@@ -541,6 +544,32 @@
               <button type="submit">Send invitation</button>
             </form>
           {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "organization-member-remove"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Remove organization member · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <section class="card" aria-labelledby="organization-member-remove-heading">
+          <h1 id="organization-member-remove-heading">Remove {{.Member.Email}}?</h1>
+          <p id="organization-member-remove-effect">{{.Member.Email}} will lose access to {{.OrganizationName}} and its projects.</p>
+          <form method="post" action="{{.Action}}" aria-labelledby="organization-member-remove-heading" aria-describedby="organization-member-remove-effect">
+            <input type="hidden" name="member_id" value="{{.Member.ID}}">
+            <div class="form-row project-settings-actions">
+              <a href="{{.Roster}}">Cancel</a>
+              <button type="submit">Remove</button>
+            </div>
+          </form>
         </section>
       </main>
     </body>
