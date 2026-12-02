@@ -638,7 +638,9 @@
         <section class="card" aria-labelledby="member-teams-heading">
           <h2 id="member-teams-heading">Teams</h2>
           {{if .Teams}}
-            <ul class="item-list">{{range .Teams}}<li>#{{.}}</li>{{end}}</ul>
+            <ul class="item-list">
+              {{range .Teams}}<li><a href="/{{$.OrganizationSlug}}/settings/teams/{{.}}/members">#{{.}}</a></li>{{end}}
+            </ul>
           {{else}}
             <p class="empty">No teams</p>
           {{end}}

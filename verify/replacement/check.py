@@ -2927,6 +2927,13 @@ def verify_candidate_organization_member_removal(state):
         assert details["teams"] == [bulk["team"]]
         bulk["memberships"][email] = row["id"]
     assert len(set(bulk["memberships"].values())) == len(bulk["emails"])
+    linked_team_path = f"/{bulk['slug']}/settings/teams/{bulk['team']}/members"
+    member_id = bulk["memberships"][bulk["emails"][0]]
+    _, portal_member = browser.request(f"/{bulk['slug']}/settings/members/{member_id}")
+    assert f'href="{linked_team_path}">#{bulk["team"]}</a>' in portal_member
+    _, linked_team = browser.request(linked_team_path)
+    assert all(email in linked_team for email in bulk["emails"])
+    print("GoodSentry linked the assigned team from member detail to its scoped member roster.")
     print("GoodSentry sent the bulk browser form and issued each expected pending membership.")
     new_recipient = "replacement-unregistered-invite@example.com"
     invitation_payload = {"email": new_recipient, "orgRole": "admin", "sendInvite": False, "reinvite": False,
