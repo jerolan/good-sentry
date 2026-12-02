@@ -1,0 +1,9 @@
+# Organization member detail
+
+Pinned GlitchTip v7.0.0 returned the organization member document plus team slugs for linked and pending members. The pending member exposed neither a linked user nor an invitation link. The fixture confirmed slug and numeric organization paths, numeric member IDs with leading zeroes, no-team results, and identifier validation. It also confirmed distinct responses for missing authentication, insufficient token scope, token-role mismatch, inaccessible organization, and missing member. [Pinned member detail API](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/organizations_ext/api.py#L193)
+
+The baseline returned HTTP 401 on an authorized member detail request. The candidate shares the live-organization and effective member-scope predicate with the catalog. Its team lookup follows only the member's team links in the selected organization. It orders the projected slugs by team ID. The pinned fixture returned the same slug order for linked and pending rows. The pinned schema does not specify team order.
+
+Focused image sha256:9ec61d8dfc9ca0ef9a9b4b5ad3cbf4140f0c76b981112a44c079ea840fb396e3 returned the complete pinned linked, pending and empty-team documents with matched authorization responses. The candidate authenticated the ordinary member session, read the same member and kept both teams. Returning GlitchTip matched the documents on the original PostgreSQL container and public URL. Both directions of the existing member catalog cursor regression passed with candidate image sha256:9dc90748fba025267e72a594507166b02fb104f6a2a12c9c48e29980cea47625.
+
+Go tests, Go vet, and independent review passed. Full CI also reads the detail of the owner of a GoodSentry-created organization by session and token and compares the exact document returned by pinned GlitchTip over the same PostgreSQL, public URL, and SDK DSN.

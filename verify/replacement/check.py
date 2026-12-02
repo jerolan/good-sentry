@@ -6615,8 +6615,13 @@ def verify_candidate_organization_creation(state):
     assert member["user"]["email"] == credentials["email"]
     assert owner.document(member_path) == members
     session_check.Browser(base).request(member_path, 401)
+    detail_path = f"{member_path}{member['id']}/"
+    detail = owner.document(detail_path)
+    assert detail == member | {"teams": []}
+    assert owner.document(detail_path, headers=member_auth) == detail
     state["organization_creation"] = {"credentials": credentials, "organization": organization,
-                                      "member_catalog": {"path": member_path, "headers": member_auth, "rows": members}}
+                                      "member_catalog": {"path": member_path, "headers": member_auth, "rows": members,
+                                                         "detail_path": detail_path, "detail": detail}}
     print("GoodSentry created an isolated organization for a newly registered owner.")
 
 
@@ -6625,6 +6630,7 @@ def verify_reference_organization_creation(state):
     owner = session_check.Browser(base)
     catalog = fixture["member_catalog"]
     assert owner.document(catalog["path"], headers=catalog["headers"]) == catalog["rows"]
+    assert owner.document(catalog["detail_path"], headers=catalog["headers"]) == catalog["detail"]
     owner.request(session_check.SESSION_API, 401)
     owner.request(session_check.ACCOUNT_API + "/login", method="POST", payload=fixture["credentials"])
     created = fixture["organization"]

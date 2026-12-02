@@ -10,18 +10,35 @@ import (
 
 const glitchTipMemberReadScope = 1 << 13
 const glitchTipMemberCatalogScopes = 7 << 13
+const glitchTipMemberRequiredScopes = "['member:admin', 'member:read', 'member:write']"
+const glitchTipMemberMissingScope = "Permission denied. This endpoint requires one of " +
+	glitchTipMemberRequiredScopes + "; your token grants none of them."
 
-const organizationMemberCatalogAccessSQL = organizationAPICredentialSQL + `,
-visible_members AS NOT MATERIALIZED (
-	SELECT member.id, member.created, member.organization_id, member.role, member.user_id, member.email
+const organizationMemberAccessSQL = organizationAPICredentialSQL + `,
+organization_member_viewer AS NOT MATERIALIZED (
+	SELECT o.id AS organization_id, viewer.role,
+		(viewer.role IN (2, 3) OR (viewer.role IN (0, 1) AND (c.scopes & $7::bigint) <> 0)) AS permitted
 	FROM credential c
 	JOIN organizations_ext_organizationuser viewer ON viewer.user_id = c.user_id
 	JOIN organizations_ext_organization o ON o.id = viewer.organization_id
-	JOIN organizations_ext_organizationuser member ON member.organization_id = o.id
 	WHERE c.allowed AND NOT o.is_deleted
 		AND (($5 <> 0 AND o.id = $5) OR ($5 = 0 AND $6 <> '' AND o.slug = $6))
-		AND (viewer.role IN (2, 3) OR (viewer.role IN (0, 1) AND (c.scopes & $12::bigint) <> 0))
-)
+)`
+
+const visibleOrganizationMembersSQL = `,
+visible_members AS NOT MATERIALIZED (
+	SELECT member.id, member.created, member.organization_id, member.role, member.user_id, member.email
+	FROM organization_member_viewer viewer
+	JOIN organizations_ext_organizationuser member ON member.organization_id = viewer.organization_id
+	WHERE viewer.permitted
+)`
+
+const organizationMemberDocumentJoinsSQL = `
+	LEFT JOIN users_user u ON u.id = member.user_id
+	LEFT JOIN organizations_ext_organizationowner owner ON owner.organization_id = member.organization_id
+		AND owner.organization_user_id = member.id
+	LEFT JOIN (VALUES (0, 'Member'), (1, 'Admin'), (2, 'Manager'), (3, 'Owner')) roles(id, name)
+		ON roles.id = member.role
 `
 
 var organizationMemberDocumentSQL = fmt.Sprintf(`jsonb_build_object(
@@ -53,13 +70,13 @@ func (p *portal) organizationMemberCatalogAPI(w http.ResponseWriter, r *http.Req
 	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
-	query := organizationMemberCatalogAccessSQL + fmt.Sprintf(`,
+	query := organizationMemberAccessSQL + visibleOrganizationMembersSQL + fmt.Sprintf(`,
 page AS (
 	SELECT member.* FROM visible_members member
-	WHERE ($10::timestamptz IS NULL AND ($7::timestamptz IS NULL OR member.created %s $7))
-		OR ($10 IS NOT NULL AND (member.created, member.id) %s ($10, $11::bigint))
+	WHERE ($11::timestamptz IS NULL AND ($8::timestamptz IS NULL OR member.created %s $8))
+		OR ($11 IS NOT NULL AND (member.created, member.id) %s ($11, $12::bigint))
 	ORDER BY member.created %s, member.id %s
-	OFFSET $8 LIMIT $9
+	OFFSET $9 LIMIT $10
 )
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -69,19 +86,15 @@ SELECT EXISTS (SELECT 1 FROM credential),
 			'id', member.id, 'position', member.created, 'document', `+organizationMemberDocumentSQL+`
 		) ORDER BY member.created %s, member.id %s)
 		FROM page member
-		LEFT JOIN users_user u ON u.id = member.user_id
-		LEFT JOIN organizations_ext_organizationowner owner ON owner.organization_id = member.organization_id
-			AND owner.organization_user_id = member.id
-		LEFT JOIN (VALUES (0, 'Member'), (1, 'Admin'), (2, 'Manager'), (3, 'Owner')) roles(id, name)
-			ON roles.id = member.role
+		`+organizationMemberDocumentJoinsSQL+`
 	), '[]'::jsonb)`, seek, seek, order, order, catalogMaxHits, order, order)
 
 	var authenticated, scoped bool
 	var hits int
 	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), query, session.accountID, session.passwordVersion[:],
-		token, glitchTipMemberCatalogScopes, orgID, slug, cursor.Position, offset, limit+1,
-		cursor.Keyset.Position, cursor.Keyset.ID, glitchTipMemberReadScope,
+		token, glitchTipMemberCatalogScopes, orgID, slug, glitchTipMemberReadScope,
+		cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
 	).Scan(&authenticated, &scoped, &hits, &items)
 	switch {
 	case err != nil:
@@ -95,8 +108,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden,
-			"Permission denied. This endpoint requires one of ['member:admin', 'member:read', 'member:write']; your token grants none of them.")
+		writeGlitchTipAPIError(w, http.StatusForbidden, glitchTipMemberMissingScope)
 		return
 	}
 
