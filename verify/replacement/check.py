@@ -160,6 +160,16 @@ def project_event_detail_document(state, event_id):
     return event
 
 
+def project_event_list_matches_detail(state, event):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    root = f"/api/0/projects/{state['org']}/{project_slug}/events/"
+    listed = json.loads(request(root + "?limit=100", headers=headers))
+    actual, = [row for row in listed if row["id"] == event["id"]]
+    expected = {name: value for name, value in event.items()
+                if name not in ("userReport", "previousEventID", "nextEventID")}
+    assert actual == expected
+
+
 def send_browser_events(state, marker):
     return json.loads(subprocess.check_output([
         "python3", "-B", repo / "verify/fixtures/browser_sdk.py", marker,
@@ -8865,6 +8875,8 @@ elif phase == "candidate":
     before = project_event_detail_document(state, state["legacy_before"])
     assert before == state["before_event_document"]
     print("GoodSentry matched the pinned project event detail by SDK ID and server UUID.")
+    project_event_list_matches_detail(state, before)
+    print("GoodSentry listed the pinned error in the same scoped project.")
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
     verify_candidate_legacy_grouping(state)
@@ -9050,6 +9062,8 @@ elif phase == "return":
     read_glitchtip(state, state["legacy_after"])
     assert project_event_detail_document(state, state["legacy_after"]) == state["after_event_document"]
     print("Returning GlitchTip matched GoodSentry's new project event detail by both identifiers.")
+    project_event_list_matches_detail(state, state["after_event_document"])
+    print("Returning GlitchTip listed the new GoodSentry error in the same scoped project.")
     assert read_glitchtip_csp(state, "reference") == state["csp_before"]
     assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
     read_browser_reference(state, state["browser_before"], "reference")

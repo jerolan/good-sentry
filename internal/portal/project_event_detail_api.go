@@ -10,9 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const projectEventScopeError = "Permission denied. This endpoint requires one of ['event:admin', 'event:read', 'event:write']; your token grants none of them."
 const projectEventDetailPath = "/api/0/projects/{organization}/{project}/events/{event}/{$}"
 
-var projectEventDetailSQL = organizationAPICredentialSQL + `,
+var projectEventAccessSQL = organizationAPICredentialSQL + `,
 visible_project AS (
 	SELECT p.id, p.organization_id
 	FROM projects_project p
@@ -24,17 +25,9 @@ visible_project AS (
 			JOIN organizations_ext_organizationuser member ON member.user_id = c.user_id
 			WHERE c.allowed AND member.organization_id = o.id AND member.role IN (0, 1, 2, 3)
 		)
-), selected_event AS (
-	SELECT event.*, p.id AS project_id
-	FROM visible_project p
-	JOIN issue_events_issue issue ON issue.project_id = p.id AND NOT issue.is_deleted
-	JOIN issue_events_issueevent event ON event.issue_id = issue.id AND event.organization_id = p.organization_id
-	WHERE ($9::boolean AND event.id = $8::uuid) OR (NOT $9 AND event.event_id = $8::uuid)
-	ORDER BY event.id
-	LIMIT 1
-)
-SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	(SELECT jsonb_build_object(
+)`
+
+var projectEventDocumentFieldsSQL = `
 		'id', replace(event.id::text, '-', ''),
 		'eventID', replace(COALESCE(event.event_id, event.id)::text, '-', ''),
 		'projectID', event.project_id,
@@ -48,7 +41,19 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 			SELECT jsonb_agg(jsonb_build_object('key', pair.key, 'value', pair.value) ORDER BY pair.ordinality)
 			FROM jsonb_each_text(CASE WHEN jsonb_typeof(event.tags) = 'object' THEN event.tags ELSE '{}'::jsonb END)
 				WITH ORDINALITY AS pair(key, value, ordinality)
-		), '[]'::jsonb),
+		), '[]'::jsonb)`
+
+var projectEventDetailSQL = projectEventAccessSQL + `, selected_event AS (
+	SELECT event.*, p.id AS project_id
+	FROM visible_project p
+	JOIN issue_events_issue issue ON issue.project_id = p.id AND NOT issue.is_deleted
+	JOIN issue_events_issueevent event ON event.issue_id = issue.id AND event.organization_id = p.organization_id
+	WHERE ($9::boolean AND event.id = $8::uuid) OR (NOT $9 AND event.event_id = $8::uuid)
+	ORDER BY event.id
+	LIMIT 1
+)
+SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
+	(SELECT jsonb_build_object(` + projectEventDocumentFieldsSQL + `,
 		'previousEventID', (
 			SELECT replace(other.id::text, '-', '')
 			FROM issue_events_issueevent other
@@ -116,7 +121,7 @@ func (p *portal) projectEventDetailAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid event ID.")
 	case !scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden,
-			"Permission denied. This endpoint requires one of ['event:admin', 'event:read', 'event:write']; your token grants none of them.")
+			projectEventScopeError)
 	case len(raw) == 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	default:
@@ -125,7 +130,7 @@ func (p *portal) projectEventDetailAPI(w http.ResponseWriter, r *http.Request) {
 			readError(w, r, "decode project event detail", err)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(row.document())
+		_ = json.NewEncoder(w).Encode(row.detailDocument())
 	}
 }
 
@@ -158,6 +163,13 @@ func (r projectEventRow) document() map[string]any {
 		"platform": r.Payload["platform"], "errors": r.Payload["errors"], "dist": nil,
 		"packages": r.Payload["modules"], "tags": r.Tags, "entries": projectEventEntries(r.Payload),
 		"contexts": r.Payload["contexts"], "context": r.Payload["extra"], "user": r.Payload["user"], "sdk": r.Payload["sdk"],
-		"userReport": r.UserReport, "previousEventID": r.PreviousEventID, "nextEventID": r.NextEventID,
 	}
+}
+
+func (r projectEventRow) detailDocument() map[string]any {
+	document := r.document()
+	document["userReport"] = r.UserReport
+	document["previousEventID"] = r.PreviousEventID
+	document["nextEventID"] = r.NextEventID
+	return document
 }
