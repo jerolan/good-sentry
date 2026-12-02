@@ -18,6 +18,7 @@ const (
 	removeOtherOrganizationMember organizationMemberRemovalMode = iota
 	removeOwnOrOtherOrganizationMember
 	removeOwnOrganizationMember
+	revokePendingOrganizationInvitation
 )
 
 type organizationMemberRemovalTarget struct {
@@ -29,7 +30,7 @@ func (target organizationMemberRemovalTarget) matchesActor(actorID int64) bool {
 	own := target.memberID == actorID
 	return target.mode == removeOwnOrOtherOrganizationMember ||
 		(target.mode == removeOwnOrganizationMember && own) ||
-		(target.mode == removeOtherOrganizationMember && !own)
+		((target.mode == removeOtherOrganizationMember || target.mode == revokePendingOrganizationInvitation) && !own)
 }
 
 const organizationMemberRemovalTargetSQL = `
@@ -37,7 +38,7 @@ SELECT member.role, member.user_id IS NOT NULL, EXISTS (
 	SELECT 1 FROM organizations_ext_organizationowner owner WHERE owner.organization_user_id = member.id
 ), ` + anotherActiveOrganizationOwnerSQL + `
 FROM organizations_ext_organizationuser member
-WHERE member.organization_id = $1 AND member.id = $2 AND (member.user_id IS NOT NULL OR $3)
+WHERE member.organization_id = $1 AND member.id = $2 AND ((member.user_id IS NULL AND $3) OR (member.user_id IS NOT NULL AND $4))
 FOR UPDATE OF member
 `
 
@@ -134,8 +135,9 @@ func removeOrganizationMembership(ctx context.Context, tx pgx.Tx, session browse
 	}
 	var role int
 	var linked, primary, anotherActiveOwner bool
-	allowPending := target.mode == removeOwnOrOtherOrganizationMember
-	targetErr := tx.QueryRow(ctx, organizationMemberRemovalTargetSQL, scope.organizationID, memberID, allowPending).
+	allowPending := target.mode == removeOwnOrOtherOrganizationMember || target.mode == revokePendingOrganizationInvitation
+	allowLinked := target.mode != revokePendingOrganizationInvitation
+	targetErr := tx.QueryRow(ctx, organizationMemberRemovalTargetSQL, scope.organizationID, memberID, allowPending, allowLinked).
 		Scan(&role, &linked, &primary, &anotherActiveOwner)
 	if targetErr != nil && !errors.Is(targetErr, pgx.ErrNoRows) {
 		return targetErr

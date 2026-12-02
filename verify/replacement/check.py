@@ -2674,7 +2674,8 @@ def seed_pending_organization_invitation(organization, credentials):
     accept = "/api/0" + link.path
     preview = session_check.Browser(base).document(accept)
     assert not preview["acceptInvite"] and preview["orgUser"]["id"] == invitation["id"]
-    return {"id": invitation["id"], "path": root + invitation["id"] + "/", "accept": accept}
+    return {"id": invitation["id"], "path": root + invitation["id"] + "/",
+            "accept": accept, "slug": organization["slug"]}
 
 
 def seed_organization_member_removal(state):
@@ -2817,6 +2818,17 @@ def verify_candidate_organization_member_removal(state):
     pending = candidate["pending_invite"]
     client.request(fixture["reference"]["pending_invite"]["accept"], 404)
     assert client.document(pending["accept"])["orgUser"]["id"] == pending["id"]
+    roster = f"/{pending['slug']}/settings/members"
+    review = roster + f"/{pending['id']}/revoke-invite"
+    _, members = browser.request(roster)
+    assert f'href="{review}"' in members
+    _, confirmation = browser.request(review)
+    assert f'href="{roster}">Cancel</a>' in confirmation and "Remove invite?" in confirmation
+    assert f'name="member_id" value="{pending["id"]}"' in confirmation
+    browser.request(review, method="HEAD")
+    browser.request(review, 400, method="POST", form={"member_id": "9223372036854775807"})
+    assert client.document(pending["accept"])["orgUser"]["id"] == pending["id"]
+    print("GoodSentry pending invite confirmation remained read-only and kept the existing invite valid.")
     assert client.request(pending["path"], 204, method="DELETE", headers=token)[1] == ""
     client.request(pending["path"], 404, method="DELETE", headers=token)
     client.request(pending["accept"], 404)

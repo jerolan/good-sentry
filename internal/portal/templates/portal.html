@@ -479,6 +479,7 @@
                       {{if $.HasActions}}
                         <td>
                           {{if .RemovePath}}<a href="{{.RemovePath}}" aria-label="Remove {{.Email}}">Remove</a>
+                          {{else if .RemoveInvitePath}}<a href="{{.RemoveInvitePath}}" aria-label="Remove invite for {{.Email}}">Remove invite</a>
                           {{else if .LeavePath}}<a href="{{.LeavePath}}">Leave</a>
                           {{else if .LeaveBlocked}}<button type="button" disabled>Leave</button> Transfer ownership before leaving.
                           {{end}}

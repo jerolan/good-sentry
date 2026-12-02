@@ -11,6 +11,7 @@ import (
 
 const organizationMemberRemovePortalPath = organizationMemberPortalPath + "/remove"
 const organizationMemberLeavePortalPath = organizationMemberPortalPath + "/leave"
+const organizationInviteRevokePortalPath = organizationMemberPortalPath + "/revoke-invite"
 
 type organizationMemberRemovalPage struct {
 	Title       string
@@ -21,11 +22,17 @@ type organizationMemberRemovalPage struct {
 	Roster      string
 }
 
+func canManageOrganizationMemberRole(viewerRole int, role string) bool {
+	targetRole := organizationMemberRole(role)
+	return viewerRole >= 2 && viewerRole < len(organizationRoleNames) && targetRole >= 0 && targetRole <= viewerRole
+}
+
 func canRemoveOtherLinkedOrganizationMember(viewerRole int, viewerID string, member organizationMemberRow) bool {
-	targetRole := organizationMemberRole(member.Role)
-	return viewerRole >= 2 && viewerRole < len(organizationRoleNames) &&
-		targetRole >= 0 && targetRole <= viewerRole &&
-		member.ID != viewerID && !member.Pending && !member.IsOwner
+	return member.ID != viewerID && !member.Pending && !member.IsOwner && canManageOrganizationMemberRole(viewerRole, member.Role)
+}
+
+func canRevokePendingOrganizationInvitation(viewerRole int, member organizationMemberRow) bool {
+	return member.Pending && canManageOrganizationMemberRole(viewerRole, member.Role)
 }
 
 func (p *portal) organizationMemberRemovePortal(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +41,10 @@ func (p *portal) organizationMemberRemovePortal(w http.ResponseWriter, r *http.R
 
 func (p *portal) organizationMemberLeavePortal(w http.ResponseWriter, r *http.Request) {
 	p.organizationMemberRemovalPortal(w, r, removeOwnOrganizationMember)
+}
+
+func (p *portal) organizationInviteRevokePortal(w http.ResponseWriter, r *http.Request) {
+	p.organizationMemberRemovalPortal(w, r, revokePendingOrganizationInvitation)
 }
 
 func (p *portal) organizationMemberRemovalPortal(w http.ResponseWriter, r *http.Request, mode organizationMemberRemovalMode) {
@@ -73,7 +84,8 @@ func (p *portal) organizationMemberRemovalPortal(w http.ResponseWriter, r *http.
 		readError(w, r, "decode browser organization member removal confirmation", err)
 		return
 	}
-	if mode == removeOwnOrganizationMember {
+	switch mode {
+	case removeOwnOrganizationMember:
 		if !target.matchesActor(positiveID(data.viewerMemberID)) || member.Pending {
 			http.NotFound(w, r)
 			return
@@ -82,9 +94,20 @@ func (p *portal) organizationMemberRemovalPortal(w http.ResponseWriter, r *http.
 			http.Error(w, "User is organization owner. Transfer ownership first.", http.StatusBadRequest)
 			return
 		}
-	} else if !canRemoveOtherLinkedOrganizationMember(data.role, data.viewerMemberID, member) {
-		http.Error(w, "You do not have permission to remove this organization member.", http.StatusForbidden)
-		return
+	case revokePendingOrganizationInvitation:
+		if !member.Pending {
+			http.NotFound(w, r)
+			return
+		}
+		if !canRevokePendingOrganizationInvitation(data.role, member) {
+			http.Error(w, "You do not have permission to remove this invitation.", http.StatusForbidden)
+			return
+		}
+	default:
+		if !canRemoveOtherLinkedOrganizationMember(data.role, data.viewerMemberID, member) {
+			http.Error(w, "You do not have permission to remove this organization member.", http.StatusForbidden)
+			return
+		}
 	}
 
 	roster := "/" + data.organizationSlug + "/settings/members"
@@ -96,7 +119,12 @@ func (p *portal) organizationMemberRemovalPortal(w http.ResponseWriter, r *http.
 		Action:      roster + "/" + member.ID + "/remove" + query,
 		Roster:      roster + query,
 	}
-	if mode == removeOwnOrganizationMember {
+	switch mode {
+	case revokePendingOrganizationInvitation:
+		page.Title = "Remove invite?"
+		page.Effect = "The invite to " + member.Email + " will stop working."
+		page.Action = roster + "/" + member.ID + "/revoke-invite" + query
+	case removeOwnOrganizationMember:
 		page.Title = "Leave " + data.organizationName + "?"
 		page.Effect = "You'll lose access to its projects and stop getting its alerts."
 		page.SubmitLabel = "Leave"
