@@ -4,9 +4,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"unicode/utf8"
 )
 
-const organizationDetailTokenReadScope = 1 << 10
+const (
+	organizationDetailPath             = "/api/0/organizations/{organization}/{$}"
+	organizationDetailTokenReadScope   = 1 << 10
+	organizationDetailTokenWriteScopes = 3 << 11
+	organizationDetailReadScopeNames   = "['org:admin', 'org:read', 'org:write']"
+	organizationDetailWriteScopeNames  = "['org:admin', 'org:write']"
+)
 
 var organizationDetailScopeByRole = [...]int64{
 	organizationDetailTokenReadScope,
@@ -50,18 +57,38 @@ const organizationDetailProjectDocumentSQL = `jsonb_build_object(` + glitchTipPr
 	'isMember', ` + glitchTipProjectIsMemberSQL + projectCatalogTeamFieldsSQL + `
 )`
 
-var organizationDetailSQL = organizationAPICredentialSQL + `,
-organization_detail AS (
+const organizationDetailScopeSQL = organizationAPICredentialSQL + `,
+organization_detail_scope AS (
 	SELECT o.*, m.id AS viewer_member_id, m.role AS viewer_role,
-		(c.scopes & COALESCE(($8::bigint[])[m.role + 1], 0)) <> 0 AS viewer_allowed
+		(c.scopes & $4::bigint & COALESCE(($8::bigint[])[m.role + 1], 0)) <> 0 AS viewer_allowed
 	FROM credential c
 	JOIN organizations_ext_organizationuser m ON m.user_id = c.user_id
 	JOIN organizations_ext_organization o ON o.id = m.organization_id
 	WHERE c.allowed AND NOT o.is_deleted
 		AND (($5 <> 0 AND o.id = $5) OR ($5 = 0 AND $6 <> '' AND o.slug = $6))
+)`
+
+var organizationDetailSQL = organizationDetailScopeSQL + `,
+organization_detail AS (
+	SELECT * FROM organization_detail_scope WHERE viewer_allowed
 )
+` + organizationDetailResponseSQL
+
+var organizationNameUpdateSQL = organizationDetailScopeSQL + `,
+organization_detail AS (
+	UPDATE organizations_ext_organization AS target
+	SET name = $9::text, modified = statement_timestamp()
+	FROM organization_detail_scope scope
+	WHERE target.id = scope.id AND scope.viewer_allowed AND NOT target.is_deleted
+		AND $9::text IS NOT NULL
+	RETURNING target.*, scope.viewer_member_id, scope.viewer_role
+)
+` + organizationDetailResponseSQL
+
+var organizationDetailResponseSQL = `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	COALESCE((SELECT viewer_role FROM organization_detail), -1),
+	COALESCE((SELECT viewer_role FROM organization_detail_scope), -1),
+	EXISTS (SELECT 1 FROM organization_detail_scope WHERE viewer_allowed),
 	(
 		SELECT ` + organizationCatalogDocumentSQL + ` || jsonb_build_object(
 			'openMembership', o.open_membership,
@@ -78,7 +105,6 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 			), '[]'::jsonb)
 		)
 		FROM organization_detail o CROSS JOIN credential c
-		WHERE o.viewer_allowed
 	)
 `
 
@@ -89,28 +115,86 @@ func (p *portal) organizationDetailAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
+	query := organizationDetailSQL
+	scopeMask, scopeNames := int64(glitchTipOrganizationReadScopes), organizationDetailReadScopeNames
+	var name *string
+	var issue *organizationNameInputIssue
+	if r.Method == http.MethodPut {
+		if !p.loginTransportAllowed(r) {
+			writeGlitchTipAPIError(w, http.StatusForbidden, "Organization name changes require HTTPS")
+			return
+		}
+		query = organizationNameUpdateSQL
+		scopeMask, scopeNames = organizationDetailTokenWriteScopes, organizationDetailWriteScopeNames
+		name, issue = readOrganizationNameUpdate(w, r)
+	}
 	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
-	var authenticated, scoped bool
+	args := []any{session.accountID, session.passwordVersion[:], token, scopeMask,
+		orgID, slug, organizationAccessByRole, organizationDetailScopeByRole[:]}
+	if r.Method == http.MethodPut {
+		args = append(args, name)
+	}
+
+	var authenticated, scoped, roleAllowed bool
 	var viewerRole int
 	var document json.RawMessage
-	err := p.db.QueryRow(r.Context(), organizationDetailSQL, session.accountID, session.passwordVersion[:],
-		token, glitchTipOrganizationReadScopes, orgID, slug, organizationAccessByRole, organizationDetailScopeByRole[:],
-	).Scan(&authenticated, &scoped, &viewerRole, &document)
+	err := p.db.QueryRow(r.Context(), query, args...).Scan(&authenticated, &scoped, &viewerRole, &roleAllowed, &document)
 	switch {
 	case err != nil:
-		readError(w, r, "read organization detail", err)
+		readError(w, r, "read or update organization detail", err)
 	case !authenticated:
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of ['org:admin', 'org:read', 'org:write']; your token grants none of them.")
+		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+scopeNames+"; your token grants none of them.")
 	case viewerRole < 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
-	case len(document) == 0 && viewerRole < len(organizationRoleNames):
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of ['org:admin', 'org:read', 'org:write']; your role ("+
-			organizationRoleNames[viewerRole]+") grants them but the API token you used does not.")
+	case !roleAllowed:
+		writeGlitchTipAPIError(w, http.StatusForbidden, organizationDetailRoleDenial(viewerRole, scopeMask, scopeNames))
+	case issue != nil:
+		detail := map[string]any{"loc": []string{"body", "payload", "name"}, "type": issue.kind, "msg": issue.message}
+		if issue.kind == "string_too_long" {
+			detail["ctx"] = map[string]int{"max_length": organizationNameLimit}
+		}
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(map[string][]map[string]any{"detail": {detail}})
 	case len(document) == 0:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied")
+		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
 	default:
 		_ = json.NewEncoder(w).Encode(document)
 	}
+}
+
+func organizationDetailRoleDenial(role int, scopes int64, scopeNames string) string {
+	if role >= len(organizationRoleNames) {
+		return "Permission denied"
+	}
+	prefix := "Permission denied. This endpoint requires one of " + scopeNames + "; "
+	name := organizationRoleNames[role]
+	if organizationDetailScopeByRole[role]&scopes == 0 {
+		return prefix + "your role in this organization (" + name + ") holds none of them."
+	}
+	return prefix + "your role (" + name + ") grants them but the API token you used does not."
+}
+
+type organizationNameInputIssue struct {
+	kind    string
+	message string
+}
+
+func readOrganizationNameUpdate(w http.ResponseWriter, r *http.Request) (*string, *organizationNameInputIssue) {
+	field := readGlitchTipAPIFields(w, r, 16<<10)["name"]
+	if field == nil {
+		return nil, &organizationNameInputIssue{"missing", "Field required"}
+	}
+	var name *string
+	if json.Unmarshal(field, &name) != nil || name == nil {
+		return nil, &organizationNameInputIssue{"string_type", "Input should be a valid string"}
+	}
+	if utf8.RuneCountInString(*name) > organizationNameLimit {
+		return nil, &organizationNameInputIssue{"string_too_long", "String should have at most 200 characters"}
+	}
+	if !validGlitchTipAPIText(*name, organizationNameLimit) {
+		return nil, &organizationNameInputIssue{"value_error", "Enter a valid organization name"}
+	}
+	return name, nil
 }

@@ -6825,7 +6825,10 @@ def verify_candidate_organization_creation(state):
     _, denied = owner.request(detail_path, 422, method="PUT", payload={"orgRole": "member"})
     assert "at least one owner" in denied
     assert owner.document(detail_path, headers=member_auth) == detail
-    state["organization_creation"] = {"credentials": credentials, "organization": organization,
+    renamed = owner.document(organization_detail_path, method="PUT", payload={"name": "Replacement Renamed Owner Organization"})
+    assert renamed == organization | {"name": "Replacement Renamed Owner Organization"}
+    assert owner.document(organization_detail_path) == renamed
+    state["organization_creation"] = {"credentials": credentials, "organization": renamed,
                                       "member_catalog": {"path": member_path, "headers": member_auth, "rows": members,
                                                          "detail_path": detail_path, "detail": detail}}
     print("GoodSentry created an isolated organization for a newly registered owner.")

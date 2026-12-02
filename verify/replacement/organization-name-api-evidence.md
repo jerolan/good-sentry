@@ -1,0 +1,9 @@
+# Change the visible organization name by REST
+
+Pinned GlitchTip v7.0.0 changed the organization name through its existing slug or ID with an owner or manager session or an organization write token. The name changed in the detail and catalog. The organization ID, slug, nested project and team documents and SDK DSN kept their values. The API denied a read-only credential, a regular Member and an outside account. Missing names and names longer than 200 characters returned HTTP 422. [Pinned update API](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/organizations_ext/api.py#L122)
+
+GoodSentry previously read the details and rejected an authorized PUT. It now uses the same scoped detail query for the update, intersects the requested write scopes with the current membership and token, and returns the updated detail. It updates the visible name and normal modification timestamp.
+
+Focused candidate image sha256:583adfbaccf85bf6b4e7723d59bbc0061058a1c09a7ddc1ae3778599cc9d9063 changed the name by owner, manager and scoped token. It confirmed the original ID, slug, team, project and SDK DSN before returning. The public detail and catalog showed the new name. Missing and overlong name validation matched the reference response, and scope and organization denials left the name unchanged. Returning GlitchTip read and restored the name on the same PostgreSQL container, public URL and SDK DSN.
+
+The full local candidate image sha256:cfa1c054c09b8aba339ca6d6a5f0715f0f2b1c8ce3440138fae8e914907b211c created and renamed a scoped organization, then read its saved name. The returning pinned process matched the detail and original owner. Full replacement preserved the PostgreSQL container, public URL and SDK DSN. Native smoke, Go tests, Go vet and independent source review passed.
