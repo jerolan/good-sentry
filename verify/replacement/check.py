@@ -2707,7 +2707,7 @@ def seed_organization_member_removal(state):
     ownership_org = json.loads(request("/api/0/organizations/", 201, payload={"name": "REST Ownership Transfer"}))
     ownership_root = f"/api/0/organizations/{ownership_org['slug']}/members/"
     original_owner, = [member for member in json.loads(request(ownership_root)) if member["isOwner"]]
-    ownership = {"old": ownership_root + original_owner["id"] + "/"}
+    ownership = {"old": ownership_root + original_owner["id"] + "/", "slug": ownership_org["slug"]}
     users = json.loads((scratch / "linked-removal-fixture").read_text())
     for label, credentials in users.items():
         browser = sign_in_removal_fixture_user({"credentials": credentials}, "reference")
@@ -2866,6 +2866,18 @@ def verify_candidate_organization_member_removal(state):
     print("GoodSentry revoked the scoped invitation and retained the intended account.")
     ownership = fixture["ownership"]
     assert client.document(ownership["reference"], headers=token)["isOwner"]
+    target_id = ownership["candidate"].rstrip("/").rsplit("/", 1)[1]
+    detail = f"/{ownership['slug']}/settings/members/{target_id}"
+    review = detail + "/transfer-ownership"
+    _, member = browser.request(detail)
+    assert f'href="{review}">Transfer ownership</a>' in member
+    _, confirmation = browser.request(review)
+    assert f'href="{detail}">Cancel</a>' in confirmation
+    assert f'name="member_id" value="{target_id}"' in confirmation
+    browser.request(review, method="HEAD")
+    browser.request(review, 400, method="POST", form={"member_id": "9223372036854775807"})
+    assert client.document(ownership["reference"], headers=token)["isOwner"]
+    print("GoodSentry ownership transfer confirmation remained read-only and kept the existing designation.")
     moved = client.document(ownership["candidate"] + "set_owner/", method="POST", headers=ownership["manager_token"])
     assert moved["isOwner"] and moved["role"] == "member"
     assert not client.document(ownership["reference"], headers=token)["isOwner"]

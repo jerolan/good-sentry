@@ -39,6 +39,8 @@ type organizationMemberDetailPage struct {
 	DateCreated      time.Time
 	Teams            []string
 	RoleChoices      []organizationMemberFormChoice
+	User             struct{ IsActive bool }
+	TransferPath     string
 	Error            string
 }
 
@@ -141,6 +143,9 @@ func (p *portal) showOrganizationMember(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	page.OrganizationSlug = data.organizationSlug
+	if canShowOrganizationOwnershipTransfer(data.role, page) {
+		page.TransferPath = "/" + data.organizationSlug + "/settings/members/" + page.ID + "/transfer-ownership"
+	}
 	targetRole := organizationMemberRole(page.Role)
 	if data.role >= 2 && data.role < len(organizationRoleNames) && targetRole >= 0 && targetRole <= data.role {
 		page.RoleChoices = organizationRoleChoices(data.role, page.Role)

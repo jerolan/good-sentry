@@ -10,6 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+type organizationOwnershipTransferSource uint8
+
+const (
+	restOwnershipTransfer organizationOwnershipTransferSource = iota
+	browserOwnershipTransfer
+)
+
 const organizationTransferOwnerAPIPath = "/api/0/organizations/{organization}/members/{member}/set_owner/{$}"
 
 const organizationOwnershipTransferTargetSQL = `
@@ -38,7 +45,7 @@ func (p *portal) transferOrganizationOwnerAPI(w http.ResponseWriter, r *http.Req
 		return
 	}
 	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
-	document, err := p.transferOrganizationOwnership(r.Context(), session, token, orgID, slug, positiveID(rawID))
+	document, err := p.transferOrganizationOwnership(r.Context(), session, token, orgID, slug, positiveID(rawID), restOwnershipTransfer)
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
@@ -75,7 +82,7 @@ func readOrganizationOwnershipTransferScope(ctx context.Context, tx pgx.Tx, sess
 }
 
 func (p *portal) transferOrganizationOwnership(ctx context.Context, session browserSession,
-	token string, orgID int, slug string, targetMemberID int64,
+	token string, orgID int, slug string, targetMemberID int64, source organizationOwnershipTransferSource,
 ) (json.RawMessage, error) {
 	var document json.RawMessage
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
@@ -102,6 +109,8 @@ func (p *portal) transferOrganizationOwnership(ctx context.Context, session brow
 			return &organizationMemberWriteError{http.StatusNotFound, "Not Found"}
 		case err != nil:
 			return err
+		case source == browserOwnershipTransfer && current.role != 3:
+			return &organizationMemberWriteError{http.StatusForbidden, "Only an Owner can transfer ownership from Members."}
 		case current.memberID != primaryMemberID && current.role != 3:
 			return &organizationMemberWriteError{http.StatusForbidden, "Only owner may set organization owner."}
 		}

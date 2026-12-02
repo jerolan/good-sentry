@@ -555,7 +555,7 @@
     </body>
   </html>
 {{end}}
-{{define "organization-member-remove"}}
+{{define "organization-member-confirmation"}}
   <!doctype html>
   <html lang="en">
     <head>
@@ -566,13 +566,13 @@
     </head>
     <body>
       <main class="content">
-        <section class="card" aria-labelledby="organization-member-remove-heading">
-          <h1 id="organization-member-remove-heading">{{.Title}}</h1>
-          <p id="organization-member-remove-effect">{{.Effect}}</p>
-          <form method="post" action="{{.Action}}" aria-labelledby="organization-member-remove-heading" aria-describedby="organization-member-remove-effect">
+        <section class="card" aria-labelledby="organization-member-confirmation-heading">
+          <h1 id="organization-member-confirmation-heading">{{.Title}}</h1>
+          <p id="organization-member-confirmation-effect">{{.Effect}}</p>
+          <form method="post" action="{{.Action}}" aria-labelledby="organization-member-confirmation-heading" aria-describedby="organization-member-confirmation-effect">
             <input type="hidden" name="member_id" value="{{.MemberID}}">
             <div class="form-row project-settings-actions">
-              <a href="{{.Roster}}">Cancel</a>
+              <a href="{{.ReturnTo}}">Cancel</a>
               <button type="submit">{{.SubmitLabel}}</button>
             </div>
           </form>
@@ -626,6 +626,13 @@
             <p class="empty">No teams</p>
           {{end}}
         </section>
+        {{if .TransferPath}}
+          <section class="card" aria-labelledby="member-account-ownership-heading">
+            <h2 id="member-account-ownership-heading">Account ownership</h2>
+            <p>Account ownership and member roles are managed separately.</p>
+            <a href="{{.TransferPath}}">Transfer ownership</a>
+          </section>
+        {{end}}
       </main>
     </body>
   </html>

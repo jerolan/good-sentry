@@ -13,13 +13,13 @@ const organizationMemberRemovePortalPath = organizationMemberPortalPath + "/remo
 const organizationMemberLeavePortalPath = organizationMemberPortalPath + "/leave"
 const organizationInviteRevokePortalPath = organizationMemberPortalPath + "/revoke-invite"
 
-type organizationMemberRemovalPage struct {
+type organizationMemberConfirmationPage struct {
 	Title       string
 	Effect      string
 	SubmitLabel string
 	MemberID    string
 	Action      string
-	Roster      string
+	ReturnTo    string
 }
 
 func canManageOrganizationMemberRole(viewerRole int, role string) bool {
@@ -111,13 +111,13 @@ func (p *portal) organizationMemberRemovalPortal(w http.ResponseWriter, r *http.
 	}
 
 	roster := "/" + data.organizationSlug + "/settings/members"
-	page := organizationMemberRemovalPage{
+	page := organizationMemberConfirmationPage{
 		Title:       "Remove " + member.Email + "?",
 		Effect:      member.Email + " will lose access to " + data.organizationName + " and its projects.",
 		SubmitLabel: "Remove",
 		MemberID:    member.ID,
 		Action:      roster + "/" + member.ID + "/remove" + query,
-		Roster:      roster + query,
+		ReturnTo:    roster + query,
 	}
 	switch mode {
 	case revokePendingOrganizationInvitation:
@@ -130,15 +130,13 @@ func (p *portal) organizationMemberRemovalPortal(w http.ResponseWriter, r *http.
 		page.SubmitLabel = "Leave"
 		page.Action = roster + "/" + member.ID + "/leave" + query
 	}
-	render(w, "organization-member-remove", page)
+	render(w, "organization-member-confirmation", page)
 }
 
 func (p *portal) submitOrganizationMemberRemoval(w http.ResponseWriter, r *http.Request,
 	session browserSession, orgID int, slug string, target organizationMemberRemovalTarget, destination string,
 ) {
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if err := r.ParseForm(); err != nil || len(r.PostForm["member_id"]) != 1 ||
-		r.PostForm.Get("member_id") != strconv.FormatInt(target.memberID, 10) {
+	if !validOrganizationMemberConfirmation(w, r, target.memberID) {
 		http.Error(w, "Open the Members confirmation before continuing.", http.StatusBadRequest)
 		return
 	}
@@ -159,6 +157,12 @@ func (p *portal) submitOrganizationMemberRemoval(w http.ResponseWriter, r *http.
 		}
 		http.Redirect(w, r, destination, http.StatusSeeOther)
 	}
+}
+
+func validOrganizationMemberConfirmation(w http.ResponseWriter, r *http.Request, memberID int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	return r.ParseForm() == nil && len(r.PostForm["member_id"]) == 1 &&
+		r.PostForm.Get("member_id") == strconv.FormatInt(memberID, 10)
 }
 
 func (p *portal) remainingOrganizationMembers(r *http.Request) string {
