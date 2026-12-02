@@ -1653,6 +1653,9 @@
       {{else if .SetupScriptIntegrity}}
         <script src="/account-totp-setup.js" integrity="{{.SetupScriptIntegrity}}" defer></script>
       {{end}}
+      {{if .KeySetupScriptIntegrity}}
+        <script src="/account-security-key-setup.js" integrity="{{.KeySetupScriptIntegrity}}" defer></script>
+      {{end}}
     </head>
     <body>
       <div class="layout">
@@ -1743,6 +1746,24 @@
                 </ul>
               {{else}}
                 <div class="detail-card">No security keys</div>
+              {{end}}
+              {{if .KeySetupScriptIntegrity}}
+                <div class="detail-card" id="security-key-setup">
+                  <button type="button" data-key-setup-start hidden>Add security key</button>
+                  <div data-key-setup-name hidden>
+                    <form class="mfa-setup-form">
+                      <label for="security-key-name">Name this key</label>
+                      <input id="security-key-name" name="security-key-name" type="text" maxlength="100" required>
+                      <button type="submit">Register key</button>
+                    </form>
+                  </div>
+                  <p class="backup-code-status" role="status" data-key-setup-status></p>
+                  <a href="/profile/multi-factor-auth" data-key-setup-refresh hidden>Refresh security keys</a>
+                </div>
+              {{else if not .AppEnabled}}
+                <p class="detail-card">Set up the authenticator app first to add a security key.</p>
+              {{else}}
+                <p class="detail-card">Verify your email addresses to add a security key.</p>
               {{end}}
             </section>
           </main>

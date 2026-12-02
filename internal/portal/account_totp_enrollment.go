@@ -20,10 +20,12 @@ import (
 
 const accountTOTPEnrollmentPath = accountAuthenticatorsPath + "/totp"
 
-const accountTOTPEnrollmentSQL = sharedAccountSessionSQL + `
-SELECT u.email, NOT EXISTS (
+const accountAddressesVerifiedSQL = `NOT EXISTS (
 	SELECT 1 FROM account_emailaddress e WHERE e.user_id = a.id AND NOT e.verified
-), m.id IS NOT NULL, ` + accountAuthenticatorCommonSQL + `
+)`
+
+const accountTOTPEnrollmentSQL = sharedAccountSessionSQL + `
+SELECT u.email, ` + accountAddressesVerifiedSQL + `, m.id IS NOT NULL, ` + accountAuthenticatorCommonSQL + `
 FROM current_account a JOIN users_user u ON u.id = a.id ` + accountTOTPJoinSQL
 
 const insertTOTPEnrollmentSQL = `

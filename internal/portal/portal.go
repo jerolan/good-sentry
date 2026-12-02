@@ -113,6 +113,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+accountWebAuthnSignInPath, p.beginSecurityKeyChallenge)
 		mux.Handle("POST "+accountWebAuthnSignInPath, crossOrigin.Handler(http.HandlerFunc(p.completeSecurityKeyChallenge)))
 		mux.HandleFunc("GET /account-webauthn-signin.js", serveSecurityKeySignInScript)
+		mux.HandleFunc("GET /account-security-key-setup.js", serveAccountSecurityKeySetupScript)
 		mux.HandleFunc("GET "+accountAuthenticatorsPath, p.accountAuthenticators)
 		mux.HandleFunc("GET "+accountWebAuthnRegistrationPath, p.beginSecurityKeyRegistration)
 		mux.Handle("POST "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.completeSecurityKeyRegistration)))
@@ -764,9 +765,13 @@ func positiveID(raw string) int64 {
 	return id
 }
 
-func setPortalScriptPolicy(w http.ResponseWriter, body []byte) string {
+func portalScriptIntegrity(body []byte) string {
 	digest := sha256.Sum256(body)
-	integrity := "sha256-" + base64.StdEncoding.EncodeToString(digest[:])
+	return "sha256-" + base64.StdEncoding.EncodeToString(digest[:])
+}
+
+func setPortalScriptPolicy(w http.ResponseWriter, body []byte) string {
+	integrity := portalScriptIntegrity(body)
 	w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy+"; script-src '"+integrity+"'")
 	return integrity
 }

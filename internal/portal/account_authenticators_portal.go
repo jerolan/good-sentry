@@ -15,13 +15,16 @@ const accountMFAProfilePath = accountProfilePortalPath + "/multi-factor-auth"
 //go:embed templates/account-recovery-actions.js
 var accountRecoveryActionsScript []byte
 
+//go:embed templates/account-security-key-setup.js
+var accountSecurityKeySetupScript []byte
+
 //go:embed templates/account-totp-setup.js
 var accountTOTPSetupScript []byte
 
 const accountMFAProfileSQL = sharedAccountSessionSQL + `
 SELECT ` + accountAuthenticatorMetadataSQL + `, EXISTS (
 	SELECT 1 FROM account_emailaddress e WHERE e.user_id = a.id AND e."primary" AND e.verified
-)
+), ` + accountAddressesVerifiedSQL + `
 FROM current_account a`
 
 type accountAuthenticatorMetadata struct {
@@ -40,10 +43,12 @@ type accountSecurityKey struct {
 type accountMFAProfileData struct {
 	AppEnabled              bool
 	PrimaryEmailVerified    bool
+	AddressesVerified       bool
 	BackupCodes             *accountAuthenticatorMetadata
 	SecurityKeys            []accountSecurityKey
 	RecoveryScriptIntegrity string
 	SetupScriptIntegrity    string
+	KeySetupScriptIntegrity string
 }
 
 func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +61,7 @@ func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
 	var page accountMFAProfileData
 	var catalog json.RawMessage
 	err := p.db.QueryRow(r.Context(), accountMFAProfileSQL, session.accountID, session.passwordVersion[:]).
-		Scan(&catalog, &page.PrimaryEmailVerified)
+		Scan(&catalog, &page.PrimaryEmailVerified, &page.AddressesVerified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "Account sign-in required", http.StatusUnauthorized)
 		return
@@ -88,7 +93,12 @@ func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
 	const csp = "Content-Security-Policy"
 	if page.AppEnabled {
 		page.RecoveryScriptIntegrity = setPortalScriptPolicy(w, accountRecoveryActionsScript)
-		w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'")
+		scriptPolicy := w.Header().Get(csp)
+		if page.AddressesVerified {
+			page.KeySetupScriptIntegrity = portalScriptIntegrity(accountSecurityKeySetupScript)
+			scriptPolicy += " '" + page.KeySetupScriptIntegrity + "'"
+		}
+		w.Header().Set(csp, scriptPolicy+"; connect-src 'self'")
 	} else if page.PrimaryEmailVerified {
 		page.SetupScriptIntegrity = setPortalScriptPolicy(w, accountTOTPSetupScript)
 		w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'; img-src data:")
@@ -106,4 +116,10 @@ func serveAccountTOTPSetupScript(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/javascript")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write(accountTOTPSetupScript)
+}
+
+func serveAccountSecurityKeySetupScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/javascript")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(accountSecurityKeySetupScript)
 }
