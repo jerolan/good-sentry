@@ -90,23 +90,23 @@ func (p *portal) createOrganizationTeam(ctx context.Context, session browserSess
 	return created, err
 }
 
-type organizationTeamSlugIssue struct {
+type glitchTipValidationIssue struct {
 	Type     string         `json:"type"`
 	Location []string       `json:"loc"`
 	Message  string         `json:"msg"`
 	Context  map[string]any `json:"ctx,omitempty"`
 }
 
-func writeOrganizationTeamSlugIssue(w http.ResponseWriter, issue *organizationTeamSlugIssue) {
+func writeOrganizationTeamSlugIssue(w http.ResponseWriter, issue *glitchTipValidationIssue) {
 	w.WriteHeader(http.StatusUnprocessableEntity)
-	_ = json.NewEncoder(w).Encode(map[string][]*organizationTeamSlugIssue{"detail": {issue}})
+	_ = json.NewEncoder(w).Encode(map[string][]*glitchTipValidationIssue{"detail": {issue}})
 }
 
-func newOrganizationTeamSlugIssue(kind, message string, fields map[string]any) *organizationTeamSlugIssue {
-	return &organizationTeamSlugIssue{Type: kind, Location: []string{"body", "payload", "slug"}, Message: message, Context: fields}
+func newOrganizationTeamSlugIssue(kind, message string, fields map[string]any) *glitchTipValidationIssue {
+	return &glitchTipValidationIssue{Type: kind, Location: []string{"body", "payload", "slug"}, Message: message, Context: fields}
 }
 
-func readOrganizationTeamSlug(w http.ResponseWriter, r *http.Request) (*string, *organizationTeamSlugIssue) {
+func readOrganizationTeamSlug(w http.ResponseWriter, r *http.Request) (*string, *glitchTipValidationIssue) {
 	field := readGlitchTipAPIFields(w, r, 8<<10)["slug"]
 	if field == nil {
 		return nil, newOrganizationTeamSlugIssue("missing", "Field required", nil)
@@ -121,7 +121,7 @@ func readOrganizationTeamSlug(w http.ResponseWriter, r *http.Request) (*string, 
 	return slug, nil
 }
 
-func validateOrganizationTeamSlug(slug string) *organizationTeamSlugIssue {
+func validateOrganizationTeamSlug(slug string) *glitchTipValidationIssue {
 	if utf8.RuneCountInString(slug) > organizationTeamSlugLimit {
 		return newOrganizationTeamSlugIssue("string_too_long", "String should have at most 50 characters",
 			map[string]any{"max_length": organizationTeamSlugLimit})

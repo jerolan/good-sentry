@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -33,8 +35,14 @@ type organizationTeamDetailData struct {
 func (p *portal) readOrganizationTeamDetail(ctx context.Context, session browserSession, token string,
 	orgID int, orgSlug, teamSlug string,
 ) (organizationTeamDetailData, error) {
+	return loadOrganizationTeamDetail(ctx, p.db.QueryRow, session, token, orgID, orgSlug, teamSlug)
+}
+
+func loadOrganizationTeamDetail(ctx context.Context, queryRow func(context.Context, string, ...any) pgx.Row,
+	session browserSession, token string, orgID int, orgSlug, teamSlug string,
+) (organizationTeamDetailData, error) {
 	var data organizationTeamDetailData
-	err := p.db.QueryRow(ctx, organizationTeamDetailSQL, session.accountID, session.passwordVersion[:],
+	err := queryRow(ctx, organizationTeamDetailSQL, session.accountID, session.passwordVersion[:],
 		token, organizationTeamDetailReadScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
 	).Scan(&data.authenticated, &data.scoped, &data.viewerRole, &data.roleAllowed, &data.organizationSlug, &data.document)
 	return data, err

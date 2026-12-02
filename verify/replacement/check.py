@@ -6634,6 +6634,8 @@ def seed_existing_organization_invite():
     root = f"{session_check.ORGANIZATIONS}{slug}/"
     team = "shared-invite"
     request(root + "teams/", 201, payload={"slug": team})
+    open_team = "shared-joinable"
+    request(root + "teams/", 201, payload={"slug": open_team})
     member_path = root + "members/"
     pending = json.loads(request(member_path, 201, payload={
         "email": credentials["email"], "orgRole": "manager",
@@ -6649,7 +6651,7 @@ def seed_existing_organization_invite():
     return {"credentials": credentials, "path": path, "preview": preview,
             "detail_path": f"{member_path}{pending['id']}/", "organization": slug, "team": team,
             "copy_recipient": copy_recipient, "mail_recipient": mail_recipient,
-            "copy_writer": writer, "member_path": member_path}
+            "copy_writer": writer, "member_path": member_path, "open_team": open_team}
 
 
 def verify_candidate_existing_organization_invite(state):
@@ -6687,7 +6689,19 @@ def verify_candidate_existing_organization_invite(state):
     updated = session_check.Browser(base).document(fixture["detail_path"], method="PUT",
         headers=release_bearer(fixture["copy_writer"]), payload={"orgRole": "admin"})
     assert updated == detail | {"role": "admin", "roleName": "Admin"}
-    fixture["detail"] = updated
+    open_team = fixture["open_team"]
+    team_path = f"/api/0/teams/{fixture['organization']}/{open_team}/"
+    open_before = actor.document(team_path)
+    assert not open_before["isMember"] and open_before["memberCount"] == 1
+    join_path = fixture["member_path"] + f"me/teams/{open_team}/"
+    joined = actor.document(join_path, 201, method="POST")
+    assert joined == open_before | {"isMember": True, "memberCount": 2}
+    assert actor.document(join_path, 201, method="POST") == joined
+    assert actor.document(team_path) == joined
+    fixture["joined_team"] = joined
+    detail_after_join = session_check.Browser(base).document(fixture["detail_path"], headers=headers)
+    assert detail_after_join == updated | {"teams": [fixture["team"], open_team]}
+    fixture["detail"] = detail_after_join
     print("GoodSentry accepted the pinned invitation and changed the role without changing the member or team.")
 
     public = session_check.Browser(base)
@@ -6737,6 +6751,8 @@ def verify_reference_existing_organization_invite(state):
     actor.request(session_check.ACCOUNT_API + "/login", method="POST", payload=fixture["credentials"])
     assert actor.document("/api/0/users/me/")["id"] == fixture["detail"]["user"]["id"]
     assert any(org["slug"] == fixture["organization"] for org in actor.document(session_check.ORGANIZATIONS))
+    team_path = f"/api/0/teams/{fixture['organization']}/{fixture['open_team']}/"
+    assert actor.document(team_path) == fixture["joined_team"]
     print("GlitchTip read the same accepted membership and team and opened the organization for its intended account.")
 
     for mode in ("copy", "mail"):
