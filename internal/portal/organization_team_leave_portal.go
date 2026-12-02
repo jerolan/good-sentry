@@ -6,14 +6,23 @@ import (
 )
 
 const organizationTeamLeavePortalPath = "/{organization}/settings/teams/{team}/leave"
+const organizationTeamRosterLeavePortalPath = organizationTeamMembersPortalPath + "/leave"
 
 type organizationTeamLeavePage struct {
-	TeamSlug  string
-	Action    string
-	Directory string
+	TeamSlug   string
+	Action     string
+	ReturnPath string
 }
 
 func (p *portal) organizationTeamLeavePortal(w http.ResponseWriter, r *http.Request) {
+	p.organizationTeamLeaveConfirmation(w, r, leaveTeamFromDirectory)
+}
+
+func (p *portal) organizationTeamRosterLeavePortal(w http.ResponseWriter, r *http.Request) {
+	p.organizationTeamLeaveConfirmation(w, r, leaveTeamFromRoster)
+}
+
+func (p *portal) organizationTeamLeaveConfirmation(w http.ResponseWriter, r *http.Request, action browserTeamMembershipAction) {
 	session, allowed := p.organizationBrowserSession(w, r)
 	if !allowed {
 		return
@@ -24,7 +33,7 @@ func (p *portal) organizationTeamLeavePortal(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if r.Method == http.MethodPost {
-		p.submitOrganizationTeamSelfMembership(w, r, session, teamSlug, true)
+		p.submitOrganizationTeamSelfMembership(w, r, session, teamSlug, action)
 		return
 	}
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
@@ -49,16 +58,21 @@ func (p *portal) organizationTeamLeavePortal(w http.ResponseWriter, r *http.Requ
 		http.NotFound(w, r)
 		return
 	}
-	if !canLeaveOrganizationTeam(data.openMembership, data.viewerRole) {
+	if !canLeaveOrganizationTeam(data.openMembership, data.viewerRole) ||
+		(action == leaveTeamFromRoster && data.viewerRole < 1) {
 		http.Error(w, "You do not have permission to leave this team.", http.StatusForbidden)
 		return
 	}
-	directory := "/" + data.organizationSlug + "/settings/teams"
+	returnPath := organizationTeamSelfMembershipReturnPath(data.organizationSlug, teamSlug, action)
+	formPath := returnPath
+	if action != leaveTeamFromRoster {
+		formPath += "/" + teamSlug
+	}
 	pageQuery := organizationTeamsPageQuery(r.URL.Query())
 	render(w, "organization-team-leave", organizationTeamLeavePage{
-		TeamSlug:  teamSlug,
-		Action:    directory + "/" + teamSlug + "/leave" + pageQuery,
-		Directory: directory + pageQuery,
+		TeamSlug:   teamSlug,
+		Action:     formPath + "/leave" + pageQuery,
+		ReturnPath: returnPath + pageQuery,
 	})
 }
 

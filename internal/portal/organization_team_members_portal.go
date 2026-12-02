@@ -18,6 +18,7 @@ type organizationTeamPageHeader struct {
 type organizationTeamRosterRow struct {
 	organizationMemberRow
 	RemovePath string
+	LeavePath  string
 }
 
 type organizationTeamMembersPage struct {
@@ -84,8 +85,12 @@ func (p *portal) showOrganizationTeamMembers(w http.ResponseWriter, r *http.Requ
 			readError(w, r, "decode browser team members", err)
 			return
 		}
-		if data.canAssignTeam && page.Members[i].ID != data.viewerMemberID {
-			page.Members[i].RemovePath = rosterPath + "/" + page.Members[i].ID + "/remove" + pageQuery
+		if data.canAssignTeam {
+			if page.Members[i].ID == data.viewerMemberID {
+				page.Members[i].LeavePath = rosterPath + "/leave" + pageQuery
+			} else {
+				page.Members[i].RemovePath = rosterPath + "/" + page.Members[i].ID + "/remove" + pageQuery
+			}
 		}
 	}
 	render(w, "organization-team-members", page)

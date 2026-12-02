@@ -8,6 +8,14 @@ import (
 
 const organizationTeamJoinPortalPath = "/{organization}/settings/teams/{team}/join"
 
+type browserTeamMembershipAction int
+
+const (
+	joinTeamFromDirectory browserTeamMembershipAction = iota
+	leaveTeamFromDirectory
+	leaveTeamFromRoster
+)
+
 func (p *portal) joinOrganizationTeamFromDirectory(w http.ResponseWriter, r *http.Request) {
 	session, allowed := p.organizationBrowserSession(w, r)
 	if !allowed {
@@ -18,16 +26,20 @@ func (p *portal) joinOrganizationTeamFromDirectory(w http.ResponseWriter, r *htt
 		http.NotFound(w, r)
 		return
 	}
-	p.submitOrganizationTeamSelfMembership(w, r, session, teamSlug, false)
+	p.submitOrganizationTeamSelfMembership(w, r, session, teamSlug, joinTeamFromDirectory)
 }
 
 func (p *portal) submitOrganizationTeamSelfMembership(w http.ResponseWriter, r *http.Request,
-	session browserSession, teamSlug string, remove bool,
+	session browserSession, teamSlug string, action browserTeamMembershipAction,
 ) {
 	organization := r.PathValue("organization")
 	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	target := organizationTeamMembershipTarget{self: true}
+	if action == leaveTeamFromRoster {
+		target.minimumRole = 1
+	}
 	_, err := p.changeOrganizationTeamMembership(r.Context(), session, "",
-		orgID, orgSlug, teamSlug, organizationTeamMembershipTarget{self: true}, remove)
+		orgID, orgSlug, teamSlug, target, action != joinTeamFromDirectory)
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
@@ -39,8 +51,16 @@ func (p *portal) submitOrganizationTeamSelfMembership(w http.ResponseWriter, r *
 	case err != nil:
 		readError(w, r, "change team membership from the browser", err)
 	default:
-		http.Redirect(w, r, "/"+url.PathEscape(organization)+"/settings/teams"+organizationTeamsPageQuery(r.URL.Query()), http.StatusSeeOther)
+		http.Redirect(w, r, organizationTeamSelfMembershipReturnPath(organization, teamSlug, action)+organizationTeamsPageQuery(r.URL.Query()), http.StatusSeeOther)
 	}
+}
+
+func organizationTeamSelfMembershipReturnPath(organization, teamSlug string, action browserTeamMembershipAction) string {
+	path := "/" + url.PathEscape(organization) + "/settings/teams"
+	if action == leaveTeamFromRoster {
+		path += "/" + teamSlug + "/members"
+	}
+	return path
 }
 
 func organizationTeamsPageQuery(source url.Values) string {

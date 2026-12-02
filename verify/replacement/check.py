@@ -6722,6 +6722,16 @@ def verify_candidate_existing_organization_invite(state):
     left = actor.document(leavable_path)
     assert left == leavable | {"isMember": False, "memberCount": 1}
     assert actor.document(leave_path, method="DELETE") == left
+    actor.request(browser_join_path, method="POST")
+    leavable_roster = f"{team_directory}/{fixture['leave_team']}/members"
+    roster_leave_path = leavable_roster + "/leave"
+    _, joined_roster = actor.request(leavable_roster)
+    assert f'href="{roster_leave_path}">Leave</a>' in joined_roster
+    _, roster_confirmation = actor.request(roster_leave_path)
+    assert f'href="{leavable_roster}">Cancel</a>' in roster_confirmation
+    _, left_roster = actor.request(roster_leave_path, method="POST")
+    assert f'href="{roster_leave_path}">Leave</a>' not in left_roster
+    assert actor.document(leavable_path) == left
     fixture["left_team"] = left
     detail_after_join = session_check.Browser(base).document(fixture["detail_path"], headers=headers)
     assert detail_after_join == updated | {"teams": [fixture["team"], open_team]}

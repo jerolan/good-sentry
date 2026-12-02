@@ -54,7 +54,7 @@ func (p *portal) organizationTeamRemoveMemberPortal(w http.ResponseWriter, r *ht
 	var canonicalSlug, email string
 	err := p.db.QueryRow(r.Context(), organizationTeamRemovalConfirmationSQL, session.accountID, session.passwordVersion[:],
 		"", organizationTeamDetailReadScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
-		false, memberID, glitchTipTeamWriteScopes, true,
+		false, memberID, glitchTipTeamWriteScopes, true, 0,
 	).Scan(&authenticated, &found, &permitted, &canonicalSlug, &email)
 	switch {
 	case err != nil:

@@ -151,7 +151,7 @@
           <h1 id="leave-team-heading">Leave #{{.TeamSlug}}?</h1>
           <p>Your organization membership stays active.</p>
           <form method="post" action="{{.Action}}">
-            <a href="{{.Directory}}">Cancel</a>
+            <a href="{{.ReturnPath}}">Cancel</a>
             <button type="submit">Leave</button>
           </form>
         </section>
@@ -307,7 +307,7 @@
                       <td><a href="/{{$.OrganizationSlug}}/settings/members/{{.ID}}">{{.Email}}</a></td>
                       <td>{{.RoleName}}</td>
                       <td>{{if .Pending}}Invite pending{{else if .IsOwner}}Account owner{{else}}Joined{{end}}</td>
-                      {{if $.CanManageMembers}}<td>{{if .RemovePath}}<a href="{{.RemovePath}}">Remove</a>{{end}}</td>{{end}}
+                      {{if $.CanManageMembers}}<td>{{if .RemovePath}}<a href="{{.RemovePath}}">Remove</a>{{else if .LeavePath}}<a href="{{.LeavePath}}">Leave</a>{{end}}</td>{{end}}
                     </tr>
                   {{end}}
                 </tbody>

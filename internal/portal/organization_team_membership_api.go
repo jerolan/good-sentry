@@ -20,7 +20,8 @@ team_assignment AS (
 				SELECT 1 FROM teams_team_members membership
 				WHERE membership.team_id = t.id AND membership.organizationuser_id = o.viewer_member_id
 			) THEN 1 ELSE 2 END
-		) IS TRUE AND (NOT $12::boolean OR m.id <> o.viewer_member_id) AS can_change
+		) IS TRUE AND (NOT $12::boolean OR m.id <> o.viewer_member_id)
+			AND o.viewer_role >= $13::integer AS can_change
 	FROM organization_scope o
 	CROSS JOIN credential c
 	JOIN teams_team t ON t.organization_id = o.id AND t.slug = $7
@@ -56,9 +57,10 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM team_assignment WHERE can_change)`
 
 type organizationTeamMembershipTarget struct {
-	self      bool
-	memberID  int64
-	delegated bool
+	self        bool
+	memberID    int64
+	delegated   bool
+	minimumRole int
 }
 
 type organizationTeamMembershipAccess struct {
@@ -139,7 +141,7 @@ func (p *portal) changeOrganizationTeamMembership(ctx context.Context, session b
 		var access organizationTeamMembershipAccess
 		err := tx.QueryRow(ctx, query, session.accountID, session.passwordVersion[:],
 			token, organizationTeamDetailReadScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
-			target.self, target.memberID, glitchTipTeamWriteScopes, target.delegated,
+			target.self, target.memberID, glitchTipTeamWriteScopes, target.delegated, target.minimumRole,
 		).Scan(&access.authenticated, &access.writeScope, &access.viewerRole, &access.roleAllowed,
 			&access.targetFound, &access.ownMembership, &access.canChange)
 		switch {
