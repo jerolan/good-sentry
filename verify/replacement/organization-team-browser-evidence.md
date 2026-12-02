@@ -1,0 +1,9 @@
+# Read the organization Teams directory from the browser
+
+Pinned GlitchTip v7.0.0 Chromium displayed Your teams and Other teams, member and project counts, and an empty organization. A regular member saw both groups and the organization owner saw all three teams under Your teams. [Pinned Teams directory](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/teams/teams.component.html)
+
+The baseline dashboard lacked a Teams entry. GoodSentry opens the organization directory at the reference path, uses the same scoped catalog and dated cursors as REST, and groups rows by the signed-in account's team membership. Its authenticated route has a separate matcher because the organization path overlaps the native numeric project path and public invitation pattern in Go's router.
+
+Focused candidate image sha256:4b46bcfe59c1b80e1da5ef1b98ba7fcdf324ba623a0f6478b7c2eef01e90c2a7 opened Teams from the dashboard, grouped team rows with matching counts and used the next and previous pages by keyboard. It checked the empty organization and outside-account denial. Regular account requests to the numeric project Teams route still received their existing response on GET and HEAD, while the organization directory returned 200. Returning GlitchTip read the same organization team membership and projects on the original PostgreSQL container and public URL.
+
+The existing REST team catalog and browser invitation regressions passed with images sha256:9b6c7054d729a06f5b4065bf11c05dd85dbbf96ec02e40b11c62b7cc5d3fd21a and sha256:8b762c2f70c43e0166db9d46e0a556f9e31f47aee2a2112f62341a1592bf6af2. Native operator smoke passed, as did Go tests, Go vet and independent scope review. Exact full CI opens the created team's directory and checks replacement with the same PostgreSQL container, public URL and SDK DSN.

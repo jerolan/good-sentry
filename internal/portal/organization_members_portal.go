@@ -81,8 +81,8 @@ func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request)
 		OrganizationSlug: data.organizationSlug,
 		CanInvite:        data.canInvite,
 		Members:          make([]organizationMemberRow, len(items)),
-		Previous:         organizationMemberPageLink(query, previous),
-		Next:             organizationMemberPageLink(query, next),
+		Previous:         datedCatalogPageLink(query, previous),
+		Next:             datedCatalogPageLink(query, next),
 	}
 	for i, item := range items {
 		if err := json.Unmarshal(item.Document, &page.Members[i]); err != nil {
@@ -167,7 +167,7 @@ func (p *portal) submitOrganizationMemberRole(w http.ResponseWriter, r *http.Req
 	}
 }
 
-func organizationMemberPageLink(query url.Values, cursor *catalogCursor[time.Time]) string {
+func datedCatalogPageLink(query url.Values, cursor *catalogCursor[time.Time]) string {
 	if cursor == nil {
 		return ""
 	}

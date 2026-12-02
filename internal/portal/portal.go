@@ -118,6 +118,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	}
 	operator := http.NewServeMux()
 	mux := http.NewServeMux()
+	teamDirectory := http.NewServeMux()
 	crossOrigin := http.NewCrossOriginProtection()
 	if storage == StorageGlitchTipV7 {
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
@@ -223,6 +224,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.Handle("PUT "+organizationDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationDetailAPI)))
 		mux.HandleFunc("GET /api/0/organizations/{organization}/members/{$}", p.organizationMemberCatalogAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/teams/{$}", p.organizationTeamCatalogAPI)
+		teamDirectory.Handle("GET "+organizationTeamsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeams), false))
 		mux.Handle("POST /api/0/organizations/{organization}/teams/{$}", crossOrigin.Handler(http.HandlerFunc(p.organizationTeamCreateAPI)))
 		mux.Handle("GET "+organizationSettingsPortalPath, p.authenticate(http.HandlerFunc(p.organizationSettings), false))
 		mux.Handle("POST "+organizationSettingsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationSettings), true)))
@@ -350,6 +352,13 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy)
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			// The organization directory overlaps the untyped project and invitation patterns.
+			if _, pattern := teamDirectory.Handler(r); pattern != "" {
+				teamDirectory.ServeHTTP(w, r)
+				return
+			}
+		}
 		mux.ServeHTTP(w, r)
 	})
 }

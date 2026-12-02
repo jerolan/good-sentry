@@ -6844,6 +6844,9 @@ def verify_candidate_organization_creation(state):
     team = owner.document(team_catalog_path, 201, method="POST", payload={"slug": "Replacement-Owner_Team"})
     assert team["slug"] == "Replacement-Owner_Team" and team["isMember"] and team["memberCount"] == 1
     assert team["projects"] == [] and owner.document(team_catalog_path) == [team]
+    browser_team_catalog = f"/{organization['slug']}/settings/teams"
+    _, teams_page = owner.request(browser_team_catalog)
+    assert "Your teams" in teams_page and "#Replacement-Owner_Team" in teams_page and "1 member" in teams_page
     owner.request(team_catalog_path, 409, method="POST", payload={"slug": team["slug"]})
     assert owner.document(team_catalog_path) == [team]
     renamed = owner.document(organization_detail_path)
