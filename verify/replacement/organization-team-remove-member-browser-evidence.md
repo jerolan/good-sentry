@@ -1,0 +1,9 @@
+# Remove another organization member from a team in the browser
+
+Pinned GlitchTip v7.0.0 Chromium opened the row's Remove confirmation by keyboard, canceled without changing the roster, then confirmed the removal. Reload showed the pending membership absent from the team while its organization membership remained pending. A regular Member had no Remove control. [Pinned team roster confirmation](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/teams/team-members/team-members.component.ts#L134)
+
+The previous GoodSentry roster offered delegated Add and lacked browser Remove. GoodSentry displays Remove for another assigned member when the current actor can manage the team. A scoped confirmation reads the selected member with no mutation. Confirm uses the existing REST removal transaction and refreshes the roster with its page query.
+
+Focused candidate sha256:88ffa70629b6e05becee9eb05fc1e4786cde68ef4263edba5d6c17f2200942c2 verified cancellation, confirmed removal of linked and pending members, stale Admin denial, own-target and foreign IDs and origins, retry, chooser updates and preserved organization memberships. Returning GlitchTip read the same removals and original project DSN on the unchanged PostgreSQL container and public URL.
+
+Focused REST removal and browser delegated Add regressions passed with images sha256:9047ed7e00dd4d6f096eb854e9f0f5401cdfb6aef5e1f7309bc3f8cd07a55913 and sha256:49048598045639ac58254a0b194d778312a8bf738614d58690d0bbb924df8fd9. Go tests, Go vet and independent scope review passed. Full CI adds a pending membership to one team from the browser, removes its prior team link, and checks the remaining team when GlitchTip accepts the invitation on the same PostgreSQL container, public URL and SDK DSN.

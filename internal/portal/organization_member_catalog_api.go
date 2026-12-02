@@ -92,6 +92,7 @@ type organizationMemberCatalogData struct {
 	scoped           bool
 	organizationName string
 	organizationSlug string
+	viewerMemberID   string
 	teamCreated      *time.Time
 	canInvite        bool
 	canAssignTeam    bool
@@ -124,6 +125,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	COALESCE((SELECT organization_name FROM organization_member_viewer WHERE permitted), ''),
 	COALESCE((SELECT organization_slug FROM organization_member_viewer WHERE permitted), ''),
+	COALESCE((SELECT viewer_member_id::text FROM organization_member_viewer WHERE permitted), ''),
 	(SELECT created FROM catalog_team),
 	EXISTS (SELECT 1 FROM organization_member_viewer WHERE permitted AND role IN (2, 3)),
 	EXISTS (SELECT 1 FROM assignable_team),
@@ -150,7 +152,8 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	err := p.db.QueryRow(ctx, query, session.accountID, session.passwordVersion[:],
 		token, glitchTipMemberCatalogScopes, orgID, slug, glitchTipMemberReadScope,
 		team, cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID, includeMemberChoices,
-	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug, &data.teamCreated, &data.canInvite,
+	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug,
+		&data.viewerMemberID, &data.teamCreated, &data.canInvite,
 		&data.canAssignTeam, &data.memberChoices, &data.hits, &data.items)
 	return data, err
 }

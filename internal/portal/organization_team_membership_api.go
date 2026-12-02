@@ -14,13 +14,13 @@ const organizationTeamMembershipPath = "/api/0/organizations/{organization}/memb
 
 const organizationTeamMembershipTargetSQL = organizationScopedViewerSQL + `,
 team_assignment AS (
-	SELECT t.id AS team_id, m.id AS member_id,
+	SELECT t.id AS team_id, m.id AS member_id, m.id = o.viewer_member_id AS own_membership,
 		(
 			(o.open_membership AND m.user_id = c.user_id) OR o.viewer_role >= CASE WHEN EXISTS (
 				SELECT 1 FROM teams_team_members membership
 				WHERE membership.team_id = t.id AND membership.organizationuser_id = o.viewer_member_id
 			) THEN 1 ELSE 2 END
-		) IS TRUE AS can_change
+		) IS TRUE AND (NOT $12::boolean OR m.id <> o.viewer_member_id) AS can_change
 	FROM organization_scope o
 	CROSS JOIN credential c
 	JOIN teams_team t ON t.organization_id = o.id AND t.slug = $7
@@ -52,7 +52,14 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	COALESCE((SELECT viewer_role FROM organization_scope), -1),
 	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	EXISTS (SELECT 1 FROM team_assignment),
+	EXISTS (SELECT 1 FROM team_assignment WHERE own_membership),
 	EXISTS (SELECT 1 FROM team_assignment WHERE can_change)`
+
+type organizationTeamMembershipTarget struct {
+	self      bool
+	memberID  int64
+	delegated bool
+}
 
 type organizationTeamMembershipAccess struct {
 	authenticated bool
@@ -60,6 +67,7 @@ type organizationTeamMembershipAccess struct {
 	viewerRole    int
 	roleAllowed   bool
 	targetFound   bool
+	ownMembership bool
 	canChange     bool
 }
 
@@ -92,7 +100,7 @@ func (p *portal) organizationTeamMembershipAPI(w http.ResponseWriter, r *http.Re
 	}
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	remove := r.Method == http.MethodDelete
-	document, err := p.changeOrganizationTeamMembership(r.Context(), session, token, orgID, orgSlug, teamSlug, self, memberID, remove)
+	document, err := p.changeOrganizationTeamMembership(r.Context(), session, token, orgID, orgSlug, teamSlug, organizationTeamMembershipTarget{self: self, memberID: memberID}, remove)
 	var denied *organizationMemberWriteError
 	switch {
 	case errors.As(err, &denied):
@@ -120,7 +128,7 @@ func writeOrganizationTeamMemberTargetIssue(w http.ResponseWriter) {
 }
 
 func (p *portal) changeOrganizationTeamMembership(ctx context.Context, session browserSession, token string,
-	orgID int, orgSlug, teamSlug string, self bool, memberID int64, remove bool,
+	orgID int, orgSlug, teamSlug string, target organizationTeamMembershipTarget, remove bool,
 ) (json.RawMessage, error) {
 	query := organizationTeamAdditionSQL
 	if remove {
@@ -131,9 +139,9 @@ func (p *portal) changeOrganizationTeamMembership(ctx context.Context, session b
 		var access organizationTeamMembershipAccess
 		err := tx.QueryRow(ctx, query, session.accountID, session.passwordVersion[:],
 			token, organizationTeamDetailReadScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
-			self, memberID, glitchTipTeamWriteScopes,
+			target.self, target.memberID, glitchTipTeamWriteScopes, target.delegated,
 		).Scan(&access.authenticated, &access.writeScope, &access.viewerRole, &access.roleAllowed,
-			&access.targetFound, &access.canChange)
+			&access.targetFound, &access.ownMembership, &access.canChange)
 		switch {
 		case err != nil:
 			return err
@@ -148,6 +156,8 @@ func (p *portal) changeOrganizationTeamMembership(ctx context.Context, session b
 				organizationTeamCatalogScopesByRole[:], organizationTeamDetailReadScopes, organizationTeamDetailScopeNames)}
 		case !access.targetFound:
 			return &organizationMemberWriteError{http.StatusNotFound, "Not Found"}
+		case target.delegated && access.ownMembership:
+			return &organizationMemberWriteError{http.StatusForbidden, "Use the Teams directory to change your own membership."}
 		case !access.canChange:
 			return &organizationMemberWriteError{http.StatusForbidden, "Must be admin to modify teams"}
 		}

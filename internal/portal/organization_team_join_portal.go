@@ -27,7 +27,7 @@ func (p *portal) submitOrganizationTeamSelfMembership(w http.ResponseWriter, r *
 	organization := r.PathValue("organization")
 	orgID, orgSlug := glitchTipAPIOrganization(organization)
 	_, err := p.changeOrganizationTeamMembership(r.Context(), session, "",
-		orgID, orgSlug, teamSlug, true, 0, remove)
+		orgID, orgSlug, teamSlug, organizationTeamMembershipTarget{self: true}, remove)
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):

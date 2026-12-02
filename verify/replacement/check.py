@@ -6756,6 +6756,17 @@ def verify_candidate_existing_organization_invite(state):
     fixture["joined_team"] = actor.document(team_path)
     assert fixture["joined_team"]["memberCount"] == joined["memberCount"] + 1
     print("GoodSentry issued a copy-only invitation and assigned its pending member from the team roster.")
+    original_roster = f"/{fixture['organization']}/settings/teams/{fixture['team']}/members"
+    remove_path = f"{original_roster}/{issued['id']}/remove"
+    _, original_assignment = actor.request(original_roster)
+    assert f'href="{remove_path}"' in original_assignment
+    _, remove_confirmation = actor.request(remove_path)
+    assert f'href="{original_roster}">Cancel</a>' in remove_confirmation
+    assert f'action="{remove_path}"' in remove_confirmation
+    _, after_removal = actor.request(remove_path, method="POST")
+    assert f'href="{remove_path}"' not in after_removal and f'value="{issued["id"]}"' in after_removal
+    pending_detail = public.document(fixture["member_path"] + issued["id"] + "/", headers=headers)
+    assert pending_detail["pending"] and pending_detail["teams"] == [fixture["open_team"]]
 
     if candidate_relay_configured():
         target = fixture["mail_recipient"]["email"]
@@ -6801,7 +6812,7 @@ def verify_reference_existing_organization_invite(state):
         assert joined["id"] == pending["id"] and not joined["pending"] and joined["role"] == "member"
         detail_path = fixture["member_path"] + pending["id"] + "/"
         detail = session_check.Browser(base).document(detail_path, headers=headers)
-        expected_teams = [fixture["team"], fixture["open_team"]] if mode == "copy" else [fixture["team"]]
+        expected_teams = [fixture["open_team"]] if mode == "copy" else [fixture["team"]]
         assert detail["teams"] == expected_teams
         assert detail["user"]["id"] == recipient.document("/api/0/users/me/")["id"]
         print(f"GlitchTip accepted the GoodSentry-issued {mode} link and preserved the same membership and team.")

@@ -15,15 +15,20 @@ type organizationTeamPageHeader struct {
 	View             string
 }
 
+type organizationTeamRosterRow struct {
+	organizationMemberRow
+	RemovePath string
+}
+
 type organizationTeamMembersPage struct {
 	organizationTeamPageHeader
-	Members       []organizationMemberRow
-	CanAddMember  bool
-	MemberChoices []organizationTeamMemberChoice
-	AddMemberPath string
-	Empty         bool
-	Previous      string
-	Next          string
+	Members          []organizationTeamRosterRow
+	CanManageMembers bool
+	MemberChoices    []organizationTeamMemberChoice
+	AddMemberPath    string
+	Empty            bool
+	Previous         string
+	Next             string
 }
 
 func (p *portal) showOrganizationTeamMembers(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +62,8 @@ func (p *portal) showOrganizationTeamMembers(w http.ResponseWriter, r *http.Requ
 	}
 
 	items, previous, next := datedCatalogPage(data.items, limit, cursor)
+	rosterPath := "/" + data.organizationSlug + "/settings/teams/" + teamSlug + "/members"
+	pageQuery := organizationTeamsPageQuery(query)
 	page := organizationTeamMembersPage{
 		organizationTeamPageHeader: organizationTeamPageHeader{
 			OrganizationSlug: data.organizationSlug,
@@ -64,18 +71,21 @@ func (p *portal) showOrganizationTeamMembers(w http.ResponseWriter, r *http.Requ
 			Created:          data.teamCreated.UTC(),
 			View:             "members",
 		},
-		Members:       make([]organizationMemberRow, len(items)),
-		CanAddMember:  data.canAssignTeam,
-		MemberChoices: data.memberChoices,
-		AddMemberPath: "/" + data.organizationSlug + "/settings/teams/" + teamSlug + "/members" + organizationTeamsPageQuery(query),
-		Empty:         data.hits == 0,
-		Previous:      datedCatalogPageLink(query, previous),
-		Next:          datedCatalogPageLink(query, next),
+		Members:          make([]organizationTeamRosterRow, len(items)),
+		CanManageMembers: data.canAssignTeam,
+		MemberChoices:    data.memberChoices,
+		AddMemberPath:    rosterPath + pageQuery,
+		Empty:            data.hits == 0,
+		Previous:         datedCatalogPageLink(query, previous),
+		Next:             datedCatalogPageLink(query, next),
 	}
 	for i, item := range items {
 		if err := json.Unmarshal(item.Document, &page.Members[i]); err != nil {
 			readError(w, r, "decode browser team members", err)
 			return
+		}
+		if data.canAssignTeam && page.Members[i].ID != data.viewerMemberID {
+			page.Members[i].RemovePath = rosterPath + "/" + page.Members[i].ID + "/remove" + pageQuery
 		}
 	}
 	render(w, "organization-team-members", page)

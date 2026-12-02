@@ -241,6 +241,29 @@
     </body>
   </html>
 {{end}}
+{{define "organization-team-remove-member"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Remove team member · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <section class="card" aria-labelledby="remove-team-member-heading">
+          <h1 id="remove-team-member-heading">Remove {{.Email}} from #{{.TeamSlug}}?</h1>
+          <p>Their organization membership stays in place.</p>
+          <form method="post" action="{{.Action}}">
+            <a href="{{.Roster}}">Cancel</a>
+            <button type="submit">Remove</button>
+          </form>
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
 {{define "organization-team-members"}}
   <!doctype html>
   <html lang="en">
@@ -253,7 +276,7 @@
     <body>
       <main class="content">
         {{template "organization-team-heading" .}}
-        {{if .CanAddMember}}
+        {{if .CanManageMembers}}
           <section class="card" aria-labelledby="add-team-member-heading">
             <h2 id="add-team-member-heading">Add member</h2>
             {{if .MemberChoices}}
@@ -276,7 +299,7 @@
             <div class="table-wrap">
               <table aria-label="Team members">
                 <thead>
-                  <tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th></tr>
+                  <tr><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Status</th>{{if .CanManageMembers}}<th scope="col">Membership</th>{{end}}</tr>
                 </thead>
                 <tbody>
                   {{range .Members}}
@@ -284,6 +307,7 @@
                       <td><a href="/{{$.OrganizationSlug}}/settings/members/{{.ID}}">{{.Email}}</a></td>
                       <td>{{.RoleName}}</td>
                       <td>{{if .Pending}}Invite pending{{else if .IsOwner}}Account owner{{else}}Joined{{end}}</td>
+                      {{if $.CanManageMembers}}<td>{{if .RemovePath}}<a href="{{.RemovePath}}">Remove</a>{{end}}</td>{{end}}
                     </tr>
                   {{end}}
                 </tbody>
