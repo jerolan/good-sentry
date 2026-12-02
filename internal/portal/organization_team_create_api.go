@@ -71,8 +71,7 @@ func (p *portal) organizationTeamCreateAPI(w http.ResponseWriter, r *http.Reques
 		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(created.viewerRole,
 			organizationTeamCatalogScopesByRole[:], glitchTipTeamCreateScopes, organizationTeamWriteScopeNames))
 	case validation != nil:
-		w.WriteHeader(http.StatusUnprocessableEntity)
-		_ = json.NewEncoder(w).Encode(map[string][]*organizationTeamSlugIssue{"detail": {validation}})
+		writeOrganizationTeamSlugIssue(w, validation)
 	case len(created.document) == 0:
 		writeGlitchTipAPIError(w, http.StatusConflict, organizationTeamConflictMessage)
 	default:
@@ -96,6 +95,11 @@ type organizationTeamSlugIssue struct {
 	Location []string       `json:"loc"`
 	Message  string         `json:"msg"`
 	Context  map[string]any `json:"ctx,omitempty"`
+}
+
+func writeOrganizationTeamSlugIssue(w http.ResponseWriter, issue *organizationTeamSlugIssue) {
+	w.WriteHeader(http.StatusUnprocessableEntity)
+	_ = json.NewEncoder(w).Encode(map[string][]*organizationTeamSlugIssue{"detail": {issue}})
 }
 
 func newOrganizationTeamSlugIssue(kind, message string, fields map[string]any) *organizationTeamSlugIssue {

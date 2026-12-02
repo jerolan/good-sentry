@@ -1,0 +1,9 @@
+# Rename an organization team over REST
+
+Pinned GlitchTip v7.0.0 renamed a team using a session and an effective team-write token. It preserved the team's ID, creation time, membership, linked project and public DSN. Its previous path returned 404 and the case-preserving new slug worked. A duplicate slug returned 500 and left the original team unchanged. [Pinned team rename endpoint](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/teams/api.py#L91)
+
+The previous GoodSentry release served team detail but returned 403 for an authorized PUT. The new route uses the existing team slug validation and team detail projection. It intersects the token's scopes with the current organization role, updates the team in one statement by organization and previous slug, and returns 409 on a duplicate slug.
+
+Focused candidate image sha256:f6e5ed4bf288ae1a28ba1926811ea6b22898e44ef6085958fd1188f7e2698cd3 renamed the same team through the browser session and a personal token. It verified missing scope, a stale path, invalid input, cross-origin denial and an unrelated organization with the same team slug. Two synchronized client attempts against a second team's previous slug resulted in a single successful rename. Returning GlitchTip read both results, restored the first team's original slug and verified the linked project key and original DSN.
+
+Full local replacement with candidate image sha256:fffb6b7402c1a916ea3ca5af3e0f3953461e89d1d454b12f298e293368be5d6e then exchanged original and newly written records between the candidate and pinned reference on the same PostgreSQL container, public URL and SDK DSN. Its tracked replay also checks a renamed browser-created team and the absence of its old path. Native smoke, Go tests, Go vet and independent scope review passed.

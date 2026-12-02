@@ -6872,6 +6872,15 @@ def verify_candidate_organization_creation(state):
     browser_team, original_team = owner.document(team_catalog_path)
     assert original_team == team and browser_team["slug"] == "Replacement-Browser_Team"
     assert browser_team["isMember"] and browser_team["memberCount"] == 1 and browser_team["projects"] == []
+    old_browser_team = team_detail_root + browser_team["slug"] + "/"
+    owner.request(old_browser_team, 409, method="PUT", payload={"slug": team["slug"]})
+    team_payload = {"slug": "Replacement-Renamed_Browser_Team"}
+    saved_browser_team = owner.document(old_browser_team, method="PUT", payload=team_payload)
+    assert saved_browser_team == browser_team | team_payload
+    owner.request(old_browser_team, 404)
+    browser_team = saved_browser_team
+    assert owner.document(team_detail_root + browser_team["slug"] + "/") == browser_team
+    assert owner.document(team_catalog_path) == [browser_team, team]
     renamed = owner.document(organization_detail_path)
     assert renamed["teams"] == [{field: value for field, value in row.items() if field != "projects"}
                                 for row in (team, browser_team)]
@@ -6900,6 +6909,7 @@ def verify_reference_organization_creation(state):
     team_detail_root = f"/api/0/teams/{created['slug']}/"
     for team in (fixture["browser_team"], fixture["team"]):
         assert owner.document(team_detail_root + team["slug"] + "/") == team
+    owner.request(team_detail_root + "Replacement-Browser_Team/", 404)
     member, = owner.document(endpoint + "members/")
     assert member["email"] == fixture["credentials"]["email"]
     assert member["role"] == "owner" and member["isOwner"] is True
