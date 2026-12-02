@@ -728,6 +728,79 @@ def verify_legacy_grouping_on_return(state):
     print("Returning GlitchTip verified exact legacy grouping IDs, distinct issues, counts, and original public DSNs.")
 
 
+legacy_custom_group_examples = (
+    (["test-area", "-workflow"], "initial public fixture", "another public fixture", {}),
+    (["-workflow", "test-area"], "initial public fixture", "another public fixture", {}),
+    (["{{ default }}", "-workflow"], "initial public fixture", "initial public fixture", {}),
+    (["{{ default }}", "-workflow"], "other error in the public fixture", "other error in the public fixture", {}),
+    (["literal", "-request"], "request fixture first", "request fixture next", {"request_url": "https://fixture.invalid/sample"}),
+)
+
+
+def capture_legacy_custom_group(project, vector, value, *, compressed=True, **fields):
+    return send_legacy_exception(project, compressed=compressed, fingerprint=json.dumps(vector), value=value, **fields)
+
+
+def build_legacy_custom_groups(project):
+    return [
+        {"vector": vector, "repeat": repeat, "fields": fields, "events": [
+            capture_legacy_custom_group(project, vector, first, compressed=False, **fields),
+            capture_legacy_custom_group(project, vector, repeat, **fields),
+        ]}
+        for vector, first, repeat, fields in legacy_custom_group_examples
+    ]
+
+
+def seed_legacy_custom_grouping(state):
+    fixtures = {}
+    for side in ("reference", "candidate"):
+        project = json.loads(request(f"/api/0/teams/{state['org']}/backend/projects/", 201, payload={
+            "name": f"Legacy Custom Grouping {side.title()}", "platform": "python",
+        }))
+        slug = project["slug"]
+        key, = json.loads(request(f"/api/0/projects/{state['org']}/{slug}/keys/"))
+        fixtures[side] = {"id": project["id"], "slug": slug, "dsn": key["dsn"]["public"]}
+    project = fixtures["reference"]
+    project["groups"] = build_legacy_custom_groups(project)
+    for group in project["groups"]:
+        group["issue"] = grouping_reference_event(state, project, group["events"][0])
+        assert grouping_reference_event(state, project, group["events"][1]) == group["issue"]
+        assert_reference_issue_count(state, group["issue"], len(group["events"]))
+    assert len({group["issue"] for group in project["groups"]}) == len(legacy_custom_group_examples)
+    state["legacy_custom_grouping"] = fixtures
+    print("GlitchTip kept ordered legacy string fingerprints and explicit default combinations in distinct groups, including a literal request-only fingerprint.")
+
+
+def verify_candidate_legacy_custom_grouping(state):
+    project = state["legacy_custom_grouping"]["reference"]
+    for group in project["groups"]:
+        group["events"].append(capture_legacy_custom_group(project, group["vector"], group["repeat"], **group["fields"]))
+    assert grouping_candidate_issues(project) == {
+        group["issue"]: set(group["events"]) for group in project["groups"]
+    }
+
+    project = state["legacy_custom_grouping"]["candidate"]
+    project["groups"] = build_legacy_custom_groups(project)
+    issues = grouping_candidate_issues(project)
+    assert len(issues) == len(project["groups"])
+    for group in project["groups"]:
+        group["issue"] = next(issue for issue, events in issues.items() if events == set(group["events"]))
+    print("GoodSentry reused the reference custom issue IDs and grouped the same legacy fingerprint vectors in its own project.")
+
+
+def verify_legacy_custom_grouping_on_return(state):
+    headers = release_bearer(state["token"])
+    for project in state["legacy_custom_grouping"].values():
+        path = f"/api/0/projects/{state['org']}/{project['slug']}/keys/"
+        key, = json.loads(request(path, headers=headers))
+        assert key["dsn"]["public"] == project["dsn"]
+        for group in project["groups"]:
+            group["events"].append(capture_legacy_custom_group(project, group["vector"], group["repeat"], **group["fields"]))
+            assert all(grouping_reference_event(state, project, event) == group["issue"] for event in group["events"])
+            assert_reference_issue_count(state, group["issue"], len(group["events"]))
+    print("Returning GlitchTip confirmed all ordered custom and mixed legacy groups, exact occurrence counts, and original DSNs.")
+
+
 def observe_short_id_reference(state, group, organization, code, expected=200):
     headers = {"Authorization": "Bearer " + state["token"]}
     body = request(f"/api/0/organizations/{organization}/shortids/{quote(code, safe='')}/",
@@ -8195,6 +8268,7 @@ if phase == "reference":
     seed_environment(state)
     seed_grouping(state)
     seed_legacy_grouping(state)
+    seed_legacy_custom_grouping(state)
     seed_short_id(state)
     seed_environment_filter(state)
     seed_issue_status_filter(state)
@@ -8328,6 +8402,7 @@ elif phase == "candidate":
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
     verify_candidate_legacy_grouping(state)
+    verify_candidate_legacy_custom_grouping(state)
     verify_candidate_short_id(state)
     verify_candidate_status_filters_before_event(state)
     verify_issue_order(state, candidate=True)
@@ -8518,6 +8593,7 @@ elif phase == "return":
     verify_environments_on_return(state)
     verify_grouping_on_return(state)
     verify_legacy_grouping_on_return(state)
+    verify_legacy_custom_grouping_on_return(state)
     verify_short_ids_on_return(state)
     verify_environment_filter_on_return(state)
     verify_issue_tag_api(state, recurred=True)

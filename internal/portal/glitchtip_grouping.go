@@ -3,18 +3,20 @@ package portal
 import (
 	"crypto/md5"
 	"encoding/hex"
+	"io"
 	"strconv"
 	"strings"
 )
 
 type issueGroupingHints struct {
-	Default       bool
+	fingerprint   []string
+	UseReference  bool
 	Location      string
 	locationField string
 	Frames        []frame
 }
 
-func glitchTipDefaultErrorGrouping(item event) (title, location, key string) {
+func glitchTipErrorGrouping(item event) (title, location, key string) {
 	firstLine := item.Message
 	if end := strings.IndexAny(firstLine, "\r\n\v\f\x1c\x1d\x1e\u0085\u2028\u2029"); end >= 0 {
 		firstLine = firstLine[:end]
@@ -25,9 +27,19 @@ func glitchTipDefaultErrorGrouping(item event) (title, location, key string) {
 		location = glitchTipStackLocation(item.Grouping.Frames)
 	}
 	location = shortenReferenceText(location, 200)
-	// This digest is the pinned schema's issue identifier, never a credential.
-	digest := md5.Sum([]byte(title + location + strconv.Itoa(glitchTipV7Error)))
-	return title, location, hex.EncodeToString(digest[:])
+	defaultKey := title + location + strconv.Itoa(glitchTipV7Error)
+	// Stream the components to keep default-placeholder expansion out of a temporary buffer.
+	digest := md5.New()
+	if len(item.Grouping.fingerprint) == 0 {
+		_, _ = io.WriteString(digest, defaultKey)
+	}
+	for _, part := range item.Grouping.fingerprint {
+		if part == "{{ default }}" {
+			part = defaultKey
+		}
+		_, _ = io.WriteString(digest, part)
+	}
+	return title, location, hex.EncodeToString(digest.Sum(nil))
 }
 
 func glitchTipStackLocation(frames []frame) string {

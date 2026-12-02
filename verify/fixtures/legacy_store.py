@@ -37,9 +37,14 @@ if value := os.environ.get("GOODSENTRY_LEGACY_VALUE"):
 for key in ("culprit", "transaction"):
     if (value := os.environ.get(f"GOODSENTRY_LEGACY_{key.upper()}")) is not None:
         body[key] = value
-if fingerprint := os.environ.get("GOODSENTRY_LEGACY_DEFAULT_FINGERPRINT"):
+if vector := os.environ.get("GOODSENTRY_LEGACY_FINGERPRINT"):
+    body["fingerprint"] = json.loads(vector)
+elif fingerprint := os.environ.get("GOODSENTRY_LEGACY_DEFAULT_FINGERPRINT"):
     assert fingerprint == "1"
     body["fingerprint"] = ["{{ default }}"]
+if request_url := os.environ.get("GOODSENTRY_LEGACY_REQUEST_URL"):
+    body["request"] = {"url": request_url}
+    del body["exception"]["values"][0]["stacktrace"]
 if tags := os.environ.get("GOODSENTRY_LEGACY_TAGS"):
     body["tags"] = json.loads(tags)
 origin = f"http://127.0.0.1:{dsn.port}"

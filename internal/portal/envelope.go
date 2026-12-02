@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -396,11 +397,18 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 	if legacyPython && location != "" {
 		locationField = locationKey
 	}
-	var customFingerprint []string
-	fingerprintErr := json.Unmarshal(body.Fingerprint, &customFingerprint)
-	usesDefault := len(customFingerprint) == 0 ||
-		(len(customFingerprint) == 1 && customFingerprint[0] == "{{ default }}")
-	legacyDefault := legacyPython && usesDefault && (len(body.Fingerprint) == 0 || fingerprintErr == nil)
+	var goDefault bool
+	if platform == "go" {
+		var goFingerprint []string
+		_ = json.Unmarshal(body.Fingerprint, &goFingerprint)
+		goDefault = len(goFingerprint) == 0 ||
+			(len(goFingerprint) == 1 && goFingerprint[0] == "{{ default }}")
+	}
+	var fingerprint []string
+	var legacySupported bool
+	if legacyPython {
+		fingerprint, legacySupported = legacyPythonFingerprint(body.Fingerprint)
+	}
 	source := sdkMessageSource{message: body.Message, logentry: body.Logentry}
 	message := source.text()
 	captured := event{
@@ -411,7 +419,8 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		Release:     eventLabel(body.Release),
 		Tags:        readSDKTags(body.Tags),
 		Grouping: issueGroupingHints{
-			Default:       platform == "go" && usesDefault || legacyDefault,
+			UseReference:  goDefault || legacySupported,
+			fingerprint:   fingerprint,
 			Location:      location,
 			locationField: locationField,
 		},
@@ -429,10 +438,10 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		captured.Type = exception.Type
 		captured.Message = exception.Value
 		captured.Frames = exception.Stacktrace.Frames
-		if legacyDefault && !ordinaryLegacyPythonException(exception) {
-			captured.Grouping.Default = false
+		if legacySupported && !ordinaryLegacyPythonException(exception) {
+			captured.Grouping.UseReference = false
 		}
-		if captured.Grouping.Default {
+		if captured.Grouping.UseReference {
 			for index := len(exceptions) - 1; index >= 0; index-- {
 				if frames := exceptions[index].Stacktrace.Frames; len(frames) != 0 {
 					captured.Grouping.Frames = frames
@@ -440,13 +449,14 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 				}
 			}
 		}
-		if legacyDefault && captured.Grouping.Location == "" && len(captured.Grouping.Frames) == 0 {
+		needsDefaultLocation := len(fingerprint) == 0 || slices.Contains(fingerprint, "{{ default }}")
+		if legacySupported && needsDefaultLocation && captured.Grouping.Location == "" && len(captured.Grouping.Frames) == 0 {
 			var request struct {
 				URL string `json:"url"`
 			}
 			// A request URL without stack or explicit location needs its own reference contract.
 			if json.Unmarshal(body.Request, &request) == nil && request.URL != "" {
-				captured.Grouping.Default = false
+				captured.Grouping.UseReference = false
 			}
 		}
 		return captured, nil
@@ -459,6 +469,24 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 	captured.Message = message
 	captured.MessageOnly = true
 	return captured, nil
+}
+
+func legacyPythonFingerprint(raw json.RawMessage) ([]string, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	var parts []*string
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return nil, false
+	}
+	fingerprint := make([]string, len(parts))
+	for index, part := range parts {
+		if part == nil {
+			return nil, false
+		}
+		fingerprint[index] = *part
+	}
+	return fingerprint, true
 }
 
 func ordinaryLegacyPythonException(exception sentryException) bool {

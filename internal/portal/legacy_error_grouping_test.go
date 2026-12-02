@@ -15,11 +15,19 @@ func TestLegacyPythonGroupingScrubsTheSelectedLocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !item.Grouping.Default || item.Grouping.Location != "synthetic-route" {
+	if !item.Grouping.UseReference || item.Grouping.Location != "synthetic-route" {
 		t.Fatal("expected ordinary default grouping with the transaction alias")
 	}
 	_, attributes, _ := glitchTipV7EventData(policy.eventText(item))
 	if attributes.transaction != "[Filtered]" {
 		t.Fatal("expected the selected location to be scrubbed before grouping and storage")
+	}
+}
+
+func TestLegacyPythonFingerprintLeavesCoercionOutsideGrouping(t *testing.T) {
+	for _, raw := range []string{`[null]`, `["segment",1]`, `"malformed"`} {
+		if _, ok := legacyPythonFingerprint([]byte(raw)); ok {
+			t.Fatal("expected existing grouping fallback for non-string fingerprint parts")
+		}
 	}
 }
