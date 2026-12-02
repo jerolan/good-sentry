@@ -19,6 +19,7 @@ type organizationTeamsPage struct {
 	OrganizationSlug string
 	Joined           []organizationTeamRow
 	Other            []organizationTeamRow
+	CanCreate        bool
 	Empty            bool
 	NoJoined         bool
 	Previous         string
@@ -53,6 +54,7 @@ func (p *portal) showOrganizationTeams(w http.ResponseWriter, r *http.Request) {
 	page := organizationTeamsPage{
 		OrganizationName: data.organizationName,
 		OrganizationSlug: data.organizationSlug,
+		CanCreate:        canCreateOrganizationTeam(data.viewerRole),
 		Empty:            data.hits == 0,
 		Previous:         datedCatalogPageLink(query, previous),
 		Next:             datedCatalogPageLink(query, next),

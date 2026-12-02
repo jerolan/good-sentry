@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 
 const (
 	glitchTipTeamCreateScopes       = (3 << 5) | (3 << 11)
+	organizationTeamConflictMessage = "A team with this slug already exists."
 	organizationTeamSlugLimit       = 50
 	organizationTeamSlugPattern     = "^[-a-zA-Z0-9_]+$"
 	organizationTeamWriteScopeNames = "['org:admin', 'org:write', 'team:admin', 'team:write']"
@@ -54,53 +56,76 @@ func (p *portal) organizationTeamCreateAPI(w http.ResponseWriter, r *http.Reques
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	teamSlug, validation := readOrganizationTeamSlug(w, r)
 
-	var authenticated, scoped, roleAllowed bool
-	var viewerRole int
-	var document json.RawMessage
-	err := p.db.QueryRow(r.Context(), organizationTeamCreateSQL, session.accountID, session.passwordVersion[:],
-		token, glitchTipTeamCreateScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
-	).Scan(&authenticated, &scoped, &viewerRole, &roleAllowed, &document)
+	created, err := p.createOrganizationTeam(r.Context(), session, token, orgID, orgSlug, teamSlug)
 	switch {
 	case err != nil:
 		readError(w, r, "create organization team", err)
-	case !authenticated:
+	case !created.authenticated:
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
-	case !scoped:
+	case !created.scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			organizationTeamWriteScopeNames+"; your token grants none of them.")
-	case viewerRole < 0:
+	case created.viewerRole < 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
-	case !roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(viewerRole,
+	case !created.roleAllowed:
+		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(created.viewerRole,
 			organizationTeamCatalogScopesByRole[:], glitchTipTeamCreateScopes, organizationTeamWriteScopeNames))
 	case validation != nil:
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		_ = json.NewEncoder(w).Encode(map[string][]map[string]any{"detail": {validation}})
-	case len(document) == 0:
-		writeGlitchTipAPIError(w, http.StatusConflict, "A team with this slug already exists.")
+		_ = json.NewEncoder(w).Encode(map[string][]*organizationTeamSlugIssue{"detail": {validation}})
+	case len(created.document) == 0:
+		writeGlitchTipAPIError(w, http.StatusConflict, organizationTeamConflictMessage)
 	default:
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(document)
+		_ = json.NewEncoder(w).Encode(created.document)
 	}
 }
 
-func readOrganizationTeamSlug(w http.ResponseWriter, r *http.Request) (*string, map[string]any) {
+func (p *portal) createOrganizationTeam(ctx context.Context, session browserSession, token string,
+	orgID int, orgSlug string, teamSlug *string,
+) (scopedOrganizationResult, error) {
+	var created scopedOrganizationResult
+	err := p.db.QueryRow(ctx, organizationTeamCreateSQL, session.accountID, session.passwordVersion[:],
+		token, glitchTipTeamCreateScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
+	).Scan(&created.authenticated, &created.scoped, &created.viewerRole, &created.roleAllowed, &created.document)
+	return created, err
+}
+
+type organizationTeamSlugIssue struct {
+	Type     string         `json:"type"`
+	Location []string       `json:"loc"`
+	Message  string         `json:"msg"`
+	Context  map[string]any `json:"ctx,omitempty"`
+}
+
+func newOrganizationTeamSlugIssue(kind, message string, fields map[string]any) *organizationTeamSlugIssue {
+	return &organizationTeamSlugIssue{Type: kind, Location: []string{"body", "payload", "slug"}, Message: message, Context: fields}
+}
+
+func readOrganizationTeamSlug(w http.ResponseWriter, r *http.Request) (*string, *organizationTeamSlugIssue) {
 	field := readGlitchTipAPIFields(w, r, 8<<10)["slug"]
-	issue := map[string]any{"loc": []string{"body", "payload", "slug"}}
-	var slug *string
-	switch {
-	case field == nil:
-		issue["type"], issue["msg"] = "missing", "Field required"
-	case json.Unmarshal(field, &slug) != nil || slug == nil:
-		issue["type"], issue["msg"] = "string_type", "Input should be a valid string"
-	case utf8.RuneCountInString(*slug) > organizationTeamSlugLimit:
-		issue["type"], issue["msg"] = "string_too_long", "String should have at most 50 characters"
-		issue["ctx"] = map[string]int{"max_length": organizationTeamSlugLimit}
-	case !projectRESTSlugPattern.MatchString(*slug):
-		issue["type"], issue["msg"] = "string_pattern_mismatch", "String should match pattern '"+organizationTeamSlugPattern+"'"
-		issue["ctx"] = map[string]string{"pattern": organizationTeamSlugPattern}
-	default:
-		return slug, nil
+	if field == nil {
+		return nil, newOrganizationTeamSlugIssue("missing", "Field required", nil)
 	}
-	return nil, issue
+	var slug *string
+	if json.Unmarshal(field, &slug) != nil || slug == nil {
+		return nil, newOrganizationTeamSlugIssue("string_type", "Input should be a valid string", nil)
+	}
+	if issue := validateOrganizationTeamSlug(*slug); issue != nil {
+		return nil, issue
+	}
+	return slug, nil
+}
+
+func validateOrganizationTeamSlug(slug string) *organizationTeamSlugIssue {
+	if utf8.RuneCountInString(slug) > organizationTeamSlugLimit {
+		return newOrganizationTeamSlugIssue("string_too_long", "String should have at most 50 characters",
+			map[string]any{"max_length": organizationTeamSlugLimit})
+	}
+	if !projectRESTSlugPattern.MatchString(slug) {
+		return newOrganizationTeamSlugIssue("string_pattern_mismatch",
+			"String should match pattern '"+organizationTeamSlugPattern+"'",
+			map[string]any{"pattern": organizationTeamSlugPattern})
+	}
+	return nil
 }

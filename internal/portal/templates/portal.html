@@ -34,6 +34,38 @@
     </body>
   </html>
 {{end}}
+{{define "create-organization-team"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>New team · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/{{.OrganizationSlug}}/settings/teams">Teams</a></p>
+            <h1>New team</h1>
+            <p>{{.OrganizationName}}</p>
+          </div>
+        </div>
+        <section class="card" aria-label="New team">
+          {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+          <form method="post" action="/{{.OrganizationSlug}}/settings/teams/new" class="signin-form organization-member-form">
+            <label for="organization-team-slug">Slug</label>
+            <input id="organization-team-slug" name="slug" type="text" value="{{.Draft}}" maxlength="50" required aria-describedby="team-slug-hint">
+            <small id="team-slug-hint">Use letters, numbers, underscores, or hyphens. Spaces become hyphens.</small>
+            <button type="submit">Create Team</button>
+            <a href="/{{.OrganizationSlug}}/settings/teams">Cancel</a>
+          </form>
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
 {{define "organization-team-table"}}
   <div class="table-wrap">
     <table>
@@ -68,6 +100,7 @@
             <p><a href="/?organization={{.OrganizationSlug | urlquery}}">{{if .OrganizationName}}{{.OrganizationName}}{{else}}Projects{{end}}</a></p>
             <h1>Teams</h1>
           </div>
+          {{if .CanCreate}}<a href="/{{.OrganizationSlug}}/settings/teams/new">New team</a>{{end}}
         </div>
         {{if .Empty}}
           <p class="card empty">No teams</p>

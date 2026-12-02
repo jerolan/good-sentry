@@ -155,7 +155,7 @@ func (p *portal) organizationDetailAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type organizationDetailResult struct {
+type scopedOrganizationResult struct {
 	authenticated bool
 	scoped        bool
 	viewerRole    int
@@ -165,7 +165,7 @@ type organizationDetailResult struct {
 
 func (p *portal) queryOrganizationDetail(ctx context.Context, session browserSession, token string,
 	orgID int, slug string, writing bool, name *string,
-) (organizationDetailResult, error) {
+) (scopedOrganizationResult, error) {
 	query := organizationDetailSQL
 	scope := int64(glitchTipOrganizationReadScopes)
 	if writing {
@@ -176,7 +176,7 @@ func (p *portal) queryOrganizationDetail(ctx context.Context, session browserSes
 	if writing {
 		args = append(args, name)
 	}
-	var result organizationDetailResult
+	var result scopedOrganizationResult
 	err := p.db.QueryRow(ctx, query, args...).Scan(
 		&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &result.document)
 	return result, err
