@@ -4382,20 +4382,32 @@ def verify_project_team_catalog(state, phase):
 
 
 def verify_team_member_catalog(state, phase):
-    attach = state["project_team_attach_api"]
-    org, team = attach["org"], attach["reference_team"]["slug"]
-    path = f"/api/0/teams/{org}/{team}/members/"
+    team = "shared-roster"
     if phase == "reference":
+        organization = json.loads(request("/api/0/organizations/", 201, payload={
+            "name": "Team Member Catalog CI",
+        }))
+        org = organization["slug"]
+        request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": team})
+        pending = json.loads(request(f"/api/0/organizations/{org}/members/", 201, payload={
+            "email": "team-member-catalog-pending@example.com", "orgRole": "member",
+            "teamRoles": [{"teamSlug": team}],
+        }))
+        assert pending["pending"]
         token = json.loads(request("/api/0/api-tokens/", 201, payload={
             "scopes": ["member:read"], "label": "Team member catalog",
         }))["token"]
     else:
+        org = state["team_member_catalog"]["org"]
         token = state["team_member_catalog"]["token"]
+    path = f"/api/0/teams/{org}/{team}/members/"
     rows, _, hits = read_catalog_page(path, token)
     assert hits == len(rows) == 2
     membership = [{key: row[key] for key in ("id", "email", "role", "pending", "isOwner")} for row in rows]
     if phase == "reference":
-        state["team_member_catalog"] = {"token": token, "membership": membership}
+        assert membership[0]["id"] == pending["id"] and membership[0]["pending"]
+        assert membership[1]["role"] == "owner" and membership[1]["isOwner"]
+        state["team_member_catalog"] = {"org": org, "token": token, "membership": membership}
     else:
         assert membership == state["team_member_catalog"]["membership"]
     empty, _, empty_hits = read_catalog_page(f"/api/0/teams/{org}/absent-member-team/members/", token)
