@@ -137,9 +137,20 @@ func (p *portal) beginSecurityKeyRegistration(w http.ResponseWriter, r *http.Req
 	if !eligible {
 		return
 	}
-	if requested, _ := parseGlitchTipBoolean(r.URL.Query().Get("passwordless")); requested {
-		writeAuthenticatorError(w, http.StatusConflict, "registration_unavailable", "Passwordless security key enrollment is unavailable.", "")
-		return
+	selection := protocol.AuthenticatorSelection{
+		ResidentKey:      protocol.ResidentKeyRequirementDiscouraged,
+		UserVerification: protocol.VerificationDiscouraged,
+	}
+	if r.URL.Query().Has("passwordless") {
+		if user.needsSessionVersion {
+			writeAuthenticatorError(w, http.StatusConflict, "registration_unavailable", "Adding a passkey requires an active authenticator app.", "")
+			return
+		}
+		selection = protocol.AuthenticatorSelection{
+			ResidentKey:        protocol.ResidentKeyRequirementRequired,
+			RequireResidentKey: protocol.ResidentKeyRequired(),
+			UserVerification:   protocol.VerificationRequired,
+		}
 	}
 	server, err := p.securityKeyProtocol()
 	if err != nil {
@@ -152,10 +163,7 @@ func (p *portal) beginSecurityKeyRegistration(w http.ResponseWriter, r *http.Req
 	}
 	options, ceremony, err := server.BeginRegistration(user,
 		webauthn.WithExclusions(exclusions),
-		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
-			ResidentKey:      protocol.ResidentKeyRequirementDiscouraged,
-			UserVerification: protocol.VerificationDiscouraged,
-		}),
+		webauthn.WithAuthenticatorSelection(selection),
 		webauthn.WithConveyancePreference(protocol.PreferNoAttestation),
 		webauthn.WithExtensions(webauthn.WithExtensionCredProps()),
 	)
