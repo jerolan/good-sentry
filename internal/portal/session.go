@@ -59,6 +59,7 @@ type sessionRegistry struct {
 	totpChallenges   map[string]totpChallenge
 	totpPreviews     map[string]string
 	keyRegistrations map[string]*keyRegistration
+	passkeySignIns   map[string]*passkeySignIn
 	totpChanges      map[int64]chan struct{}
 	totpAttempts     map[int64]attemptWindow
 	workers          chan struct{}
@@ -86,6 +87,7 @@ func newSessionRegistry() *sessionRegistry {
 		totpChallenges:   make(map[string]totpChallenge),
 		totpPreviews:     make(map[string]string),
 		keyRegistrations: make(map[string]*keyRegistration),
+		passkeySignIns:   make(map[string]*passkeySignIn),
 		totpChanges:      make(map[int64]chan struct{}),
 		totpAttempts:     make(map[int64]attemptWindow),
 		workers:          make(chan struct{}, 3),
@@ -154,6 +156,11 @@ func (s *sessionRegistry) sweepExpired(now time.Time) {
 	for key, session := range s.sessions {
 		if !now.Before(session.expires) {
 			s.removeSessionLocked(key)
+		}
+	}
+	for token, pending := range s.passkeySignIns {
+		if !now.Before(pending.ceremony.Expires) {
+			s.cancelPasskeySignInLocked(token)
 		}
 	}
 	for token, challenge := range s.totpChallenges {
@@ -500,6 +507,7 @@ func (p *portal) signOut(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	p.sessions.remove(sessionToken(r))
 	p.clearTOTPSignIn(w, r)
+	p.clearPasskeySignIn(w, r)
 	http.SetCookie(w, p.browserCookie("", -1))
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }

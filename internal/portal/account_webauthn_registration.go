@@ -113,7 +113,7 @@ func accountKeyRegistrationUser(w http.ResponseWriter, r *http.Request, db keyRe
 		writeAuthenticatorError(w, http.StatusConflict, "registration_unavailable", "Verify your email addresses before adding a security key.", "")
 		return keyRegistrationOwner{}, false
 	}
-	user, err := readAccountSecurityKeys(r.Context(), db, actor)
+	user, err := readAccountSecurityKeys(r.Context(), db, actor, false)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
 		return keyRegistrationOwner{}, false

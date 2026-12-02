@@ -25,6 +25,7 @@ SELECT u.email, m.id, COALESCE(m.data, '{}'::jsonb)
 FROM current_account a
 JOIN users_user u ON u.id = a.id
 LEFT JOIN mfa_authenticator m ON m.user_id = a.id AND m.type = 'webauthn'
+	AND (NOT $3::boolean OR m.data#>'{credential,clientExtensionResults,credProps,rk}' = 'true'::jsonb)
 ORDER BY m.id`
 
 type securityKeyQuery interface {
@@ -61,16 +62,16 @@ type securityKeyUsage struct {
 }
 
 func readSecurityKeyUser(ctx context.Context, db securityKeyQuery, actor browserIdentity) (securityKeyUser, error) {
-	user, err := readAccountSecurityKeys(ctx, db, actor)
+	user, err := readAccountSecurityKeys(ctx, db, actor, false)
 	if err == nil && len(user.credentials) == 0 {
 		err = pgx.ErrNoRows
 	}
 	return user, err
 }
 
-func readAccountSecurityKeys(ctx context.Context, db securityKeyQuery, actor browserIdentity) (securityKeyUser, error) {
+func readAccountSecurityKeys(ctx context.Context, db securityKeyQuery, actor browserIdentity, residentOnly bool) (securityKeyUser, error) {
 	result := securityKeyUser{id: actor.accountID}
-	rows, err := db.Query(ctx, accountSecurityKeysSQL, actor.accountID, actor.passwordVersion[:])
+	rows, err := db.Query(ctx, accountSecurityKeysSQL, actor.accountID, actor.passwordVersion[:], residentOnly)
 	if err != nil {
 		return result, err
 	}
@@ -111,6 +112,23 @@ func readAccountSecurityKeys(ctx context.Context, db securityKeyQuery, actor bro
 		return result, pgx.ErrNoRows
 	}
 	return result, nil
+}
+
+func (u securityKeyUser) keyRowID(credentialID []byte) int64 {
+	for i, registered := range u.credentials {
+		if bytes.Equal(credentialID, registered.ID) {
+			return u.rowIDs[i]
+		}
+	}
+	return 0
+}
+
+func recordSecurityKeyUse(ctx context.Context, tx pgx.Tx, accountID, keyID int64, key *webauthn.Credential, at time.Time) error {
+	usage := securityKeyUsage{Count: key.Authenticator.SignCount, Flags: key.Flags.ProtocolValue()}
+	_, err := tx.Exec(ctx, `UPDATE mfa_authenticator
+		SET last_used_at = $3, data = jsonb_set(data, '{goodsentry_usage}', $4::jsonb)
+		WHERE id = $1 AND user_id = $2 AND type = 'webauthn'`, keyID, accountID, at, usage)
+	return err
 }
 
 func (p *portal) securityKeyProtocol() (*webauthn.WebAuthn, error) {
@@ -252,22 +270,13 @@ func (p *portal) completeSecurityKeyChallenge(w http.ResponseWriter, r *http.Req
 		writeAuthenticatorError(w, http.StatusBadRequest, "incorrect_code", "The security key could not be verified.", "credential")
 		return
 	}
-	var keyID int64
-	for i, registered := range user.credentials {
-		if bytes.Equal(key.ID, registered.ID) {
-			keyID = user.rowIDs[i]
-			break
-		}
-	}
+	keyID := user.keyRowID(key.ID)
 	if keyID == 0 {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
 		return
 	}
 	usedAt := time.Now()
-	usage := securityKeyUsage{Count: key.Authenticator.SignCount, Flags: key.Flags.ProtocolValue()}
-	if _, err := tx.Exec(ctx, `UPDATE mfa_authenticator
-		SET last_used_at = $3, data = jsonb_set(data, '{goodsentry_usage}', $4::jsonb)
-		WHERE id = $1 AND user_id = $2 AND type = 'webauthn'`, keyID, user.id, usedAt, usage); err != nil {
+	if err := recordSecurityKeyUse(ctx, tx, user.id, keyID, key, usedAt); err != nil {
 		readError(w, r, "record security key sign-in", err)
 		return
 	}
