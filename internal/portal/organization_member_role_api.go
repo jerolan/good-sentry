@@ -12,7 +12,7 @@ import (
 
 const organizationMemberRoleScopeSQL = organizationAPICredentialSQL + `,
 member_role_scope AS (
-	SELECT o.id, actor.role
+	SELECT o.id, actor.id AS member_id, actor.role
 	FROM credential c
 	JOIN organizations_ext_organizationuser actor ON actor.user_id = c.user_id
 	JOIN organizations_ext_organization o ON o.id = actor.organization_id
@@ -20,7 +20,8 @@ member_role_scope AS (
 		AND (($5 <> 0 AND o.id = $5) OR ($5 = 0 AND $6 <> '' AND o.slug = $6))
 )
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	COALESCE((SELECT id FROM member_role_scope), 0), COALESCE((SELECT role FROM member_role_scope), -1)
+	COALESCE((SELECT id FROM member_role_scope), 0), COALESCE((SELECT member_id FROM member_role_scope), 0),
+	COALESCE((SELECT role FROM member_role_scope), -1)
 `
 
 const organizationMemberRoleTargetSQL = `
@@ -47,16 +48,30 @@ type organizationMemberRoleScope struct {
 	authenticated  bool
 	scoped         bool
 	organizationID int64
+	memberID       int64
 	role           int
+}
+
+func queryOrganizationMemberRoleScope(ctx context.Context, tx pgx.Tx, session browserSession,
+	token string, orgID int, slug string, requiredScope int64,
+) (organizationMemberRoleScope, error) {
+	var scope organizationMemberRoleScope
+	err := tx.QueryRow(ctx, organizationMemberRoleScopeSQL, session.accountID, session.passwordVersion[:],
+		token, requiredScope, orgID, slug,
+	).Scan(&scope.authenticated, &scope.scoped, &scope.organizationID, &scope.memberID, &scope.role)
+	return scope, err
+}
+
+func lockOrganizationMemberships(ctx context.Context, tx pgx.Tx, organizationID int64) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1::integer, hashint8($2::bigint))",
+		organizationMembershipLockNamespace, organizationID)
+	return err
 }
 
 func readOrganizationMemberRoleScope(ctx context.Context, tx pgx.Tx, session browserSession,
 	token string, orgID int, slug string,
 ) (organizationMemberRoleScope, error) {
-	var scope organizationMemberRoleScope
-	err := tx.QueryRow(ctx, organizationMemberRoleScopeSQL, session.accountID, session.passwordVersion[:],
-		token, glitchTipMemberWriteScopes, orgID, slug,
-	).Scan(&scope.authenticated, &scope.scoped, &scope.organizationID, &scope.role)
+	scope, err := queryOrganizationMemberRoleScope(ctx, tx, session, token, orgID, slug, glitchTipMemberWriteScopes)
 	switch {
 	case err != nil:
 		return scope, err
@@ -140,8 +155,7 @@ func changeOrganizationMemberRole(ctx context.Context, tx pgx.Tx, session browse
 		return nil, err
 	}
 	// Serialize role edits in this organization so two requests cannot remove the last Owner.
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1::integer, hashint8($2::bigint))",
-		organizationMembershipLockNamespace, scope.organizationID); err != nil {
+	if err := lockOrganizationMemberships(ctx, tx, scope.organizationID); err != nil {
 		return nil, err
 	}
 	// Use the current actor role after waiting for another role edit to commit.

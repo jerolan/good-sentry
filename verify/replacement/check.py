@@ -2639,6 +2639,124 @@ def verify_team_projects_browser_remove_on_return(state):
     print("Returning GlitchTip read both removals and the old and new project events on the original DSNs.")
 
 
+def seed_organization_member_removal(state):
+    organization = json.loads(request("/api/0/organizations/", 201, payload={"name": "Linked Member Removal"}))
+    org = organization["slug"]
+    root = f"/api/0/organizations/{org}/"
+    request(root + "teams/", 201, payload={"slug": "removal-team"})
+    grant = json.loads(request("/api/0/api-tokens/", 201, payload={
+        "label": "Linked member removal verifier", "scopes": ["member:admin", "member:read"],
+    }))
+    fixture = {"organization": organization, "root": root, "token": release_bearer(grant["token"])}
+    users = json.loads((scratch / "linked-removal-fixture").read_text())
+    for label, credentials in users.items():
+        browser = sign_in_removal_fixture_user({"credentials": credentials}, "reference")
+        invite = json.loads(request(root + "members/", 201, payload={
+            "email": credentials["email"], "orgRole": "member", "sendInvite": False,
+            "teamRoles": [{"teamSlug": "removal-team"}],
+        }))
+        link = urlsplit(invite["inviteLink"])
+        assert link.scheme + "://" + link.netloc == base
+        try:
+            membership = browser.document("/api/0" + link.path, method="POST", payload={"acceptInvite": True})
+        except AssertionError:
+            raise AssertionError("The linked removal fixture failed to accept its invitation") from None
+        assert membership["acceptInvite"] and membership["orgUser"]["id"] == invite["id"]
+        identity = browser.document("/api/0/users/me/")
+        retained = browser.document("/api/0/organizations/", 201, method="POST", payload={
+            "name": f"Independent Member Removal {label.title()}",
+        })
+        project = json.loads(request(f"/api/0/teams/{org}/removal-team/projects/", 201, payload={
+            "name": f"Member Removal {label.title()}", "platform": "go",
+        }))
+        key_path = f"/api/0/projects/{org}/{project['slug']}/keys/"
+        key, = json.loads(request(key_path))
+        project["dsn"] = key["dsn"]["public"]
+        event = send_exception(project)
+        issue = grouping_reference_event(state | {"org": org}, project, event)
+        issue_path = f"/api/0/organizations/{org}/issues/{issue}/"
+        assigned = json.loads(request(issue_path, method="PUT", payload={"assignedTo": credentials["email"]}))
+        assert assigned["assignedTo"]["email"] == credentials["email"]
+        fixture[label] = {"credentials": credentials, "retained": retained,
+                          "account": identity["id"], "id": invite["id"],
+                          "member_path": f"{root}members/{invite['id']}/", "project": project,
+                          "issue": issue, "issue_path": issue_path, "event": event, "key": key, "key_path": key_path}
+    selected = fixture["reference"]
+    client = session_check.Browser(base)
+    assert client.request(selected["member_path"], 204, method="DELETE", headers=fixture["token"])[1] == ""
+    client.request(selected["member_path"], 404, method="DELETE", headers=fixture["token"])
+    assert json.loads(request(selected["issue_path"]))["assignedTo"] is None
+    state["linked_member_removal"] = fixture
+    print("GlitchTip removed the linked membership and cleared the person assignment while retaining the project and issue.")
+
+
+def sign_in_removal_fixture_user(record, phase):
+    if phase == "candidate":
+        return sign_in_for_account_token_catalog(record, phase)
+    browser = session_check.Browser(base)
+    browser.request(session_check.SESSION_API, 401)
+    path = session_check.ACCOUNT_API + "/login"
+    credentials = record["credentials"]
+    status, _ = browser.request(path, (200, 429), method="POST", payload=credentials)
+    if status == 429:
+        print("Waiting for the pinned sign-in window before checking the retained member account.")
+        time.sleep(61)
+        browser.request(path, method="POST", payload=credentials)
+    return browser
+
+
+def verify_removed_account(fixture, record, phase):
+    browser = sign_in_removal_fixture_user(record, phase)
+    assert browser.document("/api/0/users/me/")["id"] == record["account"]
+    browser.request(fixture["root"], 404)
+    separate = f"/api/0/organizations/{record['retained']['slug']}/"
+    assert browser.document(separate)["id"] == record["retained"]["id"]
+
+
+def verify_candidate_organization_member_removal(state):
+    fixture = state["linked_member_removal"]
+    candidate = fixture["candidate"]
+    token = fixture["token"]
+    client = session_check.Browser(base)
+    ref_path = fixture["reference"]["member_path"]
+    client.request(ref_path, 404, headers=token)
+    assert client.document(candidate["member_path"], headers=token)["user"]["id"] == candidate["account"]
+    route = f"/api/0/organizations/{fixture['organization']['id']}/members/{candidate['id']}/"
+    assert client.request(route, 204, method="DELETE", headers=token)[1] == ""
+    client.request(route, 404, method="DELETE", headers=token)
+    for label in ("reference", "candidate"):
+        record = fixture[label]
+        verify_removed_account(fixture, record, "candidate")
+        client.request(record["member_path"], 404, headers=token)
+        scoped_project = record["project"]
+        headers = release_bearer(state["token"])
+        key, = client.document(record["key_path"], headers=headers)
+        assert key["id"] == record["key"]["id"] and key["dsn"]["public"] == scoped_project["dsn"]
+        path = f"/projects/{scoped_project['id']}/issues/{record['issue']}"
+        page = request(path, headers=candidate_authorization())
+        assert 'data-assigned-person-id="0"' in page and record["event"] in page
+        record["new_event"] = send_exception(scoped_project)
+    print("GoodSentry removed the selected membership and accepted new events on the two original DSNs.")
+
+
+def verify_organization_member_removal_on_return(state):
+    fixture = state["linked_member_removal"]
+    token = fixture["token"]
+    public = session_check.Browser(base)
+    scoped_state = state | {"org": fixture["organization"]["slug"]}
+    for label in ("reference", "candidate"):
+        record = fixture[label]
+        verify_removed_account(fixture, record, "return")
+        public.request(record["member_path"], 404, headers=token)
+        key, = public.document(record["key_path"], headers=release_bearer(state["token"]))
+        assert key["id"] == record["key"]["id"] and key["dsn"]["public"] == record["project"]["dsn"]
+        current = public.document(record["issue_path"], headers=release_bearer(state["token"]))
+        assert current["assignedTo"] is None
+        for event in (record["event"], record["new_event"]):
+            assert grouping_reference_event(scoped_state, record["project"], event) == record["issue"]
+    print("Returning GlitchTip verified the removed memberships, preserved user accounts, original DSNs and old and new events.")
+
+
 def update_reference_assignment(state, issue, assigned_to, expected=200):
     body = request(issue_detail_path(state, issue), expected, method="PUT", payload={"assignedTo": assigned_to})
     return json.loads(body) if expected == 200 else None
@@ -8459,6 +8577,7 @@ if phase == "reference":
     seed_release_delete_api(state)
     seed_team_assignment(state)
     seed_team_delete_api(state)
+    seed_organization_member_removal(state)
     seed_team_projects_browser_add(state)
     seed_team_projects_browser_remove(state)
     seed_named_release_resolution(state)
@@ -8607,6 +8726,7 @@ elif phase == "candidate":
     verify_candidate_release_deletion(state)
     verify_candidate_team_assignment(state)
     verify_candidate_team_delete_api(state)
+    verify_candidate_organization_member_removal(state)
     verify_candidate_team_projects_browser_add(state)
     verify_candidate_team_projects_browser_remove(state)
     verify_candidate_named_resolution(state)
@@ -8802,5 +8922,6 @@ elif phase == "return":
     verify_reference_organization_creation(state)
     verify_reference_password_recovery(state)
     verify_reference_existing_organization_invite(state)
+    verify_organization_member_removal_on_return(state)
 else:
     raise SystemExit("Unknown replacement phase")

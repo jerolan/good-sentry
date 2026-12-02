@@ -31,7 +31,7 @@ cleanup() {
     bash "$reference" stop "$run" || { (( status != 0 )) || status=1; }
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture"
+  rm -f -- "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
   rmdir -- "$scratch"
   exit "$status"
 }
@@ -55,7 +55,7 @@ db_container="$(compose ps -q postgres)"
 
 openssl rand -hex 24 > "$scratch/mfa-password"
 openssl rand -hex 24 > "$scratch/deploy-member-password"
-python3 - "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" <<'PYSETUP' | compose exec -T web ./manage.py shell >/dev/null
+python3 - "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture" <<'PYSETUP' | compose exec -T web ./manage.py shell >/dev/null
 import json
 from base64 import b32encode
 from pathlib import Path
@@ -79,6 +79,13 @@ print("Authenticator.objects.create(user=recovery_user, type='totp', data={'secr
       + repr(b32encode(token_bytes(20)).decode()) + "})")
 print("Authenticator.objects.create(user=recovery_user, type='recovery_codes', data={'migrated_codes': "
       + repr(recovery["codes"]) + "})")
+linked_removal = {
+    label: {"email": f"linked-removal-{label}@example.com", "password": token_hex(24)}
+    for label in ("reference", "candidate")
+}
+Path(sys.argv[5]).write_text(json.dumps(linked_removal))
+for credentials in linked_removal.values():
+    print(f"get_user_model().objects.create_user({credentials['email']!r}, {credentials['password']!r})")
 member_password = Path(sys.argv[3]).read_text().strip()
 print("release_member = get_user_model().objects.create_user('deployment-member@example.com', " + repr(member_password) + ")")
 print("""
