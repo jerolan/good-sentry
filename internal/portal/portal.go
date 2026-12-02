@@ -218,6 +218,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/teams/{$}", p.projectTeamCatalogAPI)
 		mux.HandleFunc("GET "+organizationTeamDetailPath, p.organizationTeamDetailAPI)
 		mux.Handle("PUT "+organizationTeamDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationTeamRenameAPI)))
+		mux.Handle("DELETE "+organizationTeamDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationTeamDeleteAPI)))
 		teamMembership := crossOrigin.Handler(http.HandlerFunc(p.organizationTeamMembershipAPI))
 		mux.Handle("POST "+organizationTeamMembershipPath, teamMembership)
 		mux.Handle("DELETE "+organizationTeamMembershipPath, teamMembership)
