@@ -96,15 +96,22 @@ func (p *portal) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
 		writeAccountFieldErrors(w, issues...)
 		return
 	}
-	source, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !p.recoveryAttempts.allow(source, email, time.Now()) {
+	if !p.acceptPasswordRecoveryRequest(r, email) {
 		writeAccountStatus(w, http.StatusTooManyRequests)
 		return
+	}
+	writeAccountStatus(w, http.StatusOK)
+}
+
+func (p *portal) acceptPasswordRecoveryRequest(r *http.Request, email string) bool {
+	source, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if !p.recoveryAttempts.allow(source, email, time.Now()) {
+		return false
 	}
 	if err := p.deliverPasswordRecovery(r.Context(), email); err != nil {
 		slog.WarnContext(r.Context(), "password recovery mail delivery failed")
 	}
-	writeAccountStatus(w, http.StatusOK)
+	return true
 }
 
 func (p *portal) deliverPasswordRecovery(ctx context.Context, email string) error {

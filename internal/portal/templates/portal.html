@@ -23,6 +23,7 @@
             <input id="password" name="password" type="password" autocomplete="current-password" required>
             <button type="submit">Sign in</button>
           </form>
+          {{if .PasswordRecoveryEnabled}}<p><a href="/reset-password">Reset password</a></p>{{end}}
           {{if .SignupEnabled}}<p><a href="/register">Create an account</a></p>{{end}}
         </section>
       </main>
@@ -70,6 +71,39 @@
             <p>Ask an administrator for an invitation.</p>
           {{end}}
           <a href="/login">Sign in</a>
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+{{define "account-password-recovery-request"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Reset password · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="signin-page">
+        <section class="card signin-card" aria-labelledby="recovery-request-heading">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <h1 id="recovery-request-heading">Reset password</h1>
+          {{if .Submitted}}
+            <p role="status">If you have an account, check your email for password recovery instructions.</p>
+            <a href="/login">Return to sign in</a>
+          {{else}}
+            {{if .Issue}}<p role="alert">{{.Issue}}</p>{{end}}
+            <form method="post" action="/reset-password" class="signin-form" novalidate>
+              <label for="recovery-email">Email</label>
+              <input id="recovery-email" name="email" type="email" value="{{.Email}}" autocomplete="email" required maxlength="254" autofocus{{if .EmailIssue}} aria-invalid="true" aria-describedby="recovery-email-issue"{{end}}>
+              {{if .EmailIssue}}<p id="recovery-email-issue" role="alert">{{.EmailIssue}}</p>{{end}}
+              <button type="submit">Send recovery email</button>
+            </form>
+            <a href="/login">Sign in</a>
+            {{if .SignupEnabled}}<p><a href="/register">Create an account</a></p>{{end}}
+          {{end}}
         </section>
       </main>
     </body>

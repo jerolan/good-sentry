@@ -400,12 +400,14 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		ResumeEmailConfirmation    bool
 		ResumeOrganizationCreation bool
 		SignupEnabled              bool
+		PasswordRecoveryEnabled    bool
 		PasswordChanged            bool
 		BackupCodeUsed             bool
 	}{
 		ResumeEmailConfirmation:    p.sharedAccounts != nil && r.URL.Query().Get("continue") == "email-confirmation",
 		ResumeOrganizationCreation: p.sharedAccounts != nil && r.URL.Query().Get("continue") == organizationCreateContinuation,
 		SignupEnabled:              p.sharedAccounts != nil && p.allowSignup,
+		PasswordRecoveryEnabled:    p.sharedAccounts != nil,
 		PasswordChanged:            p.sharedAccounts != nil && r.URL.Query().Get("password") == "changed",
 		BackupCodeUsed:             p.sharedAccounts != nil && r.URL.Query().Get("backup") == "used",
 	})

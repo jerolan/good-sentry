@@ -6153,6 +6153,7 @@ def seed_password_recovery():
     key = reference_mail_key_since(started, r'/reset-password/set-new-password/([^/\s"<>?#]+)')
     actor["key"] = key
     actor["delivery"] = seed_verified_recovery_owner("replacement-reset-delivery@example.com")
+    actor["browser_delivery"] = seed_verified_recovery_owner("replacement-browser-reset-delivery@example.com")
     return actor
 
 
@@ -6178,12 +6179,23 @@ def verify_candidate_password_recovery(state):
     print("GoodSentry consumed a pinned password reset link and required a fresh login.")
 
 
-def verify_candidate_recovery_delivery(state):
-    fixture = state["password_recovery"]["delivery"]
+def verify_candidate_recovery_delivery(fixture, *, browser_form=False):
     address = fixture["credentials"]["email"]
     browser = session_check.Browser(base)
-    result = browser.document(session_check.ACCOUNT_API + "/password/request", method="POST", payload={"email": address})
-    assert result == {"status": 200}
+    if browser_form:
+        path = "/reset-password"
+        _, login = browser.request("/login")
+        assert f'href="{path}"' in login
+        _, form = browser.request(path)
+        assert 'name="email"' in form
+        _, invalid = browser.request(path, 422, method="POST", form={"email": "invalid-address"})
+        assert "Enter a valid email address." in invalid and 'aria-invalid="true"' in invalid
+        _, confirmation = browser.request(path, method="POST", form={"email": address.upper()})
+        assert "If you have an account, check your email for password recovery instructions." in confirmation
+        assert 'name="email"' not in confirmation and address not in confirmation
+    else:
+        result = browser.document(session_check.ACCOUNT_API + "/password/request", method="POST", payload={"email": address})
+        assert result == {"status": 200}
     browser.request("/api/0/users/me/", 401)
     if candidate_relay_configured():
         messages = [record for record in captured_candidate_email() if record["recipient"] == address]
@@ -6204,8 +6216,9 @@ def verify_reference_password_recovery(state):
     account = owner.document("/api/0/users/me/")
     assert account["id"] == fixture["id"] and account["email"] == fixture["credentials"]["email"]
     print("GlitchTip accepted the new password and rejected the consumed reset link for the same account.")
-    delivery = fixture["delivery"]
-    if "key" in delivery:
+    for delivery in (fixture["delivery"], fixture["browser_delivery"]):
+        if "key" not in delivery:
+            continue
         recipient = session_check.Browser(base)
         recipient.request(session_check.SESSION_API, 401)
         reset = session_check.ACCOUNT_API + "/password/reset"
@@ -7724,7 +7737,8 @@ elif phase == "candidate":
         print("GoodSentry delivered a usable signup confirmation to the fixture recipient.")
     verify_candidate_organization_creation(state)
     verify_candidate_password_recovery(state)
-    verify_candidate_recovery_delivery(state)
+    verify_candidate_recovery_delivery(state["password_recovery"]["delivery"])
+    verify_candidate_recovery_delivery(state["password_recovery"]["browser_delivery"], browser_form=True)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)
