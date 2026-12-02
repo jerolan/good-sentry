@@ -1,0 +1,9 @@
+# Change the visible organization name from General settings
+
+Pinned GlitchTip v7.0.0 opened General settings under the organization slug. Chromium verified the existing name, one project and one team, saved a new name by keyboard and reloaded it without changing the organization ID or slug. A regular member saw the saved name with read-only access. [Pinned organization settings](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/organization/organization.component.html)
+
+The baseline dashboard lacked the settings entry point. GoodSentry now exposes the page from the organization dashboard and uses the existing scoped name update and validation. It also skips the database update when the submitted name already matches the current value. The authenticated settings route is registered separately from the numeric project detail router to preserve both paths.
+
+Focused candidate image sha256:ccade680e13e5a8cf8ae160c416d331e6954e83a35afe5c588915e39e74ff42b opened settings from the dashboard, saved by keyboard and reloaded the value on the same URL. It rendered a read-only Member view, denied a stale form after a Manager became a Member, rejected cross-origin and overlong submissions, and returned 404 to an outside account. Returning GlitchTip read the saved name, original organization and project identities, team and unchanged SDK DSN on the same PostgreSQL container and public URL.
+
+Existing REST rename and browser member detail regressions passed with images sha256:4ca9195430d0a55d7bae95c9a9b4e744ded0716ce5eea968e7d14f3f24c9d291 and sha256:bbb45322034e485c64826eca1076f4b2bd9302d59be3c2c59011d43a472cccbd. Native public smoke checked the numeric project route. Go tests, Go vet and independent source review passed. Exact full CI exercises both the REST and browser rename before switching back on the same PostgreSQL container, public URL and SDK DSN.

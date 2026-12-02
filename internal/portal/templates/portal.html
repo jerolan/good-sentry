@@ -34,6 +34,44 @@
     </body>
   </html>
 {{end}}
+{{define "organization-settings"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>General settings · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/?organization={{.Slug | urlquery}}">{{if .Name}}{{.Name}}{{else}}Projects{{end}}</a></p>
+            <h1>General settings</h1>
+            <p>
+              <span>{{len .Projects}} {{if eq (len .Projects) 1}}project{{else}}projects{{end}}</span>
+              <span>{{len .Teams}} {{if eq (len .Teams) 1}}team{{else}}teams{{end}}</span>
+            </p>
+          </div>
+        </div>
+        <section class="card" aria-label="Organization name">
+          {{if .CanEdit}}
+            {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+            <form method="post" action="/{{.Slug}}/settings" class="signin-form organization-member-form">
+              <label for="organization-settings-name">Name</label>
+              <input id="organization-settings-name" name="name" type="text" value="{{.Draft}}" maxlength="200">
+              <button type="submit">Save name</button>
+            </form>
+          {{else}}
+            <h2>Name</h2>
+            <p>{{.Name}}</p>
+          {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
 {{define "organization-members"}}
   <!doctype html>
   <html lang="en">
@@ -425,7 +463,7 @@
               <div>
                 <h1>{{if .ActiveOrganization}}{{.ActiveOrganization.Name}}{{else}}Projects{{end}}</h1>
                 {{if not .ActiveOrganization}}<p class="subtitle">Monitor application errors across your projects.</p>{{end}}
-                {{if .ActiveOrganization}}<p><a href="/{{.ActiveOrganization.Slug}}/settings/members">Members</a></p>{{end}}
+                {{if .ActiveOrganization}}<p><a href="/{{.ActiveOrganization.Slug}}/settings/members">Members</a> · <a href="/{{.ActiveOrganization.Slug}}/settings">Organization settings</a></p>{{end}}
               </div>
             </div>
             {{if .SharedAccount}}

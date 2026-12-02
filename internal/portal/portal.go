@@ -222,6 +222,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+organizationDetailPath, p.organizationDetailAPI)
 		mux.Handle("PUT "+organizationDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationDetailAPI)))
 		mux.HandleFunc("GET /api/0/organizations/{organization}/members/{$}", p.organizationMemberCatalogAPI)
+		mux.Handle("GET "+organizationSettingsPortalPath, p.authenticate(http.HandlerFunc(p.organizationSettings), false))
+		mux.Handle("POST "+organizationSettingsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationSettings), true)))
 		operator.HandleFunc("GET /{organization}/settings/members", p.showOrganizationMembers)
 		operator.HandleFunc("GET "+organizationMemberPortalPath, p.showOrganizationMember)
 		mux.Handle("POST "+organizationMemberPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationMember), true)))

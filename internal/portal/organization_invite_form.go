@@ -45,7 +45,7 @@ func organizationRoleChoices(highest int, selected string) []organizationMemberF
 }
 
 func (p *portal) organizationInviteFormPage(w http.ResponseWriter, r *http.Request) {
-	session, allowed := p.organizationMemberBrowserSession(w, r)
+	session, allowed := p.organizationBrowserSession(w, r)
 	if !allowed {
 		return
 	}

@@ -6828,6 +6828,13 @@ def verify_candidate_organization_creation(state):
     renamed = owner.document(organization_detail_path, method="PUT", payload={"name": "Replacement Renamed Owner Organization"})
     assert renamed == organization | {"name": "Replacement Renamed Owner Organization"}
     assert owner.document(organization_detail_path) == renamed
+    browser_org_settings = f"/{organization['slug']}/settings"
+    _, settings = owner.request(browser_org_settings)
+    assert "General settings" in settings and 'value="Replacement Renamed Owner Organization"' in settings
+    _, saved_settings = owner.request(browser_org_settings, method="POST", form={"name": "Replacement Browser Named Organization"})
+    assert 'value="Replacement Browser Named Organization"' in saved_settings
+    renamed = owner.document(organization_detail_path)
+    assert renamed == organization | {"name": "Replacement Browser Named Organization"}
     state["organization_creation"] = {"credentials": credentials, "organization": renamed,
                                       "member_catalog": {"path": member_path, "headers": member_auth, "rows": members,
                                                          "detail_path": detail_path, "detail": detail}}

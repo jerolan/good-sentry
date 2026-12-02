@@ -37,10 +37,10 @@ type organizationMemberDetailPage struct {
 	Error            string
 }
 
-func (p *portal) organizationMemberBrowserSession(w http.ResponseWriter, r *http.Request) (browserSession, bool) {
+func (p *portal) organizationBrowserSession(w http.ResponseWriter, r *http.Request) (browserSession, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !p.loginTransportAllowed(r) {
-		http.Error(w, "Organization members require HTTPS", http.StatusForbidden)
+		http.Error(w, "Organization settings require HTTPS", http.StatusForbidden)
 		return browserSession{}, false
 	}
 	session, _ := currentBrowserSession(r.Context())
@@ -52,7 +52,7 @@ func (p *portal) organizationMemberBrowserSession(w http.ResponseWriter, r *http
 }
 
 func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request) {
-	session, allowed := p.organizationMemberBrowserSession(w, r)
+	session, allowed := p.organizationBrowserSession(w, r)
 	if !allowed {
 		return
 	}
@@ -94,7 +94,7 @@ func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request)
 }
 
 func (p *portal) showOrganizationMember(w http.ResponseWriter, r *http.Request) {
-	session, allowed := p.organizationMemberBrowserSession(w, r)
+	session, allowed := p.organizationBrowserSession(w, r)
 	if !allowed {
 		return
 	}
