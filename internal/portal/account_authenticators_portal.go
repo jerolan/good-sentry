@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -96,22 +97,28 @@ func (p *portal) accountMFAProfile(w http.ResponseWriter, r *http.Request) {
 			page.SecurityKeys = append(page.SecurityKeys, key)
 		}
 	}
-	const csp = "Content-Security-Policy"
+	var hashes []string
 	if page.AppEnabled {
-		page.RecoveryScriptIntegrity = setPortalScriptPolicy(w, accountRecoveryActionsScript)
-		scriptPolicy := w.Header().Get(csp)
+		page.RecoveryScriptIntegrity = portalScriptIntegrity(accountRecoveryActionsScript)
+		hashes = append(hashes, page.RecoveryScriptIntegrity)
 		if page.AddressesVerified {
 			page.KeySetupScriptIntegrity = portalScriptIntegrity(accountSecurityKeySetupScript)
-			scriptPolicy += " '" + page.KeySetupScriptIntegrity + "'"
+			hashes = append(hashes, page.KeySetupScriptIntegrity)
 		}
-		if len(page.SecurityKeys) > 0 {
-			page.KeyRemovalScriptIntegrity = portalScriptIntegrity(accountSecurityKeyRemovalScript)
-			scriptPolicy += " '" + page.KeyRemovalScriptIntegrity + "'"
-		}
-		w.Header().Set(csp, scriptPolicy+"; connect-src 'self'")
 	} else if page.PrimaryEmailVerified {
-		page.SetupScriptIntegrity = setPortalScriptPolicy(w, accountTOTPSetupScript)
-		w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'; img-src data:")
+		page.SetupScriptIntegrity = portalScriptIntegrity(accountTOTPSetupScript)
+		hashes = append(hashes, page.SetupScriptIntegrity)
+	}
+	if len(page.SecurityKeys) > 1 || (page.AppEnabled && len(page.SecurityKeys) > 0) {
+		page.KeyRemovalScriptIntegrity = portalScriptIntegrity(accountSecurityKeyRemovalScript)
+		hashes = append(hashes, page.KeyRemovalScriptIntegrity)
+	}
+	if len(hashes) > 0 {
+		policy := portalContentSecurityPolicy + "; script-src '" + strings.Join(hashes, "' '") + "'; connect-src 'self'"
+		if page.SetupScriptIntegrity != "" {
+			policy += "; img-src data:"
+		}
+		w.Header().Set("Content-Security-Policy", policy)
 	}
 	render(w, "account-mfa-profile", page)
 }
