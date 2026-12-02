@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 func (p *portal) projectCatalogAPI(w http.ResponseWriter, r *http.Request) {
@@ -17,7 +16,7 @@ func (p *portal) projectCatalogAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	limit, cursor, valid := readCatalogQuery(r.URL.Query(), projectCatalogText, projectCatalogText)
+	limit, cursor, valid := readCatalogQuery(r.URL.Query(), catalogText, catalogText)
 	invalidDetail := "Invalid catalog cursor or limit."
 	accessSQL := projectCatalogAccountAccessSQL
 	visibilitySQL := ""
@@ -154,17 +153,13 @@ const projectCatalogTeamFieldsSQL = `,
 		WHERE tp.project_id = p.id AND t.organization_id = p.organization_id
 	), '[]'::jsonb)`
 
-func projectCatalogText(value string) (string, bool) {
-	return value, utf8.ValidString(value) && !strings.ContainsRune(value, 0)
-}
-
 func projectCatalogTeamFilters(query string) (included, excluded []string, valid bool) {
 	for _, term := range strings.Fields(query) {
 		key, slug, found := strings.Cut(term, ":")
 		if !found || (key != "team" && key != "!team") {
 			continue
 		}
-		if _, valid := projectCatalogText(slug); !valid {
+		if _, valid := catalogText(slug); !valid {
 			return nil, nil, false
 		}
 		if key == "team" {

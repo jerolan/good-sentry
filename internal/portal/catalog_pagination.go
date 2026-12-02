@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const catalogMaxHits = 1000
@@ -46,6 +48,10 @@ func catalogQuery(query url.Values) (int, catalogCursor[time.Time], bool) {
 		return value, err == nil
 	}
 	return readCatalogQuery(query, parsePosition, parseKeyset)
+}
+
+func catalogText(value string) (string, bool) {
+	return value, utf8.ValidString(value) && !strings.ContainsRune(value, 0)
 }
 
 func formatCatalogTime(value time.Time) string {

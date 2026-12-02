@@ -211,6 +211,7 @@ def verify_candidate_signup(base):
     assert isinstance(user["id"], int) and user["email"] == credentials["email"]
     account = {"id": user["id"], "credentials": credentials}
     verify_signup_profile(browser, account)
+    assert browser.document(ORGANIZATIONS) == []
     browser.request("/logout", method="POST", form={})
     print("GoodSentry opened a session for a new password account and saved the unverified primary email.")
     return account
@@ -218,6 +219,7 @@ def verify_candidate_signup(base):
 
 def verify_candidate(base, state):
     fixture = state["session_fixture"]
+    Browser(base).request(ORGANIZATIONS, 401)
     fixture["candidate_signup"] = verify_candidate_signup(base)
     account = fixture["account"]
     browser = Browser(base)
@@ -232,6 +234,7 @@ def verify_candidate(base, state):
     _, page = browser.request("/")
     assert "Account Portal" in page and "Synthetic Backend" not in page and "Lookup Control" not in page
     assert 'action="/logout"' in page and 'action="/projects" method="post"' not in page
+    assert {item["slug"] for item in browser.document(ORGANIZATIONS)} == {account["org"]}
     project = f"/projects/{account['project']['id']}"
     _, project_page = browser.request(project)
     assert "Account Portal" in project_page

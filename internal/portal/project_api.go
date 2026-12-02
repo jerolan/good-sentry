@@ -113,18 +113,20 @@ const glitchTipProjectIsMemberSQL = `EXISTS (
 				WHERE tp.project_id = p.id AND m.organization_id = p.organization_id AND m.user_id = c.user_id
 			)`
 
-const glitchTipProjectOrganizationSQL = `jsonb_build_object(
+const glitchTipOrganizationFieldsSQL = `
 				'id', o.id::text,
 				'name', o.name,
 				'slug', o.slug,
 				'isAcceptingEvents', o.is_accepting_events,
 				'eventThrottleRate', o.event_throttle_rate,
-				'dateCreated', to_char(o.created AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
 				'avatar', '{"avatarType":"","avatarUuid":null}'::jsonb,
 				'status', '{"id":"active","name":"active"}'::jsonb,
 				'isEarlyAdopter', false,
-				'require2fa', false
-			)`
+				'require2fa', false`
+
+const glitchTipProjectOrganizationSQL = `jsonb_build_object(` + glitchTipOrganizationFieldsSQL + `,
+				'dateCreated', to_char(o.created AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+)`
 
 const glitchTipProjectResultSQL = `
 SELECT EXISTS (SELECT 1 FROM credential),
