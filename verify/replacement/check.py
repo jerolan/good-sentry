@@ -6164,6 +6164,9 @@ def verify_candidate_password_recovery(state):
     assert result["meta"]["is_authenticated"] is False
     owner.request("/api/0/users/me/", 401)
     recover.request(route, 400, headers=headers)
+    _, used_form = recover.request("/reset-password/set-new-password", 400, method="POST",
+                                   form={"key": fixture["key"], "password": password, "confirm_password": password})
+    assert "Invalid or expired password reset key." in used_form
     fixture["replacement"] = dict(credentials, password=password)
     print("GoodSentry consumed a pinned password reset link and required a fresh login.")
 

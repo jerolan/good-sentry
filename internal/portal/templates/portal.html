@@ -75,6 +75,43 @@
     </body>
   </html>
 {{end}}
+{{define "account-password-reset"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Reset password · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="signin-page">
+        <section class="card signin-card" aria-labelledby="reset-password-heading">
+          <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+          <h1 id="reset-password-heading">Reset password</h1>
+          {{if .Issue}}<p role="alert">{{.Issue}}</p>{{end}}
+          {{if .Key}}
+            <form method="post" action="/reset-password/set-new-password" class="signin-form">
+              <input type="hidden" name="key" value="{{.Key}}">
+              <label for="reset-password">New password</label>
+              <input id="reset-password" name="password" type="password" autocomplete="new-password" required minlength="8" autofocus{{if .PasswordIssues}} aria-invalid="true" aria-describedby="reset-password-issues"{{end}}>
+              {{if .PasswordIssues}}
+                <ul id="reset-password-issues" role="alert">
+                  {{range .PasswordIssues}}<li>{{.}}</li>{{end}}
+                </ul>
+              {{end}}
+              <label for="reset-password-confirmation">Confirm new password</label>
+              <input id="reset-password-confirmation" name="confirm_password" type="password" autocomplete="new-password" required minlength="8"{{if .ConfirmationIssue}} aria-invalid="true" aria-describedby="reset-password-confirmation-issue"{{end}}>
+              {{if .ConfirmationIssue}}<p id="reset-password-confirmation-issue" role="alert">{{.ConfirmationIssue}}</p>{{end}}
+              <button type="submit">Change password</button>
+            </form>
+          {{end}}
+          <a href="/login">Sign in</a>
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
 {{define "account-email-confirmation"}}
   <!doctype html>
   <html lang="en">

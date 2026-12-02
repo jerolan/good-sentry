@@ -158,6 +158,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.Handle("POST "+accountPasswordChangePath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountPasswordAPI)))
 		mux.HandleFunc("GET "+accountPasswordResetPath, p.inspectPasswordReset)
 		mux.Handle("POST "+accountPasswordResetPath, crossOrigin.Handler(http.HandlerFunc(p.resetAccountPassword)))
+		mux.HandleFunc("GET "+accountPasswordResetPortalPath+"/{key}", p.showPasswordReset)
+		mux.Handle("POST "+accountPasswordResetPortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitPasswordReset)))
 		mux.HandleFunc("GET "+accountProfileEmailConfirmationPath+"/{key}/{$}", p.showAccountEmailConfirmation)
 		mux.HandleFunc("GET "+accountProfileEmailConfirmationPath, p.showAccountEmailConfirmation)
 		mux.Handle("POST "+accountProfileEmailConfirmationPath, crossOrigin.Handler(http.HandlerFunc(p.confirmAccountProfileEmail)))

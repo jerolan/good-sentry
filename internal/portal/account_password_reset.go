@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	accountPasswordResetPath = "/_allauth/browser/v1/auth/password/reset"
-	passwordResetKeySalt     = "django.contrib.auth.tokens.PasswordResetTokenGenerator"
-	passwordResetMaxAge      = 3 * 24 * time.Hour
+	accountPasswordResetPath    = "/_allauth/browser/v1/auth/password/reset"
+	passwordResetKeySalt        = "django.contrib.auth.tokens.PasswordResetTokenGenerator"
+	passwordResetMaxAge         = 3 * 24 * time.Hour
+	invalidPasswordResetMessage = "Invalid or expired password reset key."
 )
 
 var (
@@ -139,34 +140,8 @@ func (p *portal) resetAccountPassword(w http.ResponseWriter, r *http.Request) {
 		writeAccountFieldErrors(w, accountFieldError{"required", "This field is required.", "key"})
 		return
 	}
-	link, valid := parsePasswordResetLink(strings.TrimSpace(key))
-	if !valid || p.passwordResetKey == nil {
-		writeInvalidPasswordReset(w)
-		return
-	}
-	ctx := r.Context()
-	account, err := p.lookupPasswordReset(ctx, link)
-	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errPasswordResetInvalid) {
-		writeInvalidPasswordReset(w)
-		return
-	}
-	if err != nil {
-		readError(w, r, "read password recovery account", err)
-		return
-	}
-
 	password, invalid := readAccountFormField(fields["password"])
-	password = trimAccountPassword(password)
-	issues, err := appendNewPasswordErrors(nil, password, account.email, invalid)
-	if err != nil {
-		readError(w, r, "load account password policy", err)
-		return
-	}
-	if len(issues) != 0 {
-		writeAccountFieldErrors(w, issues...)
-		return
-	}
-	err = p.persistPasswordReset(ctx, link, password)
+	issues, err := p.applyPasswordReset(r.Context(), key, password, invalid)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, errPasswordResetInvalid):
 		writeInvalidPasswordReset(w)
@@ -174,9 +149,28 @@ func (p *portal) resetAccountPassword(w http.ResponseWriter, r *http.Request) {
 		writeAccountStatus(w, http.StatusTooManyRequests)
 	case err != nil:
 		readError(w, r, "reset account password", err)
+	case len(issues) != 0:
+		writeAccountFieldErrors(w, issues...)
 	default:
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
 	}
+}
+
+func (p *portal) applyPasswordReset(ctx context.Context, key string, password string, invalid bool) ([]accountFieldError, error) {
+	link, valid := parsePasswordResetLink(strings.TrimSpace(key))
+	if !valid || p.passwordResetKey == nil {
+		return nil, errPasswordResetInvalid
+	}
+	account, err := p.lookupPasswordReset(ctx, link)
+	if err != nil {
+		return nil, err
+	}
+	password = trimAccountPassword(password)
+	issues, err := appendNewPasswordErrors(nil, password, account.email, invalid)
+	if err != nil || len(issues) != 0 {
+		return issues, err
+	}
+	return nil, p.persistPasswordReset(ctx, link, password)
 }
 
 func (p *portal) persistPasswordReset(ctx context.Context, link passwordResetLink, password string) error {
@@ -204,5 +198,5 @@ func (p *portal) persistPasswordReset(ctx context.Context, link passwordResetLin
 }
 
 func writeInvalidPasswordReset(w http.ResponseWriter) {
-	writeAccountFieldErrors(w, accountFieldError{"invalid_password_reset", "Invalid or expired password reset key.", "key"})
+	writeAccountFieldErrors(w, accountFieldError{"invalid_password_reset", invalidPasswordResetMessage, "key"})
 }
