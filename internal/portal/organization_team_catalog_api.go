@@ -71,6 +71,7 @@ type organizationTeamCatalogData struct {
 	organizationName string
 	organizationSlug string
 	viewerRole       int
+	openMembership   bool
 	hits             int
 	items            []datedCatalogItem
 }
@@ -104,6 +105,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	COALESCE((SELECT name FROM organization_scope WHERE viewer_allowed), ''),
 	COALESCE((SELECT slug FROM organization_scope WHERE viewer_allowed), ''),
 	COALESCE((SELECT viewer_role FROM organization_scope WHERE viewer_allowed), -1),
+	COALESCE((SELECT open_membership FROM organization_scope WHERE viewer_allowed), false),
 	(SELECT count(*) FROM (SELECT 1 FROM visible_teams LIMIT %d) AS counted),
 	COALESCE((
 		SELECT jsonb_agg(jsonb_build_object(
@@ -117,6 +119,6 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	err := p.db.QueryRow(ctx, query, session.accountID, session.passwordVersion[:], token,
 		glitchTipTeamCatalogReadScopes, orgID, slug, cursor.Position, organizationTeamCatalogScopesByRole[:],
 		offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
-	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug, &data.viewerRole, &data.hits, &data.items)
+	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug, &data.viewerRole, &data.openMembership, &data.hits, &data.items)
 	return data, err
 }

@@ -70,14 +70,17 @@
   <div class="table-wrap">
     <table>
       <thead>
-        <tr><th scope="col">Team</th><th scope="col">Members</th><th scope="col">Projects</th></tr>
+        <tr><th scope="col">Team</th><th scope="col">Members</th><th scope="col">Projects</th>{{if .CanJoin}}<th scope="col">Membership</th>{{end}}</tr>
       </thead>
       <tbody>
-        {{range .}}
+        {{range .Rows}}
           <tr>
             <th scope="row"><a href="{{.MembersPath}}">#{{.Slug}}</a></th>
             <td>{{.MemberCount}} {{if eq .MemberCount 1}}member{{else}}members{{end}}</td>
             <td>{{len .Projects}} {{if eq (len .Projects) 1}}project{{else}}projects{{end}}</td>
+            {{if $.CanJoin}}
+              <td><form method="post" action="{{.JoinPath}}"><button type="submit">Join team</button></form></td>
+            {{end}}
           </tr>
         {{end}}
       </tbody>
@@ -104,18 +107,18 @@
         </div>
         {{if .Empty}}
           <p class="card empty">No teams</p>
-        {{else if not (or .Joined .Other)}}
+        {{else if not (or .Joined.Rows .Other.Rows)}}
           <p class="card empty">No teams on this page</p>
         {{else if .NoJoined}}
           <p class="card empty">No teams joined</p>
         {{end}}
-        {{if .Joined}}
+        {{if .Joined.Rows}}
           <section class="card" aria-labelledby="your-teams-heading">
             <h2 id="your-teams-heading">Your teams</h2>
             {{template "organization-team-table" .Joined}}
           </section>
         {{end}}
-        {{if .Other}}
+        {{if .Other.Rows}}
           <section class="card" aria-labelledby="other-teams-heading">
             <h2 id="other-teams-heading">Other teams</h2>
             {{template "organization-team-table" .Other}}

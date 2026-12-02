@@ -10,16 +10,22 @@ const organizationTeamsPortalPath = "/{organization}/settings/teams"
 type organizationTeamRow struct {
 	Slug        string
 	MembersPath string
+	JoinPath    string
 	IsMember    bool
 	MemberCount int
 	Projects    []json.RawMessage
 }
 
+type organizationTeamTable struct {
+	Rows    []organizationTeamRow
+	CanJoin bool
+}
+
 type organizationTeamsPage struct {
 	OrganizationName string
 	OrganizationSlug string
-	Joined           []organizationTeamRow
-	Other            []organizationTeamRow
+	Joined           organizationTeamTable
+	Other            organizationTeamTable
 	CanCreate        bool
 	Empty            bool
 	NoJoined         bool
@@ -56,23 +62,27 @@ func (p *portal) showOrganizationTeams(w http.ResponseWriter, r *http.Request) {
 		OrganizationName: data.organizationName,
 		OrganizationSlug: data.organizationSlug,
 		CanCreate:        canCreateOrganizationTeam(data.viewerRole),
+		Other:            organizationTeamTable{CanJoin: data.openMembership || data.viewerRole == 2 || data.viewerRole == 3},
 		Empty:            data.hits == 0,
 		Previous:         datedCatalogPageLink(query, previous),
 		Next:             datedCatalogPageLink(query, next),
 	}
+	returnQuery := organizationTeamsPageQuery(query)
 	for _, item := range items {
 		var team organizationTeamRow
 		if err := json.Unmarshal(item.Document, &team); err != nil {
 			readError(w, r, "decode browser organization team", err)
 			return
 		}
-		team.MembersPath = "/" + data.organizationSlug + "/settings/teams/" + team.Slug + "/members"
+		teamPath := "/" + data.organizationSlug + "/settings/teams/" + team.Slug
+		team.MembersPath = teamPath + "/members"
 		if team.IsMember {
-			page.Joined = append(page.Joined, team)
+			page.Joined.Rows = append(page.Joined.Rows, team)
 		} else {
-			page.Other = append(page.Other, team)
+			team.JoinPath = teamPath + "/join" + returnQuery
+			page.Other.Rows = append(page.Other.Rows, team)
 		}
 	}
-	page.NoJoined = len(page.Joined) == 0 && len(page.Other) > 0 && data.hits == len(items)
+	page.NoJoined = len(page.Joined.Rows) == 0 && len(page.Other.Rows) > 0 && data.hits == len(items)
 	render(w, "organization-teams", page)
 }

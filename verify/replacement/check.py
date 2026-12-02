@@ -6702,7 +6702,14 @@ def verify_candidate_existing_organization_invite(state):
     assert actor.document(team_path) == joined
     fixture["joined_team"] = joined
     leave_path = fixture["member_path"] + f"me/teams/{fixture['leave_team']}/"
-    leavable = actor.document(leave_path, 201, method="POST")
+    team_directory = f"/{fixture['organization']}/settings/teams"
+    browser_join_path = f"{team_directory}/{fixture['leave_team']}/join"
+    _, before_join = actor.request(team_directory)
+    assert f'action="{browser_join_path}"' in before_join
+    _, after_join = actor.request(browser_join_path, method="POST")
+    assert f'action="{browser_join_path}"' not in after_join
+    leavable_path = f"/api/0/teams/{fixture['organization']}/{fixture['leave_team']}/"
+    leavable = actor.document(leavable_path)
     assert leavable["isMember"] and leavable["memberCount"] == 2
     left = actor.document(leave_path, method="DELETE")
     assert left == leavable | {"isMember": False, "memberCount": 1}
