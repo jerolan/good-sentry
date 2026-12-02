@@ -132,6 +132,12 @@ func run(ctx context.Context, args []string) error {
 				return errors.New("GOODSENTRY_ENABLE_USER_REGISTRATION must be true or false")
 			}
 		}
+		if enabled := strings.TrimSpace(os.Getenv("ENABLE_ORGANIZATION_CREATION")); enabled != "" {
+			accounts.OrganizationCreationEnabled, err = strconv.ParseBool(enabled)
+			if err != nil {
+				return errors.New("ENABLE_ORGANIZATION_CREATION must be true or false")
+			}
+		}
 		accounts.Email.SigningSecret = os.Getenv("GOODSENTRY_GLITCHTIP_SECRET_KEY")
 		accounts.Email.SMTP, err = portal.ParseAccountEmailSMTP(portal.AccountEmailSMTPSettings{
 			URL: os.Getenv("EMAIL_URL"), Backend: os.Getenv("EMAIL_BACKEND"), Sender: os.Getenv("DEFAULT_FROM_EMAIL"),

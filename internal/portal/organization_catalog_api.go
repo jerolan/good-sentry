@@ -10,7 +10,7 @@ import (
 
 const glitchTipOrganizationReadScopes = 7 << 10
 
-const organizationCatalogAccessSQL = sharedAccountSessionSQL + `,
+const organizationAPICredentialSQL = sharedAccountSessionSQL + `,
 api_token AS (
 	SELECT t.user_id, (t.scopes & $4::bigint) <> 0 AS allowed
 	FROM api_tokens_apitoken t JOIN users_user u ON u.id = t.user_id
@@ -20,7 +20,9 @@ credential AS (
 	SELECT user_id, allowed FROM api_token
 	UNION ALL
 	SELECT id, true FROM current_account WHERE NOT EXISTS (SELECT 1 FROM api_token)
-),
+)`
+
+const organizationCatalogAccessSQL = organizationAPICredentialSQL + `,
 visible_organizations AS NOT MATERIALIZED (
 	SELECT o.*
 	FROM credential c

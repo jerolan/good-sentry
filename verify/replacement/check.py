@@ -6450,6 +6450,39 @@ def verify_secondary_email_addition(state, phase, owner, observer):
     print(f"Secondary email addition in {phase} preserved the primary and second account.")
 
 
+def verify_candidate_organization_creation(state):
+    owner = session_check.Browser(base)
+    credentials = {"email": "candidate-new-organization-owner@example.com", "password": token_urlsafe(24)}
+    owner.document(session_check.ACCOUNT_API + "/signup", method="POST", payload=credentials)
+    assert owner.document(session_check.ORGANIZATIONS) == []
+    organization = owner.document(session_check.ORGANIZATIONS, 201, method="POST",
+                                  payload={"name": "Replacement Owner Organization"})
+    assert organization["slug"] == "replacement-owner-organization"
+    assert organization["openMembership"] is True
+    assert organization["teams"] == organization["projects"] == []
+    brief = {field: value for field, value in organization.items()
+             if field not in {"access", "openMembership", "projects", "teams"}}
+    assert owner.document(session_check.ORGANIZATIONS) == [brief]
+    state["organization_creation"] = {"credentials": credentials, "organization": organization}
+    print("GoodSentry created an isolated organization for a newly registered owner.")
+
+
+def verify_reference_organization_creation(state):
+    fixture = state["organization_creation"]
+    owner = session_check.Browser(base)
+    owner.request(session_check.SESSION_API, 401)
+    owner.request(session_check.ACCOUNT_API + "/login", method="POST", payload=fixture["credentials"])
+    created = fixture["organization"]
+    endpoint = session_check.ORGANIZATIONS + created["slug"] + "/"
+    current = owner.document(endpoint)
+    assert set(current["access"]) == set(created["access"])
+    assert {k: v for k, v in current.items() if k != "access"} == {k: v for k, v in created.items() if k != "access"}
+    member, = owner.document(endpoint + "members/")
+    assert member["email"] == fixture["credentials"]["email"]
+    assert member["role"] == "owner" and member["isOwner"] is True
+    print("GlitchTip read the organization created by GoodSentry with its original owner record.")
+
+
 def candidate_relay_configured():
     return any((os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_URL", "smtp://smtp:1025"),
                 os.environ.get("REPLACEMENT_ACCOUNT_EMAIL_HOST"),
@@ -7580,6 +7613,7 @@ elif phase == "candidate":
         assert verification["data"]["email"] == address
         assert str(verification["data"]["user"]["id"]) == str(signup["id"])
         print("GoodSentry delivered a usable signup confirmation to the fixture recipient.")
+    verify_candidate_organization_creation(state)
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
     state["after"] = send_exception(state)
@@ -7738,5 +7772,6 @@ elif phase == "return":
     verify_release_deployment_on_return(state)
     verify_release_commits_on_return(state)
     session_check.verify_reference_return(base, state["session_fixture"])
+    verify_reference_organization_creation(state)
 else:
     raise SystemExit("Unknown replacement phase")

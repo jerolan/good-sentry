@@ -199,6 +199,14 @@ func readProjectAPIUpdate(fields map[string]json.RawMessage) (projectAPIUpdate, 
 }
 
 func projectSlugFromName(name string) string {
+	slug := slugFromName(name, 50)
+	if slug == "new" {
+		return "new-1"
+	}
+	return slug
+}
+
+func slugFromName(name string, limit int) string {
 	var value strings.Builder
 	separator := false
 	for _, char := range norm.NFKD.String(strings.ToLower(name)) {
@@ -214,9 +222,5 @@ func projectSlugFromName(name string) string {
 		}
 	}
 	slug := strings.Trim(value.String(), "-_")
-	slug = strings.TrimRight(slug[:min(len(slug), 50)], "-_")
-	if slug == "new" {
-		return "new-1"
-	}
-	return slug
+	return strings.TrimRight(slug[:min(len(slug), limit)], "-_")
 }

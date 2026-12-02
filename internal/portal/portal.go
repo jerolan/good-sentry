@@ -75,8 +75,9 @@ type projectEditor interface {
 
 // AccountConfig controls account features for GlitchTip-backed storage.
 type AccountConfig struct {
-	Email               AccountEmailConfig
-	RegistrationEnabled bool
+	Email                       AccountEmailConfig
+	RegistrationEnabled         bool
+	OrganizationCreationEnabled bool
 }
 
 type portal struct {
@@ -91,6 +92,7 @@ type portal struct {
 	emailConfirmKey  *[sha256.Size]byte
 	accountEmailSMTP *AccountEmailSMTP
 	allowSignup      bool
+	allowOrgCreate   bool
 	ingestLimits     IngestLimits
 	publicURL        url.URL
 	operator         [32]byte
@@ -138,6 +140,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.Handle("POST "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.activateAccountTOTP)))
 		mux.Handle("DELETE "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.removeAccountTOTP)))
 		p.allowSignup = accounts.RegistrationEnabled
+		p.allowOrgCreate = accounts.OrganizationCreationEnabled
 		mux.Handle("POST "+accountSignupPath, crossOrigin.Handler(http.HandlerFunc(p.signupAccount)))
 		if accounts.Email.SigningSecret != "" {
 			key := sha256.Sum256([]byte("accountsigner" + accounts.Email.SigningSecret))
@@ -198,6 +201,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("POST /api/0/teams/{organization}/{team}/projects/{$}", p.createTeamProjectAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/projects/{$}", p.projectCatalogAPI)
 		mux.HandleFunc("GET /api/0/organizations/{$}", p.organizationCatalogAPI)
+		mux.Handle("POST /api/0/organizations/{$}", crossOrigin.Handler(http.HandlerFunc(p.createOrganizationAPI)))
 		mux.HandleFunc("GET /api/0/projects/{$}", p.projectCatalogAPI)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
 		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
