@@ -6603,13 +6603,28 @@ def verify_candidate_organization_creation(state):
     assert 'id="organization-name"' in form and "Create organization" in form
     _, selected = owner.request("/?organization=" + organization["slug"])
     assert "<h1>Replacement Owner Organization</h1>" in selected and "No projects yet" in selected
-    state["organization_creation"] = {"credentials": credentials, "organization": organization}
+    member_path = f"{session_check.ORGANIZATIONS}{organization['slug']}/members/"
+    token = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "label": "Organization creation member catalog", "scopes": ["member:read"],
+    })
+    member_auth = {"Authorization": "Bearer " + token["token"]}
+    members = owner.document(member_path, headers=member_auth)
+    member, = members
+    assert member["email"] == credentials["email"]
+    assert member["role"] == "owner" and member["isOwner"] is True and member["pending"] is False
+    assert member["user"]["email"] == credentials["email"]
+    assert owner.document(member_path) == members
+    session_check.Browser(base).request(member_path, 401)
+    state["organization_creation"] = {"credentials": credentials, "organization": organization,
+                                      "member_catalog": {"path": member_path, "headers": member_auth, "rows": members}}
     print("GoodSentry created an isolated organization for a newly registered owner.")
 
 
 def verify_reference_organization_creation(state):
     fixture = state["organization_creation"]
     owner = session_check.Browser(base)
+    catalog = fixture["member_catalog"]
+    assert owner.document(catalog["path"], headers=catalog["headers"]) == catalog["rows"]
     owner.request(session_check.SESSION_API, 401)
     owner.request(session_check.ACCOUNT_API + "/login", method="POST", payload=fixture["credentials"])
     created = fixture["organization"]

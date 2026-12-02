@@ -12,14 +12,14 @@ const glitchTipOrganizationReadScopes = 7 << 10
 
 const organizationAPICredentialSQL = sharedAccountSessionSQL + `,
 api_token AS (
-	SELECT t.user_id, (t.scopes & $4::bigint) <> 0 AS allowed
+	SELECT t.user_id, t.scopes, (t.scopes & $4::bigint) <> 0 AS allowed
 	FROM api_tokens_apitoken t JOIN users_user u ON u.id = t.user_id
 	WHERE t.token = $3 AND u.is_active
 ),
 credential AS (
-	SELECT user_id, allowed FROM api_token
+	SELECT user_id, scopes, allowed FROM api_token
 	UNION ALL
-	SELECT id, true FROM current_account WHERE NOT EXISTS (SELECT 1 FROM api_token)
+	SELECT id, $4::bigint, true FROM current_account WHERE NOT EXISTS (SELECT 1 FROM api_token)
 )`
 
 const organizationCatalogAccessSQL = organizationAPICredentialSQL + `,

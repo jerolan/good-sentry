@@ -1,0 +1,114 @@
+package portal
+
+import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+)
+
+const glitchTipMemberReadScope = 1 << 13
+const glitchTipMemberCatalogScopes = 7 << 13
+
+const organizationMemberCatalogAccessSQL = organizationAPICredentialSQL + `,
+visible_members AS NOT MATERIALIZED (
+	SELECT member.id, member.created, member.organization_id, member.role, member.user_id, member.email
+	FROM credential c
+	JOIN organizations_ext_organizationuser viewer ON viewer.user_id = c.user_id
+	JOIN organizations_ext_organization o ON o.id = viewer.organization_id
+	JOIN organizations_ext_organizationuser member ON member.organization_id = o.id
+	WHERE c.allowed AND NOT o.is_deleted
+		AND (($5 <> 0 AND o.id = $5) OR ($5 = 0 AND $6 <> '' AND o.slug = $6))
+		AND (viewer.role IN (2, 3) OR (viewer.role IN (0, 1) AND (c.scopes & $12::bigint) <> 0))
+)
+`
+
+var organizationMemberDocumentSQL = fmt.Sprintf(`jsonb_build_object(
+	'id', member.id::text,
+	'dateCreated', %s,
+	'email', COALESCE(u.email, member.email),
+	'role', lower(roles.name),
+	'roleName', roles.name,
+	'pending', member.user_id IS NULL,
+	'isOwner', owner.organization_user_id IS NOT NULL,
+	'user', CASE WHEN u.id IS NULL THEN NULL ELSE %s END
+)`, fmt.Sprintf(accountProfileDateSQL, "member.created"), accountProfileDocumentSQL)
+
+func (p *portal) organizationMemberCatalogAPI(w http.ResponseWriter, r *http.Request) {
+	setGlitchTipAPIHeaders(w)
+	session, token := p.accountAPICredentials(r)
+	if token == "" && session.accountID <= 0 {
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	limit, cursor, valid := catalogQuery(r.URL.Query())
+	order, seek := "DESC", "<"
+	if cursor.Reverse {
+		order, seek = "ASC", ">"
+	}
+	offset := cursor.Offset
+	if cursor.Keyset.Position != nil {
+		offset = 0
+	}
+	query := organizationMemberCatalogAccessSQL + fmt.Sprintf(`,
+page AS (
+	SELECT member.* FROM visible_members member
+	WHERE ($10::timestamptz IS NULL AND ($7::timestamptz IS NULL OR member.created %s $7))
+		OR ($10 IS NOT NULL AND (member.created, member.id) %s ($10, $11::bigint))
+	ORDER BY member.created %s, member.id %s
+	OFFSET $8 LIMIT $9
+)
+SELECT EXISTS (SELECT 1 FROM credential),
+	EXISTS (SELECT 1 FROM credential WHERE allowed),
+	(SELECT count(*) FROM (SELECT 1 FROM visible_members LIMIT %d) AS counted),
+	COALESCE((
+		SELECT jsonb_agg(jsonb_build_object(
+			'id', member.id, 'position', member.created, 'document', `+organizationMemberDocumentSQL+`
+		) ORDER BY member.created %s, member.id %s)
+		FROM page member
+		LEFT JOIN users_user u ON u.id = member.user_id
+		LEFT JOIN organizations_ext_organizationowner owner ON owner.organization_id = member.organization_id
+			AND owner.organization_user_id = member.id
+		LEFT JOIN (VALUES (0, 'Member'), (1, 'Admin'), (2, 'Manager'), (3, 'Owner')) roles(id, name)
+			ON roles.id = member.role
+	), '[]'::jsonb)`, seek, seek, order, order, catalogMaxHits, order, order)
+
+	var authenticated, scoped bool
+	var hits int
+	var items []datedCatalogItem
+	err := p.db.QueryRow(r.Context(), query, session.accountID, session.passwordVersion[:],
+		token, glitchTipMemberCatalogScopes, orgID, slug, cursor.Position, offset, limit+1,
+		cursor.Keyset.Position, cursor.Keyset.ID, glitchTipMemberReadScope,
+	).Scan(&authenticated, &scoped, &hits, &items)
+	switch {
+	case err != nil:
+		slog.ErrorContext(r.Context(), "organization member catalog database read failed")
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		return
+	case !authenticated:
+		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	case !valid:
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		return
+	case !scoped:
+		writeGlitchTipAPIError(w, http.StatusForbidden,
+			"Permission denied. This endpoint requires one of ['member:admin', 'member:read', 'member:write']; your token grants none of them.")
+		return
+	}
+
+	page := items[:min(len(items), limit)]
+	previous, next := catalogLinks(page, items[len(page):], cursor)
+	if cursor.Reverse {
+		slices.Reverse(page)
+	}
+	documents := make([]json.RawMessage, 0, len(page))
+	for _, item := range page {
+		documents = append(documents, item.Document)
+	}
+	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next, formatCatalogTime)
+	_ = json.NewEncoder(w).Encode(documents)
+}
