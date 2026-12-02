@@ -138,6 +138,12 @@ func run(ctx context.Context, args []string) error {
 				return errors.New("ENABLE_ORGANIZATION_CREATION must be true or false")
 			}
 		}
+		if enabled := strings.TrimSpace(os.Getenv("EMAIL_INVITE_REQUIRE_VERIFICATION")); enabled != "" {
+			accounts.InviteRequiresVerified, err = strconv.ParseBool(enabled)
+			if err != nil {
+				return errors.New("EMAIL_INVITE_REQUIRE_VERIFICATION must be true or false")
+			}
+		}
 		accounts.Email.SigningSecret = os.Getenv("GOODSENTRY_GLITCHTIP_SECRET_KEY")
 		accounts.Email.SMTP, err = portal.ParseAccountEmailSMTP(portal.AccountEmailSMTPSettings{
 			URL: os.Getenv("EMAIL_URL"), Backend: os.Getenv("EMAIL_BACKEND"), Sender: os.Getenv("DEFAULT_FROM_EMAIL"),

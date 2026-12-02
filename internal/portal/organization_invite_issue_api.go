@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -46,7 +47,7 @@ ON CONFLICT (team_id, organizationuser_id) DO NOTHING
 `
 
 var issuedOrganizationInviteSQL = `
-SELECT ` + organizationMemberDocumentSQL + ` || jsonb_build_object('inviteLink', $2::text)
+SELECT ` + organizationMemberDocumentSQL + ` || jsonb_build_object('inviteLink', $2::text), o.name
 ` + organizationInviteMemberSQL + organizationMemberDocumentJoinsSQL + `
 WHERE member.id = $1
 `
@@ -61,6 +62,13 @@ type organizationInviteInput struct {
 	TeamRoles  []struct {
 		Slug string `json:"teamSlug"`
 	} `json:"teamRoles"`
+}
+
+type issuedOrganizationInvite struct {
+	document     json.RawMessage
+	recipient    string
+	organization string
+	link         string
 }
 
 type organizationInviteIssueError struct {
@@ -144,11 +152,11 @@ func (p *portal) issueOrganizationInvite(w http.ResponseWriter, r *http.Request)
 	acceptResend := input.Reinvite == nil || *input.Reinvite
 	requestEmailDelivery := input.SendInvite == nil || *input.SendInvite
 
-	var document json.RawMessage
+	var invite *issuedOrganizationInvite
 	err = pgx.BeginFunc(r.Context(), p.db, func(tx pgx.Tx) error {
-		invite, err := p.createPendingOrganizationInvite(r.Context(), tx, session, token, orgID, orgSlug,
-			email, role, teams, acceptResend, requestEmailDelivery)
-		document = invite
+		var err error
+		invite, err = p.createPendingOrganizationInvite(r.Context(), tx, session, token, orgID, orgSlug,
+			email, role, teams, acceptResend)
 		return err
 	})
 	var failure *organizationInviteIssueError
@@ -158,14 +166,20 @@ func (p *portal) issueOrganizationInvite(w http.ResponseWriter, r *http.Request)
 	case err != nil:
 		readError(w, r, "issue organization invitation", err)
 	default:
+		if requestEmailDelivery && p.accountEmailSMTP != nil {
+			body := "You have been invited to join " + invite.organization + ".\r\n\r\n" + invite.link + "\r\n"
+			if err := p.accountEmailSMTP.sendMessage(r.Context(), invite.recipient, "Organization invitation from GoodSentry", body); err != nil {
+				slog.WarnContext(r.Context(), "organization invitation mail delivery failed")
+			}
+		}
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(document)
+		_ = json.NewEncoder(w).Encode(invite.document)
 	}
 }
 
 func (p *portal) createPendingOrganizationInvite(ctx context.Context, tx pgx.Tx, session browserSession,
-	token string, orgID int, orgSlug, email string, role int, teams []string, reinvite, mail bool,
-) (json.RawMessage, error) {
+	token string, orgID int, orgSlug, email string, role int, teams []string, reinvite bool,
+) (*issuedOrganizationInvite, error) {
 	var authenticated, permitted bool
 	var inviterID, organizationID int64
 	var inviterRole int
@@ -190,8 +204,15 @@ func (p *portal) createPendingOrganizationInvite(ctx context.Context, tx pgx.Tx,
 		return nil, inviteRoleCeiling(inviterRole, role)
 	case p.djangoTokenKey == nil:
 		return nil, &organizationInviteIssueError{http.StatusServiceUnavailable, "Invitation signing is unavailable."}
-	case mail && p.accountEmailSMTP != nil:
-		return nil, &organizationInviteIssueError{http.StatusServiceUnavailable, "Choose a copy link for this invitation."}
+	}
+	if p.accountEmailSMTP != nil && p.verifyInviter {
+		var verified bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_emailaddress WHERE user_id = $1 AND verified)`, inviterID).Scan(&verified); err != nil {
+			return nil, err
+		}
+		if !verified {
+			return nil, &organizationInviteIssueError{http.StatusForbidden, "User must have a verified email address"}
+		}
 	}
 
 	var recipientID int64
@@ -225,9 +246,9 @@ SELECT EXISTS (SELECT 1 FROM organizations_ext_organizationuser WHERE organizati
 	if _, err := tx.Exec(ctx, assignPendingInviteTeamsSQL, organizationID, memberID, teams); err != nil {
 		return nil, err
 	}
-	var document json.RawMessage
-	err = tx.QueryRow(ctx, issuedOrganizationInviteSQL, memberID, p.organizationInviteURL(memberID, time.Now())).Scan(&document)
-	return document, err
+	invite := issuedOrganizationInvite{recipient: email, link: p.organizationInviteURL(memberID, time.Now())}
+	err = tx.QueryRow(ctx, issuedOrganizationInviteSQL, memberID, invite.link).Scan(&invite.document, &invite.organization)
+	return &invite, err
 }
 
 func pendingOrganizationInvite(ctx context.Context, tx pgx.Tx, organizationID int64, email string,

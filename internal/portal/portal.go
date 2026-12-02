@@ -79,6 +79,7 @@ type AccountConfig struct {
 	Email                       AccountEmailConfig
 	RegistrationEnabled         bool
 	OrganizationCreationEnabled bool
+	InviteRequiresVerified      bool
 }
 
 type portal struct {
@@ -94,6 +95,7 @@ type portal struct {
 	djangoTokenKey   *[sha256.Size]byte
 	recoveryAttempts passwordRecoveryLimiter
 	inviteAttempts   organizationInviteLimiter
+	verifyInviter    bool
 	accountEmailSMTP *AccountEmailSMTP
 	allowSignup      bool
 	allowOrgCreate   bool
@@ -155,6 +157,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 			p.djangoTokenKey = &accountKey
 		}
 		p.accountEmailSMTP = accounts.Email.SMTP
+		p.verifyInviter = accounts.InviteRequiresVerified
 		mux.HandleFunc("GET "+emailVerificationPath, p.inspectEmailVerification)
 		mux.Handle("POST "+emailVerificationPath, crossOrigin.Handler(http.HandlerFunc(p.verifyEmail)))
 		mux.Handle("POST "+accountPasswordChangePath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountPasswordAPI)))
