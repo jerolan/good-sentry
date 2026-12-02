@@ -114,7 +114,7 @@ func (p *portal) acceptPasswordRecoveryRequest(r *http.Request, email string) bo
 }
 
 func (p *portal) deliverPasswordRecovery(ctx context.Context, email string) error {
-	if p.accountEmailSMTP == nil || p.passwordResetKey == nil {
+	if p.accountEmailSMTP == nil || p.djangoTokenKey == nil {
 		return nil
 	}
 	var account passwordResetAccount

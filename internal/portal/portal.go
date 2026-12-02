@@ -91,7 +91,7 @@ type portal struct {
 	sharedAccounts   *glitchTipV7Store
 	loginTransport   LoginTransport
 	emailConfirmKey  *[sha256.Size]byte
-	passwordResetKey *[sha256.Size]byte
+	djangoTokenKey   *[sha256.Size]byte
 	recoveryAttempts passwordRecoveryLimiter
 	accountEmailSMTP *AccountEmailSMTP
 	allowSignup      bool
@@ -150,8 +150,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		if accounts.Email.SigningSecret != "" {
 			key := sha256.Sum256([]byte("accountsigner" + accounts.Email.SigningSecret))
 			p.emailConfirmKey = &key
-			resetKey := sha256.Sum256([]byte(passwordResetKeySalt + accounts.Email.SigningSecret))
-			p.passwordResetKey = &resetKey
+			accountKey := sha256.Sum256([]byte(djangoAccountTokenKeySalt + accounts.Email.SigningSecret))
+			p.djangoTokenKey = &accountKey
 		}
 		p.accountEmailSMTP = accounts.Email.SMTP
 		mux.HandleFunc("GET "+emailVerificationPath, p.inspectEmailVerification)
@@ -218,6 +218,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET /api/0/organizations/{organization}/members/{$}", p.organizationMemberCatalogAPI)
 		mux.HandleFunc("GET /api/0/teams/{organization}/{team}/members/{$}", p.organizationMemberCatalogAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/members/{member}/{$}", p.organizationMemberDetailAPI)
+		mux.HandleFunc("GET "+organizationInvitePath, p.inspectOrganizationInvite)
+		mux.Handle("POST "+organizationInvitePath, crossOrigin.Handler(http.HandlerFunc(p.acceptOrganizationInvite)))
 		mux.Handle("POST /api/0/organizations/{$}", crossOrigin.Handler(http.HandlerFunc(p.createOrganizationAPI)))
 		mux.HandleFunc("GET "+organizationCreatePortalPath, p.showOrganizationCreate)
 		mux.Handle("POST "+organizationCreatePortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitOrganizationCreate)))

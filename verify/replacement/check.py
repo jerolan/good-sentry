@@ -6611,6 +6611,73 @@ def verify_secondary_email_addition(state, phase, owner, observer):
     print(f"Secondary email addition in {phase} preserved the primary and second account.")
 
 
+def invitation_api_document(browser, path, *, choice=None):
+    method = "GET" if choice is None else "POST"
+    payload = None if choice is None else {"acceptInvite": choice}
+    try:
+        return browser.document(path, method=method, payload=payload)
+    except AssertionError as error:
+        status = re.search(r"returned (\d+), expected", str(error))
+        raise AssertionError(f"Invitation {method} returned {status[1] if status else 'unexpected response'}") from None
+
+
+def seed_existing_organization_invite():
+    browser, credentials = session_check.reference_signup(base, "existing-organization-invite@example.com")
+    assert browser.document(session_check.ORGANIZATIONS) == []
+    organization = json.loads(request(session_check.ORGANIZATIONS, 201, payload={"name": "Existing Invitation CI"}))
+    slug = organization["slug"]
+    root = f"{session_check.ORGANIZATIONS}{slug}/"
+    team = "shared-invite"
+    request(root + "teams/", 201, payload={"slug": team})
+    member_path = root + "members/"
+    pending = json.loads(request(member_path, 201, payload={
+        "email": credentials["email"], "orgRole": "manager",
+        "teamRoles": [{"teamSlug": team}],
+    }))
+    parsed = urlsplit(pending["inviteLink"])
+    assert parsed.scheme + "://" + parsed.netloc == base
+    assert pending["pending"] and pending["user"] is None
+    path = "/api/0" + parsed.path
+    preview = invitation_api_document(session_check.Browser(base), path)
+    assert preview["orgUser"]["id"] == pending["id"]
+    assert not preview["acceptInvite"] and preview["orgUser"]["pending"]
+    return {"credentials": credentials, "path": path, "preview": preview,
+            "detail_path": f"{member_path}{pending['id']}/", "organization": slug, "team": team}
+
+
+def verify_candidate_existing_organization_invite(state):
+    fixture = state["existing_organization_invite"]
+    credentials = fixture["credentials"]
+    actor = session_check.Browser(base)
+    actor.request("/login", method="POST", form={"identity": credentials["email"], "password": credentials["password"]})
+    assert actor.document(session_check.ORGANIZATIONS) == []
+    assert invitation_api_document(session_check.Browser(base), fixture["path"]) == fixture["preview"]
+    response = invitation_api_document(actor, fixture["path"], choice=True)
+    member = response["orgUser"]
+    assert response["acceptInvite"] and not member["pending"]
+    assert member["id"] == fixture["preview"]["orgUser"]["id"] and member["role"] == "manager"
+    profile = actor.document("/api/0/users/me/")
+    assert member["user"]["id"] == profile["id"]
+    headers = release_bearer(state["team_member_catalog"]["token"])
+    detail = session_check.Browser(base).document(fixture["detail_path"], headers=headers)
+    assert detail["teams"] == [fixture["team"]]
+    assert any(org["slug"] == fixture["organization"] for org in actor.document(session_check.ORGANIZATIONS))
+    fixture["detail"] = detail
+    print("GoodSentry accepted the pinned invitation for the intended account and preserved its role and team.")
+
+
+def verify_reference_existing_organization_invite(state):
+    fixture = state["existing_organization_invite"]
+    headers = release_bearer(state["team_member_catalog"]["token"])
+    actor = session_check.Browser(base)
+    assert actor.document(fixture["detail_path"], headers=headers) == fixture["detail"]
+    actor.request(session_check.SESSION_API, 401)
+    actor.request(session_check.ACCOUNT_API + "/login", method="POST", payload=fixture["credentials"])
+    assert actor.document("/api/0/users/me/")["id"] == fixture["detail"]["user"]["id"]
+    assert any(org["slug"] == fixture["organization"] for org in actor.document(session_check.ORGANIZATIONS))
+    print("GlitchTip read the same accepted membership and team and opened the organization for its intended account.")
+
+
 def verify_candidate_organization_creation(state):
     owner = session_check.Browser(base)
     credentials = {"email": "candidate-new-organization-owner@example.com", "password": token_urlsafe(24)}
@@ -7538,6 +7605,7 @@ state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
     state["password_recovery"] = seed_password_recovery()
+    state["existing_organization_invite"] = seed_existing_organization_invite()
     state["key_token"] = json.loads(request("/api/0/api-tokens/", 201, payload={
         "scopes": ["event:read", "project:admin"],
         "label": "replacement key verifier",
@@ -7812,6 +7880,7 @@ elif phase == "candidate":
         assert str(verification["data"]["user"]["id"]) == str(signup["id"])
         print("GoodSentry delivered a usable signup confirmation to the fixture recipient.")
     verify_candidate_organization_creation(state)
+    verify_candidate_existing_organization_invite(state)
     verify_candidate_password_recovery(state)
     verify_candidate_recovery_delivery(state["password_recovery"]["delivery"])
     verify_candidate_recovery_delivery(state["password_recovery"]["browser_delivery"], browser_form=True)
@@ -7977,5 +8046,6 @@ elif phase == "return":
     session_check.verify_reference_return(base, state["session_fixture"])
     verify_reference_organization_creation(state)
     verify_reference_password_recovery(state)
+    verify_reference_existing_organization_invite(state)
 else:
     raise SystemExit("Unknown replacement phase")

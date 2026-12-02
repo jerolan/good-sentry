@@ -16,13 +16,13 @@ import (
 
 const (
 	accountPasswordResetPath    = "/_allauth/browser/v1/auth/password/reset"
-	passwordResetKeySalt        = "django.contrib.auth.tokens.PasswordResetTokenGenerator"
+	djangoAccountTokenKeySalt   = "django.contrib.auth.tokens.PasswordResetTokenGenerator"
 	passwordResetMaxAge         = 3 * 24 * time.Hour
 	invalidPasswordResetMessage = "Invalid or expired password reset key."
 )
 
 var (
-	passwordResetEpoch       = time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
+	djangoAccountTokenEpoch  = time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
 	errPasswordResetInvalid  = errors.New("invalid password recovery key")
 	errPasswordResetCapacity = errors.New("password recovery capacity exhausted")
 )
@@ -54,22 +54,28 @@ func parsePasswordResetLink(text string) (passwordResetLink, bool) {
 		return passwordResetLink{}, false
 	}
 	account, token, found := strings.Cut(text, "-")
-	if !found {
-		return passwordResetLink{}, false
-	}
-	issued, signature, found := strings.Cut(token, "-")
-	accountID, accountErr := strconv.ParseInt(account, 36, 64)
-	timestamp, timeErr := strconv.ParseInt(issued, 36, 64)
-	if !found || accountErr != nil || timeErr != nil || accountID <= 0 || timestamp < 0 ||
-		strconv.FormatInt(timestamp, 36) != issued || len(signature) != sha256.Size {
+	accountID, err := strconv.ParseInt(account, 36, 64)
+	timestamp, signature, valid := parseDjangoAccountToken(token)
+	if !found || err != nil || accountID <= 0 || !valid {
 		return passwordResetLink{}, false
 	}
 	return passwordResetLink{accountID: accountID, timestamp: timestamp, signature: signature}, true
 }
 
+func parseDjangoAccountToken(token string) (int64, string, bool) {
+	if len(token) > 200 {
+		return 0, "", false
+	}
+	issued, signature, found := strings.Cut(token, "-")
+	timestamp, err := strconv.ParseInt(issued, 36, 64)
+	valid := found && err == nil && timestamp >= 0 &&
+		strconv.FormatInt(timestamp, 36) == issued && len(signature) == sha256.Size
+	return timestamp, signature, valid
+}
+
 func (p *portal) validPasswordResetLink(link passwordResetLink, account passwordResetAccount, now time.Time) bool {
-	if p.passwordResetKey == nil || link.accountID != account.id ||
-		link.timestamp < now.Unix()-passwordResetEpoch.Unix()-int64(passwordResetMaxAge/time.Second) {
+	if p.djangoTokenKey == nil || link.accountID != account.id ||
+		link.timestamp < now.Unix()-djangoAccountTokenEpoch.Unix()-int64(passwordResetMaxAge/time.Second) {
 		return false
 	}
 	signature := p.passwordResetSignature(account, link.timestamp)
@@ -77,7 +83,7 @@ func (p *portal) validPasswordResetLink(link passwordResetLink, account password
 }
 
 func (p *portal) newPasswordResetKey(account passwordResetAccount, now time.Time) string {
-	timestamp := now.Unix() - passwordResetEpoch.Unix()
+	timestamp := now.Unix() - djangoAccountTokenEpoch.Unix()
 	signature := p.passwordResetSignature(account, timestamp)
 	return strconv.FormatInt(account.id, 36) + "-" + strconv.FormatInt(timestamp, 36) + "-" + string(signature[:])
 }
@@ -90,7 +96,11 @@ func (p *portal) passwordResetSignature(account passwordResetAccount, timestamp 
 	// Bind the proof to the account's current password and sign-in timestamp.
 	value := strconv.FormatInt(account.id, 10) + account.password + login +
 		strconv.FormatInt(timestamp, 10) + account.email
-	mac := hmac.New(sha256.New, p.passwordResetKey[:])
+	return p.djangoAccountTokenSignature(value)
+}
+
+func (p *portal) djangoAccountTokenSignature(value string) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, p.djangoTokenKey[:])
 	_, _ = mac.Write([]byte(value))
 	var signature [sha256.Size]byte
 	const hex = "0123456789abcdef"
@@ -124,7 +134,7 @@ func (p *portal) inspectPasswordReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	link, valid := parsePasswordResetLink(r.Header.Get("X-Password-Reset-Key"))
-	if !valid || p.passwordResetKey == nil {
+	if !valid || p.djangoTokenKey == nil {
 		writeInvalidPasswordReset(w)
 		return
 	}
@@ -180,7 +190,7 @@ func (p *portal) resetAccountPassword(w http.ResponseWriter, r *http.Request) {
 
 func (p *portal) applyPasswordReset(ctx context.Context, key string, password string, invalid bool) ([]accountFieldError, error) {
 	link, valid := parsePasswordResetLink(strings.TrimSpace(key))
-	if !valid || p.passwordResetKey == nil {
+	if !valid || p.djangoTokenKey == nil {
 		return nil, errPasswordResetInvalid
 	}
 	account, err := p.lookupPasswordReset(ctx, link)
