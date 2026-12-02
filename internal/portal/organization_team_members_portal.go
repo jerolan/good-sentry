@@ -17,10 +17,13 @@ type organizationTeamPageHeader struct {
 
 type organizationTeamMembersPage struct {
 	organizationTeamPageHeader
-	Members  []organizationMemberRow
-	Empty    bool
-	Previous string
-	Next     string
+	Members       []organizationMemberRow
+	CanAddMember  bool
+	MemberChoices []organizationTeamMemberChoice
+	AddMemberPath string
+	Empty         bool
+	Previous      string
+	Next          string
 }
 
 func (p *portal) showOrganizationTeamMembers(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +43,7 @@ func (p *portal) showOrganizationTeamMembers(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
-	data, err := p.readOrganizationMemberCatalog(r.Context(), session, "", orgID, slug, teamSlug, limit, cursor)
+	data, err := p.readOrganizationMemberCatalog(r.Context(), session, "", orgID, slug, teamSlug, limit, cursor, true)
 	switch {
 	case err != nil:
 		readError(w, r, "read browser team members", err)
@@ -61,10 +64,13 @@ func (p *portal) showOrganizationTeamMembers(w http.ResponseWriter, r *http.Requ
 			Created:          data.teamCreated.UTC(),
 			View:             "members",
 		},
-		Members:  make([]organizationMemberRow, len(items)),
-		Empty:    data.hits == 0,
-		Previous: datedCatalogPageLink(query, previous),
-		Next:     datedCatalogPageLink(query, next),
+		Members:       make([]organizationMemberRow, len(items)),
+		CanAddMember:  data.canAssignTeam,
+		MemberChoices: data.memberChoices,
+		AddMemberPath: "/" + data.organizationSlug + "/settings/teams/" + teamSlug + "/members" + organizationTeamsPageQuery(query),
+		Empty:         data.hits == 0,
+		Previous:      datedCatalogPageLink(query, previous),
+		Next:          datedCatalogPageLink(query, next),
 	}
 	for i, item := range items {
 		if err := json.Unmarshal(item.Document, &page.Members[i]); err != nil {

@@ -253,6 +253,23 @@
     <body>
       <main class="content">
         {{template "organization-team-heading" .}}
+        {{if .CanAddMember}}
+          <section class="card" aria-labelledby="add-team-member-heading">
+            <h2 id="add-team-member-heading">Add member</h2>
+            {{if .MemberChoices}}
+              <form method="post" action="{{.AddMemberPath}}" class="signin-form organization-member-form">
+                <label for="team-member-choice">Organization member</label>
+                <select id="team-member-choice" name="member" required>
+                  <option value="" disabled selected>Choose a member</option>
+                  {{range .MemberChoices}}<option value="{{.ID}}">{{.Email}}</option>{{end}}
+                </select>
+                <button type="submit">Add member</button>
+              </form>
+            {{else}}
+              <p class="empty">All organization members are on this team.</p>
+            {{end}}
+          </section>
+        {{end}}
         <section class="card" aria-labelledby="team-members-heading">
           <h2 id="team-members-heading">Members</h2>
           {{if .Members}}

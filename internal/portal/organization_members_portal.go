@@ -63,7 +63,7 @@ func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
-	data, err := p.readOrganizationMemberCatalog(r.Context(), session, "", orgID, slug, "", limit, cursor)
+	data, err := p.readOrganizationMemberCatalog(r.Context(), session, "", orgID, slug, "", limit, cursor, false)
 	switch {
 	case err != nil:
 		readError(w, r, "read organization members", err)
