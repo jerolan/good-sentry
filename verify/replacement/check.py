@@ -160,6 +160,17 @@ def project_event_detail_document(state, event_id):
     return event
 
 
+def issue_event_list_row(state, event):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    path = f"/issues/{event['groupID']}/events/?limit=100"
+    rows = json.loads(request(f"/api/0/organizations/{state['org']}" + path, headers=headers))
+    assert rows == json.loads(request("/api/0" + path, headers=headers))
+    match, = [row for row in rows if row["id"] == event["id"]]
+    assert match["event_id"] == event["eventID"] and match["group_id"] == event["groupID"]
+    assert match["date_created"] == event["dateCreated"] and match["date_received"] == event["dateReceived"]
+    return match
+
+
 def issue_event_detail_document(state, project_event):
     headers = {"Authorization": "Bearer " + state["token"]}
     path = f"/issues/{project_event['groupID']}/events/"
@@ -8890,6 +8901,7 @@ if phase == "reference":
     state["before_event_document"] = project_event_detail_document(state, state["legacy_before"])
     state["latest_issue_before"] = issue_latest_event_document(state, state["before_event_document"]["groupID"])
     state["issue_event_before"] = issue_event_detail_document(state, state["before_event_document"])
+    state["issue_event_list_before"] = issue_event_list_row(state, state["issue_event_before"])
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -8903,6 +8915,8 @@ elif phase == "candidate":
     print("GoodSentry matched the pinned latest issue event through both route forms.")
     assert issue_event_detail_document(state, before) == state["issue_event_before"]
     print("GoodSentry matched the pinned issue occurrence by both identifiers and route forms.")
+    assert issue_event_list_row(state, before) == state["issue_event_list_before"]
+    print("GoodSentry matched the pinned occurrence in both issue event lists.")
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
     verify_candidate_legacy_grouping(state)
@@ -9080,6 +9094,7 @@ elif phase == "candidate":
     state["after_event_document"] = project_event_detail_document(state, state["legacy_after"])
     state["latest_issue_after"] = issue_latest_event_document(state, state["after_event_document"]["groupID"])
     state["issue_event_after"] = issue_event_detail_document(state, state["after_event_document"])
+    state["issue_event_list_after"] = issue_event_list_row(state, state["issue_event_after"])
     state_path.write_text(json.dumps(state))
 elif phase == "return":
     state = json.loads(state_path.read_text())
@@ -9097,6 +9112,8 @@ elif phase == "return":
     print("Returning GlitchTip matched the latest issue event document through both route forms.")
     assert issue_event_detail_document(state, state["after_event_document"]) == state["issue_event_after"]
     print("Returning GlitchTip matched the new GoodSentry occurrence by both issue route forms.")
+    assert issue_event_list_row(state, state["issue_event_after"]) == state["issue_event_list_after"]
+    print("Returning GlitchTip listed the new GoodSentry occurrence in both issue lists.")
     assert read_glitchtip_csp(state, "reference") == state["csp_before"]
     assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
     read_browser_reference(state, state["browser_before"], "reference")

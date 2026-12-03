@@ -1,0 +1,7 @@
+# List stored issue errors through REST
+
+Pinned GlitchTip v7.0.0 returned the selected issue's errors by newest server UUID first on bare, organization slug and numeric organization routes. The wire document used snake_case for identity, dates and structured request fields, and preserved the existing exception frame fields. Ordinary member sessions and all three event token scopes reached the same rows. An outside account got an empty 200 page from the bare path and 404 from the organization path. An unknown issue inside an authorized organization returned an empty page. Invalid limits and cursors returned 422. [Pinned issue event list](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/issue_events/api/events.py#L209)
+
+Baseline 252b7b09af91e9312dedf25972ef9eda12243bbf returned 401 for both authorized list forms. Focused candidate sha256:651cfc83c8796bdb963b2e1686bfc5ab3d7a622fd59e5784db6d7a3cce81143e matched the two pinned issue payloads, followed their previous and next cursors and added a new error on the original SDK DSN. Returning GlitchTip followed candidate cursors and listed all three error occurrences on the same PostgreSQL container and public URL. Go checks and independent review passed.
+
+This verification covers ordinary error occurrences from hot PostgreSQL. Archived data, cleanup transitions and additional event shapes have separate evidence requirements.
