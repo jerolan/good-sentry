@@ -20,6 +20,7 @@ organization_visible AS (
 	FROM visible_project project
 	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
 	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
+	WHERE $13::smallint IS NULL OR observed.status = $13
 )
 `
 
@@ -53,6 +54,22 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `, order, seek, catalogMaxHits)
 }
 
+func projectIssueStatusQuery(raw string) (*issueStatus, bool) {
+	query := strings.TrimSpace(raw)
+	if query == "" {
+		return nil, true
+	}
+	value, present := strings.CutPrefix(query, "is:")
+	if !present {
+		return nil, false
+	}
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		value = value[1 : len(value)-1]
+	}
+	status, valid := parseIssueStatus(value)
+	return &status, valid
+}
+
 func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
@@ -63,8 +80,10 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 
 	parameters := r.URL.Query()
 	limit, cursor, valid := catalogQuery(parameters)
+	status, statusValid := projectIssueStatusQuery(parameters.Get("query"))
+	valid = valid && statusValid
 	for key := range parameters {
-		if key != "limit" && key != "cursor" && key != "sort" {
+		if key != "limit" && key != "cursor" && key != "sort" && key != "query" {
 			valid = false
 		}
 	}
@@ -81,7 +100,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), projectIssueListSQL(cursor.Reverse),
 		session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug,
-		r.PathValue("project"), position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1,
+		r.PathValue("project"), position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, status,
 	).Scan(&authenticated, &scoped, &visible, &hits, &items)
 	switch {
 	case err != nil:
@@ -91,7 +110,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide a latest-occurrence list with a valid cursor and limit.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide a latest-occurrence list with a valid cursor, limit, or single status query.")
 		return
 	case !scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)

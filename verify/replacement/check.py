@@ -3957,6 +3957,23 @@ def verify_project_issue_summaries_on_return(state):
     print("Returning GlitchTip read the identical reordered project issue summaries on the unchanged database.")
 
 
+def verify_project_issue_status_queries(state, *, candidate):
+    fixture = state["project_bulk_status"]
+    records = state["project_issue_summaries"]["changed"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    for selected in ("unresolved", "resolved", "ignored"):
+        endpoint = fixture["root"] + "issues/?" + urlencode({"query": f'is:"{selected}"'})
+        observed = client.document(endpoint, headers=reader)
+        assert observed == [item for item in records if item["status"] == selected]
+        if observed:
+            assert client.document(endpoint + "&limit=1", headers=reader) == observed[:1]
+    if candidate:
+        print("GoodSentry filtered project issues by unresolved, resolved or ignored while preserving the summary order.")
+    else:
+        print("Returning GlitchTip read the identical project issue status groups after replacement.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9544,6 +9561,7 @@ elif phase == "candidate":
     verify_original_project_issue_summaries_in_candidate(state)
     verify_project_bulk_status_in_candidate(state)
     verify_updated_project_issue_summaries_in_candidate(state)
+    verify_project_issue_status_queries(state, candidate=True)
     verify_project_status_selection_in_candidate(state)
     verify_single_issue_status_in_candidate(state)
     verify_issue_named_release_status_in_candidate(state)
@@ -9761,6 +9779,7 @@ elif phase == "return":
     verify_hash_removal_on_return(state)
     verify_project_bulk_status_on_return(state)
     verify_project_issue_summaries_on_return(state)
+    verify_project_issue_status_queries(state, candidate=False)
     verify_project_status_selection_on_return(state)
     verify_single_issue_status_on_return(state)
     verify_issue_named_release_status_on_return(state)
