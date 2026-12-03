@@ -14,6 +14,8 @@ may reference a project and environment in the same organization.
   and Python field names, passes identifiers from another organization,
   and produces an unassociated monitor. The check also covers a default
   confirmation threshold and omitted URL.
+  Both monitors use a one-day interval so the reference's overdue scheduler
+  stays outside the creation replay.
 - [The public-interface fixture](heartbeat-create.py) verifies separate
   authorization, membership, interval, timeout and confirmation checks.
   The configured monitor has no history until a check-in arrives.

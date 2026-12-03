@@ -90,6 +90,13 @@ def read(org, id):
     return client.document(organization_root(org) + f"monitors/{id}/", headers=state["read"])
 
 
+def assert_stored_monitor(org, monitor):
+    current = read(org, monitor["id"])
+    assert current.keys() == monitor.keys(), "Stored monitor fields changed"
+    differences = sorted(field for field in monitor if current[field] != monitor[field])
+    assert not differences, f"Stored monitor differs in {', '.join(differences)}"
+
+
 def create(org, supplied, credential, *, identifier="slug", actor=client):
     return actor.document(organization_root(org, identifier) + "monitors/", 201,
                           method="POST", payload=supplied, headers=credential)
@@ -121,10 +128,12 @@ def assert_denials(org):
 
 def all_creates(data, foreign, session):
     org, project, environment = data["org"], data["project"], data["environment"]
+    # The reference worker may mark a short-interval heartbeat overdue while the full replay runs.
+    creation_interval = 86400
     associated = payload("Associated heartbeat", project=str(project["id"]),
-                         environmentID=environment, interval=60, timeout=20, confirmationThreshold=3)
+                         environmentID=environment, interval=creation_interval, timeout=20, confirmationThreshold=3)
     outside = payload("Unassociated heartbeat", project=str(foreign["project"]["id"]),
-                      environmentID=foreign["environment"], interval=86400)
+                      environmentID=foreign["environment"], interval=creation_interval)
     first = create(org, associated, state["write"], identifier="id")
     python_fields = {"monitorType": "monitor_type", "environmentID": "environment_id",
                      "expectedStatus": "expected_status", "expectedBody": "expected_body"}
@@ -134,7 +143,7 @@ def all_creates(data, foreign, session):
     assert_monitor(second, org, outside)
     assert first["id"] != second["id"] and first["endpointID"] != second["endpointID"]
     for monitor in (first, second):
-        assert read(org, monitor["id"]) == monitor
+        assert_stored_monitor(org, monitor)
     return [first, second]
 
 
@@ -175,7 +184,7 @@ elif phase == "baseline":
 else:
     org = state["own"]["org"]
     for monitor in state["reference"]:
-        assert read(org, monitor["id"]) == monitor
+        assert_stored_monitor(org, monitor)
     if phase == "candidate":
         assert_denials(org)
         state["candidate"] = all_creates(state["own"], state["foreign"], candidate_session(state["account"]))
@@ -184,6 +193,6 @@ else:
         print("GoodSentry created heartbeat monitors in the original organization and retained the older monitors.")
     else:
         for monitor in state["candidate"]:
-            assert read(org, monitor["id"]) == monitor
+            assert_stored_monitor(org, monitor)
             report(org, monitor)
         print("Pinned GlitchTip read newly created heartbeat monitors and accepted their original check-in URLs.")
