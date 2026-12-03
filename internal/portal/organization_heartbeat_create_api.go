@@ -10,10 +10,10 @@ import (
 
 const organizationMonitorCreatePath = "/api/0/organizations/{organization}/monitors/{$}"
 
-const monitorCreateScope = 1 << 1
-const monitorCreateScopeNames = "['project:write']"
+const organizationProjectWriteOnlyScope = 1 << 1
+const organizationProjectWriteScopeNames = "['project:write']"
 
-var monitorCreateScopeByRole = [...]int64{0, monitorCreateScope, monitorCreateScope, monitorCreateScope}
+var organizationProjectWriteScopesByRole = [...]int64{0, organizationProjectWriteOnlyScope, organizationProjectWriteOnlyScope, organizationProjectWriteOnlyScope}
 
 var heartbeatCreateSQL = organizationScopedViewerSQL + `,
 selected_fields AS (
@@ -66,7 +66,7 @@ func (p *portal) organizationHeartbeatCreateAPI(w http.ResponseWriter, r *http.R
 	var document map[string]json.RawMessage
 	var canonicalSlug, endpointID *string
 	err := p.db.QueryRow(r.Context(), heartbeatCreateSQL, session.accountID, session.passwordVersion[:], token,
-		monitorCreateScope, orgID, orgSlug, len(issues) == 0, monitorCreateScopeByRole[:], input.projectID,
+		organizationProjectWriteOnlyScope, orgID, orgSlug, len(issues) == 0, organizationProjectWriteScopesByRole[:], input.projectID,
 		input.environmentID, input.interval, input.timeout, input.expectedStatus, input.confirmationThreshold,
 		input.name, input.url, input.expectedBody).
 		Scan(&created.authenticated, &created.scoped, &created.viewerRole, &created.roleAllowed, &document,
@@ -81,12 +81,12 @@ func (p *portal) organizationHeartbeatCreateAPI(w http.ResponseWriter, r *http.R
 		_ = json.NewEncoder(w).Encode(map[string][]glitchTipValidationIssue{"detail": issues})
 	case !created.scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
-			monitorCreateScopeNames+"; your token grants none of them.")
+			organizationProjectWriteScopeNames+"; your token grants none of them.")
 	case created.viewerRole < 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !created.roleAllowed:
 		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(created.viewerRole,
-			monitorCreateScopeByRole[:], monitorCreateScope, monitorCreateScopeNames))
+			organizationProjectWriteScopesByRole[:], organizationProjectWriteOnlyScope, organizationProjectWriteScopeNames))
 	case document == nil || canonicalSlug == nil || endpointID == nil:
 		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
 	default:
