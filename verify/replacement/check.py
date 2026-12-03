@@ -234,6 +234,75 @@ def verify_hash_removal_on_return(state):
     print("Returning GlitchTip read the retained event, removed mapping and new issue on the original DSN.")
 
 
+def seed_project_bulk_status(state):
+    organization = state["org"]
+    project = json.loads(request(f"/api/0/teams/{organization}/backend/projects/", 201, payload={
+        "name": "Selected Project Issue Status", "slug": "selected-project-issue-status", "platform": "python",
+    }))
+    path = f"/api/0/projects/{organization}/{project['slug']}/"
+    key, = json.loads(request(path + "keys/"))
+    writer = json.loads(request("/api/0/api-tokens/", 201, payload={
+        "label": "Selected project status writer", "scopes": ["event:write"],
+    }))
+    reader = {"Authorization": "Bearer " + state["token"]}
+    dsn = key["dsn"]["public"]
+    records = []
+    for label in ("left", "right", "unselected"):
+        fingerprint = json.dumps(["selected-project-bulk-status-" + label])
+        event = send_legacy_exception({"dsn": dsn}, fingerprint=fingerprint)
+        document = read_project_event_by_path(path, event, reader)
+        issue_path = f"/api/0/organizations/{organization}/issues/{document['groupID']}/"
+        current = json.loads(request(issue_path, headers=reader))
+        assert current["status"] == "unresolved"
+        records.append({"id": project["id"], "issue": document["groupID"], "event": event,
+                        "path": issue_path, "fingerprint": fingerprint})
+    state["project_bulk_status"] = {"root": path, "key": key, "records": records,
+                                    "writer": {"Authorization": "Bearer " + writer["token"]}}
+
+
+def verify_project_bulk_status_in_candidate(state):
+    fixture = state["project_bulk_status"]
+    reader = {"Authorization": "Bearer " + state["token"]}
+    client = session_check.Browser(base)
+    left, right, unselected = fixture["records"]
+    route = fixture["root"] + "issues/?" + urlencode([("id", left["issue"]), ("id", right["issue"])])
+    client.request(route, 403, method="PUT", payload={"status": "ignored"}, headers=reader)
+    for record in fixture["records"]:
+        candidate_status_page(record, "unresolved", 1)
+    unused_filter = client.document(route + "&status=resolved", method="PUT", payload={"status": "ignored"},
+                                    headers=fixture["writer"])
+    assert unused_filter["status"] == "ignored"
+    for record in fixture["records"]:
+        candidate_status_page(record, "unresolved", 1)
+    for status, expected in (("muted", "ignored"), ("resolved", "resolved")):
+        document = client.document(route, method="PUT", payload={"status": status}, headers=fixture["writer"])
+        assert document == {"status": expected, "status_details": None, "merge": None, "assigned_to": None}
+        candidate_status_page(left, expected, 1)
+        candidate_status_page(right, expected, 1)
+    candidate_status_page(unselected, "unresolved", 1)
+    new_id = send_legacy_exception({"dsn": fixture["key"]["dsn"]["public"]}, fingerprint=left["fingerprint"])
+    event = read_project_event_by_path(fixture["root"], new_id, reader)
+    assert event["groupID"] == left["issue"]
+    candidate_status_page(left, "unresolved", 2)
+    candidate_status_page(right, "resolved", 1)
+    fixture["new"] = event
+    print("GoodSentry changed the selected project issues and reopened only the one with a matching new capture.")
+
+
+def verify_project_bulk_status_on_return(state):
+    fixture = state["project_bulk_status"]
+    reader = {"Authorization": "Bearer " + state["token"]}
+    client = session_check.Browser(base)
+    for record, status in zip(fixture["records"], ("unresolved", "resolved", "unresolved"), strict=True):
+        assert client.document(record["path"], headers=reader)["status"] == status
+        assert read_project_event_by_path(fixture["root"], record["event"], reader)["groupID"] == record["issue"]
+    new = fixture["new"]
+    assert read_project_event_by_path(fixture["root"], new["eventID"], reader)["groupID"] == new["groupID"]
+    key, = client.document(fixture["root"] + "keys/", headers=reader)
+    assert key["id"] == fixture["key"]["id"] and key["dsn"]["public"] == fixture["key"]["dsn"]["public"]
+    print("Returning GlitchTip read selected and retained issue statuses and the recurring event on the original DSN.")
+
+
 def issue_grouping_hashes(state, event, exported):
     headers = {"Authorization": "Bearer " + state["token"]}
     route = f"/api/0/organizations/{state['org']}/issues/{event['groupID']}/hashes/"
@@ -9001,6 +9070,7 @@ if phase == "reference":
     state["issue_hash_before"] = issue_grouping_hashes(
         state, state["issue_event_before"], state["issue_event_json_before"])
     seed_hash_removal(state)
+    seed_project_bulk_status(state)
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -9021,6 +9091,7 @@ elif phase == "candidate":
     assert issue_grouping_hashes(state, before, state["issue_event_json_before"]) == state["issue_hash_before"]
     print("GoodSentry matched the pinned issue grouping hashes and their latest events.")
     verify_hash_removal_in_candidate(state)
+    verify_project_bulk_status_in_candidate(state)
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
     verify_candidate_legacy_grouping(state)
@@ -9227,6 +9298,7 @@ elif phase == "return":
         state, state["issue_event_after"], state["issue_event_json_after"]) == state["issue_hash_after"]
     print("Returning GlitchTip matched the GoodSentry issue hashes and their latest events.")
     verify_hash_removal_on_return(state)
+    verify_project_bulk_status_on_return(state)
     assert read_glitchtip_csp(state, "reference") == state["csp_before"]
     assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
     read_browser_reference(state, state["browser_before"], "reference")
