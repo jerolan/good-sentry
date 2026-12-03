@@ -5077,12 +5077,12 @@ def verify_hot_log_list(state, *, candidate):
     if candidate:
         print("GoodSentry filtered stored log records by exact service, environment and host.")
     else:
-        written, _ = state["written_logs"]
-        query = urlencode({"project": selected, "level": "warning",
-                           **{resource: written[resource] for resource in ("service", "environment", "host")}},
-                          doseq=True)
-        rows, _, hits = read_catalog_page_with(browser, root + query, reader)
-        assert rows == [written] and hits == 1
+        for written in (state["written_logs"][0], state["prior_day_log"]):
+            query = urlencode({"project": selected, "level": "warning",
+                               **{resource: written[resource] for resource in ("service", "environment", "host")}},
+                              doseq=True)
+            rows, _, hits = read_catalog_page_with(browser, root + query, reader)
+            assert rows == [written] and hits == 1
         print("Returning GlitchTip returned the same exact resource-filtered log records.")
     if candidate:
         print("GoodSentry listed severity-filtered structured logs and continued their forward pages.")
