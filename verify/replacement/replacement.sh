@@ -31,7 +31,7 @@ cleanup() {
     bash "$reference" stop "$run" || { (( status != 0 )) || status=1; }
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
+  rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
   rmdir -- "$scratch"
   exit "$status"
 }
@@ -50,6 +50,8 @@ docker image inspect "$CANDIDATE_IMAGE" --format 'GoodSentry candidate {{.Id}}'
 (cd "$root/verify/reference/fixture" && GOWORK=off go build -mod=readonly -trimpath -o "$scratch/fixture" .)
 export GOODSENTRY_COMPRESSION_FIXTURE="$scratch/compress"
 (cd "$root" && GOWORK=off go build -mod=readonly -trimpath -o "$GOODSENTRY_COMPRESSION_FIXTURE" ./verify/fixtures/compress)
+export GOODSENTRY_OTLP_LOG_FIXTURE="$scratch/otlp-logs"
+(cd "$root" && GOWORK=off go build -mod=readonly -trimpath -o "$GOODSENTRY_OTLP_LOG_FIXTURE" ./verify/fixtures/otlp-logs)
 db_container="$(compose ps -q postgres)"
 [[ -n "$db_container" ]]
 

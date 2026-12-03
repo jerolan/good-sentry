@@ -76,7 +76,11 @@ func structuredLogTimestamp(input any, now time.Time) (time.Time, bool) {
 	default:
 		return time.Time{}, false
 	}
-	return timestamp.UTC(), !timestamp.Before(now.Add(-structuredLogClockTolerance)) &&
+	return timestamp.UTC(), validStructuredLogTime(timestamp, now)
+}
+
+func validStructuredLogTime(timestamp, now time.Time) bool {
+	return !timestamp.Before(now.Add(-structuredLogClockTolerance)) &&
 		!timestamp.After(now.Add(structuredLogClockTolerance))
 }
 

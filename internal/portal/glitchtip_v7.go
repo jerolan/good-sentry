@@ -105,14 +105,15 @@ func (s *glitchTipV7Store) authenticateProject(ctx context.Context, projectID in
 	if !validEventID(key) {
 		return project{}, pgx.ErrNoRows
 	}
-	item := project{ID: projectID}
+	var item project
 	err := s.db.QueryRow(ctx, `
-		SELECT p.name, NOT o.is_accepting_events, o.event_throttle_rate, p.event_throttle_rate
+		SELECT p.id, p.name, NOT o.is_accepting_events, o.event_throttle_rate, p.event_throttle_rate
 		FROM projects_project p
 		JOIN organizations_ext_organization o ON o.id = p.organization_id
 		JOIN projects_projectkey k ON k.project_id = p.id
-		WHERE p.id = $1 AND k.public_key = $2::text::uuid AND k.is_active AND NOT p.is_deleted AND NOT o.is_deleted`,
-		projectID, key).Scan(&item.Name, &item.OrganizationIngestPaused, &item.OrganizationDropRate, &item.IngestDropRate)
+		WHERE ($1::bigint = 0 OR p.id = $1) AND k.public_key = $2::text::uuid
+			AND k.is_active AND NOT p.is_deleted AND NOT o.is_deleted`,
+		projectID, key).Scan(&item.ID, &item.Name, &item.OrganizationIngestPaused, &item.OrganizationDropRate, &item.IngestDropRate)
 	return item, err
 }
 

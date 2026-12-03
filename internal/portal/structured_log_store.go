@@ -57,6 +57,12 @@ SELECT count(*) FROM inserted
 `
 
 func (s *glitchTipV7Store) saveStructuredLogEnvelope(ctx context.Context, projectID int64, items []json.RawMessage) (bool, error) {
+	return s.saveStructuredLogs(ctx, projectID, func(policy EventScrubPolicy, now time.Time) []structuredLogInsert {
+		return policy.structuredEnvelopeLogs(items, now)
+	})
+}
+
+func (s *glitchTipV7Store) saveStructuredLogs(ctx context.Context, projectID int64, normalize func(EventScrubPolicy, time.Time) []structuredLogInsert) (bool, error) {
 	var saved bool
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var projectScrub json.RawMessage
@@ -76,7 +82,7 @@ func (s *glitchTipV7Store) saveStructuredLogEnvelope(ctx context.Context, projec
 				return errors.New("invalid project log scrubbing policy")
 			}
 		}
-		logs := policy.structuredEnvelopeLogs(items, time.Now())
+		logs := normalize(policy, time.Now())
 		if len(logs) == 0 {
 			return nil
 		}

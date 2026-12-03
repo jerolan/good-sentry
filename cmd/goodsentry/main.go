@@ -116,6 +116,10 @@ func run(ctx context.Context, args []string) error {
 		}
 		loginTransport.ProxyCIDRs = append(loginTransport.ProxyCIDRs, prefix)
 	}
+	otlpLogs := portal.OTLPLogConfig{
+		Disabled: !glitchTipEnvBool("GLITCHTIP_ENABLE_LOGS", true),
+		Frozen:   glitchTipEnvBool("MAINTENANCE_EVENT_FREEZE", false),
+	}
 	scrubPolicy, err := portal.ParseEventScrubPolicy(os.Getenv("GLITCHTIP_PII_SCRUB_DEFAULT"))
 	if err != nil {
 		return errors.New("GLITCHTIP_PII_SCRUB_DEFAULT must contain a valid JSON scrubbing policy")
@@ -158,7 +162,7 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("SMTP email confirmation requires GOODSENTRY_GLITCHTIP_SECRET_KEY")
 		}
 	}
-	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts)
+	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,
@@ -208,5 +212,18 @@ func ensureSharedLogPartitions(ctx context.Context, db *pgxpool.Pool) {
 	}
 	if days+weeks != 0 {
 		log.Printf("Created GlitchTip log partitions: %d daily and %d weekly", days, weeks)
+	}
+}
+
+func glitchTipEnvBool(name string, fallback bool) bool {
+	value, found := os.LookupEnv(name)
+	if !found {
+		return fallback
+	}
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "true", "on", "ok", "y", "yes", "1":
+		return true
+	default:
+		return false
 	}
 }

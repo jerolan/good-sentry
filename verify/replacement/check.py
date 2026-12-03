@@ -3,6 +3,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from hashlib import md5, sha256
+import gzip
 import html
 from http.cookiejar import CookieJar
 from math import log10
@@ -4747,6 +4748,83 @@ def check_log_policy(state, label):
     fixture["rows"].append(row)
 
 
+def check_otlp_sdk_logs(state, label):
+    project = state["log_policy"]
+    dsn = urlsplit(project["dsn"])
+    assert dsn.hostname == "127.0.0.1" and dsn.port == urlsplit(base).port
+    fixture = json.loads(subprocess.check_output([os.environ["GOODSENTRY_OTLP_LOG_FIXTURE"], label]))
+    headers = {"Authorization": f"Bearer {dsn.username}", "Content-Type": "application/x-protobuf"}
+    wire = base64.b64decode(fixture["wire"], validate=True)
+    if label == "reference":
+        wire = gzip.compress(wire)
+        headers["Content-Encoding"] = "gzip"
+    browser = session_check.Browser(base)
+    browser.request("/v1/logs", 401, method="POST", headers={"Content-Type": "application/x-protobuf"})
+    revoked_key = urlsplit(state["key_revoked_reference"]).username
+    browser.request("/v1/logs", 401, method="POST",
+                    headers={"Authorization": f"Bearer {revoked_key}", "Content-Type": "application/x-protobuf"})
+    for paused in state["hard_pause"]:
+        paused_key = urlsplit(paused["dsn"]).username
+        pause_request = Request(base + "/v1/logs", data=wire,
+                                headers={**headers, "Authorization": f"Bearer {paused_key}"}, method="POST")
+        try:
+            with browser.opener.open(pause_request, timeout=6):
+                raise AssertionError("OTLP logs bypassed a paused organization or project")
+        except HTTPError as response:
+            assert response.code == 429 and int(response.headers["Retry-After"]) > 0
+    wire_request = Request(base + "/v1/logs", data=wire, headers=headers, method="POST")
+    with browser.opener.open(wire_request, timeout=6) as reply:
+        assert reply.status == 200 and reply.headers["Content-Type"] == "application/x-protobuf"
+        assert reply.read() == b""
+
+    reader = release_bearer(state["token"])
+    root = f"/api/0/organizations/{state['org']}/logs/"
+    query = urlencode({"project": project["project"], "service": fixture["service"]})
+    for attempt in range(45):
+        rows = browser.document(root + "?" + query, headers=reader)
+        if len(rows) == 2:
+            break
+        if attempt == 44:
+            raise AssertionError("Two accepted protobuf log records did not become visible")
+        time.sleep(1)
+    warn, info = rows
+    assert warn["body"] == f"OTLP {label} fixture [Log hidden]"
+    assert warn["severityNumber"] == 13 and warn["traceID"].replace("-", "") == fixture["trace"]
+    assert warn["spanID"] == fixture["span"]
+    assert warn["data"] == {"fixture.override": "record", "log_private_marker": "[Log hidden]", "pool.size": 7}
+    assert info["body"] == f"OTLP {label} companion" and info["severityNumber"] == 9
+    assert info["traceID"] is None and info["spanID"] is None
+    assert info["data"] == {"fixture.override": "resource"}
+    for row, level, millis in ((warn, "warn", fixture["millis"]), (info, "info", fixture["millis"] - 1000)):
+        assert row["level"] == level and row["projectId"] == project["project"]
+        assert (row["service"], row["environment"], row["host"]) == (fixture["service"], "otlp-local", "otlp-linux")
+        assert int(row["id"].replace("-", "")[:12], 16) == millis
+        assert browser.document(root + row["id"] + "/", headers=reader) == row
+    project["rows"].extend(rows)
+    state.setdefault("otlp_sdk_rows", {})[label] = rows
+    if label == "reference":
+        print("Pinned GlitchTip accepted compressed OTLP protobuf logs and applied the target project scrub policy.")
+    else:
+        print("GoodSentry accepted protobuf OTLP logs and applied the same project scrub policy.")
+
+
+def verify_otlp_sdk_logs_on_return(state):
+    root = f"/api/0/organizations/{state['org']}/logs/"
+    reader = release_bearer(state["token"])
+    browser = session_check.Browser(base)
+    for rows in state["otlp_sdk_rows"].values():
+        for row in rows:
+            assert browser.document(root + row["id"] + "/", headers=reader) == row
+            params = {"project": row["projectId"], "level": row["level"], "service": row["service"],
+                      "environment": row["environment"]}
+            stats = browser.document(root + "stats/?" + urlencode(params), headers=reader)
+            assert stats["series"] == [{"name": row["level"], "data": [1]}]
+            hour = datetime.fromisoformat(row["timestamp"]).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+            interval, = stats["intervals"]
+            assert datetime.fromisoformat(interval) == hour
+    print("Returning GlitchTip read original and candidate protobuf OTLP logs and hourly counts.")
+
+
 def verify_log_policy_on_return(state):
     fixture = state["log_policy"]
     root = f"/api/0/organizations/{state['org']}/logs/"
@@ -5161,7 +5239,8 @@ def read_organization_log_resources(state, *, organization=None, kind=None):
 
 
 def seed_organization_log_resource_rows(state):
-    expected = {(kind, row[kind]) for row in state["hot_log_detail"]["list"]
+    rows = state["hot_log_detail"]["list"] + state["otlp_sdk_rows"]["reference"]
+    expected = {(kind, row[kind]) for row in rows
                 for kind in ("service", "environment", "host") if row[kind]}
     for attempt in range(45):
         rows = read_organization_log_resources(state)
@@ -5174,12 +5253,20 @@ def seed_organization_log_resource_rows(state):
 
 
 def verify_organization_log_resources(state, *, candidate):
-    rows = state["hot_log_detail"]["list"] + state["written_logs"]
-    expected_keys = {(kind, row[kind]) for row in rows
-                     for kind in ("service", "environment", "host") if row[kind]}
+    otlp = state["otlp_sdk_rows"]
+    rows = state["hot_log_detail"]["list"] + state["written_logs"] + otlp["reference"] + otlp["candidate"]
+    kinds = ("service", "environment", "host")
+    expected_keys = {(kind, row[kind]) for row in rows for kind in kinds if row[kind]}
     actual = read_organization_log_resources(state)
-    assert {(kind, name) for kind, name, _ in actual} == expected_keys
-    assert set(map(tuple, state["original_log_resources"])).issubset(map(tuple, actual))
+    seen_by_key = {(kind, name): seen for kind, name, seen in actual}
+    assert set(seen_by_key) == expected_keys
+    updated = {(kind, row[kind]) for row in otlp["candidate"] for kind in kinds if row[kind]}
+    for kind, name, original in state["original_log_resources"]:
+        observed = seen_by_key[(kind, name)]
+        if (kind, name) in updated:
+            assert datetime.fromisoformat(observed) >= datetime.fromisoformat(original)
+        else:
+            assert observed == original
     for kind in ("service", "environment", "host"):
         wanted = [row for row in actual if row[0] == kind]
         assert read_organization_log_resources(state, kind=kind) == wanted
@@ -10853,6 +10940,7 @@ if phase == "reference":
     seed_organization_issue_list(state)
     seed_hot_log_detail(state)
     configure_reference_log_policy(state)
+    check_otlp_sdk_logs(state, "reference")
     seed_organization_log_resource_rows(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
@@ -10921,6 +11009,7 @@ elif phase == "candidate":
     verify_candidate_log_envelope(state)
     verify_candidate_prior_day_log(state)
     check_log_policy(state, "candidate")
+    check_otlp_sdk_logs(state, "candidate")
     verify_organization_log_stats(state, candidate=True)
     verify_organization_log_resources(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
@@ -11183,6 +11272,7 @@ elif phase == "return":
     verify_log_envelope_on_return(state)
     verify_prior_day_log_on_return(state)
     verify_log_policy_on_return(state)
+    verify_otlp_sdk_logs_on_return(state)
     verify_organization_log_stats(state, candidate=False)
     verify_organization_log_resources(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)

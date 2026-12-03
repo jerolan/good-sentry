@@ -100,18 +100,20 @@ type portal struct {
 	allowSignup      bool
 	allowOrgCreate   bool
 	ingestLimits     IngestLimits
+	otlpLogs         OTLPLogConfig
 	publicURL        url.URL
 	operator         [32]byte
 	password         [32]byte
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig) http.Handler {
 	p := &portal{
 		db:             db,
 		sessions:       newSessionRegistry(),
 		loginTransport: loginTransport,
 		ingestLimits:   ingestLimits,
+		otlpLogs:       otlpLogs,
 		publicURL:      publicURL,
 		operator:       sha256.Sum256([]byte(user)),
 		password:       sha256.Sum256([]byte(password)),
@@ -124,6 +126,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
 		p.eventStore = shared
 		p.sharedAccounts = shared
+		mux.HandleFunc("POST /v1/logs", p.ingestOTLPLogs)
+		mux.HandleFunc("POST /v1/logs/{$}", p.ingestOTLPLogs)
 		mux.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)
 		mux.Handle("POST "+totpSignInPath, crossOrigin.Handler(http.HandlerFunc(p.submitTOTPSignIn)))
 		mux.HandleFunc("GET "+accountWebAuthnSignInPath, p.beginSecurityKeyChallenge)
