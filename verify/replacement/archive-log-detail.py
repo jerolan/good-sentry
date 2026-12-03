@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 import sys
+from urllib.parse import urlencode
+from urllib.request import Request
 from uuid import UUID
 
 from session_check import Browser
@@ -60,6 +62,14 @@ if __name__ == "__main__":
         route = f"/api/0/organizations/{context['organization']['slug']}/logs/{identifier}/"
         reader = context["scopes"]["event:read"]
         document = browser.document(route, headers=reader)
+        params = urlencode({
+            "start": "now-30d", "query": "Replacement archived detail",
+            "level": "warn", "project": context["project"]["id"], "service": "replacement archive",
+        })
+        listed = route.rsplit("/", 2)[0] + "/?" + params
+        with browser.opener.open(Request(base + listed, headers=reader), timeout=10) as response:
+            assert json.load(response) == [document]
+            assert response.headers["X-Hits"] == "1"
         browser.request(route, 401)
         browser.request(route, 403, headers=context["scopes"]["project:read"])
         browser.request(route, 404, headers=context["outsider"])
@@ -74,5 +84,6 @@ if __name__ == "__main__":
             assert document == json.loads(expected.read_text())
         if phase == "candidate":
             print("GoodSentry read pinned Parquet log detail from the same archive volume.")
+            print("GoodSentry listed the filtered archive record from the same volume.")
         elif phase == "return":
             print("Returning GlitchTip read the same archived log detail.")

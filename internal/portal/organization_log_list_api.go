@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -40,7 +41,7 @@ matched AS NOT MATERIALIZED (
 	LIMIT $11
 )
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM scope),
+	COALESCE((SELECT id FROM scope), 0),
 	CASE WHEN $10::uuid IS NULL THEN (SELECT count(*) FROM (SELECT id FROM matched LIMIT $12) counted) ELSE 0 END,
 	` + organizationLogFieldsSQL + `
 FROM (SELECT 1) AS selected
@@ -143,13 +144,15 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	service := organizationLogScalarSelector(params["service"])
 	environment := organizationLogScalarSelector(params["environment"])
 	host := organizationLogScalarSelector(params["host"])
-	pattern := organizationLogScalarSelector(params["query"])
-	if pattern != "" {
-		pattern = "%" + organizationLogBodyEscaper.Replace(pattern) + "%"
+	body := organizationLogScalarSelector(params["query"])
+	pattern := ""
+	if body != "" {
+		pattern = "%" + organizationLogBodyEscaper.Replace(body) + "%"
 	}
+	levels := structuredLogLevelSelection(params["level"])
 	rows, err := p.db.Query(r.Context(), organizationLogListSQL, session.accountID, session.passwordVersion[:], token,
 		glitchTipEventScopes, orgID, orgSlug, organizationLogTimeBound(start),
-		organizationLogTimeBound(end), projectIDs, position, int64(limit)+1, catalogMaxHits, valid, structuredLogLevelSelection(params["level"]),
+		organizationLogTimeBound(end), projectIDs, position, int64(limit)+1, catalogMaxHits, valid, levels,
 		service, environment, host, trace, pattern, organizationLogTimeBound(hotStart))
 	if err != nil {
 		readError(w, r, "list organization logs", err)
@@ -157,12 +160,13 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	}
 	defer rows.Close()
 
-	var authenticated, allowed, organizationVisible bool
+	var authenticated, allowed bool
+	var organizationID int64
 	var hits int
 	items := []organizationLogDocument{}
 	for rows.Next() {
 		var row organizationLogRow
-		if err := rows.Scan(append([]any{&authenticated, &allowed, &organizationVisible, &hits}, row.destinations()...)...); err != nil {
+		if err := rows.Scan(append([]any{&authenticated, &allowed, &organizationID, &hits}, row.destinations()...)...); err != nil {
 			readError(w, r, "scan organization logs", err)
 			return
 		}
@@ -185,11 +189,40 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
 		writeGlitchTipAPIError(w, http.StatusForbidden, "Forbidden")
-	case !organizationVisible:
+	case organizationID == 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case !valid:
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, trace ID, dates, cursor or limit.")
 	default:
+		coldEnd := end
+		if hotStart.Before(coldEnd) {
+			coldEnd = hotStart
+		}
+		hitLimit := 0
+		if !position.Valid {
+			hitLimit = catalogMaxHits - hits
+		}
+		pageLimit := limit + 1 - len(items)
+		if !start.Before(coldEnd) {
+			pageLimit = 0
+		}
+		archived, coldHits, err := p.logArchive.list(r.Context(), archivedLogListQuery{
+			organizationID: organizationID, start: start, end: end, pageEnd: coldEnd, position: position,
+			projectIDs: projectIDs, levels: levels, service: service, environment: environment, host: host,
+			trace: trace, body: body, pageLimit: pageLimit, hitLimit: hitLimit,
+		})
+		if errors.Is(err, errLogArchiveBusy) {
+			if pageLimit > 0 {
+				writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Log archive is busy")
+				return
+			}
+		} else if err != nil {
+			readError(w, r, "list archived organization logs", err)
+			return
+		}
+		items = append(items, archived...)
+		hits += coldHits
+
 		var next *catalogCursor[string]
 		if len(items) > limit {
 			last := items[limit-1].ID.String()

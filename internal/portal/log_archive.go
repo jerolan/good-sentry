@@ -54,123 +54,142 @@ func (c *archiveZstd) Decode(dst, src []byte) ([]byte, error) {
 	return c.decoder.DecodeAll(src, dst[:0])
 }
 
-func (archive *logArchive) detail(ctx context.Context, organizationID int64, id pgtype.UUID) (organizationLogRow, error) {
-	if archive == nil || !id.Valid {
-		return organizationLogRow{}, nil
-	}
+type archiveReader struct {
+	ctx   context.Context
+	root  *os.Root
+	codec *archiveZstd
+}
 
+func (archive *logArchive) read(ctx context.Context, visit func(archiveReader) error) error {
 	select {
 	case archive.slots <- struct{}{}:
 		defer func() { <-archive.slots }()
 	default:
-		return organizationLogRow{}, errLogArchiveBusy
+		return errLogArchiveBusy
 	}
-
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	root, err := os.OpenRoot(archive.root)
 	if err != nil {
-		return organizationLogRow{}, err
+		return err
 	}
 	defer root.Close()
-
 	decoder, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxArchivePageBytes))
 	if err != nil {
-		return organizationLogRow{}, err
+		return err
 	}
 	defer decoder.Close()
-	codec := &archiveZstd{decoder: decoder}
+	return visit(archiveReader{ctx: ctx, root: root, codec: &archiveZstd{decoder: decoder}})
+}
 
-	millis := int64(binary.BigEndian.Uint64(id.Bytes[:8]) >> 16)
-	day := time.UnixMilli(millis).UTC().Format("20060102")
-	directory := filepath.Join("cold_storage", "logs_logevent", "org_"+strconv.FormatInt(organizationID, 10), day)
-
-	// The completed daily file supersedes any earlier chunks for that day.
-	row, err := readArchivedLog(ctx, root, directory+".parquet", organizationID, id, codec)
-	if !errors.Is(err, os.ErrNotExist) {
-		return row, err
-	}
-	chunks, err := root.Open(directory)
-	if errors.Is(err, os.ErrNotExist) {
+func (archive *logArchive) detail(ctx context.Context, organizationID int64, id pgtype.UUID) (organizationLogRow, error) {
+	if archive == nil || !id.Valid {
 		return organizationLogRow{}, nil
 	}
+	millis := int64(binary.BigEndian.Uint64(id.Bytes[:8]) >> 16)
+	day := time.UnixMilli(millis).UTC().Format("20060102")
+	directory := filepath.Join(archiveOrganizationPath(organizationID), day)
+	canonicalID := id.String()
+	var result organizationLogRow
+	err := archive.read(ctx, func(reader archiveReader) error {
+		return reader.day(directory, func(stored archivedParquetLog) (bool, error) {
+			if stored.OrganizationID != organizationID || stored.ID != canonicalID {
+				return false, nil
+			}
+			var err error
+			result, err = stored.logRow(id)
+			return true, err
+		})
+	})
+	return result, err
+}
+
+func (reader archiveReader) day(directory string, visit func(archivedParquetLog) (bool, error)) error {
+	// The completed daily file supersedes any earlier chunks for that day.
+	_, err := reader.file(directory+".parquet", visit)
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	chunks, err := reader.root.Open(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return organizationLogRow{}, err
+		return err
 	}
 	defer chunks.Close()
 	for {
-		if err := ctx.Err(); err != nil {
-			return organizationLogRow{}, err
+		if err := reader.ctx.Err(); err != nil {
+			return err
 		}
 		entries, listErr := chunks.ReadDir(32)
 		for _, entry := range entries {
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".parquet") {
 				continue
 			}
-			row, err := readArchivedLog(ctx, root, filepath.Join(directory, entry.Name()), organizationID, id, codec)
+			done, err := reader.file(filepath.Join(directory, entry.Name()), visit)
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			if err != nil || row.ID.Valid {
-				return row, err
+			if err != nil || done {
+				return err
 			}
 		}
 		if errors.Is(listErr, io.EOF) {
-			return organizationLogRow{}, nil
+			return nil
 		}
 		if listErr != nil {
-			return organizationLogRow{}, listErr
+			return listErr
 		}
 	}
 }
 
-func readArchivedLog(ctx context.Context, root *os.Root, path string, organizationID int64, id pgtype.UUID, codec *archiveZstd) (organizationLogRow, error) {
-	if err := ctx.Err(); err != nil {
-		return organizationLogRow{}, err
+func (reader archiveReader) file(path string, visit func(archivedParquetLog) (bool, error)) (bool, error) {
+	if err := reader.ctx.Err(); err != nil {
+		return false, err
 	}
-	input, err := root.Open(path)
+	input, err := reader.root.Open(path)
 	if err != nil {
-		return organizationLogRow{}, err
+		return false, err
 	}
 	defer input.Close()
 	info, err := input.Stat()
 	if err != nil {
-		return organizationLogRow{}, err
+		return false, err
 	}
 	if !info.Mode().IsRegular() {
-		return organizationLogRow{}, errors.New("log archive entry is not a regular file")
+		return false, errors.New("log archive entry is not a regular file")
 	}
-	file, err := parquet.OpenFile(input, info.Size(), parquet.SkipBloomFilters(true), parquet.SkipPageIndex(true), parquet.FileCompressionCodecs(codec))
+	file, err := parquet.OpenFile(input, info.Size(), parquet.SkipBloomFilters(true), parquet.SkipPageIndex(true), parquet.FileCompressionCodecs(reader.codec))
 	if err != nil {
-		return organizationLogRow{}, err
+		return false, err
 	}
 	for _, field := range archivedLogSchema.Fields() {
 		if _, ok := file.Schema().Lookup(field.Name()); !ok {
-			return organizationLogRow{}, fmt.Errorf("archive column %q is missing", field.Name())
+			return false, fmt.Errorf("archive column %q is missing", field.Name())
 		}
 	}
 	if _, err := parquet.Convert(archivedLogSchema, file.Schema()); err != nil {
-		return organizationLogRow{}, err
+		return false, err
 	}
-	reader := parquet.NewGenericReader[archivedParquetLog](file, archivedLogSchema)
-	defer reader.Close()
+	rowsReader := parquet.NewGenericReader[archivedParquetLog](file, archivedLogSchema)
+	defer rowsReader.Close()
 	var rows [32]archivedParquetLog
-	canonicalID := id.String()
 	for {
-		if err := ctx.Err(); err != nil {
-			return organizationLogRow{}, err
+		if err := reader.ctx.Err(); err != nil {
+			return false, err
 		}
-		n, err := reader.Read(rows[:])
+		n, err := rowsReader.Read(rows[:])
 		for _, stored := range rows[:n] {
-			if stored.OrganizationID == organizationID && stored.ID == canonicalID {
-				return stored.logRow(id)
+			if done, err := visit(stored); done || err != nil {
+				return done, err
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			return organizationLogRow{}, nil
+			return false, nil
 		}
 		if err != nil {
-			return organizationLogRow{}, err
+			return false, err
 		}
 	}
 }
