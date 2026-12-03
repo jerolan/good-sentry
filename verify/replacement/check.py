@@ -2,7 +2,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from hashlib import sha256
+from hashlib import md5, sha256
 import html
 from http.cookiejar import CookieJar
 from math import log10
@@ -4868,10 +4868,36 @@ def verify_organization_log_stats(state, *, candidate):
     )
     for filters, rows in level_cases:
         assert client.document(root + "?" + urlencode(filters, doseq=True), headers=reader) == expected(rows)
+    def bucket(value):
+        return md5(value.encode(), usedforsecurity=False).digest()[0] if value else 0
+
+    before = state["hot_log_detail"]["document"]
+    after = state["written_logs"][0]
+    resource_cases = (
+        ([before["service"], before["service"]], [before["environment"]], None),
+        ([before["service"], after["service"]], [], "warn"),
+        ([], [before["environment"], after["environment"]], None),
+        ([after["service"]], [before["environment"]], None),
+    )
+    for services, environments, level in resource_cases:
+        service_buckets = {bucket(name) for name in services}
+        environment_buckets = {bucket(name) for name in environments}
+        query = {"project": first_project}
+        if services:
+            query["service"] = services
+        if environments:
+            query["environment"] = environments
+        if level:
+            query["level"] = level
+        selected = [row for row in current
+                    if (not service_buckets or bucket(row["service"]) in service_buckets)
+                    and (not environment_buckets or bucket(row["environment"]) in environment_buckets)
+                    and (level is None or row["level"] == level)]
+        assert client.document(root + "?" + urlencode(query, doseq=True), headers=reader) == expected(selected)
     if candidate:
-        print("GoodSentry returned scoped hourly statistics and selected severity series for stored logs.")
+        print("GoodSentry returned hourly log statistics with service and environment filters.")
     else:
-        print("Returning GlitchTip returned the same severity-filtered hourly statistics.")
+        print("Returning GlitchTip returned the same resource-filtered hourly log statistics.")
 
 
 def verify_prior_day_log_on_return(state):

@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"crypto/md5"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -18,6 +19,8 @@ counts AS (
 	WHERE $10::boolean AND stats.date >= $7::timestamptz AND stats.date < $8::timestamptz
 		AND ($9::bigint[] IS NULL OR stats.project_id = ANY($9))
 		AND ($11::smallint[] IS NULL OR stats.level = ANY($11))
+		AND ($12::smallint[] IS NULL OR stats.service_bucket = ANY($12))
+		AND ($13::smallint[] IS NULL OR stats.environment_bucket = ANY($13))
 	GROUP BY hour, stats.level
 )
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -49,7 +52,9 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 	projects, valid := parseProjectIssueIDs(parameters["project"])
 	valid = valid && err == nil
 	for key := range parameters {
-		if key != "project" && key != "level" {
+		switch key {
+		case "project", "level", "service", "environment":
+		default:
 			valid = false
 		}
 	}
@@ -64,7 +69,8 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	now := time.Now().UTC()
 	rows, err := p.db.Query(r.Context(), organizationLogStatsSQL, session.accountID, session.passwordVersion[:], token,
-		glitchTipEventScopes, orgID, orgSlug, now.Add(-organizationLogLookback), now, projects, valid, levels)
+		glitchTipEventScopes, orgID, orgSlug, now.Add(-organizationLogLookback), now, projects, valid, levels, organizationLogStatsBuckets(parameters["service"]),
+		organizationLogStatsBuckets(parameters["environment"]))
 	if err != nil {
 		readError(w, r, "read organization log statistics", err)
 		return
@@ -111,7 +117,7 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 	case !organizationVisible:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, services or environments.")
 	default:
 		document := organizationLogStatsDocument{
 			Intervals: make([]string, len(hours)),
@@ -132,4 +138,17 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 		}
 		_ = json.NewEncoder(w).Encode(document)
 	}
+}
+
+func organizationLogStatsBuckets(values []string) []int16 {
+	var buckets []int16
+	for _, value := range values {
+		var bucket int16
+		if value != "" {
+			// GlitchTip stores the first MD5 byte of a nonempty resource name.
+			bucket = int16(md5.Sum([]byte(value))[0])
+		}
+		buckets = append(buckets, bucket)
+	}
+	return buckets
 }
