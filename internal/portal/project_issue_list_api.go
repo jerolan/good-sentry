@@ -23,6 +23,8 @@ organization_visible AS (
 	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
 	WHERE ($15::bigint[] IS NULL OR issue.id = ANY($15::bigint[]))
 		AND ($13::smallint IS NULL OR observed.status = $13)
+		AND ($16::text = '' OR observed.fts_document @@ plainto_tsquery('english', $16)
+			OR (strpos($16, '*') > 0 AND issue.title ILIKE '%' || replace($16, '*', '%') || '%'))
 		AND (COALESCE(cardinality($14::text[]), 0) = 0 OR EXISTS (
 			SELECT 1
 			FROM issue_events_issuetag tag
@@ -80,20 +82,36 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `, order, seek, catalogMaxHits, column)
 }
 
-func projectIssueStatusQuery(raw string) (*issueStatus, bool) {
-	query := strings.TrimSpace(raw)
-	if query == "" {
-		return nil, true
+func parseProjectIssueQuery(raw string) (status *issueStatus, text string, valid bool) {
+	if _, valid := catalogText(raw); !valid {
+		return nil, "", false
 	}
-	value, present := strings.CutPrefix(query, "is:")
-	if !present {
-		return nil, false
+	terms := strings.Fields(raw)
+	if len(terms) == 0 {
+		return nil, "", true
 	}
-	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
-		value = value[1 : len(value)-1]
+	if value, present := strings.CutPrefix(terms[0], "is:"); present {
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+			value = value[1 : len(value)-1]
+		}
+		selected, known := parseIssueStatus(value)
+		if !known {
+			return nil, "", false
+		}
+		status = &selected
+		terms = terms[1:]
 	}
-	status, valid := parseIssueStatus(value)
-	return &status, valid
+	if len(terms) == 0 {
+		return status, "", true
+	}
+	text = strings.Join(terms, " ")
+	if strings.ContainsRune(terms[0], ':') || strings.ContainsAny(text, "\"'\\") {
+		return nil, "", false
+	}
+	if _, directID := parseUUIDCatalogPosition(text); directID {
+		return nil, "", false
+	}
+	return status, text, true
 }
 
 func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
@@ -108,8 +126,8 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	limit, cursor, valid := catalogQuery(parameters)
 	ids, validIDs := parseProjectIssueIDs(parameters["id"])
 	valid = valid && validIDs && parameterErr == nil
-	status, statusValid := projectIssueStatusQuery(parameters.Get("query"))
-	valid = valid && statusValid
+	status, searchText, validQuery := parseProjectIssueQuery(parameters.Get("query"))
+	valid = valid && validQuery
 	environments := parameters["environment"]
 	for _, environment := range environments {
 		_, validEnvironment := catalogText(environment)
@@ -136,7 +154,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), projectIssueListSQL(column, descending, cursor.Reverse),
 		session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug,
-		r.PathValue("project"), position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, status, environments, ids,
+		r.PathValue("project"), position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, status, environments, ids, searchText,
 	).Scan(&authenticated, &scoped, &visible, &hits, &items)
 	switch {
 	case err != nil:
@@ -146,7 +164,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, occurrence sort, status, or environment filter.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, occurrence sort, text or status query, or environment filter.")
 		return
 	case !scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)

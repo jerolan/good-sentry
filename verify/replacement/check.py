@@ -4038,6 +4038,33 @@ def verify_project_issue_id_filter(state, *, candidate):
         print("Returning GlitchTip read the same selected project issue IDs and status subset.")
 
 
+def verify_project_issue_text_queries(state, *, candidate):
+    fixture = state["environment_filter"]
+    new = state["search_occurrence"]["issue_id"]
+    old = fixture["different"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    endpoint = f"/api/0/projects/{state['org']}/{fixture['slug']}/issues/"
+    cases = (
+        ("is:ignored distinct synthetic", "filter-production", {old: 1}),
+        ("is:ignored distin*", "filter-production", {old: 1}),
+        ("distin", None, {}),
+        ("blackcurrant checksum", "search-only", {new: 1}),
+        ("blackc*", None, {new: 1}),
+        ("is:resolved blackcurrant", None, {}),
+    )
+    for words, environment, expected in cases:
+        parameters = {"query": words}
+        if environment:
+            parameters["environment"] = environment
+        records = client.document(endpoint + "?" + urlencode(parameters), headers=reader)
+        assert {item["id"]: int(item["count"]) for item in records} == expected
+    if candidate:
+        print("GoodSentry matched project REST issue text and wildcard searches within state and environment filters.")
+    else:
+        print("Returning GlitchTip found the identical old and new issues through project REST text search.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9640,6 +9667,7 @@ elif phase == "candidate":
     verify_candidate_status_filters_before_event(state)
     verify_issue_order(state, candidate=True)
     verify_candidate_issue_search(state)
+    verify_project_issue_text_queries(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -9875,6 +9903,7 @@ elif phase == "return":
     verify_project_issue_environment_rest(state, candidate=False)
     verify_issue_order(state, recurred=True)
     verify_issue_search_on_return(state)
+    verify_project_issue_text_queries(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
