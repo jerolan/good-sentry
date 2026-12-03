@@ -3,6 +3,7 @@ package portal
 import (
 	"net/http"
 	"net/url"
+	"time"
 )
 
 const organizationIssueListPath = "/api/0/organizations/{organization}/issues/{$}"
@@ -22,11 +23,14 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 	rawQuery := parameters.Get("query")
 	query, eventID, validQuery := parseIssueListSearch(rawQuery)
 	shortProject, shortNumber := parseIssueListShortLookup(parameters.Get("shortIdLookup"), rawQuery)
-	valid = valid && validProjects && validQuery && validIssueEnvironmentFilters(environments) && err == nil &&
+	now := time.Now()
+	start, validStart := parseIssueDateBound(parameters, "start", now)
+	end, validEnd := parseIssueDateBound(parameters, "end", now)
+	valid = valid && validProjects && validQuery && validStart && validEnd && validIssueEnvironmentFilters(environments) && err == nil &&
 		(!parameters.Has("sort") || parameters.Get("sort") == "-last_seen")
 	for key := range parameters {
 		switch key {
-		case "limit", "cursor", "sort", "project", "environment", "query", "shortIdLookup":
+		case "limit", "cursor", "sort", "project", "environment", "query", "shortIdLookup", "start", "end":
 		default:
 			valid = false
 		}
@@ -40,6 +44,8 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 		eventID:      eventID,
 		shortProject: shortProject,
 		shortNumber:  shortNumber,
+		start:        start,
+		end:          end,
 		column:       "last_seen",
 		descending:   true,
 		valid:        valid,

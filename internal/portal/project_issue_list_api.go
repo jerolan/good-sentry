@@ -235,9 +235,9 @@ func parseIssueListSearch(raw string) (issueListQuery, pgtype.UUID, bool) {
 	return query, pgtype.UUID{}, valid
 }
 
-var projectIssueLookbackPattern = regexp.MustCompile(`^now *- *([0-9]+) *([mhd]) *$`)
+var issueLookbackPattern = regexp.MustCompile(`^now *- *([0-9]+) *([mhd]) *$`)
 
-func parseProjectIssueDateBound(parameters url.Values, name string, now time.Time) (*time.Time, bool) {
+func parseIssueDateBound(parameters url.Values, name string, now time.Time) (*time.Time, bool) {
 	if !parameters.Has(name) {
 		return nil, true
 	}
@@ -245,7 +245,7 @@ func parseProjectIssueDateBound(parameters url.Values, name string, now time.Tim
 	if value == "now" {
 		return &now, true
 	}
-	if parts := projectIssueLookbackPattern.FindStringSubmatch(value); parts != nil {
+	if parts := issueLookbackPattern.FindStringSubmatch(value); parts != nil {
 		unit := time.Minute
 		switch parts[2] {
 		case "h":
@@ -294,8 +294,8 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	parameters, parameterErr := url.ParseQuery(r.URL.RawQuery)
 	ids, validIDs := parseProjectIssueIDs(parameters["id"])
 	now := time.Now()
-	start, validStart := parseProjectIssueDateBound(parameters, "start", now)
-	end, validEnd := parseProjectIssueDateBound(parameters, "end", now)
+	start, validStart := parseIssueDateBound(parameters, "start", now)
+	end, validEnd := parseIssueDateBound(parameters, "end", now)
 	valid := validIDs && validStart && validEnd && parameterErr == nil
 	query := parameters.Get("query")
 	projectSlug := r.PathValue("project")
@@ -406,7 +406,7 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 	case !input.valid:
 		message := "Provide valid issue IDs, cursor, limit, first-seen bounds, time, count or priority sort, text, status, severity or tag query, or environment filter."
 		if input.project == nil {
-			message = "Provide valid project IDs, environments, search query, cursor, limit or latest-first sort."
+			message = "Provide valid project IDs, environments, search query, first-seen bounds, cursor, limit or latest-first sort."
 		}
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, message)
 		return

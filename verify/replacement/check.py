@@ -4655,6 +4655,32 @@ def verify_organization_issue_short_query(state, *, candidate):
         print("Returning GlitchTip returned the same organization short-ID hits and fallbacks.")
 
 
+def verify_organization_issue_date_window(state, *, candidate):
+    fixture = state["organization_issue_list"]
+    org = fixture["organization"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    root = f"/api/0/organizations/{org['slug']}/issues/?"
+    scoped = {**state, "org": org["slug"]}
+    for issue in (fixture["issues"][-1], fixture["issues"][0]):
+        expected = read_issue_record(scoped, issue)
+        expected.pop("userReportCount")
+        displayed = datetime.fromisoformat(expected["firstSeen"])
+        absolute = displayed.astimezone(timezone(timedelta(hours=2))).isoformat()
+        upper = (displayed + timedelta(milliseconds=1)).isoformat()
+        filters = {"project": expected["project"]["id"], "environment": fixture["environments"][issue]}
+        for start, end, wanted in ((absolute, upper, [expected]), ("now - 60 m", "now", [expected]),
+                                   (absolute, "now-0h", [expected]), (upper, absolute, [])):
+            params = urlencode({"start": start, "end": end, **filters})
+            rows, _, hits = read_catalog_page_with(browser, root + params, reader)
+            assert rows == wanted and hits == len(wanted)
+    read_catalog_page_with(browser, root + urlencode({"start": "now+1h"}), reader, 422)
+    if candidate:
+        print("GoodSentry selected old and new organization issues using absolute and relative first-seen windows.")
+    else:
+        print("Returning GlitchTip selected the same organization issues by first-seen windows.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -10278,6 +10304,7 @@ elif phase == "candidate":
     verify_organization_issue_search(state, candidate=True)
     verify_organization_issue_event_query(state, candidate=True)
     verify_organization_issue_short_query(state, candidate=True)
+    verify_organization_issue_date_window(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10530,6 +10557,7 @@ elif phase == "return":
     verify_organization_issue_search(state, candidate=False)
     verify_organization_issue_event_query(state, candidate=False)
     verify_organization_issue_short_query(state, candidate=False)
+    verify_organization_issue_date_window(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
