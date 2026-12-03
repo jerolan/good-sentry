@@ -180,6 +180,9 @@ func run(ctx context.Context, args []string) error {
 		defer cancel()
 		ensureSharedPartitions(partitionCtx, db)
 		go maintainSharedPartitions(partitionCtx, db)
+		if glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) {
+			go monitorOverdueHeartbeats(partitionCtx, db)
+		}
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()
@@ -226,6 +229,29 @@ func ensureSharedPartitions(ctx context.Context, db *pgxpool.Pool) {
 	}
 	if checkWeeks+statWeeks != 0 {
 		log.Printf("Created GlitchTip uptime partitions: %d check weeks and %d statistics weeks", checkWeeks, statWeeks)
+	}
+}
+
+func monitorOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	previous := time.Now()
+	var lastLog time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case tick := <-ticker.C:
+			attempt, cancel := context.WithTimeout(ctx, time.Second)
+			err := portal.RecordOverdueHeartbeats(attempt, db, previous, tick)
+			cancel()
+			if err == nil {
+				previous = tick
+			} else if ctx.Err() == nil && tick.Sub(lastLog) >= time.Minute {
+				log.Printf("Record overdue heartbeat checks: %v", err)
+				lastLog = tick
+			}
+		}
 	}
 }
 
