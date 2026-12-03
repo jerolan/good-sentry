@@ -2781,3 +2781,41 @@
     </body>
   </html>
 {{end}}
+
+{{define "status-page"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>{{.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content status-page">
+        <header class="page-heading">
+          <h1>{{.Name}}</h1>
+        </header>
+        <section class="card" aria-label="Monitor status">
+          {{if .Monitors}}
+            <ul class="status-page-monitors">
+              {{range .Monitors}}
+                <li class="status-page-monitor">
+                  <strong>{{.Name}}</strong>
+                  <span class="status-page-state status-page-state-{{.Status}}">
+                    {{if eq .Status "up"}}Service is working normally
+                    {{else if eq .Status "unknown"}}No status reported
+                    {{else if .LastChange}}Down since <time datetime="{{.Timestamp}}">{{.ChangedAt}}</time>
+                    {{else}}Service is down{{end}}
+                  </span>
+                </li>
+              {{end}}
+            </ul>
+          {{else}}
+            <p>No monitors on this status page.</p>
+          {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}

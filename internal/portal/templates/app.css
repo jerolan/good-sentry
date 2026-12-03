@@ -964,3 +964,55 @@ dd {
   gap:8px;
   margin-top:8px;
 }
+
+.status-page {
+  max-width: 48rem;
+  margin-inline: auto;
+}
+.status-page-monitors {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.status-page-monitor {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .35rem 1rem;
+  padding: .9rem 0;
+}
+.status-page-monitor:first-child {
+  padding-top: 0;
+}
+.status-page-monitor:last-child {
+  padding-bottom: 0;
+}
+.status-page-monitor + .status-page-monitor {
+  border-top: 1px solid #dfe5ec;
+}
+.status-page-state::before {
+  content: "";
+  display: inline-block;
+  width: .55em;
+  height: .55em;
+  margin-inline-end: .45em;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: .08em;
+}
+.status-page-state-up {
+  color: #25613b;
+}
+.status-page-state-down {
+  color: #8c2537;
+}
+.status-page-state-unknown {
+  color: #435367;
+}
+.status-page .card {
+  padding: 16px 18px;
+}
+.status-page-monitor strong {
+  overflow-wrap: anywhere;
+}
