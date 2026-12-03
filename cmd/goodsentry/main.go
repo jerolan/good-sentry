@@ -170,8 +170,8 @@ func run(ctx context.Context, args []string) error {
 	if storage == portal.StorageGlitchTipV7 {
 		partitionCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		ensureDailyLogPartitions(partitionCtx, db)
-		go maintainDailyLogPartitions(partitionCtx, db)
+		ensureSharedLogPartitions(partitionCtx, db)
+		go maintainSharedLogPartitions(partitionCtx, db)
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()
@@ -186,7 +186,7 @@ func run(ctx context.Context, args []string) error {
 	}
 }
 
-func maintainDailyLogPartitions(ctx context.Context, db *pgxpool.Pool) {
+func maintainSharedLogPartitions(ctx context.Context, db *pgxpool.Pool) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
@@ -194,18 +194,19 @@ func maintainDailyLogPartitions(ctx context.Context, db *pgxpool.Pool) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			ensureDailyLogPartitions(ctx, db)
+			ensureSharedLogPartitions(ctx, db)
 		}
 	}
 }
 
-func ensureDailyLogPartitions(ctx context.Context, db *pgxpool.Pool) {
+func ensureSharedLogPartitions(ctx context.Context, db *pgxpool.Pool) {
 	attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	created, err := portal.ReconcileGlitchTipLogDays(attempt, db, time.Now())
+	days, weeks, err := portal.ReconcileGlitchTipLogPartitions(attempt, db, time.Now())
 	if err != nil && ctx.Err() == nil {
-		log.Printf("Maintain GlitchTip daily log partitions: %v", err)
-	} else if created != 0 {
-		log.Printf("Created %d GlitchTip daily log partition(s)", created)
+		log.Printf("Maintain GlitchTip log partitions: %v", err)
+	}
+	if days+weeks != 0 {
+		log.Printf("Created GlitchTip log partitions: %d daily and %d weekly", days, weeks)
 	}
 }

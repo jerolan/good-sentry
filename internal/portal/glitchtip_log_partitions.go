@@ -12,9 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const dailyLogTable = "logs_logevent"
-const dailyLogPartitionLock int64 = 628803782938928137
-const dailyLogCatalogSQL = `
+const logPartitionLock int64 = 628803782938928137
+const logPartitionCatalogSQL = `
 SELECT pg_get_expr(range_table.relpartbound, range_table.oid),
 	COALESCE(pg_get_partkeydef(range_table.oid), ''),
 	COALESCE(hash_table.relkind::text, ''),
@@ -26,17 +25,17 @@ LEFT JOIN pg_class hash_table ON hash_table.oid = buckets.inhrelid
 WHERE ranges.inhparent = $1::oid
 `
 
-var dailyLogHashBound = regexp.MustCompile(`^FOR VALUES WITH \(modulus ([0-9]+), remainder ([0-9]+)\)$`)
+var logPartitionHashBound = regexp.MustCompile(`^FOR VALUES WITH \(modulus ([0-9]+), remainder ([0-9]+)\)$`)
 
-type dailyLogPartition struct {
+type logPartition struct {
 	key        string
 	modulus    int
 	buckets    map[int]bool
 	unexpected bool
 }
 
-func (part *dailyLogPartition) addBucket(kind, bound string) {
-	fields := dailyLogHashBound.FindStringSubmatch(bound)
+func (part *logPartition) addBucket(kind, bound string) {
+	fields := logPartitionHashBound.FindStringSubmatch(bound)
 	if kind != "r" || fields == nil {
 		part.unexpected = true
 		return
@@ -52,25 +51,32 @@ func (part *dailyLogPartition) addBucket(kind, bound string) {
 	part.buckets[bucket] = true
 }
 
-func (part *dailyLogPartition) complete() bool {
+func (part *logPartition) complete() bool {
 	return !part.unexpected && part.key == "HASH (organization_id)" && part.modulus > 0 && len(part.buckets) == part.modulus
 }
 
-func dailyLogRange(day time.Time) (name, bound string) {
-	name = dailyLogTable + "_" + day.Format("20060102")
-	lower := organizationLogTimeBound(day).String()
-	upper := organizationLogTimeBound(day.AddDate(0, 0, 1)).String()
-	bound = fmt.Sprintf("FOR VALUES FROM ('%s') TO ('%s')", lower, upper)
+type logPartitionPlan struct {
+	table        string
+	key          string
+	active       time.Time
+	days         int
+	futureRanges int
+	formatBound  func(time.Time) string
+}
+
+func (plan logPartitionPlan) bounds(day time.Time) (name, bound string) {
+	name = plan.table + "_" + day.Format("20060102")
+	bound = fmt.Sprintf("FOR VALUES FROM ('%s') TO ('%s')", plan.formatBound(day), plan.formatBound(day.AddDate(0, 0, plan.days)))
 	return
 }
 
-func readDailyLogPartitions(ctx context.Context, tx pgx.Tx, oid uint32) (map[string]*dailyLogPartition, error) {
-	rows, err := tx.Query(ctx, dailyLogCatalogSQL, oid)
+func readLogPartitions(ctx context.Context, tx pgx.Tx, oid uint32) (map[string]*logPartition, error) {
+	rows, err := tx.Query(ctx, logPartitionCatalogSQL, oid)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	partitions := make(map[string]*dailyLogPartition)
+	partitions := make(map[string]*logPartition)
 	for rows.Next() {
 		var bound, key, kind, hash string
 		if err := rows.Scan(&bound, &key, &kind, &hash); err != nil {
@@ -78,7 +84,7 @@ func readDailyLogPartitions(ctx context.Context, tx pgx.Tx, oid uint32) (map[str
 		}
 		part := partitions[bound]
 		if part == nil {
-			part = &dailyLogPartition{key: key, buckets: make(map[int]bool)}
+			part = &logPartition{key: key, buckets: make(map[int]bool)}
 			partitions[bound] = part
 		}
 		part.addBucket(kind, hash)
@@ -86,16 +92,31 @@ func readDailyLogPartitions(ctx context.Context, tx pgx.Tx, oid uint32) (map[str
 	return partitions, rows.Err()
 }
 
-// ReconcileGlitchTipLogDays extends the existing UTC log table without altering any range or row.
-func ReconcileGlitchTipLogDays(ctx context.Context, db *pgxpool.Pool, now time.Time) (int, error) {
+// ReconcileGlitchTipLogPartitions extends the daily logs and weekly hourly-statistics tables.
+func ReconcileGlitchTipLogPartitions(ctx context.Context, db *pgxpool.Pool, now time.Time) (int, int, error) {
 	now = now.UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	monday := today.AddDate(0, 0, -((int(today.Weekday()) + 6) % 7))
+	daily := logPartitionPlan{
+		table: "logs_logevent", key: "RANGE (id)", active: today, days: 1, futureRanges: 7,
+		formatBound: func(day time.Time) string { return organizationLogTimeBound(day).String() },
+	}
+	weekly := logPartitionPlan{
+		table: "projects_logprojecthourlystatistic", key: "RANGE (date)", active: monday, days: 7, futureRanges: 4,
+		formatBound: func(day time.Time) string { return day.Format("2006-01-02 15:04:05+00") },
+	}
+	days, dailyErr := reconcileLogPartitionPlan(ctx, db, daily)
+	weeks, weeklyErr := reconcileLogPartitionPlan(ctx, db, weekly)
+	return days, weeks, errors.Join(dailyErr, weeklyErr)
+}
+
+func reconcileLogPartitionPlan(ctx context.Context, db *pgxpool.Pool, plan logPartitionPlan) (int, error) {
 	var created int
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", dailyLogPartitionLock); err != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", logPartitionLock); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '1s'"); err != nil {
+		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '1s'; SET LOCAL TIME ZONE 'UTC'; SET LOCAL DateStyle = 'ISO, YMD'"); err != nil {
 			return err
 		}
 		var schema, key string
@@ -104,18 +125,18 @@ func ReconcileGlitchTipLogDays(ctx context.Context, db *pgxpool.Pool, now time.T
 			SELECT relation.oid, namespace.nspname, COALESCE(pg_get_partkeydef(relation.oid), '')
 			FROM pg_class relation
 			JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
-			WHERE relation.oid = to_regclass('logs_logevent')`).Scan(&oid, &schema, &key); err != nil {
+			WHERE relation.oid = to_regclass($1)`, plan.table).Scan(&oid, &schema, &key); err != nil {
 			return err
 		}
-		if key != "RANGE (id)" {
-			return errors.New("unexpected log partition key")
+		if key != plan.key {
+			return errors.New("unexpected partition key")
 		}
-		existing, err := readDailyLogPartitions(ctx, tx, oid)
+		existing, err := readLogPartitions(ctx, tx, oid)
 		if err != nil {
 			return err
 		}
-		_, todayBound := dailyLogRange(today)
-		template := existing[todayBound]
+		_, activeBound := plan.bounds(plan.active)
+		template := existing[activeBound]
 		if template == nil || !template.complete() {
 			var latestBound string
 			for bound, part := range existing {
@@ -127,9 +148,10 @@ func ReconcileGlitchTipLogDays(ctx context.Context, db *pgxpool.Pool, now time.T
 		if template == nil || !template.complete() {
 			return errors.New("no complete log organization hash range is available")
 		}
-		root := pgx.Identifier{schema, dailyLogTable}.Sanitize()
-		for day := today.AddDate(0, 0, -1); day.Before(today.AddDate(0, 0, 7)); day = day.AddDate(0, 0, 1) {
-			name, bound := dailyLogRange(day)
+		root := pgx.Identifier{schema, plan.table}.Sanitize()
+		end := plan.active.AddDate(0, 0, plan.days*plan.futureRanges)
+		for day := plan.active.AddDate(0, 0, -plan.days); day.Before(end); day = day.AddDate(0, 0, plan.days) {
+			name, bound := plan.bounds(day)
 			if part := existing[bound]; part != nil {
 				if !part.complete() {
 					return fmt.Errorf("incomplete log hash range for %s", name)
@@ -154,7 +176,7 @@ func ReconcileGlitchTipLogDays(ctx context.Context, db *pgxpool.Pool, now time.T
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("maintain %s partitions: %w", plan.table, err)
 	}
 	return created, nil
 }
