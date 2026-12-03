@@ -136,14 +136,20 @@ func (p *portal) organizationMonitorDetailAPI(w http.ResponseWriter, r *http.Req
 func (p *portal) writeMonitorDocument(w http.ResponseWriter, status int, document map[string]json.RawMessage,
 	checks json.RawMessage, organizationSlug string, endpointID *string,
 ) {
+	p.completeMonitorDocument(document, checks, organizationSlug, endpointID)
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(document)
+}
+
+func (p *portal) completeMonitorDocument(document map[string]json.RawMessage, checks json.RawMessage,
+	organizationSlug string, endpointID *string,
+) {
 	document["checks"] = checks
 	document["heartbeatEndpoint"] = json.RawMessage("null")
 	if endpointID != nil {
 		endpoint := p.publicURL.JoinPath("/api/0/organizations/", url.PathEscape(organizationSlug), "heartbeat_check", *endpointID+"/")
 		document["heartbeatEndpoint"], _ = json.Marshal(endpoint.String())
 	}
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(document)
 }
 
 func writeMonitorDatabaseError(w http.ResponseWriter, r *http.Request, err error) {

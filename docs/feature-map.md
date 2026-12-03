@@ -334,6 +334,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Heartbeats | Configurar monitor de heartbeat, registrar un ping, observar atraso y recuperación. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
 | Consultar una página de estado existente | Abrir la URL original y ver los monitores seleccionados, el estado actual y desde cuándo está caído un servicio. [Uptime] · [disponibilidad API] · [rutas HTTP] | GlitchTip mostró estados activo, caído y sin datos, con acceso de miembros a la página privada. [Corrida][prueba consulta de página de estado] | GoodSentry mostró los mismos monitores y estados de la misma PostgreSQL y URL y aplicó la visibilidad de cada página. [Corrida][prueba consulta de página de estado] · [#302](https://github.com/jerolan/good-sentry/issues/302) |
 | Crear una página de estado por REST | Elegir el nombre y la visibilidad al crear una página. [Uptime] · [disponibilidad API] | GlitchTip creó páginas públicas y privadas y generó identificadores únicos por organización. [Corrida][prueba creación de página de estado] | GoodSentry conservó páginas anteriores y creó páginas con la visibilidad esperada. GlitchTip listó las nuevas y devolvió las mismas URL sobre PostgreSQL compartida. [Corrida][prueba creación de página de estado] · [#303](https://github.com/jerolan/good-sentry/issues/303) |
+| Listar páginas de estado por REST | Consultar páginas de la organización, los monitores asociados y sus comprobaciones recientes con paginación. [Uptime] · [disponibilidad API] | GlitchTip observó páginas públicas y privadas, monitores y cursores en ambos sentidos. [Corrida][prueba catálogo de páginas de estado] | GoodSentry y GlitchTip continuaron cursores y devolvieron las páginas y comprobaciones anteriores y nuevas en la misma PostgreSQL y URL. [Corrida][prueba catálogo de páginas de estado] · [#304](https://github.com/jerolan/good-sentry/issues/304) |
 | Configurar páginas de estado | Cambiar la visibilidad y asociar monitores a una página existente. El historial de comprobaciones se consulta por la API de monitor autenticada. [Uptime] · [disponibilidad API] | Configuración observada en el administrador de GlitchTip. [Corrida][prueba consulta de página de estado] | Pendiente |
 
 ## Entrega, integraciones y operación
@@ -703,6 +704,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba atraso y recuperación de heartbeat]: ../verify/replacement/heartbeat-overdue-evidence.md
 [prueba consulta de página de estado]: ../verify/replacement/status-page-read-evidence.md
 [prueba creación de página de estado]: ../verify/replacement/status-page-create-evidence.md
+[prueba catálogo de páginas de estado]: ../verify/replacement/status-page-catalog-evidence.md
 [prueba listado REST de logs]: ../verify/replacement/hot-log-list-evidence.md
 [prueba nivel del listado de logs]: ../verify/replacement/organization-log-list-level-evidence.md
 [prueba recursos del listado de logs]: ../verify/replacement/organization-log-list-resource-evidence.md
