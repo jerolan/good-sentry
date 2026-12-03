@@ -45,7 +45,7 @@ cleanup() {
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
   rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/heartbeat-detail.json" "$scratch/heartbeat-create.json" "$scratch/heartbeat-checkin.json" "$scratch/heartbeat-overdue.json" "$scratch/status-page-read.json" "$scratch/status-page-create.json" "$scratch/status-page-catalog.json" "$scratch/status-page-settings.json" "$scratch/monitor-checks-history.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
-  rm -f -- "$scratch/active-http-get.json" "$scratch/http-get-create.json" "$scratch/monitor-catalog.json" "$scratch/monitor-text-sorts.json" "$scratch/monitor-bigint.json" "$target_state/mode" "$target_state/next"
+  rm -f -- "$scratch/active-http-get.json" "$scratch/http-get-create.json" "$scratch/monitor-catalog.json" "$scratch/monitor-text-sorts.json" "$scratch/monitor-bigint.json" "$scratch/monitor-update.json" "$target_state/mode" "$target_state/next"
   rmdir -- "$target_state" "$scratch"
   exit "$status"
 }
@@ -194,6 +194,7 @@ python3 -B "$here/http-get-create.py" reference "$url" "$scratch/http-get-create
 python3 -B "$here/monitor-catalog.py" reference "$url" "$scratch/monitor-catalog.json" "$db_container"
 python3 -B "$here/monitor-text-sorts.py" reference "$url" "$scratch/monitor-text-sorts.json"
 python3 -B "$here/monitor-bigint.py" reference "$url" "$scratch/monitor-bigint.json" "$run" "$db_container"
+python3 -B "$here/monitor-update.py" reference "$url" "$scratch/monitor-update.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 
 archive_command="$(python3 -B "$here/archive-log-detail.py" prepare "$url" "$scratch" "")"
@@ -225,6 +226,7 @@ python3 -B "$here/http-get-create.py" candidate "$url" "$scratch/http-get-create
 python3 -B "$here/monitor-catalog.py" candidate "$url" "$scratch/monitor-catalog.json" "$db_container"
 python3 -B "$here/monitor-text-sorts.py" candidate "$url" "$scratch/monitor-text-sorts.json"
 python3 -B "$here/monitor-bigint.py" candidate "$url" "$scratch/monitor-bigint.json" "$run" "$db_container"
+python3 -B "$here/monitor-update.py" candidate "$url" "$scratch/monitor-update.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" candidate "$url" "$scratch" "$archived_log"
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
@@ -261,6 +263,7 @@ python3 -B "$here/http-get-create.py" return "$url" "$scratch/http-get-create.js
 python3 -B "$here/monitor-catalog.py" return "$url" "$scratch/monitor-catalog.json" "$db_container"
 python3 -B "$here/monitor-text-sorts.py" return "$url" "$scratch/monitor-text-sorts.json"
 python3 -B "$here/monitor-bigint.py" return "$url" "$scratch/monitor-bigint.json" "$run" "$db_container"
+python3 -B "$here/monitor-update.py" return "$url" "$scratch/monitor-update.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" return "$url" "$scratch" "$archived_log"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]

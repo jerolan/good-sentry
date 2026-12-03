@@ -134,6 +134,14 @@ func publicUptimeIP(ip netip.Addr) bool {
 	return true
 }
 
+func (p *portal) validateUptimeMonitorTarget(ctx context.Context, target string) error {
+	var probe activeHTTPProbe
+	if p.activeHTTP != nil {
+		probe = p.activeHTTP.probe
+	}
+	return probe.validateMonitorDestination(ctx, target)
+}
+
 func (p activeHTTPProbe) validateMonitorDestination(ctx context.Context, target string) error {
 	uri, err := url.Parse(target)
 	if err != nil || !validHTTPProbeURL(uri) {

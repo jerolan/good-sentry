@@ -81,15 +81,11 @@ func (p *portal) organizationMonitorCreateAPI(w http.ResponseWriter, r *http.Req
 			writeMonitorDatabaseError(w, r, err)
 			return
 		}
-		if writeMonitorCreateRejection(w, created, nil) {
+		if writeMonitorWriteRejection(w, created, nil) {
 			return
 		}
-		var probe activeHTTPProbe
-		if p.activeHTTP != nil {
-			probe = p.activeHTTP.probe
-		}
-		if err := probe.validateMonitorDestination(r.Context(), input.url); err != nil {
-			writeMonitorCreateRejection(w, created, []glitchTipValidationIssue{monitorCreateValueError(err.Error())})
+		if err := p.validateUptimeMonitorTarget(r.Context(), input.url); err != nil {
+			writeMonitorWriteRejection(w, created, []glitchTipValidationIssue{monitorCreateValueError(err.Error())})
 			return
 		}
 	}
@@ -105,7 +101,7 @@ func (p *portal) organizationMonitorCreateAPI(w http.ResponseWriter, r *http.Req
 		writeMonitorDatabaseError(w, r, err)
 		return
 	}
-	if writeMonitorCreateRejection(w, created, issues) {
+	if writeMonitorWriteRejection(w, created, issues) {
 		return
 	}
 	if document == nil || canonicalSlug == nil || (input.monitorType == "Heartbeat" && endpointID == nil) {
@@ -115,7 +111,7 @@ func (p *portal) organizationMonitorCreateAPI(w http.ResponseWriter, r *http.Req
 	p.writeMonitorDocument(w, http.StatusCreated, document, json.RawMessage("[]"), *canonicalSlug, endpointID)
 }
 
-func writeMonitorCreateRejection(w http.ResponseWriter, access scopedOrganizationResult, issues []glitchTipValidationIssue) bool {
+func writeMonitorWriteRejection(w http.ResponseWriter, access scopedOrganizationResult, issues []glitchTipValidationIssue) bool {
 	switch {
 	case !access.authenticated:
 		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
