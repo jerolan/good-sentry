@@ -10882,6 +10882,11 @@ def verify_browser_logs_shell(state):
     integrity = "sha256-" + base64.b64encode(sha256(script.encode()).digest()).decode()
     assert f'integrity="{integrity}"' in page
     assert f"script-src '{integrity}'" in csp and "connect-src 'self'" in csp
+    _, selected = owner.request(request_path + "?level=warning&level=info")
+    assert 'name="level" value="warn" checked' in selected
+    assert 'name="level" value="info" checked' in selected
+    assert 'name="level" value="error" checked' not in selected
+    print("GoodSentry rendered the selected browser log severity controls.")
     restricted = state["mixed_sdk_envelope"]["organization"]["slug"]
     owner.request(f"/{restricted}/logs", 404)
     print("GoodSentry served the scoped organization logs page and its integrity-checked script.")

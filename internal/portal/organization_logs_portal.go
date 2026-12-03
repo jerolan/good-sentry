@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 const organizationLogsPortalPath = "/{organization}/logs"
@@ -18,10 +19,18 @@ func serveOrganizationLogsScript(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write(organizationLogsScript)
 }
 
+type organizationLogLevelFilter struct {
+	Name     string
+	Label    string
+	Selected bool
+}
+
 type organizationLogsPage struct {
 	OrganizationName string
 	OrganizationSlug string
 	Query            string
+	Levels           []organizationLogLevelFilter
+	HasFilters       bool
 	Integrity        string
 }
 
@@ -40,11 +49,20 @@ func (p *portal) showOrganizationLogs(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	query := r.URL.Query()
+	levelSelection := structuredLogLevelSelection(query["level"])
 	page := organizationLogsPage{
 		OrganizationName: organizations[index].Name,
 		OrganizationSlug: orgSlug,
-		Query:            r.URL.Query().Get("query"),
+		Query:            query.Get("query"),
+		HasFilters:       query.Get("query") != "" || len(levelSelection) != 0,
 		Integrity:        setPortalScriptPolicy(w, organizationLogsScript),
+	}
+	for index, level := range structuredLogLevels {
+		page.Levels = append(page.Levels, organizationLogLevelFilter{
+			Name: level, Label: strings.ToUpper(level[:1]) + level[1:],
+			Selected: slices.Contains(levelSelection, int16(index)),
+		})
 	}
 	const csp = "Content-Security-Policy"
 	w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'")

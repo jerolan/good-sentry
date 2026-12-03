@@ -8,8 +8,11 @@
   const more = region.querySelector("#logs-more");
   const retry = region.querySelector("#logs-retry");
   const first = new URL(region.dataset.endpoint, window.location.origin);
-  const query = new URLSearchParams(window.location.search).get("query");
+  const filters = new URLSearchParams(window.location.search);
+  const query = filters.get("query");
+  const levels = filters.getAll("level").filter(Boolean);
   if (query) first.searchParams.set("query", query);
+  for (const level of levels) first.searchParams.append("level", level);
   first.searchParams.set("limit", "200");
 
   let next = first;
@@ -61,7 +64,7 @@
       more.hidden = next === null;
       status.textContent = displayed > 0
         ? `${displayed} ${displayed === 1 ? "log" : "logs"} shown`
-        : (query ? "No matching logs" : "No logs yet");
+        : (query || levels.length ? "No matching logs" : "No logs yet");
     } catch {
       if (!displayed) status.textContent = "";
       failure.hidden = retry.hidden = false;

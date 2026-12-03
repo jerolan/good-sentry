@@ -881,3 +881,21 @@ dd {
 .logs-actions button[hidden], .logs-status[hidden], #logs-table[hidden] {
   display:none;
 }
+
+.logs-level-filter {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px 14px;
+  margin:0;
+  padding:4px 10px 8px;
+  border:1px solid #d7e2ee;
+  border-radius:5px;
+}
+.logs-level-filter label {
+  white-space:nowrap;
+}
+.logs-search .logs-level-filter input {
+  min-width:0;
+  width:auto;
+  margin-right:3px;
+}
