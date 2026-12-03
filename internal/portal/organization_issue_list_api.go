@@ -18,21 +18,24 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 	parameters, err := url.ParseQuery(r.URL.RawQuery)
 	limit, cursor, valid := catalogQuery(parameters)
 	projects, validProjects := parseProjectIssueIDs(parameters["project"])
-	valid = valid && validProjects && err == nil && (!parameters.Has("sort") || parameters.Get("sort") == "-last_seen")
+	environments := parameters["environment"]
+	valid = valid && validProjects && validIssueEnvironmentFilters(environments) && err == nil &&
+		(!parameters.Has("sort") || parameters.Get("sort") == "-last_seen")
 	for key := range parameters {
 		switch key {
-		case "limit", "cursor", "sort", "project":
+		case "limit", "cursor", "sort", "project", "environment":
 		default:
 			valid = false
 		}
 	}
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	input := issueListRequest{
-		credentials: []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug},
-		projectIDs:  projects,
-		column:      "last_seen",
-		descending:  true,
-		valid:       valid,
+		credentials:  []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug},
+		projectIDs:   projects,
+		environments: environments,
+		column:       "last_seen",
+		descending:   true,
+		valid:        valid,
 	}
 	serveIssueListPage(p, w, r, input, limit, cursor, formatCatalogTime)
 }

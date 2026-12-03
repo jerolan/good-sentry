@@ -4405,8 +4405,8 @@ def seed_organization_issue_list(state):
     organization = json.loads(request("/api/0/organizations/", 201, payload={"name": "Issue Overview Fixtures"}))
     org = organization["slug"]
     team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "overview"}))
-    projects, issues = [], []
-    for label in ("First", "Second"):
+    projects, issues, environments = [], [], {}
+    for label, environment in (("First", "overview-staging"), ("Second", "overview-production")):
         project = json.loads(request(f"/api/0/teams/{org}/{team['slug']}/projects/", 201, payload={
             "name": f"Issue Overview {label}", "platform": "python",
         }))
@@ -4415,8 +4415,11 @@ def seed_organization_issue_list(state):
         fixture = {"root": root, "dsn": key["dsn"]["public"]}
         fixture["id"] = project["id"]
         projects.append(fixture)
-        issues.insert(0, capture_issue_level(state, fixture, "warning", "overview-" + label.lower()))
-    state["organization_issue_list"] = {"organization": organization, "projects": projects, "issues": issues}
+        issue = capture_issue_level(state, fixture, "warning", "overview-" + label.lower(), environment=environment)
+        issues.insert(0, issue)
+        environments[issue] = environment
+    state["organization_issue_list"] = {"organization": organization, "projects": projects,
+                                        "issues": issues, "environments": environments}
 
 
 def verify_organization_issue_list(state, *, candidate):
@@ -4447,8 +4450,9 @@ def verify_organization_issue_list(state, *, candidate):
 
     if candidate:
         check()
-        new = capture_issue_level(state, fixture["projects"][1], "warning", "overview-new")
+        new = capture_issue_level(state, fixture["projects"][1], "warning", "overview-new", environment="overview-staging")
         fixture["issues"].insert(0, new)
+        fixture["environments"][new] = "overview-staging"
         check()
         print("GoodSentry listed and paginated old and new issues across organization projects.")
     else:
@@ -4493,6 +4497,44 @@ def verify_organization_issue_project_selection(state, *, candidate):
         print("GoodSentry preserved selected organization projects, scoped counts and cursors across new captures.")
     else:
         print("Returning GlitchTip returned the same selected organization projects and issue pages.")
+
+
+def verify_organization_issue_environment(state, *, candidate):
+    fixture = state["organization_issue_list"]
+    org = fixture["organization"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    root = f"/api/0/organizations/{org['slug']}/issues/"
+    scoped = {**state, "org": org["slug"]}
+    expected = [read_issue_record(scoped, issue) for issue in fixture["issues"]]
+    for row in expected:
+        row.pop("userReportCount")
+    staging = [row for row in expected if fixture["environments"][row["id"]] == "overview-staging"]
+    production = [row for row in expected if fixture["environments"][row["id"]] == "overview-production"]
+
+    def check(environments, wanted, *, projects=(), limit=None):
+        params = [("environment", name) for name in environments] + [("project", project) for project in projects]
+        if limit:
+            params.append(("limit", limit))
+        rows, links, hits = read_catalog_page_with(browser, root + "?" + urlencode(params), reader)
+        assert rows == wanted[:limit] and hits == len(wanted)
+        return links
+
+    second = fixture["projects"][1]["id"]
+    check(["overview-production"], production, projects=[second])
+    check(["overview-staging"], staging)
+    check(["overview-production", "overview-staging", "overview-staging"], expected)
+    check(["OVERVIEW-STAGING", ""], [])
+    check(["overview-production"], [], projects=[fixture["projects"][0]["id"]])
+    links = check(["overview-staging"], staging, limit=1)
+    rows, links, hits = read_catalog_page_with(browser, links["next"], reader)
+    assert rows == staging[1:] and hits == len(staging)
+    rows, _, _ = read_catalog_page_with(browser, links["previous"], reader)
+    assert rows == staging[:1]
+    if candidate:
+        print("GoodSentry listed old and new organization issues by selected environments and projects.")
+    else:
+        print("Returning GlitchTip listed the same organization issues by environment.")
 
 
 def login_comment_author():
@@ -10114,6 +10156,7 @@ elif phase == "candidate":
     verify_project_issue_priority_order(state, candidate=True)
     verify_organization_issue_list(state, candidate=True)
     verify_organization_issue_project_selection(state, candidate=True)
+    verify_organization_issue_environment(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10362,6 +10405,7 @@ elif phase == "return":
     verify_project_issue_priority_order(state, candidate=False)
     verify_organization_issue_list(state, candidate=False)
     verify_organization_issue_project_selection(state, candidate=False)
+    verify_organization_issue_environment(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

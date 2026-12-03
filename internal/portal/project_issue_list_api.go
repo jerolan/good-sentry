@@ -262,6 +262,15 @@ func parseProjectIssueDateBound(parameters url.Values, name string, now time.Tim
 	return &bound, true
 }
 
+func validIssueEnvironmentFilters(environments []string) bool {
+	for _, environment := range environments {
+		if _, valid := catalogText(environment); !valid {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
@@ -293,10 +302,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		valid = valid && validQuery
 	}
 	environments := parameters["environment"]
-	for _, environment := range environments {
-		_, validEnvironment := catalogText(environment)
-		valid = valid && validEnvironment
-	}
+	valid = valid && validIssueEnvironmentFilters(environments)
 	for key := range parameters {
 		switch key {
 		case "limit", "cursor", "sort", "query", "environment", "id", "shortIdLookup", "start", "end":
@@ -398,7 +404,7 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 	case !input.valid:
 		message := "Provide valid issue IDs, cursor, limit, first-seen bounds, time, count or priority sort, text, status, severity or tag query, or environment filter."
 		if input.project == nil {
-			message = "Provide valid project IDs, a cursor, a limit or latest-first sort."
+			message = "Provide valid project IDs, environments, a cursor, a limit or latest-first sort."
 		}
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, message)
 		return
