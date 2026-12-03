@@ -329,6 +329,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Monitores activos | Configurar un chequeo de disponibilidad, observar caída y recuperación y consultar historial y configuración. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
 | Consultar un heartbeat existente por REST | Leer configuración y hasta 60 comprobaciones recientes con una sesión o un token de organización. [Uptime] · [disponibilidad API] | GlitchTip devolvió los últimos 60 de 61 pings, devolvió historial vacío sin pings y aplicó permisos de organización. [Corrida][prueba detalle REST de heartbeat] | GoodSentry devolvió los mismos documentos y la URL original de check-in. GlitchTip la usó para agregar otra comprobación después del regreso a la misma PostgreSQL. [Corrida][prueba detalle REST de heartbeat] · [#298](https://github.com/jerolan/good-sentry/issues/298) |
 | Crear un monitor heartbeat por REST | Configurar un heartbeat y obtener una URL de check-in, con proyecto y entorno opcionales. [Uptime] · [disponibilidad API] | GlitchTip creó el monitor con sesión o token con `project:write`, verificó rangos y descartó referencias de otra organización. [Corrida][prueba creación REST de heartbeat] | Ambas aplicaciones leyeron los monitores de la otra; GlitchTip recibió check-ins en las URL de los monitores que creó GoodSentry sin cambiar PostgreSQL ni el origen. [Corrida][prueba creación REST de heartbeat] · [#299](https://github.com/jerolan/good-sentry/issues/299) |
+| Registrar un check-in de heartbeat en la URL original | Recibir el primer ping y los posteriores, consultar historial y conservar el cambio de estado original. [Uptime] · [disponibilidad API] | GlitchTip registró los pings con el resultado y el incremento horario esperado. [Corrida][prueba check-in de heartbeat] | GoodSentry registró comprobaciones nuevas y añadió rangos semanales compatibles. GlitchTip leyó el historial y continuó ambos check-ins en la misma PostgreSQL y URL. [Corrida][prueba check-in de heartbeat] · [#300](https://github.com/jerolan/good-sentry/issues/300) |
 | Heartbeats | Configurar monitor de heartbeat, registrar un ping, observar atraso y recuperación. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
 | Página de estado | Configurar una página con monitores seleccionados y consultar estado e historial públicos. [Uptime] · [disponibilidad API] · [rutas HTTP] | Pendiente | Pendiente |
 
@@ -695,6 +696,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba listado de logs archivados]: ../verify/replacement/archive-log-list-evidence.md
 [prueba detalle REST de heartbeat]: ../verify/replacement/heartbeat-detail-evidence.md
 [prueba creación REST de heartbeat]: ../verify/replacement/heartbeat-create-evidence.md
+[prueba check-in de heartbeat]: ../verify/replacement/heartbeat-checkin-evidence.md
 [prueba listado REST de logs]: ../verify/replacement/hot-log-list-evidence.md
 [prueba nivel del listado de logs]: ../verify/replacement/organization-log-list-level-evidence.md
 [prueba recursos del listado de logs]: ../verify/replacement/organization-log-list-resource-evidence.md

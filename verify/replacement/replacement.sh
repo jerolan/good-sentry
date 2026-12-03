@@ -33,7 +33,7 @@ cleanup() {
     bash "$reference" stop "$run" || { (( status != 0 )) || status=1; }
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/heartbeat-detail.json" "$scratch/heartbeat-create.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
+  rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/heartbeat-detail.json" "$scratch/heartbeat-create.json" "$scratch/heartbeat-checkin.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
   rmdir -- "$scratch"
   exit "$status"
 }
@@ -166,6 +166,9 @@ check() {
 check reference
 python3 -B "$here/heartbeat-detail.py" seed "$url" "$scratch/heartbeat-detail.json"
 python3 -B "$here/heartbeat-create.py" reference "$url" "$scratch/heartbeat-create.json" "$scratch/fixture"
+source "$here/heartbeat-checkin-storage.sh"
+python3 -B "$here/heartbeat-checkin.py" reference "$url" "$scratch/heartbeat-checkin.json"
+verify_heartbeat_storage 2 1
 
 archive_command="$(python3 -B "$here/archive-log-detail.py" prepare "$url" "$scratch" "")"
 archived_log="$(compose exec -T web ./manage.py shell -c "$archive_command" | sed -n 's/^ARCHIVE_LOG_FIXTURE_ID //p')"
@@ -180,6 +183,9 @@ compose up -d --no-deps candidate
 check candidate
 python3 -B "$here/heartbeat-detail.py" candidate "$url" "$scratch/heartbeat-detail.json"
 python3 -B "$here/heartbeat-create.py" candidate "$url" "$scratch/heartbeat-create.json" "$scratch/fixture"
+python3 -B "$here/heartbeat-checkin.py" candidate "$url" "$scratch/heartbeat-checkin.json"
+verify_heartbeat_storage 6 2
+verify_heartbeat_partitions
 python3 -B "$here/archive-log-detail.py" candidate "$url" "$scratch" "$archived_log"
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
 SELECT EXISTS (
@@ -199,6 +205,8 @@ compose up -d --no-deps web
 check return
 python3 -B "$here/heartbeat-detail.py" return "$url" "$scratch/heartbeat-detail.json"
 python3 -B "$here/heartbeat-create.py" return "$url" "$scratch/heartbeat-create.json" "$scratch/fixture"
+python3 -B "$here/heartbeat-checkin.py" return "$url" "$scratch/heartbeat-checkin.json"
+verify_heartbeat_storage 8 2
 python3 -B "$here/archive-log-detail.py" return "$url" "$scratch" "$archived_log"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]
 echo "Replacement passed with one unchanged PostgreSQL container, public URL and SDK DSN."
