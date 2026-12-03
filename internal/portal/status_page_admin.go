@@ -1,10 +1,13 @@
 package portal
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const statusPageAdminIndexPath = "/admin/{$}"
@@ -77,6 +80,17 @@ JOIN organizations_ext_organization o ON o.id = s.organization_id AND NOT o.is_d
 WHERE access.can_view
 `
 
+const statusPageAdminLockSQL = statusPageStaffAccessSQL + `
+SELECT EXISTS (
+	SELECT 1
+	FROM uptime_statuspage s
+	JOIN organizations_ext_organization o ON o.id = s.organization_id AND NOT o.is_deleted
+	JOIN status_admin_access access ON access.can_change
+	WHERE s.id = $3
+	FOR UPDATE OF s
+)
+`
+
 const statusPageAdminSaveSQL = statusPageStaffAccessSQL + `,
 managed AS MATERIALIZED (
 	SELECT s.id, s.organization_id
@@ -84,7 +98,6 @@ managed AS MATERIALIZED (
 	JOIN organizations_ext_organization o ON o.id = s.organization_id AND NOT o.is_deleted
 	JOIN status_admin_access access ON access.can_change
 	WHERE s.id = $3
-	FOR UPDATE OF s
 ),
 selected AS MATERIALIZED (
 	SELECT m.id, page.id AS page_id
@@ -240,9 +253,7 @@ func (p *portal) saveStatusPageAdminEditor(w http.ResponseWriter, r *http.Reques
 	}
 
 	pageID := positiveID(r.PathValue("page"))
-	var editable, saved bool
-	err := p.db.QueryRow(r.Context(), statusPageAdminSaveSQL, session.accountID, session.passwordVersion[:],
-		pageID, name, public, monitorIDs).Scan(&editable, &saved)
+	editable, saved, err := p.saveStatusPageConfiguration(r.Context(), session, pageID, name, public, monitorIDs)
 	switch {
 	case err != nil:
 		readError(w, r, "update status page for staff", err)
@@ -253,4 +264,27 @@ func (p *portal) saveStatusPageAdminEditor(w http.ResponseWriter, r *http.Reques
 	default:
 		http.Redirect(w, r, statusPageAdminManageURL(pageID)+"?saved=1", http.StatusSeeOther)
 	}
+}
+
+func (p *portal) saveStatusPageConfiguration(ctx context.Context, session browserSession, pageID int64,
+	name string, public bool, monitorIDs []int32,
+) (editable, saved bool, err error) {
+	tx, err := p.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return false, false, err
+	}
+	defer tx.Rollback(ctx)
+
+	// Acquire the page lock in a separate statement. The update then takes a
+	// fresh snapshot that includes any monitor selection saved while we waited.
+	err = tx.QueryRow(ctx, statusPageAdminLockSQL, session.accountID, session.passwordVersion[:], pageID).Scan(&editable)
+	if err != nil || !editable {
+		return false, false, err
+	}
+	err = tx.QueryRow(ctx, statusPageAdminSaveSQL, session.accountID, session.passwordVersion[:],
+		pageID, name, public, monitorIDs).Scan(&editable, &saved)
+	if err != nil {
+		return false, false, err
+	}
+	return editable, saved, tx.Commit(ctx)
 }

@@ -195,7 +195,7 @@ python3 -B "$here/heartbeat-overdue.py" candidate "$url" "$scratch/heartbeat-ove
 python3 -B "$here/status-page-read.py" candidate "$url" "$scratch/status-page-read.json" "$run"
 python3 -B "$here/status-page-create.py" candidate "$url" "$scratch/status-page-create.json"
 python3 -B "$here/status-page-catalog.py" candidate "$url" "$scratch/status-page-catalog.json" "$run"
-python3 -B "$here/status-page-settings.py" candidate "$url" "$scratch/status-page-settings.json" "$run"
+python3 -B "$here/status-page-settings.py" candidate "$url" "$scratch/status-page-settings.json" "$run" "$db_container"
 python3 -B "$here/archive-log-detail.py" candidate "$url" "$scratch" "$archived_log"
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
 SELECT EXISTS (

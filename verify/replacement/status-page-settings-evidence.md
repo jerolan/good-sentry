@@ -31,3 +31,12 @@ the page and its existing association table.
 The previous GoodSentry revision 1a02a1b6c17857a64bc56fc84e1e0d6c175abbbb returned HTTP 404 for the original
 staff edit form. The focused replay and native smoke used the same read-only
 candidate binary with SHA-256 e78337b3f85c391c7c6e0bda0ad4e73b5d8842d9eca3606fd19970bd86362505. Exact CI runs the normal Docker build.
+
+Two ordinary staff submissions were held at the same disposable page row lock.
+Revision `9a9cc26859dcb2892b815683605205db66a8986e` mixed their monitor
+selections after release. Taking the page lock before opening the update
+statement's read-committed snapshot preserved one complete selection and its
+corresponding title after both requests succeeded.
+
+The corrected candidate passed the shared-database replay and native smoke
+with local binary SHA-256 1ff408cab56d47e354dccc241a675082475bb190412d2e5d2d7433023336a275. Standard CI runs the normal Docker build.
