@@ -2819,3 +2819,95 @@
     </body>
   </html>
 {{end}}
+
+{{define "status-page-admin-list"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Status pages · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <header class="page-heading">
+          <h1>Status pages</h1>
+        </header>
+        <section class="card" aria-label="Status page settings">
+          {{if .Items}}
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th scope="col">Page</th><th scope="col">Organization</th><th scope="col">Visibility</th></tr></thead>
+                <tbody>
+                  {{range .Items}}
+                    <tr>
+                      <td><a class="table-link" href="{{.EditURL}}">{{if .Name}}{{.Name}}{{else}}Untitled status page{{end}}</a></td>
+                      <td>{{.Organization}}</td>
+                      <td>{{if .Public}}Public{{else}}Members only{{end}}</td>
+                    </tr>
+                  {{end}}
+                </tbody>
+              </table>
+            </div>
+          {{else}}
+            <div class="card-heading"><p>No status pages on this list.</p></div>
+          {{end}}
+        </section>
+        {{if or .Previous .Next}}
+          <nav aria-label="Status page pagination">
+            {{if .Previous}}<a href="{{.Previous}}">Previous page</a>{{end}}
+            {{if .Next}}<a href="{{.Next}}">Next page</a>{{end}}
+          </nav>
+        {{end}}
+      </main>
+    </body>
+  </html>
+{{end}}
+
+{{define "status-page-admin-editor"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Status page settings · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <header class="page-heading">
+          <div>
+            <p><a href="/admin/uptime/statuspage/">Status pages</a></p>
+            <h1>Status page settings</h1>
+            <p class="subtitle">{{.Organization}}</p>
+          </div>
+          {{if .Public}}<a href="{{.PublicURL}}">View public page</a>{{end}}
+        </header>
+        <section class="card detail-card" aria-label="Status page configuration">
+          {{if .Error}}<p role="alert">{{.Error}}</p>{{else if .Saved}}<p role="status">Status page saved.</p>{{end}}
+          {{if .CanChange}}
+            <form id="statuspage_form" class="signin-form organization-member-form" action="{{.EditURL}}" method="post">
+              <label for="status-page-name">Page name</label>
+              <input id="status-page-name" name="name" value="{{.Name}}" maxlength="200" required>
+              <label><input type="checkbox" name="is_public" {{if .Public}}checked{{end}}> Public page</label>
+              <fieldset>
+                <legend>Monitors on the page</legend>
+                {{range .Monitors}}
+                  <div><label><input type="checkbox" name="monitors" value="{{.ID}}" {{if .Selected}}checked{{end}}> {{.Name}}</label></div>
+                {{else}}
+                  <p>No monitors in this organization.</p>
+                {{end}}
+              </fieldset>
+              <button type="submit">Save status page</button>
+            </form>
+          {{else}}
+            <h2>{{.Name}}</h2>
+            <p>{{if .Public}}Public{{else}}Members only{{end}}</p>
+            <ul>{{range .Monitors}}{{if .Selected}}<li>{{.Name}}</li>{{end}}{{end}}</ul>
+          {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
