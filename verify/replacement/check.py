@@ -10880,7 +10880,7 @@ def verify_browser_logs_shell(state):
     assert f'data-endpoint="/api/0/organizations/{slug}/logs/"' in page
     _, script = owner.request("/organization-logs.js")
     integrity = "sha256-" + base64.b64encode(sha256(script.encode()).digest()).decode()
-    assert f'integrity="{integrity}"' in page
+    assert f'integrity="{integrity}"' in html.unescape(page)
     assert f"script-src '{integrity}'" in csp and "connect-src 'self'" in csp
     _, selected = owner.request(request_path + "?level=warning&level=info")
     assert 'name="level" value="warn" checked' in selected
