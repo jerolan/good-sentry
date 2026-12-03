@@ -3584,6 +3584,54 @@ def verify_issue_comments_on_return(state):
     print("GlitchTip returned the GoodSentry comment with the mapped author and original issue history.")
 
 
+def read_issue_record(state, issue):
+    headers = {"Authorization": "Bearer " + state["token"]}
+    client = session_check.Browser(base)
+    scoped = client.document(f"/api/0/organizations/{state['org']}/issues/{issue}/", headers=headers)
+    bare = client.document(f"/api/0/issues/{issue}/", headers=headers)
+    assert bare == scoped and scoped["id"] == str(issue)
+    return scoped
+
+
+def seed_issue_record_detail(state):
+    release = state["named_resolution"]
+    comments = state["issue_comments"]
+    released = read_issue_record(state, release["issue"])
+    discussed = read_issue_record(state, comments["issue"]["id"])
+    assert released["statusDetails"] == {"inRelease": release["reference"]}
+    assert released["firstRelease"]["version"] == release["reference"]
+    assert discussed["numComments"] == len(comments["reference"])
+    state["issue_record_detail"] = {"originals": [released, discussed]}
+
+
+def verify_original_issue_records_in_candidate(state):
+    for expected in state["issue_record_detail"]["originals"]:
+        actual = read_issue_record(state, expected["id"])
+        different = sorted(key for key in actual.keys() | expected.keys()
+                           if key not in actual or key not in expected or actual[key] != expected[key])
+        assert not different, "Original issue record differs in " + ", ".join(different)
+    print("GoodSentry returned the complete original issue documents through both REST routes.")
+
+
+def verify_changed_issue_records_in_candidate(state):
+    release = state["named_resolution"]
+    comments = state["issue_comments"]
+    released = read_issue_record(state, release["issue"])
+    discussed = read_issue_record(state, comments["issue"]["id"])
+    assert released["status"] == "resolved" and released["statusDetails"] == {"inRelease": release["candidate"]}
+    assert released["count"] == str(len(release["events"]))
+    assert released["firstRelease"]["version"] == release["reference"]
+    assert released["lastRelease"]["version"] == release["candidate"]
+    assert discussed["numComments"] == len(comments["reference"]) + 1
+    state["issue_record_detail"]["changed"] = [released, discussed]
+
+
+def verify_issue_records_on_return(state):
+    for expected in state["issue_record_detail"]["changed"]:
+        assert read_issue_record(state, expected["id"]) == expected
+    print("Returning GlitchTip read the identical changed issue documents, with the new comments and SDK captures.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9116,6 +9164,7 @@ if phase == "reference":
     seed_team_projects_browser_remove(state)
     seed_named_release_resolution(state)
     seed_issue_comments(state)
+    seed_issue_record_detail(state)
     seed_comment_moderation(state)
     seed_next_release_resolution(state)
     seed_person_assignment(state)
@@ -9286,6 +9335,7 @@ elif phase == "candidate":
     verify_account_profile_notification_default(state, "candidate", profile_edit_other, profile_browsers[0])
     verify_candidate_commit_api(state)
     verify_candidate_release_deletion(state)
+    verify_original_issue_records_in_candidate(state)
     verify_candidate_team_assignment(state)
     verify_candidate_team_delete_api(state)
     verify_candidate_organization_member_removal(state)
@@ -9293,6 +9343,7 @@ elif phase == "candidate":
     verify_candidate_team_projects_browser_remove(state)
     verify_candidate_named_resolution(state)
     verify_candidate_issue_comments(state)
+    verify_changed_issue_records_in_candidate(state)
     verify_candidate_comment_moderation(state)
     verify_candidate_next_resolution(state)
     verify_candidate_person_assignment(state)
@@ -9475,6 +9526,7 @@ elif phase == "return":
     verify_team_delete_api_on_return(state)
     verify_team_projects_browser_add_on_return(state)
     verify_team_projects_browser_remove_on_return(state)
+    verify_issue_records_on_return(state)
     verify_named_resolution_on_return(state)
     verify_issue_comments_on_return(state)
     verify_comment_moderation_on_return(state)
