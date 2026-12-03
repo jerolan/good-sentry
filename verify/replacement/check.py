@@ -4309,6 +4309,54 @@ def verify_project_issue_relative_window(state, *, candidate):
         print("Returning GlitchTip selected the same project issues using rolling first-seen dates.")
 
 
+def seed_project_issue_count_order(state):
+    org = state["org"]
+    project = json.loads(request(f"/api/0/teams/{org}/backend/projects/", 201, payload={
+        "name": "Issue Count Order", "slug": "issue-count-order", "platform": "python",
+    }))
+    root = f"/api/0/projects/{org}/{project['slug']}/"
+    key, = json.loads(request(root + "keys/"))
+    fixture = {"root": root, "dsn": key["dsn"]["public"], "rows": []}
+    for count, label in enumerate(("willow", "poplar", "juniper"), 1):
+        group = capture_issue_level(state, fixture, "warning", label)
+        for _ in range(count - 1):
+            assert capture_issue_level(state, fixture, "warning", label) == group
+        fixture["rows"].append((group, count))
+    state["project_issue_count_order"] = fixture
+
+
+def verify_project_issue_count_order(state, *, candidate):
+    fixture = state["project_issue_count_order"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+
+    def walk():
+        for sort in ("count", "-count"):
+            expected = sorted(map(tuple, fixture["rows"]), key=lambda entry: entry[1], reverse=sort.startswith("-"))
+            params = {"sort": sort, "environment": "issue-level-replacement", "query": "level:warning", "limit": 1}
+            path = fixture["root"] + "issues/?" + urlencode(params)
+            for index in range(len(expected)):
+                rows, links, total = read_catalog_page_with(browser, path, reader)
+                assert total == len(expected)
+                assert [(row["id"], int(row["count"])) for row in rows] == expected[index:index + 1]
+                if index:
+                    prior, _, _ = read_catalog_page_with(browser, links["previous"], reader)
+                    assert [(row["id"], int(row["count"])) for row in prior] == expected[index - 1:index]
+                path = links["next"]
+            assert path is None
+
+    walk()
+    if candidate:
+        issue, count = fixture["rows"][0]
+        for _ in range(3):
+            assert capture_issue_level(state, fixture, "warning", "willow") == issue
+        fixture["rows"][0] = (issue, count + 3)
+        walk()
+        print("GoodSentry sorted project issues by occurrence count and paged the reordered results.")
+    else:
+        print("Returning GlitchTip sorted the same project issues by count after the GoodSentry recurrence.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9870,6 +9918,7 @@ if phase == "reference":
     seed_project_bulk_status(state)
     seed_project_issue_summaries(state)
     seed_project_issue_level_query(state)
+    seed_project_issue_count_order(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
     seed_issue_named_release_status(state)
@@ -9921,6 +9970,7 @@ elif phase == "candidate":
     verify_project_issue_tag_values(state, candidate=True)
     verify_project_issue_first_seen_window(state, candidate=True)
     verify_project_issue_relative_window(state, candidate=True)
+    verify_project_issue_count_order(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10165,6 +10215,7 @@ elif phase == "return":
     verify_project_issue_tag_values(state, candidate=False)
     verify_project_issue_first_seen_window(state, candidate=False)
     verify_project_issue_relative_window(state, candidate=False)
+    verify_project_issue_count_order(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

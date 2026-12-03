@@ -16,7 +16,7 @@ import (
 const catalogMaxHits = 1000
 
 type catalogValue interface {
-	string | time.Time
+	string | time.Time | int64
 }
 
 type catalogItem[T catalogValue] struct {
@@ -116,6 +116,12 @@ func readCatalogQuery[T catalogValue](query url.Values, parsePosition, parseKeys
 
 func datedCatalogPage(items []datedCatalogItem, limit int, cursor catalogCursor[time.Time]) (
 	[]datedCatalogItem, *catalogCursor[time.Time], *catalogCursor[time.Time],
+) {
+	return catalogPage(items, limit, cursor)
+}
+
+func catalogPage[T catalogValue](items []catalogItem[T], limit int, cursor catalogCursor[T]) (
+	[]catalogItem[T], *catalogCursor[T], *catalogCursor[T],
 ) {
 	page := items[:min(len(items), limit)]
 	previous, next := catalogLinks(page, items[len(page):], cursor)
