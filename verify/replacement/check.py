@@ -5038,6 +5038,54 @@ def verify_hot_log_list(state, *, candidate):
         print("Returning GlitchTip listed the same structured logs and forward pages.")
 
 
+def read_organization_log_resources(state, *, organization=None, kind=None):
+    organization = organization or state["org"]
+    root = f"/api/0/organizations/{organization}/logs/resources/"
+    if kind is not None:
+        root += "?" + urlencode({"resource_type": kind})
+    reader = release_bearer(state["token"])
+    rows = session_check.Browser(base).document(root, headers=reader)
+    result = {(row["type"], row["name"]): row["lastSeen"] for row in rows}
+    assert len(result) == len(rows)
+    timestamps = [datetime.fromisoformat(row["lastSeen"].replace("Z", "+00:00")) for row in rows]
+    assert timestamps == sorted(timestamps, reverse=True)
+    return sorted((kind, name, seen) for (kind, name), seen in result.items())
+
+
+def seed_organization_log_resource_rows(state):
+    expected = {(kind, row[kind]) for row in state["hot_log_detail"]["list"]
+                for kind in ("service", "environment", "host") if row[kind]}
+    for attempt in range(45):
+        rows = read_organization_log_resources(state)
+        if {(kind, name) for kind, name, _ in rows} == expected:
+            state["original_log_resources"] = rows
+            return
+        if attempt == 44:
+            raise AssertionError("The original structured log resources did not become visible")
+        time.sleep(1)
+
+
+def verify_organization_log_resources(state, *, candidate):
+    rows = state["hot_log_detail"]["list"] + state["written_logs"]
+    expected_keys = {(kind, row[kind]) for row in rows
+                     for kind in ("service", "environment", "host") if row[kind]}
+    actual = read_organization_log_resources(state)
+    assert {(kind, name) for kind, name, _ in actual} == expected_keys
+    assert set(map(tuple, state["original_log_resources"])).issubset(map(tuple, actual))
+    for kind in ("service", "environment", "host"):
+        wanted = [row for row in actual if row[0] == kind]
+        assert read_organization_log_resources(state, kind=kind) == wanted
+    assert read_organization_log_resources(state, kind="") == actual
+    assert read_organization_log_resources(state, kind="unlisted") == []
+    assert read_organization_log_resources(state, organization=state["lookup_control_org"]) == []
+    if candidate:
+        state["replacement_log_resources"] = actual
+        print("GoodSentry listed original and newly recorded log resources by observation and type.")
+    else:
+        assert actual == list(map(tuple, state["replacement_log_resources"]))
+        print("Returning GlitchTip returned the same scoped log resources and timestamps.")
+
+
 def verify_organization_issue_ids(state, *, candidate):
     fixture = state["organization_issue_list"]
     org = fixture["organization"]
@@ -10697,6 +10745,7 @@ if phase == "reference":
     seed_organization_issue_list(state)
     seed_hot_log_detail(state)
     configure_reference_log_policy(state)
+    seed_organization_log_resource_rows(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
     seed_issue_named_release_status(state)
@@ -10765,6 +10814,7 @@ elif phase == "candidate":
     verify_candidate_prior_day_log(state)
     check_log_policy(state, "candidate")
     verify_organization_log_stats(state, candidate=True)
+    verify_organization_log_resources(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -11026,6 +11076,7 @@ elif phase == "return":
     verify_prior_day_log_on_return(state)
     verify_log_policy_on_return(state)
     verify_organization_log_stats(state, candidate=False)
+    verify_organization_log_resources(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
