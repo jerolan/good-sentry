@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -24,12 +25,21 @@ organization_visible AS (
 	FROM visible_project project
 	JOIN issue_events_issueevent event ON event.organization_id = project.organization_id
 	WHERE ($18::boolean AND event.id = $17::uuid) OR (NOT $18 AND event.event_id = $17)
+), short_issue AS (
+	SELECT issue.id
+	FROM visible_project project
+	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
+	WHERE issue.short_id = $19::integer
+	ORDER BY issue.id
+	LIMIT 1
 ), visible_issues AS NOT MATERIALIZED (
 	SELECT issue.id, project.id AS project_id, project.organization_id, observed.last_seen, issue.first_seen
 	FROM visible_project project
 	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
 	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
-	WHERE ($15::bigint[] IS NULL OR issue.id = ANY($15::bigint[]))
+	WHERE COALESCE(
+		issue.id = (SELECT id FROM short_issue),
+		($15::bigint[] IS NULL OR issue.id = ANY($15::bigint[]))
 		AND ($13::smallint IS NULL OR observed.status = $13)
 		AND ($17::uuid IS NULL OR issue.id IN (SELECT issue_id FROM matching_event_issues))
 		AND ($16::text = '' OR observed.fts_document @@ plainto_tsquery('english', $16)
@@ -42,6 +52,7 @@ organization_visible AS (
 			WHERE tag.issue_id = issue.id AND tag.organization_id = project.organization_id
 				AND tag_key.key = 'environment' AND tag_value.value = ANY($14::text[])
 		))
+	)
 )
 `
 
@@ -81,7 +92,7 @@ page AS (
 	) AS document FROM page scope`+issueRecordDocumentJoinsSQL+`
 )
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM organization_visible),
+	EXISTS (SELECT 1 FROM organization_visible), EXISTS (SELECT 1 FROM short_issue),
 	(SELECT count(*) FROM (SELECT id FROM visible_issues LIMIT %[3]d) counted),
 	COALESCE(
 		(SELECT jsonb_agg(jsonb_build_object('id', id, 'position', position, 'document', document)
@@ -131,6 +142,19 @@ func projectIssueEventID(query string) pgtype.UUID {
 	return id
 }
 
+func projectIssueShortNumber(query, projectSlug string) *int32 {
+	match := issueShortIDPattern.FindStringSubmatch(strings.TrimSpace(query))
+	if len(match) == 0 || len(match[2]) > 7 || strings.ToLower(match[1]) != projectSlug {
+		return nil
+	}
+	value, err := strconv.ParseInt(match[2], 32, 32)
+	if err != nil {
+		return nil
+	}
+	number := int32(value)
+	return &number
+}
+
 func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
@@ -144,6 +168,11 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	ids, validIDs := parseProjectIssueIDs(parameters["id"])
 	valid = valid && validIDs && parameterErr == nil
 	query := parameters.Get("query")
+	projectSlug := r.PathValue("project")
+	var shortNumber *int32
+	if parameters.Get("shortIdLookup") == "1" {
+		shortNumber = projectIssueShortNumber(query, projectSlug)
+	}
 	eventID := projectIssueEventID(query)
 	serverEventID := eventID.Bytes[6]>>4 == 7 && eventID.Bytes[8]&0xc0 == 0x80
 	var status *issueStatus
@@ -159,7 +188,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		valid = valid && validEnvironment
 	}
 	for key := range parameters {
-		if key != "limit" && key != "cursor" && key != "sort" && key != "query" && key != "environment" && key != "id" {
+		if key != "limit" && key != "cursor" && key != "sort" && key != "query" && key != "environment" && key != "id" && key != "shortIdLookup" {
 			valid = false
 		}
 	}
@@ -174,14 +203,14 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		position, offset = cursor.Keyset.Position, 0
 	}
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
-	var authenticated, scoped, visible bool
+	var authenticated, scoped, visible, shortHit bool
 	var hits int
 	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), projectIssueListSQL(column, descending, cursor.Reverse),
 		session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug,
-		r.PathValue("project"), position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, status, environments, ids, searchText,
-		eventID, serverEventID,
-	).Scan(&authenticated, &scoped, &visible, &hits, &items)
+		projectSlug, position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, status, environments, ids, searchText,
+		eventID, serverEventID, shortNumber,
+	).Scan(&authenticated, &scoped, &visible, &shortHit, &hits, &items)
 	switch {
 	case err != nil:
 		readError(w, r, "read project issues", err)
@@ -224,6 +253,8 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		for _, document := range documents {
 			document["matchingEventId"] = matchingEventID
 		}
+	}
+	if shortHit || eventID.Valid {
 		w.Header().Set("X-Sentry-Direct-Hit", "1")
 	}
 	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next, formatCatalogTime)

@@ -4102,6 +4102,36 @@ def verify_project_issue_event_queries(state, *, candidate):
         print("Returning GlitchTip found the same issues by both project event ID forms.")
 
 
+def verify_project_issue_short_queries(state, *, candidate):
+    fixture = state["environment_filter"]
+    occurrence = state["search_occurrence"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    root = f"/api/0/projects/{state['org']}/{fixture['slug']}/"
+    control = f"/api/0/projects/{state['org']}/control/"
+
+    def lookup(scope, selected, opt_in, expected, **filters):
+        query = urlencode({"query": selected, "shortIdLookup": opt_in, **filters})
+        with browser.open(Request(base + scope + "issues/?" + query, headers=reader), timeout=5) as reply:
+            rows = json.load(reply)
+            assert reply.status == 200 and reply.headers.get("X-Sentry-Direct-Hit") == ("1" if expected else None)
+            assert int(reply.headers["X-Hits"]) == (expected is not None)
+        assert rows == ([expected] if expected else [])
+
+    for issue in (fixture["different"], occurrence["issue_id"]):
+        expected = read_issue_record(state, issue)
+        expected.pop("userReportCount")
+        short_id = expected["shortId"]
+        assert expected["matchingEventId"] is None
+        lookup(root, " " + short_id.lower() + " ", "1", expected, environment="unmatched-issue-short-lookup")
+        lookup(root, short_id, "0", None, environment="unmatched-issue-short-lookup")
+        lookup(control, short_id, "1", None)
+    if candidate:
+        print("GoodSentry found old and new project issues by opt-in short ID.")
+    else:
+        print("Returning GlitchTip found the same issues by project short ID.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9706,6 +9736,7 @@ elif phase == "candidate":
     verify_candidate_issue_search(state)
     verify_project_issue_text_queries(state, candidate=True)
     verify_project_issue_event_queries(state, candidate=True)
+    verify_project_issue_short_queries(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -9943,6 +9974,7 @@ elif phase == "return":
     verify_issue_search_on_return(state)
     verify_project_issue_text_queries(state, candidate=False)
     verify_project_issue_event_queries(state, candidate=False)
+    verify_project_issue_short_queries(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
