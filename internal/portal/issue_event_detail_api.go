@@ -52,13 +52,16 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 	) FROM recent event)
 `
 
-var issueEventDetailSQL = issueEventAccessSQL + `, requested AS (
+var issueEventSelectionSQL = issueEventAccessSQL + `, requested AS (
 	SELECT event.*, scope.project_id
 	FROM visible_issue scope
 	JOIN issue_events_issueevent event ON event.issue_id = scope.id AND event.organization_id = scope.organization_id
 	WHERE ($10::boolean AND event.id = $9::uuid) OR (NOT $10 AND event.event_id = $9::uuid)
 	ORDER BY event.id LIMIT 1
 )
+`
+
+var issueEventDetailSQL = issueEventSelectionSQL + `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	(SELECT jsonb_build_object(` + projectEventDocumentFieldsSQL + `,
 		` + issueEventPriorFieldSQL + `,
@@ -74,6 +77,10 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `
 
 func (p *portal) issueEventDetailAPI(w http.ResponseWriter, r *http.Request) {
+	p.serveIssueEvent(w, r, false)
+}
+
+func (p *portal) serveIssueEvent(w http.ResponseWriter, r *http.Request, exportJSON bool) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
@@ -90,6 +97,9 @@ func (p *portal) issueEventDetailAPI(w http.ResponseWriter, r *http.Request) {
 	idValid := true
 	if value := r.PathValue("event"); value != "" {
 		query = issueEventDetailSQL
+		if exportJSON {
+			query = issueEventJSONSQL
+		}
 		var selected pgtype.UUID
 		idValid = selected.Scan(value) == nil && selected.Valid
 		arguments = append(arguments, selected, selected.Bytes[6]>>4 == 7)
@@ -106,6 +116,8 @@ func (p *portal) issueEventDetailAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
 	case len(raw) == 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+	case exportJSON:
+		_, _ = w.Write(raw)
 	default:
 		writeProjectEventDetail(w, r, raw)
 	}

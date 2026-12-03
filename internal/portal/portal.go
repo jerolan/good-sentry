@@ -295,6 +295,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+organizationIssueLatestEventPath, p.issueEventDetailAPI)
 		mux.HandleFunc("GET "+issueEventDetailPath, p.issueEventDetailAPI)
 		mux.HandleFunc("GET "+organizationIssueEventDetailPath, p.issueEventDetailAPI)
+		mux.HandleFunc("GET "+issueEventJSONPath, p.issueEventJSONAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/issues/{issue}/tags/{$}", shared.issueTagsAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{version}/{$}", shared.releaseAPI)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.releaseAPI)
