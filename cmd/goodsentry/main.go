@@ -182,6 +182,20 @@ func run(ctx context.Context, args []string) error {
 		go maintainSharedPartitions(partitionCtx, db)
 		if glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) {
 			go monitorOverdueHeartbeats(partitionCtx, db)
+			if glitchTipEnvBool("GOODSENTRY_ENABLE_HTTP_UPTIME", false) {
+				loopback := os.Getenv("GOODSENTRY_HTTP_UPTIME_LOOPBACK_ORIGIN")
+				if loopback != "" {
+					address, err := netip.ParseAddr(publicURL.Hostname())
+					if err != nil || !address.IsLoopback() || os.Getenv("RAILWAY_REPLICA_ID") != "" {
+						return errors.New("the HTTP uptime loopback origin requires a local non-Railway instance")
+					}
+				}
+				worker, err := portal.NewActiveHTTPWorker(db, loopback)
+				if err != nil {
+					return errors.New("GOODSENTRY_HTTP_UPTIME_LOOPBACK_ORIGIN must be an HTTP loopback origin with a port")
+				}
+				go worker.Run(partitionCtx)
+			}
 		}
 	}
 	done := make(chan error, 1)

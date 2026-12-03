@@ -8,10 +8,18 @@ reference="$root/verify/reference/reference.sh"
 
 scratch="$(mktemp -d /tmp/goodsentry-replacement.XXXXXXXXXXXX)"
 run=""
+responder="$here/active-http-get-responder.py"
+target_state="$scratch/active-http-mode"
+mkdir -p "$target_state"
+printf 'healthy\n' >"$target_state/mode"
+probe_target=""
+export GOODSENTRY_ENABLE_HTTP_UPTIME=true
+export GOODSENTRY_HTTP_UPTIME_LOOPBACK_ORIGIN=http://127.0.0.1:18082
 export REFERENCE_ENABLE_SIGNUP=True
 export GLITCHTIP_ENABLE_DUCKDB=true
 export GLITCHTIP_UPTIME_ALLOW_PRIVATE_IPS=true
 source "$here/monitor-checks-history-target.sh"
+source "$here/active-http-get-target.sh"
 export GLITCHTIP_COLD_STORAGE_DIR=/code/uploads/goodsentry-archive
 export GLITCHTIP_PII_SCRUB_DEFAULT='{"enabled":true,"scrub_emails":true,"safe_keys":["safe_token"]}'
 export CANDIDATE_IMAGE="goodsentry-replacement:${scratch##*.}"
@@ -26,6 +34,7 @@ compose() {
 cleanup() {
   status=$?
   trap - EXIT
+  stop_active_http_target || status=1
   if [[ -n "$run" ]]; then
     if (( status != 0 )); then
       compose ps >&2 || true
@@ -36,7 +45,8 @@ cleanup() {
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
   rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/heartbeat-detail.json" "$scratch/heartbeat-create.json" "$scratch/heartbeat-checkin.json" "$scratch/heartbeat-overdue.json" "$scratch/status-page-read.json" "$scratch/status-page-create.json" "$scratch/status-page-catalog.json" "$scratch/status-page-settings.json" "$scratch/monitor-checks-history.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
-  rmdir -- "$scratch"
+  rm -f -- "$scratch/active-http-get.json" "$target_state/mode" "$target_state/next"
+  rmdir -- "$target_state" "$scratch"
   exit "$status"
 }
 trap cleanup EXIT
@@ -178,17 +188,22 @@ python3 -B "$here/status-page-catalog.py" reference "$url" "$scratch/status-page
 python3 -B "$here/status-page-settings.py" reference "$url" "$scratch/status-page-settings.json" "$run"
 start_monitor_checks_target
 python3 -B "$here/monitor-checks-history.py" reference "$url" "$scratch/monitor-checks-history.json"
+start_active_http_target web
+python3 -B "$here/active-http-get.py" reference "$url" "$scratch/active-http-get.json" "$target_state/mode"
+verify_active_http_statistics "$scratch/active-http-get.json"
 
 archive_command="$(python3 -B "$here/archive-log-detail.py" prepare "$url" "$scratch" "")"
 archived_log="$(compose exec -T web ./manage.py shell -c "$archive_command" | sed -n 's/^ARCHIVE_LOG_FIXTURE_ID //p')"
 [[ "$archived_log" =~ ^[0-9a-f-]{36}$ ]]
 python3 -B "$here/archive-log-detail.py" reference "$url" "$scratch" "$archived_log"
 
+stop_active_http_target
 compose stop -t 30 web
 [[ -z "$(compose ps -q web)" ]]
 compose run --rm --no-deps candidate migrate
 compose up -d --wait --no-deps smtp
 compose up -d --no-deps candidate
+start_active_http_target candidate
 check candidate
 python3 -B "$here/heartbeat-detail.py" candidate "$url" "$scratch/heartbeat-detail.json"
 python3 -B "$here/heartbeat-create.py" candidate "$url" "$scratch/heartbeat-create.json" "$scratch/fixture"
@@ -201,6 +216,8 @@ python3 -B "$here/status-page-create.py" candidate "$url" "$scratch/status-page-
 python3 -B "$here/status-page-catalog.py" candidate "$url" "$scratch/status-page-catalog.json" "$run"
 python3 -B "$here/status-page-settings.py" candidate "$url" "$scratch/status-page-settings.json" "$run" "$db_container"
 python3 -B "$here/monitor-checks-history.py" candidate "$url" "$scratch/monitor-checks-history.json"
+python3 -B "$here/active-http-get.py" candidate "$url" "$scratch/active-http-get.json" "$target_state/mode"
+verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" candidate "$url" "$scratch" "$archived_log"
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
 SELECT EXISTS (
@@ -214,10 +231,12 @@ SQLLOGWEEK
 )"
 [[ "$previous_week_attached" == t ]]
 echo "GoodSentry attached the previous weekly log statistics range before the return."
+stop_active_http_target
 compose stop -t 30 candidate
 [[ -z "$(compose ps -q candidate)" ]]
 compose up -d --no-deps web
 start_monitor_checks_target
+start_active_http_target web
 check return
 python3 -B "$here/heartbeat-detail.py" return "$url" "$scratch/heartbeat-detail.json"
 python3 -B "$here/heartbeat-create.py" return "$url" "$scratch/heartbeat-create.json" "$scratch/fixture"
@@ -229,6 +248,8 @@ python3 -B "$here/status-page-create.py" return "$url" "$scratch/status-page-cre
 python3 -B "$here/status-page-catalog.py" return "$url" "$scratch/status-page-catalog.json" "$run"
 python3 -B "$here/status-page-settings.py" return "$url" "$scratch/status-page-settings.json" "$run"
 python3 -B "$here/monitor-checks-history.py" return "$url" "$scratch/monitor-checks-history.json"
+python3 -B "$here/active-http-get.py" return "$url" "$scratch/active-http-get.json" "$target_state/mode"
+verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" return "$url" "$scratch" "$archived_log"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]
 echo "Replacement passed with one unchanged PostgreSQL container, public URL and SDK DSN."

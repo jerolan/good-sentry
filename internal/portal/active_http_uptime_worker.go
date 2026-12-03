@@ -1,0 +1,242 @@
+package portal
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	activeHTTPWorkerConcurrency = 2
+	activeHTTPRoundLimit        = 16
+	activeHTTPWorkerLock        = 1869105008
+)
+
+const eligibleActiveHTTPMonitorSQL = `
+	m.monitor_type = 'GET' AND m.url <> '' AND m.expected_status BETWEEN 100 AND 599
+	AND m.interval BETWEEN 1 AND 86400
+	AND (m.timeout IS NULL OR m.timeout BETWEEN 1 AND 60)
+	AND m.confirmation_threshold BETWEEN 1 AND 100
+	AND NOT o.is_deleted AND o.event_throttle_rate < 100
+`
+
+const dueActiveHTTPMonitorsSQL = `
+SELECT m.id
+FROM uptime_monitor m
+JOIN organizations_ext_organization o ON o.id = m.organization_id
+LEFT JOIN LATERAL (
+	SELECT c.id FROM uptime_monitorcheck c
+	WHERE c.organization_id = m.organization_id AND c.monitor_id = m.id AND c.id >= $1
+	ORDER BY c.id DESC LIMIT 1
+) last_check ON true
+WHERE ` + eligibleActiveHTTPMonitorSQL + `
+	AND (last_check.id IS NULL OR uuid_extract_timestamp(last_check.id) <= $2::timestamptz - make_interval(secs => m.interval))
+ORDER BY last_check.id NULLS FIRST, m.id
+LIMIT $3
+`
+
+const activeHTTPMonitorInputSQL = `
+SELECT m.id, m.organization_id, m.url, m.expected_status, m.expected_body,
+	m.interval, m.timeout, m.confirmation_threshold, uuidv7()
+FROM uptime_monitor m
+JOIN organizations_ext_organization o ON o.id = m.organization_id
+WHERE m.id = $1 AND ` + eligibleActiveHTTPMonitorSQL + `
+	AND NOT EXISTS (
+		SELECT 1 FROM uptime_monitorcheck c
+		WHERE c.organization_id = m.organization_id AND c.monitor_id = m.id AND c.id >= $2
+			AND uuid_extract_timestamp(c.id) > $3::timestamptz - make_interval(secs => m.interval)
+	)
+`
+
+const storeActiveHTTPMonitorSQL = `
+WITH probe_monitor AS MATERIALIZED (
+	SELECT m.*
+	FROM uptime_monitor m
+	JOIN organizations_ext_organization o ON o.id = m.organization_id
+	WHERE m.id = $1 AND m.organization_id = $2 AND m.url = $3 AND m.expected_status = $4
+		AND m.expected_body = $5 AND m.interval = $6 AND m.timeout IS NOT DISTINCT FROM $7
+		AND m.confirmation_threshold = $8 AND ` + eligibleActiveHTTPMonitorSQL + `
+	FOR UPDATE OF m
+),
+streak AS (
+	SELECT probe_monitor.*,
+		CASE WHEN $10::boolean THEN 0
+			ELSE LEAST(cached_consecutive_down + 1, confirmation_threshold) END AS failure_streak
+	FROM probe_monitor
+),
+next_state AS (
+	SELECT streak.*,
+		CASE WHEN $10::boolean THEN true
+			WHEN failure_streak >= confirmation_threshold THEN false ELSE cached_is_up END AS state
+	FROM streak
+),
+recorded AS (
+	INSERT INTO uptime_monitorcheck (id, organization_id, monitor_id, is_up, reason, response_time, is_change)
+	SELECT $9::uuid, organization_id, id, $10, $11, $12,
+		state IS NOT NULL AND (cached_is_up IS DISTINCT FROM state OR cached_last_change IS NULL)
+	FROM next_state
+	RETURNING id, organization_id, monitor_id, is_change
+),
+hourly AS (
+	INSERT INTO uptime_uptimecheckhourlystatistic (organization_id, date, count)
+	SELECT organization_id, date_trunc('hour', uuid_extract_timestamp(id), 'UTC'), 1
+	FROM recorded
+	ON CONFLICT (organization_id, date) DO UPDATE
+	SET count = uptime_uptimecheckhourlystatistic.count + 1
+)
+UPDATE uptime_monitor m
+SET cached_is_up = state.state,
+	cached_last_change = CASE WHEN recorded.is_change THEN uuid_extract_timestamp(recorded.id) ELSE m.cached_last_change END,
+	cached_consecutive_down = state.failure_streak
+FROM next_state state JOIN recorded ON recorded.monitor_id = state.id
+WHERE m.id = state.id AND m.organization_id = recorded.organization_id
+`
+
+type activeHTTPMonitor struct {
+	id             int32
+	organizationID int32
+	target         string
+	expectedStatus int32
+	expectedBody   string
+	interval       int32
+	timeout        *int32
+	threshold      int16
+	checkID        pgtype.UUID
+}
+
+type ActiveHTTPWorker struct {
+	db    *pgxpool.Pool
+	probe activeHTTPProbe
+}
+
+// NewActiveHTTPWorker runs existing GET monitors on the shared GlitchTip schema.
+func NewActiveHTTPWorker(db *pgxpool.Pool, loopbackOrigin string) (*ActiveHTTPWorker, error) {
+	probe, err := newActiveHTTPProbe(loopbackOrigin)
+	if err != nil {
+		return nil, err
+	}
+	return &ActiveHTTPWorker{db: db, probe: probe}, nil
+}
+
+func (worker *ActiveHTTPWorker) Run(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		worker.runRound(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (worker *ActiveHTTPWorker) runRound(ctx context.Context) {
+	now := time.Now().UTC()
+	query, cancel := context.WithTimeout(ctx, 5*time.Second)
+	rows, err := worker.db.Query(query, dueActiveHTTPMonitorsSQL,
+		organizationLogTimeBound(now.Add(-24*time.Hour)), now, activeHTTPRoundLimit)
+	if err != nil {
+		cancel()
+		logActiveHTTPFailure(ctx, err)
+		return
+	}
+	monitors, err := pgx.CollectRows(rows, pgx.RowTo[int32])
+	cancel()
+	if err != nil {
+		logActiveHTTPFailure(ctx, err)
+		return
+	}
+
+	var lanes sync.WaitGroup
+	for lane := range min(activeHTTPWorkerConcurrency, len(monitors)) {
+		lanes.Go(func() {
+			for index := lane; index < len(monitors) && ctx.Err() == nil; index += activeHTTPWorkerConcurrency {
+				logActiveHTTPFailure(ctx, worker.checkMonitor(ctx, monitors[index]))
+			}
+		})
+	}
+	lanes.Wait()
+}
+
+func (worker *ActiveHTTPWorker) checkMonitor(ctx context.Context, id int32) error {
+	query, cancel := context.WithTimeout(ctx, 5*time.Second)
+	conn, err := worker.db.Acquire(query)
+	if err != nil {
+		cancel()
+		return err
+	}
+
+	var locked bool
+	err = conn.QueryRow(query, "SELECT pg_try_advisory_lock($1::int, $2::int)", activeHTTPWorkerLock, id).Scan(&locked)
+	cancel()
+	if err != nil {
+		closeActiveHTTPConnection(ctx, conn)
+		return err
+	}
+	if !locked {
+		conn.Release()
+		return nil
+	}
+	defer releaseActiveHTTPMonitor(ctx, conn, id)
+
+	// Recheck due time after obtaining the session lock. No transaction or
+	// monitor row lock remains open while reaching the configured target.
+	now := time.Now().UTC()
+	query, cancel = context.WithTimeout(ctx, 5*time.Second)
+	var monitor activeHTTPMonitor
+	err = conn.QueryRow(query, activeHTTPMonitorInputSQL, id, organizationLogTimeBound(now.Add(-24*time.Hour)), now).
+		Scan(&monitor.id, &monitor.organizationID, &monitor.target, &monitor.expectedStatus,
+			&monitor.expectedBody, &monitor.interval, &monitor.timeout, &monitor.threshold, &monitor.checkID)
+	cancel()
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	result := worker.probe.fetch(ctx, monitor)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
+	query, cancel = context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err = conn.Exec(query, storeActiveHTTPMonitorSQL, monitor.id, monitor.organizationID,
+		monitor.target, monitor.expectedStatus, monitor.expectedBody, monitor.interval, monitor.timeout,
+		monitor.threshold, monitor.checkID, result.up, result.reason, result.duration)
+	return err
+}
+
+func releaseActiveHTTPMonitor(ctx context.Context, conn *pgxpool.Conn, monitorID int32) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	var unlocked bool
+	err := conn.QueryRow(cleanup, "SELECT pg_advisory_unlock($1::int, $2::int)", activeHTTPWorkerLock, monitorID).
+		Scan(&unlocked)
+	if err == nil && unlocked {
+		conn.Release()
+		return
+	}
+	closeActiveHTTPConnection(ctx, conn)
+}
+
+func closeActiveHTTPConnection(ctx context.Context, conn *pgxpool.Conn) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	_ = conn.Hijack().Close(cleanup)
+}
+
+func logActiveHTTPFailure(ctx context.Context, err error) {
+	if err != nil && ctx.Err() == nil {
+		// The monitor URL may carry application-specific credentials in its path.
+		slog.WarnContext(ctx, "active HTTP monitor operation failed", "type", fmt.Sprintf("%T", err))
+	}
+}

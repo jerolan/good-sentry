@@ -1,0 +1,51 @@
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import sys
+import time
+
+
+mode_path = Path(sys.argv[1])
+
+
+class UptimeFixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/_fixture/ready":
+            self.respond(200, b"ready")
+            return
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/health")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self.path != "/health":
+            self.respond(404, b"not found")
+            return
+        mode = mode_path.read_text().strip()
+        if mode == "healthy":
+            self.respond(200, b"Disposable service ready")
+        elif mode == "down":
+            self.respond(503, b"Disposable service unavailable")
+        elif mode == "wrong-body":
+            self.respond(200, b"Disposable service warming up")
+        elif mode == "slow":
+            time.sleep(3)
+            try:
+                self.respond(200, b"Disposable service ready")
+            except (BrokenPipeError, ConnectionResetError):
+                return
+        else:
+            self.respond(503, b"Unrecognized fixture state")
+
+    def respond(self, status, body):
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        return
+
+
+ThreadingHTTPServer(("127.0.0.1", 18082), UptimeFixture).serve_forever()

@@ -1,0 +1,221 @@
+package portal
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"time"
+)
+
+const (
+	activeHTTPMaxBody       = 2_000_000
+	activeHTTPMaxRedirects  = 8
+	activeHTTPDefaultWindow = 20 * time.Second
+
+	probeTimeoutReason = 1
+	probeStatusReason  = 2
+	probeBodyReason    = 3
+	probeTLSReason     = 4
+	probeNetworkReason = 5
+)
+
+var blockedUptimeNetworks = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+var globalUptimeIPv6 = netip.MustParsePrefix("2000::/3")
+var errUptimeDestination = errors.New("invalid HTTP uptime destination")
+
+type activeHTTPProbe struct {
+	client   *http.Client
+	loopback string
+}
+
+type activeHTTPOutcome struct {
+	up       bool
+	reason   *int16
+	duration *int32
+}
+
+func newActiveHTTPProbe(loopbackOrigin string) (activeHTTPProbe, error) {
+	var probe activeHTTPProbe
+	if loopbackOrigin != "" {
+		origin, err := url.Parse(loopbackOrigin)
+		if err != nil || !validHTTPProbeURL(origin) || origin.Scheme != "http" ||
+			origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" || origin.Port() == "" {
+			return activeHTTPProbe{}, errUptimeDestination
+		}
+		ip, err := netip.ParseAddr(origin.Hostname())
+		if err != nil || ip.Zone() != "" || !ip.IsLoopback() {
+			return activeHTTPProbe{}, errUptimeDestination
+		}
+		probe.loopback = net.JoinHostPort(ip.String(), origin.Port())
+	}
+
+	transport := &http.Transport{
+		DialContext:            probe.dial,
+		ForceAttemptHTTP2:      true,
+		DisableKeepAlives:      true,
+		TLSHandshakeTimeout:    10 * time.Second,
+		MaxResponseHeaderBytes: 1 << 20,
+	}
+	probe.client = &http.Client{
+		Transport: transport,
+		CheckRedirect: func(request *http.Request, previous []*http.Request) error {
+			request.Header.Del("Referer")
+			if len(previous) > activeHTTPMaxRedirects || !validHTTPProbeURL(request.URL) {
+				return errUptimeDestination
+			}
+			// The explicit loopback HTTP fixture does not authorize a different
+			// destination or a redirect from a monitor that started outside it.
+			if activeHTTPAuthority(request.URL) == probe.loopback &&
+				(request.URL.Scheme != "http" || previous[0].URL.Scheme != "http" ||
+					activeHTTPAuthority(previous[0].URL) != probe.loopback) {
+				return errUptimeDestination
+			}
+			return nil
+		},
+	}
+	return probe, nil
+}
+
+func validHTTPProbeURL(target *url.URL) bool {
+	if target == nil || target.Hostname() == "" || target.User != nil ||
+		(target.Scheme != "http" && target.Scheme != "https") || target.Opaque != "" {
+		return false
+	}
+	if port := target.Port(); port != "" {
+		value, err := strconv.ParseUint(port, 10, 16)
+		return err == nil && value > 0
+	}
+	return true
+}
+
+func activeHTTPAuthority(target *url.URL) string {
+	port := target.Port()
+	if port == "" {
+		port = "80"
+		if target.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(target.Hostname(), port)
+}
+
+func publicUptimeIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" || (ip.Is6() && !globalUptimeIPv6.Contains(ip)) {
+		return false
+	}
+	for _, blocked := range blockedUptimeNetworks {
+		if blocked.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p activeHTTPProbe) dial(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, errUptimeDestination
+	}
+	dialer := &net.Dialer{}
+	if address == p.loopback {
+		return dialer.DialContext(ctx, network, address)
+	}
+
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	var connectionError error = errUptimeDestination
+	for _, ip := range ips {
+		if !publicUptimeIP(ip) {
+			continue
+		}
+		// Dial the validated address so a second lookup cannot change the peer.
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		connectionError = err
+	}
+	return nil, connectionError
+}
+
+func (p activeHTTPProbe) fetch(ctx context.Context, monitor activeHTTPMonitor) activeHTTPOutcome {
+	budget := activeHTTPDefaultWindow
+	if monitor.timeout != nil {
+		budget = time.Duration(*monitor.timeout) * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, monitor.target, nil)
+	if err != nil || !validHTTPProbeURL(request.URL) ||
+		(activeHTTPAuthority(request.URL) == p.loopback && request.URL.Scheme != "http") {
+		return failedActiveHTTPProbe(errUptimeDestination)
+	}
+
+	start := time.Now()
+	response, err := p.client.Do(request)
+	if err != nil {
+		return failedActiveHTTPProbe(err)
+	}
+	defer response.Body.Close()
+
+	outcome := activeHTTPOutcome{up: response.StatusCode == int(monitor.expectedStatus)}
+	var reason int16
+	if !outcome.up {
+		reason = probeStatusReason
+	} else if monitor.expectedBody != "" {
+		body, err := io.ReadAll(io.LimitReader(response.Body, activeHTTPMaxBody))
+		if err != nil {
+			return failedActiveHTTPProbe(err)
+		}
+		outcome.up = bytes.Contains(body, []byte(monitor.expectedBody))
+		if !outcome.up {
+			reason = probeBodyReason
+		}
+	}
+	if !outcome.up {
+		outcome.reason = &reason
+	}
+	duration := int32(time.Since(start).Milliseconds())
+	outcome.duration = &duration
+	return outcome
+}
+
+func failedActiveHTTPProbe(err error) activeHTTPOutcome {
+	reason := int16(probeNetworkReason)
+	var networkError net.Error
+	var certificateError *tls.CertificateVerificationError
+	var protocolError tls.RecordHeaderError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &networkError) && networkError.Timeout():
+		reason = probeTimeoutReason
+	case errors.As(err, &certificateError), errors.As(err, &protocolError):
+		reason = probeTLSReason
+	}
+	return activeHTTPOutcome{reason: &reason}
+}
