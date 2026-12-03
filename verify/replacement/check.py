@@ -4858,10 +4858,20 @@ def verify_organization_log_stats(state, *, candidate):
     ):
         query = urlencode({"project": selected}, doseq=True)
         assert client.document(root + "?" + query, headers=reader) == expected(rows)
+    level_cases = (
+        ({"level": ["WARNING", "warn", "unknown"], "project": first_project},
+         [row for row in current if row["level"] == "warn"]),
+        ({"level": ["INFO", "warning"], "project": [first_project, second_project]},
+         [row for row in current + policy if row["level"] in ("info", "warn")]),
+        ({"level": ["invalid", ""]}, current + policy),
+        ({"level": ["trace", "fatal"], "project": second_project}, []),
+    )
+    for filters, rows in level_cases:
+        assert client.document(root + "?" + urlencode(filters, doseq=True), headers=reader) == expected(rows)
     if candidate:
-        print("GoodSentry returned scoped hourly statistics for the original and newly captured logs.")
+        print("GoodSentry returned scoped hourly statistics and selected severity series for stored logs.")
     else:
-        print("Returning GlitchTip returned the same scoped hourly statistics and severity series.")
+        print("Returning GlitchTip returned the same severity-filtered hourly statistics.")
 
 
 def verify_prior_day_log_on_return(state):

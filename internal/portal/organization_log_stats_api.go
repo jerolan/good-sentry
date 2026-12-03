@@ -17,6 +17,7 @@ counts AS (
 	JOIN scope ON scope.id = stats.organization_id
 	WHERE $10::boolean AND stats.date >= $7::timestamptz AND stats.date < $8::timestamptz
 		AND ($9::bigint[] IS NULL OR stats.project_id = ANY($9))
+		AND ($11::smallint[] IS NULL OR stats.level = ANY($11))
 	GROUP BY hour, stats.level
 )
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -48,15 +49,22 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 	projects, valid := parseProjectIssueIDs(parameters["project"])
 	valid = valid && err == nil
 	for key := range parameters {
-		if key != "project" {
+		if key != "project" && key != "level" {
 			valid = false
+		}
+	}
+
+	var levels []int16
+	for _, value := range parameters["level"] {
+		if index := structuredLogLevelIndex(value); index >= 0 {
+			levels = append(levels, int16(index))
 		}
 	}
 
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	now := time.Now().UTC()
 	rows, err := p.db.Query(r.Context(), organizationLogStatsSQL, session.accountID, session.passwordVersion[:], token,
-		glitchTipEventScopes, orgID, orgSlug, now.Add(-organizationLogLookback), now, projects, valid)
+		glitchTipEventScopes, orgID, orgSlug, now.Add(-organizationLogLookback), now, projects, valid, levels)
 	if err != nil {
 		readError(w, r, "read organization log statistics", err)
 		return

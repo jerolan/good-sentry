@@ -92,11 +92,7 @@ func (policy EventScrubPolicy) structuredLog(fields map[string]any, timestamp ti
 	service := structuredLogText(fields, attributes, "service", "sentry.service", "service.name")
 	environment := structuredLogText(fields, attributes, "environment", "sentry.environment", "deployment.environment.name")
 	host := structuredLogText(fields, attributes, "host", "host.name")
-	level := strings.ToLower(structuredLogText(fields, nil, "level"))
-	if level == "warning" {
-		level = "warn"
-	}
-	levelIndex := slices.Index(structuredLogLevels[:], level)
+	levelIndex := structuredLogLevelIndex(structuredLogText(fields, nil, "level"))
 	if levelIndex < 0 {
 		levelIndex = 2
 	}
@@ -145,6 +141,14 @@ func (policy EventScrubPolicy) structuredLog(fields map[string]any, timestamp ti
 		}
 	}
 	return row
+}
+
+func structuredLogLevelIndex(value string) int {
+	level := strings.ToLower(value)
+	if level == "warning" {
+		level = "warn"
+	}
+	return slices.Index(structuredLogLevels[:], level)
 }
 
 func structuredLogText(fields, attributes map[string]any, key string, aliases ...string) string {
