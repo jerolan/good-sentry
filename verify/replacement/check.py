@@ -3974,6 +3974,32 @@ def verify_project_issue_status_queries(state, *, candidate):
         print("Returning GlitchTip read the identical project issue status groups after replacement.")
 
 
+def verify_project_issue_environment_rest(state, *, candidate):
+    sample = state["environment_filter"]
+    reader = release_bearer(state["token"])
+    endpoint = f"/api/0/projects/{state['org']}/{sample['slug']}/issues/"
+    client = session_check.Browser(base)
+    configs = (
+        (["filter-preprod"], "unresolved", {sample["ordinary"]: 3}),
+        (["filter-preprod"], "resolved", {}),
+        (["filter-production"], "ignored", {sample["different"]: 1}),
+        (["filter-candidate"], "unresolved", {sample["ordinary"]: 3}),
+        (["filter-preprod", "filter-production", "filter-preprod"], None,
+         {sample["ordinary"]: 3, sample["different"]: 1}),
+    )
+    for environments, status, expected in configs:
+        query = [("environment", value) for value in environments]
+        if status:
+            query.append(("query", f"is:{status}"))
+        records = client.document(endpoint + "?" + urlencode(query), headers=reader)
+        assert len(records) == len(expected)
+        assert {item["id"]: int(item["count"]) for item in records} == expected
+    if candidate:
+        print("GoodSentry returned project REST issue environment sets and status intersections with unduplicated whole-issue counts.")
+    else:
+        print("Returning GlitchTip read the same project REST environment and status combinations on the shared database.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9600,6 +9626,7 @@ elif phase == "candidate":
             assert f"goodsentry browser {kind} {marker} é@exemple.test" in page
             read_browser_context_html(page, scrubbed=False)
     verify_candidate_status_filters_after_event(state)
+    verify_project_issue_environment_rest(state, candidate=True)
     verify_issue_order(state, candidate=True, recurred=True)
     verify_candidate_issue_status(state)
     verify_candidate_sdk_release(state)
@@ -9803,6 +9830,7 @@ elif phase == "return":
     verify_environment_filter_on_return(state)
     verify_issue_tag_api(state, recurred=True)
     verify_status_filters_on_return(state)
+    verify_project_issue_environment_rest(state, candidate=False)
     verify_issue_order(state, recurred=True)
     verify_issue_search_on_return(state)
     verify_reference_tag_filters(state, recurred=True)

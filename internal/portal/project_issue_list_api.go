@@ -20,7 +20,15 @@ organization_visible AS (
 	FROM visible_project project
 	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
 	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
-	WHERE $13::smallint IS NULL OR observed.status = $13
+	WHERE ($13::smallint IS NULL OR observed.status = $13)
+		AND (COALESCE(cardinality($14::text[]), 0) = 0 OR EXISTS (
+			SELECT 1
+			FROM issue_events_issuetag tag
+			JOIN issue_events_tagkey tag_key ON tag_key.id = tag.tag_key_id
+			JOIN issue_events_tagvalue tag_value ON tag_value.id = tag.tag_value_id
+			WHERE tag.issue_id = issue.id AND tag.organization_id = project.organization_id
+				AND tag_key.key = 'environment' AND tag_value.value = ANY($14::text[])
+		))
 )
 `
 
@@ -82,8 +90,13 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	limit, cursor, valid := catalogQuery(parameters)
 	status, statusValid := projectIssueStatusQuery(parameters.Get("query"))
 	valid = valid && statusValid
+	environments := parameters["environment"]
+	for _, environment := range environments {
+		_, validEnvironment := catalogText(environment)
+		valid = valid && validEnvironment
+	}
 	for key := range parameters {
-		if key != "limit" && key != "cursor" && key != "sort" && key != "query" {
+		if key != "limit" && key != "cursor" && key != "sort" && key != "query" && key != "environment" {
 			valid = false
 		}
 	}
@@ -100,7 +113,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), projectIssueListSQL(cursor.Reverse),
 		session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug,
-		r.PathValue("project"), position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, status,
+		r.PathValue("project"), position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, status, environments,
 	).Scan(&authenticated, &scoped, &visible, &hits, &items)
 	switch {
 	case err != nil:
@@ -110,7 +123,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide a latest-occurrence list with a valid cursor, limit, or single status query.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide a valid cursor, limit, single status query, or environment filter.")
 		return
 	case !scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
