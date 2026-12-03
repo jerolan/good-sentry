@@ -34,7 +34,7 @@ body = {
 }
 if value := os.environ.get("GOODSENTRY_LEGACY_VALUE"):
     body["exception"]["values"][0]["value"] = value
-for key in ("culprit", "transaction"):
+for key in ("culprit", "transaction", "level", "environment"):
     if (value := os.environ.get(f"GOODSENTRY_LEGACY_{key.upper()}")) is not None:
         body[key] = value
 if vector := os.environ.get("GOODSENTRY_LEGACY_FINGERPRINT"):

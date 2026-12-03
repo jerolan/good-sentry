@@ -4155,6 +4155,53 @@ def verify_organization_issue_short_api(state, *, candidate):
         print("Returning GlitchTip returned the same issue summaries from the organization short-ID endpoint.")
 
 
+def capture_issue_level(state, fixture, level, label):
+    event_id = send_legacy_exception(fixture, level=level, environment="issue-level-replacement",
+                                    value=f"severity fixture {label}", fingerprint=json.dumps(["severity", label]))
+    reader = release_bearer(state["token"])
+    return read_project_event_by_path(fixture["root"], event_id, reader)["groupID"]
+
+
+def seed_project_issue_level_query(state):
+    org = state["org"]
+    project = json.loads(request(f"/api/0/teams/{org}/backend/projects/", 201, payload={
+        "name": "Issue Level Query", "slug": "issue-level-query", "platform": "python",
+    }))
+    root = f"/api/0/projects/{org}/{project['slug']}/"
+    key, = json.loads(request(root + "keys/"))
+    fixture = {"root": root, "dsn": key["dsn"]["public"]}
+    fixture["warning"] = capture_issue_level(state, fixture, "warning", "alder")
+    fixture["error"] = capture_issue_level(state, fixture, "error", "birch")
+    state["project_issue_level_query"] = fixture
+
+
+def verify_project_issue_level_query(state, *, candidate):
+    fixture = state["project_issue_level_query"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    if candidate:
+        fixture["fatal"] = capture_issue_level(state, fixture, "fatal", "cobalt")
+    environment = "issue-level-replacement"
+    cases = (
+        ('is:unresolved level:"warning" alder', environment, [(fixture["warning"], "warning")]),
+        ("level:error", environment, [(fixture["error"], "error")]),
+        ("level:fatal is:unresolved cobalt", environment, [(fixture["fatal"], "fatal")]),
+        ("level:warning", "unmatched-severity-fixture", []),
+        ("level:WARNING", environment, []),
+    )
+    for query, selected_environment, expected in cases:
+        path = fixture["root"] + "issues/?" + urlencode({"query": query, "environment": selected_environment})
+        rows = client.document(path, headers=reader)
+        assert [(row["id"], row["level"]) for row in rows] == expected
+    control = f"/api/0/projects/{state['org']}/control/issues/"
+    path = control + "?" + urlencode({"query": "level:warning", "id": fixture["warning"]})
+    assert client.document(path, headers=reader) == []
+    if candidate:
+        print("GoodSentry selected old and new issues by stored project severity.")
+    else:
+        print("Returning GlitchTip selected the same old and new issues by stored project severity.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9715,6 +9762,7 @@ if phase == "reference":
     seed_hash_removal(state)
     seed_project_bulk_status(state)
     seed_project_issue_summaries(state)
+    seed_project_issue_level_query(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
     seed_issue_named_release_status(state)
@@ -9761,6 +9809,7 @@ elif phase == "candidate":
     verify_project_issue_event_queries(state, candidate=True)
     verify_project_issue_short_queries(state, candidate=True)
     verify_organization_issue_short_api(state, candidate=True)
+    verify_project_issue_level_query(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10000,6 +10049,7 @@ elif phase == "return":
     verify_project_issue_event_queries(state, candidate=False)
     verify_project_issue_short_queries(state, candidate=False)
     verify_organization_issue_short_api(state, candidate=False)
+    verify_project_issue_level_query(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
