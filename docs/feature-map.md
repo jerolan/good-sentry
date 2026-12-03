@@ -327,6 +327,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Buscar texto literal en logs de PostgreSQL | Seleccionar registros por subcadenas en el cuerpo, dentro del ámbito de la organización. [Logs] · [logs API] | Espacios, mayúsculas, caracteres literales, ámbito y cursores observados. [Corrida][prueba búsqueda literal de logs] | Los dos servicios devolvieron los mismos registros anteriores y nuevos y continuaron cursores con la misma PostgreSQL, URL y DSN. [Corrida][prueba búsqueda literal de logs] · [#282](https://github.com/jerolan/good-sentry/issues/282) |
 | Delimitar por tiempo los logs de PostgreSQL | Aplicar ventanas explícitas al listado REST, con inicio incluido y fin excluido sobre UUIDv7. [Logs] · [logs API] | Límites de milisegundos, zonas y páginas con filtros observados. [Corrida][prueba ventana del listado de logs] | Ambas aplicaciones devolvieron registros anteriores y nuevos y continuaron cursores en la misma PostgreSQL, URL y DSN. [Corrida][prueba ventana del listado de logs] · [#283](https://github.com/jerolan/good-sentry/issues/283) |
 | Monitores activos | Configurar un chequeo de disponibilidad, observar caída y recuperación y consultar historial y configuración. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
+| Consultar un heartbeat existente por REST | Leer configuración y hasta 60 comprobaciones recientes con una sesión o un token de organización. [Uptime] · [disponibilidad API] | GlitchTip devolvió los últimos 60 de 61 pings, devolvió historial vacío sin pings y aplicó permisos de organización. [Corrida][prueba detalle REST de heartbeat] | GoodSentry devolvió los mismos documentos y la URL original de check-in. GlitchTip la usó para agregar otra comprobación después del regreso a la misma PostgreSQL. [Corrida][prueba detalle REST de heartbeat] · [#298](https://github.com/jerolan/good-sentry/issues/298) |
 | Heartbeats | Configurar monitor de heartbeat, registrar un ping, observar atraso y recuperación. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
 | Página de estado | Configurar una página con monitores seleccionados y consultar estado e historial públicos. [Uptime] · [disponibilidad API] · [rutas HTTP] | Pendiente | Pendiente |
 
@@ -691,6 +692,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba detalle REST de logs]: ../verify/replacement/hot-log-detail-evidence.md
 [prueba detalle de log archivado]: ../verify/replacement/archive-log-detail-evidence.md
 [prueba listado de logs archivados]: ../verify/replacement/archive-log-list-evidence.md
+[prueba detalle REST de heartbeat]: ../verify/replacement/heartbeat-detail-evidence.md
 [prueba listado REST de logs]: ../verify/replacement/hot-log-list-evidence.md
 [prueba nivel del listado de logs]: ../verify/replacement/organization-log-list-level-evidence.md
 [prueba recursos del listado de logs]: ../verify/replacement/organization-log-list-resource-evidence.md
