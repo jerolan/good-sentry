@@ -297,6 +297,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Logs por envelope | Enviar un log estructurado desde un SDK Sentry u OTel con transporte compatible y consultar mensaje, severidad y atributos. [Logs] · [ingesta] | Pendiente | Pendiente |
 | Logs por OTLP/HTTP directo | Enviar un lote a `/v1/logs` atribuido a un DSN. El tag registra el receptor aunque la guía general de logs lo describe de otra forma. [rutas HTTP] · [ingesta] · [Logs] | Pendiente | Pendiente |
 | Investigación de logs | Buscar, filtrar y paginar, agrupar recursos, consultar estadísticas y abrir detalle con contexto de traza donde exista. [Logs] · [logs API] | Pendiente | Pendiente |
+| Detalle REST de logs en PostgreSQL | Abrir un registro existente y consultar su mensaje, atributos y referencias de traza. [Logs] · [logs API] | GlitchTip ingirió los registros de prueba y devolvió los detalles con controles de acceso. [Corrida][prueba detalle REST de logs] | GoodSentry y GlitchTip devolvieron los mismos detalles con la misma PostgreSQL, URL y DSN. [Corrida][prueba detalle REST de logs] · [#269] |
 | Monitores activos | Configurar un chequeo de disponibilidad, observar caída y recuperación y consultar historial y configuración. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
 | Heartbeats | Configurar monitor de heartbeat, registrar un ping, observar atraso y recuperación. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
 | Página de estado | Configurar una página con monitores seleccionados y consultar estado e historial públicos. [Uptime] · [disponibilidad API] · [rutas HTTP] | Pendiente | Pendiente |
@@ -659,6 +660,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba intervalo issues organización]: ../verify/replacement/organization-issue-date-window-evidence.md
 [prueba orden issues organización]: ../verify/replacement/organization-issue-sort-evidence.md
 [prueba IDs issues organización]: ../verify/replacement/organization-issue-id-evidence.md
+[prueba detalle REST de logs]: ../verify/replacement/hot-log-detail-evidence.md
 [prueba búsqueda issues organización]: ../verify/replacement/organization-issue-search-evidence.md
 [prueba consulta UUID issues organización]: ../verify/replacement/organization-issue-event-query-evidence.md
 [prueba consulta ID corto issues organización]: ../verify/replacement/organization-issue-short-query-evidence.md

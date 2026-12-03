@@ -4682,6 +4682,72 @@ def verify_organization_issue_date_window(state, *, candidate):
         print("Returning GlitchTip selected the same organization issues by first-seen windows.")
 
 
+def seed_hot_log_detail(state):
+    dsn = urlsplit(state["dsn"])
+    assert dsn.hostname == "127.0.0.1" and dsn.port == urlsplit(base).port
+    root = f"/api/0/organizations/{state['org']}/logs/"
+    project = state["projects"][project_slug]
+    trace = uuid4()
+    body = "Existing structured log detail fixture"
+    payload = json.dumps({"items": [{
+        "timestamp": int(time.time()) - 2 + 0.120,
+        "level": "warn",
+        "body": body,
+        "trace_id": trace.hex,
+        "span_id": "8a01020304b0c0d0",
+        "attributes": {
+            "sentry.service": {"value": "batch-worker", "type": "string"},
+            "sentry.environment": {"value": "replacement-local", "type": "string"},
+            "host.name": {"value": "local", "type": "string"},
+            "sentry.severity_number": {"value": 13, "type": "integer"},
+            "fixture.accepted": {"value": True, "type": "boolean"},
+        },
+    }]}).encode()
+    headers = {"Content-Type": "application/x-sentry-envelope",
+               "X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={dsn.username}, sentry_client=goodsentry-log-fixture/1"}
+    envelope = json.dumps({"dsn": state["dsn"]}).encode()
+    item = json.dumps({"type": "log", "length": len(payload)}).encode()
+    req = Request(base + "/api" + dsn.path + "/envelope/", b"\n".join((envelope, item, payload, b"")), headers)
+    browser = build_opener(ProxyHandler({}))
+    with browser.open(req, timeout=6) as response:
+        assert response.status == 200
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    path = root + "?" + urlencode({"project": project, "query": body})
+    for attempt in range(45):
+        rows = [row for row in client.document(path, headers=reader) if row["body"] == body]
+        if rows:
+            break
+        if attempt == 44:
+            raise AssertionError("The accepted structured log did not become visible")
+        time.sleep(1)
+    document, = rows
+    assert document["projectId"] == int(project) and document["level"] == "warn"
+    assert document["traceID"] == str(trace) and document["spanID"] == "8a01020304b0c0d0"
+    assert document["severityNumber"] == 13 and document["data"]["fixture.accepted"] is True
+    assert document["service"] == "batch-worker" and document["environment"] == "replacement-local"
+    assert document["host"] == "local"
+    detail = root + document["id"] + "/"
+    assert client.document(detail, headers=reader) == document
+    state["hot_log_detail"] = {"path": detail, "document": document}
+    print("Pinned GlitchTip exposed an authorized structured log detail after envelope capture.")
+
+
+def verify_hot_log_detail(state, *, candidate):
+    saved = state["hot_log_detail"]
+    client = session_check.Browser(base)
+    reader = release_bearer(state["token"])
+    assert client.document(saved["path"], headers=reader) == saved["document"]
+    client.request(saved["path"], 401)
+    foreign = saved["path"].replace("/" + state["org"] + "/", "/" + state["lookup_control_org"] + "/", 1)
+    assert foreign != saved["path"]
+    client.request(foreign, 404, headers=reader)
+    if candidate:
+        print("GoodSentry read the original structured log detail through the shared PostgreSQL schema.")
+    else:
+        print("Returning GlitchTip read the same original structured log detail.")
+
+
 def verify_organization_issue_ids(state, *, candidate):
     fixture = state["organization_issue_list"]
     org = fixture["organization"]
@@ -10339,6 +10405,7 @@ if phase == "reference":
     seed_project_issue_count_order(state)
     seed_project_issue_priority_order(state)
     seed_organization_issue_list(state)
+    seed_hot_log_detail(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
     seed_issue_named_release_status(state)
@@ -10401,6 +10468,7 @@ elif phase == "candidate":
     verify_organization_issue_date_window(state, candidate=True)
     verify_organization_issue_sort(state, candidate=True)
     verify_organization_issue_ids(state, candidate=True)
+    verify_hot_log_detail(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10656,6 +10724,7 @@ elif phase == "return":
     verify_organization_issue_date_window(state, candidate=False)
     verify_organization_issue_sort(state, candidate=False)
     verify_organization_issue_ids(state, candidate=False)
+    verify_hot_log_detail(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
