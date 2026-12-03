@@ -4894,10 +4894,25 @@ def verify_organization_log_stats(state, *, candidate):
                     and (not environment_buckets or bucket(row["environment"]) in environment_buckets)
                     and (level is None or row["level"] == level)]
         assert client.document(root + "?" + urlencode(query, doseq=True), headers=reader) == expected(selected)
+    prior = state["prior_day_log"]
+    hour = datetime.fromisoformat(prior["timestamp"].replace("Z", "+00:00")).replace(minute=0, second=0, microsecond=0)
+    selected_filter = {"project": first_project, "service": prior["service"],
+                       "environment": prior["environment"], "level": prior["level"]}
+    old_start = (hour - timedelta(days=100)).isoformat()
+    cap_end = hour + timedelta(days=90)
+    time_cases = (
+        (hour.isoformat(), (hour + timedelta(hours=1)).isoformat(), [prior]),
+        ((hour + timedelta(milliseconds=1)).isoformat(), (hour + timedelta(hours=1)).isoformat(), []),
+        (old_start, cap_end.isoformat(), [prior]),
+        (old_start, (cap_end + timedelta(milliseconds=1)).isoformat(), []),
+    )
+    for start, end, rows in time_cases:
+        query = urlencode({"start": start, "end": end, **selected_filter})
+        assert client.document(root + "?" + query, headers=reader) == expected(rows)
     if candidate:
-        print("GoodSentry returned hourly log statistics with service and environment filters.")
+        print("GoodSentry returned hourly log statistics within explicit bounds and the pinned ninety-day cap.")
     else:
-        print("Returning GlitchTip returned the same resource-filtered hourly log statistics.")
+        print("Returning GlitchTip returned the same date-window hourly log statistics.")
 
 
 def verify_prior_day_log_on_return(state):

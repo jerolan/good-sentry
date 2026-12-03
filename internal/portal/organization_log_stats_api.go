@@ -10,6 +10,7 @@ import (
 )
 
 const organizationLogStatsPath = "/api/0/organizations/{organization}/logs/stats/{$}"
+const organizationLogStatsMaxWindow = 90 * 24 * time.Hour
 
 const organizationLogStatsSQL = organizationLogScopeSQL + `,
 counts AS (
@@ -53,7 +54,7 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 	valid = valid && err == nil
 	for key := range parameters {
 		switch key {
-		case "project", "level", "service", "environment":
+		case "project", "level", "service", "environment", "start", "end":
 		default:
 			valid = false
 		}
@@ -68,8 +69,21 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	now := time.Now().UTC()
+	requestStart, validStart := parseIssueDateBound(parameters, "start", now)
+	requestEnd, validEnd := parseIssueDateBound(parameters, "end", now)
+	valid = valid && validStart && validEnd
+	start, end := now.Add(-organizationLogLookback), now
+	if requestStart != nil {
+		start = requestStart.UTC()
+	}
+	if requestEnd != nil {
+		end = requestEnd.UTC()
+	}
+	if end.Sub(start) > organizationLogStatsMaxWindow {
+		start = end.Add(-organizationLogStatsMaxWindow)
+	}
 	rows, err := p.db.Query(r.Context(), organizationLogStatsSQL, session.accountID, session.passwordVersion[:], token,
-		glitchTipEventScopes, orgID, orgSlug, now.Add(-organizationLogLookback), now, projects, valid, levels, organizationLogStatsBuckets(parameters["service"]),
+		glitchTipEventScopes, orgID, orgSlug, start, end, projects, valid, levels, organizationLogStatsBuckets(parameters["service"]),
 		organizationLogStatsBuckets(parameters["environment"]))
 	if err != nil {
 		readError(w, r, "read organization log statistics", err)
@@ -117,7 +131,7 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 	case !organizationVisible:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, services or environments.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, services, environments or date bounds.")
 	default:
 		document := organizationLogStatsDocument{
 			Intervals: make([]string, len(hours)),
