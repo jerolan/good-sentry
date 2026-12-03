@@ -45,7 +45,7 @@ cleanup() {
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
   rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/heartbeat-detail.json" "$scratch/heartbeat-create.json" "$scratch/heartbeat-checkin.json" "$scratch/heartbeat-overdue.json" "$scratch/status-page-read.json" "$scratch/status-page-create.json" "$scratch/status-page-catalog.json" "$scratch/status-page-settings.json" "$scratch/monitor-checks-history.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
-  rm -f -- "$scratch/active-http-get.json" "$target_state/mode" "$target_state/next"
+  rm -f -- "$scratch/active-http-get.json" "$scratch/http-get-create.json" "$target_state/mode" "$target_state/next"
   rmdir -- "$target_state" "$scratch"
   exit "$status"
 }
@@ -190,6 +190,7 @@ start_monitor_checks_target
 python3 -B "$here/monitor-checks-history.py" reference "$url" "$scratch/monitor-checks-history.json"
 start_active_http_target web
 python3 -B "$here/active-http-get.py" reference "$url" "$scratch/active-http-get.json" "$target_state/mode"
+python3 -B "$here/http-get-create.py" reference "$url" "$scratch/http-get-create.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 
 archive_command="$(python3 -B "$here/archive-log-detail.py" prepare "$url" "$scratch" "")"
@@ -217,6 +218,7 @@ python3 -B "$here/status-page-catalog.py" candidate "$url" "$scratch/status-page
 python3 -B "$here/status-page-settings.py" candidate "$url" "$scratch/status-page-settings.json" "$run" "$db_container"
 python3 -B "$here/monitor-checks-history.py" candidate "$url" "$scratch/monitor-checks-history.json"
 python3 -B "$here/active-http-get.py" candidate "$url" "$scratch/active-http-get.json" "$target_state/mode"
+python3 -B "$here/http-get-create.py" candidate "$url" "$scratch/http-get-create.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" candidate "$url" "$scratch" "$archived_log"
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
@@ -249,6 +251,7 @@ python3 -B "$here/status-page-catalog.py" return "$url" "$scratch/status-page-ca
 python3 -B "$here/status-page-settings.py" return "$url" "$scratch/status-page-settings.json" "$run"
 python3 -B "$here/monitor-checks-history.py" return "$url" "$scratch/monitor-checks-history.json"
 python3 -B "$here/active-http-get.py" return "$url" "$scratch/active-http-get.json" "$target_state/mode"
+python3 -B "$here/http-get-create.py" return "$url" "$scratch/http-get-create.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" return "$url" "$scratch" "$archived_log"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]

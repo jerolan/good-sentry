@@ -134,6 +134,37 @@ func publicUptimeIP(ip netip.Addr) bool {
 	return true
 }
 
+func (p activeHTTPProbe) validateMonitorDestination(ctx context.Context, target string) error {
+	uri, err := url.Parse(target)
+	if err != nil || !validHTTPProbeURL(uri) {
+		return errors.New("Invalid Url")
+	}
+	if uri.Scheme == "http" && activeHTTPAuthority(uri) == p.loopback {
+		return nil
+	}
+	if ip, err := netip.ParseAddr(uri.Hostname()); err == nil {
+		if !publicUptimeIP(ip) {
+			return errors.New("URLs targeting private/internal IPs are not allowed")
+		}
+		return nil
+	}
+
+	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	addresses, err := net.DefaultResolver.LookupNetIP(lookup, "ip", uri.Hostname())
+	if err != nil {
+		// A temporarily unresolvable site can still be configured. The
+		// worker validates the actual connect address on every request.
+		return nil
+	}
+	for _, address := range addresses {
+		if !publicUptimeIP(address) {
+			return errors.New("URLs targeting private/internal IPs are not allowed")
+		}
+	}
+	return nil
+}
+
 func (p activeHTTPProbe) dial(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {

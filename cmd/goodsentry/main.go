@@ -166,7 +166,22 @@ func run(ctx context.Context, args []string) error {
 	if strings.EqualFold(os.Getenv("GLITCHTIP_ENABLE_DUCKDB"), "true") {
 		logArchiveDir = os.Getenv("GLITCHTIP_COLD_STORAGE_DIR")
 	}
-	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir)
+	var activeHTTP *portal.ActiveHTTPWorker
+	if storage == portal.StorageGlitchTipV7 && glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) && glitchTipEnvBool("GOODSENTRY_ENABLE_HTTP_UPTIME", false) {
+		loopback := os.Getenv("GOODSENTRY_HTTP_UPTIME_LOOPBACK_ORIGIN")
+		if loopback != "" {
+			address, err := netip.ParseAddr(publicURL.Hostname())
+			if err != nil || !address.IsLoopback() || os.Getenv("RAILWAY_REPLICA_ID") != "" {
+				return errors.New("the HTTP uptime loopback origin requires a local non-Railway instance")
+			}
+		}
+		worker, err := portal.NewActiveHTTPWorker(db, loopback)
+		if err != nil {
+			return errors.New("GOODSENTRY_HTTP_UPTIME_LOOPBACK_ORIGIN must be an HTTP loopback origin with a port")
+		}
+		activeHTTP = worker
+	}
+	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir, activeHTTP)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,
@@ -182,19 +197,8 @@ func run(ctx context.Context, args []string) error {
 		go maintainSharedPartitions(partitionCtx, db)
 		if glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) {
 			go monitorOverdueHeartbeats(partitionCtx, db)
-			if glitchTipEnvBool("GOODSENTRY_ENABLE_HTTP_UPTIME", false) {
-				loopback := os.Getenv("GOODSENTRY_HTTP_UPTIME_LOOPBACK_ORIGIN")
-				if loopback != "" {
-					address, err := netip.ParseAddr(publicURL.Hostname())
-					if err != nil || !address.IsLoopback() || os.Getenv("RAILWAY_REPLICA_ID") != "" {
-						return errors.New("the HTTP uptime loopback origin requires a local non-Railway instance")
-					}
-				}
-				worker, err := portal.NewActiveHTTPWorker(db, loopback)
-				if err != nil {
-					return errors.New("GOODSENTRY_HTTP_UPTIME_LOOPBACK_ORIGIN must be an HTTP loopback origin with a port")
-				}
-				go worker.Run(partitionCtx)
+			if activeHTTP != nil {
+				go activeHTTP.Run(partitionCtx)
 			}
 		}
 	}

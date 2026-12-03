@@ -90,6 +90,7 @@ type portal struct {
 	db               *pgxpool.Pool
 	sessions         *sessionRegistry
 	sharedAccounts   *glitchTipV7Store
+	activeHTTP       *ActiveHTTPWorker
 	loginTransport   LoginTransport
 	emailConfirmKey  *[sha256.Size]byte
 	djangoTokenKey   *[sha256.Size]byte
@@ -108,9 +109,10 @@ type portal struct {
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir string) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir string, activeHTTP *ActiveHTTPWorker) http.Handler {
 	p := &portal{
 		db:             db,
+		activeHTTP:     activeHTTP,
 		sessions:       newSessionRegistry(),
 		loginTransport: loginTransport,
 		ingestLimits:   ingestLimits,
@@ -237,7 +239,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+organizationDetailPath, p.organizationDetailAPI)
 		mux.HandleFunc("GET "+organizationMonitorDetailPath, p.organizationMonitorDetailAPI)
 		mux.HandleFunc("GET "+organizationMonitorChecksPath, p.organizationMonitorChecksAPI)
-		mux.Handle("POST "+organizationMonitorCreatePath, crossOrigin.Handler(http.HandlerFunc(p.organizationHeartbeatCreateAPI)))
+		mux.Handle("POST "+organizationMonitorCreatePath, crossOrigin.Handler(http.HandlerFunc(p.organizationMonitorCreateAPI)))
 		mux.HandleFunc("POST "+organizationHeartbeatCheckinPath, p.organizationHeartbeatCheckinAPI)
 		mux.HandleFunc("GET "+publicStatusPagePath, p.showPublicStatusPage)
 		mux.Handle("POST "+statusPageCreatePath, crossOrigin.Handler(http.HandlerFunc(p.createStatusPageAPI)))

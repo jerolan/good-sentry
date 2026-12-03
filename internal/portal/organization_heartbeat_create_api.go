@@ -15,7 +15,7 @@ const organizationProjectWriteScopeNames = "['project:write']"
 
 var organizationProjectWriteScopesByRole = [...]int64{0, organizationProjectWriteOnlyScope, organizationProjectWriteOnlyScope, organizationProjectWriteOnlyScope}
 
-var heartbeatCreateSQL = organizationScopedViewerSQL + `,
+var monitorCreateSQL = organizationScopedViewerSQL + `,
 selected_fields AS (
 	SELECT o.id AS organization_id, p.id AS project_id, e.id AS environment_id
 	FROM organization_scope o
@@ -29,7 +29,7 @@ created AS (
 		confirmation_threshold, monitor_type, endpoint_id, name, url, expected_body, cached_consecutive_down
 	)
 	SELECT organization_id, project_id, environment_id, statement_timestamp(), $11, $12, $13,
-		$14, 'Heartbeat', gen_random_uuid(), $15, $16, $17, 0
+		$14, $18::text, CASE WHEN $18 = 'Heartbeat' THEN gen_random_uuid() END, $15, $16, $17, 0
 	FROM selected_fields
 	RETURNING *
 ),
@@ -48,7 +48,14 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	(SELECT endpoint_id::text FROM created_detail)
 `
 
-func (p *portal) organizationHeartbeatCreateAPI(w http.ResponseWriter, r *http.Request) {
+const monitorCreateAccessSQL = organizationScopedViewerSQL + `
+SELECT EXISTS (SELECT 1 FROM credential),
+	EXISTS (SELECT 1 FROM credential WHERE allowed),
+	COALESCE((SELECT viewer_role FROM organization_scope), -1),
+	$7::boolean AND EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed)
+`
+
+func (p *portal) organizationMonitorCreateAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
 		writeGlitchTipAPIError(w, http.StatusForbidden, "Monitor creation requires HTTPS")
@@ -60,41 +67,83 @@ func (p *portal) organizationHeartbeatCreateAPI(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	input, issues := readHeartbeatCreateInput(readGlitchTipAPIFields(w, r, 64<<10))
+	input, issues := readMonitorCreateInput(readGlitchTipAPIFields(w, r, 64<<10))
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	arguments := []any{session.accountID, session.passwordVersion[:], token, organizationProjectWriteOnlyScope,
+		orgID, orgSlug, len(issues) == 0, organizationProjectWriteScopesByRole[:]}
 	var created scopedOrganizationResult
+	if input.monitorType == "GET" && len(issues) == 0 {
+		// Resolve the requested hostname only after authenticating the caller
+		// and checking organization access. The write repeats that check.
+		err := p.db.QueryRow(r.Context(), monitorCreateAccessSQL, arguments...).
+			Scan(&created.authenticated, &created.scoped, &created.viewerRole, &created.roleAllowed)
+		if err != nil {
+			writeMonitorDatabaseError(w, r, err)
+			return
+		}
+		if writeMonitorCreateRejection(w, created, nil) {
+			return
+		}
+		var probe activeHTTPProbe
+		if p.activeHTTP != nil {
+			probe = p.activeHTTP.probe
+		}
+		if err := probe.validateMonitorDestination(r.Context(), input.url); err != nil {
+			writeMonitorCreateRejection(w, created, []glitchTipValidationIssue{monitorCreateValueError(err.Error())})
+			return
+		}
+	}
+
 	var document map[string]json.RawMessage
 	var canonicalSlug, endpointID *string
-	err := p.db.QueryRow(r.Context(), heartbeatCreateSQL, session.accountID, session.passwordVersion[:], token,
-		organizationProjectWriteOnlyScope, orgID, orgSlug, len(issues) == 0, organizationProjectWriteScopesByRole[:], input.projectID,
-		input.environmentID, input.interval, input.timeout, input.expectedStatus, input.confirmationThreshold,
-		input.name, input.url, input.expectedBody).
+	arguments = append(arguments, input.projectID, input.environmentID, input.interval, input.timeout, input.expectedStatus,
+		input.confirmationThreshold, input.name, input.url, input.expectedBody, input.monitorType)
+	err := p.db.QueryRow(r.Context(), monitorCreateSQL, arguments...).
 		Scan(&created.authenticated, &created.scoped, &created.viewerRole, &created.roleAllowed, &document,
 			&canonicalSlug, &endpointID)
-	switch {
-	case err != nil:
+	if err != nil {
 		writeMonitorDatabaseError(w, r, err)
-	case !created.authenticated:
+		return
+	}
+	if writeMonitorCreateRejection(w, created, issues) {
+		return
+	}
+	if document == nil || canonicalSlug == nil || (input.monitorType == "Heartbeat" && endpointID == nil) {
+		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		return
+	}
+	p.writeMonitorDocument(w, http.StatusCreated, document, json.RawMessage("[]"), *canonicalSlug, endpointID)
+}
+
+func writeMonitorCreateRejection(w http.ResponseWriter, access scopedOrganizationResult, issues []glitchTipValidationIssue) bool {
+	switch {
+	case !access.authenticated:
 		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
 	case len(issues) != 0:
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_ = json.NewEncoder(w).Encode(map[string][]glitchTipValidationIssue{"detail": issues})
-	case !created.scoped:
+	case !access.scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			organizationProjectWriteScopeNames+"; your token grants none of them.")
-	case created.viewerRole < 0:
+	case access.viewerRole < 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
-	case !created.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(created.viewerRole,
+	case !access.roleAllowed:
+		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(access.viewerRole,
 			organizationProjectWriteScopesByRole[:], organizationProjectWriteOnlyScope, organizationProjectWriteScopeNames))
-	case document == nil || canonicalSlug == nil || endpointID == nil:
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
 	default:
-		p.writeMonitorDocument(w, http.StatusCreated, document, json.RawMessage("[]"), *canonicalSlug, endpointID)
+		return false
+	}
+	return true
+}
+
+func monitorCreateValueError(message string) glitchTipValidationIssue {
+	return glitchTipValidationIssue{
+		Type: "value_error", Location: []string{"body", "payload"}, Message: message,
 	}
 }
 
-type heartbeatCreateInput struct {
+type monitorCreateInput struct {
+	monitorType                       string
 	projectID, environmentID          *int64
 	interval, timeout, expectedStatus *int64
 	confirmationThreshold             *int64
@@ -116,9 +165,9 @@ func (field monitorInputField) read(fields map[string]json.RawMessage) (json.Raw
 	return nil, field.name
 }
 
-func readHeartbeatCreateInput(fields map[string]json.RawMessage) (heartbeatCreateInput, []glitchTipValidationIssue) {
+func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInput, []glitchTipValidationIssue) {
 	defaultThreshold := int64(1)
-	input := heartbeatCreateInput{confirmationThreshold: &defaultThreshold}
+	input := monitorCreateInput{confirmationThreshold: &defaultThreshold}
 	var issues []glitchTipValidationIssue
 	add := func(location, kind, message string, context map[string]any) {
 		issues = append(issues, glitchTipValidationIssue{
@@ -152,9 +201,8 @@ func readHeartbeatCreateInput(fields map[string]json.RawMessage) (heartbeatCreat
 	}
 
 	kind, location := (monitorInputField{name: "monitorType", alias: "monitor_type"}).read(fields)
-	var monitorType string
-	if json.Unmarshal(kind, &monitorType) != nil || monitorType != "Heartbeat" {
-		add(location, "value_error", "Only heartbeat monitors are supported", nil)
+	if json.Unmarshal(kind, &input.monitorType) != nil || (input.monitorType != "Heartbeat" && input.monitorType != "GET") {
+		add(location, "value_error", "Only heartbeat and HTTP GET monitors are supported", nil)
 	}
 	project, location := (monitorInputField{name: "project"}).read(fields)
 	if project != nil && string(project) != "null" {
@@ -205,6 +253,15 @@ func readHeartbeatCreateInput(fields map[string]json.RawMessage) (heartbeatCreat
 				map[string]any{"le": number.maximum})
 		default:
 			*number.value = &value
+		}
+	}
+	if len(issues) == 0 && input.monitorType == "GET" {
+		if input.url == "" {
+			issues = append(issues, monitorCreateValueError("URL is required for GET"))
+		} else if input.expectedStatus == nil {
+			issues = append(issues, monitorCreateValueError("Expected status is required for GET"))
+		} else if *input.expectedStatus < 100 || *input.expectedStatus > 599 {
+			issues = append(issues, monitorCreateValueError("Expected status must be a valid HTTP response status"))
 		}
 	}
 	return input, issues
