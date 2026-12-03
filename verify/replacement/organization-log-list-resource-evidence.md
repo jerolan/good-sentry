@@ -1,0 +1,5 @@
+# Filtros de recursos para el listado REST de registros de log
+
+- Referencia GlitchTip v7.0.0 fijada en [el mapa](../../docs/feature-map.md). GoodSentry `41197ddccd8161f39ceef830b896bfa67056737d` devolvió HTTP 422 para una selección ordinaria de servicio mientras seguía mostrando la lista sin ese filtro.
+- Servicio, entorno y host coinciden de forma exacta y distinguen mayúsculas. Se verificaron los valores vacíos, la última ocurrencia de los parámetros escalares repetidos, la intersección con proyecto y nivel, los controles de acceso, los conteos y las páginas hacia adelante.
+- GoodSentry `sha256:e657ba82936795d48db6390bc6a56fd9201dd80c38b75ecbd50970c5b09f732a` continuó un cursor de GlitchTip, leyó registros anteriores y capturó nuevos por el DSN existente. Al volver, GlitchTip continuó el cursor de GoodSentry y devolvió los mismos registros filtrados en la misma PostgreSQL y URL. Go, análisis estático y smoke nativo aprobados. La lectura de archivos históricos se registra por separado en el mapa.

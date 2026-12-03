@@ -5046,6 +5046,38 @@ def verify_hot_log_list(state, *, candidate):
             assert rows == wanted[1:2] and hits == 1
         else:
             assert links["next"] is None
+    resource_row = stored["document"]
+    for resource in ("service", "environment", "host"):
+        value = resource_row[resource]
+        for query_value, wanted in (
+            (value, [row for row in expected if row[resource] == value]),
+            (value.upper(), []),
+            (["missing-selector", value], [row for row in expected if row[resource] == value]),
+            ([value, ""], expected),
+        ):
+            query = urlencode({"project": selected, resource: query_value, "limit": 1}, doseq=True)
+            rows, links, hits = read_catalog_page_with(browser, root + query, reader)
+            assert rows == wanted[:1] and hits == len(wanted) and links["previous"] is None
+            if len(wanted) > 1:
+                rows, _, hits = read_catalog_page_with(browser, links["next"], reader)
+                assert rows == wanted[1:2] and hits == 1
+            else:
+                assert links["next"] is None
+    query = urlencode({"project": selected, "level": "warning",
+                       **{resource: resource_row[resource] for resource in ("service", "environment", "host")}},
+                      doseq=True)
+    rows, _, hits = read_catalog_page_with(browser, root + query, reader)
+    assert rows == [resource_row] and hits == 1
+    if candidate:
+        print("GoodSentry filtered stored log records by exact service, environment and host.")
+    else:
+        written, _ = state["written_logs"]
+        query = urlencode({"project": selected, "level": "warning",
+                           **{resource: written[resource] for resource in ("service", "environment", "host")}},
+                          doseq=True)
+        rows, _, hits = read_catalog_page_with(browser, root + query, reader)
+        assert rows == [written] and hits == 1
+        print("Returning GlitchTip returned the same exact resource-filtered log records.")
     if candidate:
         print("GoodSentry listed severity-filtered structured logs and continued their forward pages.")
     else:

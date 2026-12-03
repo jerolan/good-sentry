@@ -25,6 +25,9 @@ matched AS NOT MATERIALIZED (
 	WHERE $13::boolean AND entry.id >= $7::uuid AND entry.id < $8::uuid
 		AND ($9::bigint[] IS NULL OR entry.project_id = ANY($9::bigint[]))
 		AND ($14::smallint[] IS NULL OR entry.level = ANY($14))
+		AND ($15::text = '' OR entry.service = $15)
+		AND ($16::text = '' OR entry.environment = $16)
+		AND ($17::text = '' OR entry.host = $17)
 ), page AS (
 	SELECT id, trace_id, span_id, severity_number, level, body, service, environment, host, data, project_id
 	FROM matched
@@ -63,6 +66,13 @@ func organizationLogPosition(raw string) pgtype.UUID {
 	return position
 }
 
+func organizationLogResourceSelector(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[len(values)-1]
+}
+
 func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
@@ -81,7 +91,7 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	}
 	for name := range params {
 		switch name {
-		case "project", "level", "cursor", "limit":
+		case "project", "level", "service", "environment", "host", "cursor", "limit":
 		default:
 			valid = false
 		}
@@ -93,9 +103,13 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	position := organizationLogPosition(params.Get("cursor"))
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	now := time.Now().UTC()
+	service := organizationLogResourceSelector(params["service"])
+	environment := organizationLogResourceSelector(params["environment"])
+	host := organizationLogResourceSelector(params["host"])
 	rows, err := p.db.Query(r.Context(), organizationLogListSQL, session.accountID, session.passwordVersion[:], token,
 		glitchTipEventScopes, orgID, orgSlug, organizationLogTimeBound(now.Add(-organizationLogLookback)),
-		organizationLogTimeBound(now), projectIDs, position, int64(limit)+1, catalogMaxHits, valid, structuredLogLevelSelection(params["level"]))
+		organizationLogTimeBound(now), projectIDs, position, int64(limit)+1, catalogMaxHits, valid, structuredLogLevelSelection(params["level"]),
+		service, environment, host)
 	if err != nil {
 		readError(w, r, "list organization logs", err)
 		return
