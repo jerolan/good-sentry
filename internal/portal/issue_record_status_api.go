@@ -23,12 +23,24 @@ target AS (
 `
 
 var issueRecordStatusWriteSQL = issueEventAccessSQL + `,
-selected_release AS MATERIALIZED (
+named_release AS (
 	SELECT release.id
 	FROM visible_issue scope
 	JOIN releases_release release ON release.organization_id = scope.organization_id
 	WHERE scope.project_id = $9 AND $11::text <> '' AND release.version = $11
 	FOR KEY SHARE OF release
+), next_release AS (
+	SELECT release.id
+	FROM visible_issue scope
+	JOIN releases_release_projects linked ON linked.project_id = scope.project_id
+	JOIN releases_release release ON release.id = linked.release_id AND release.organization_id = scope.organization_id
+	WHERE scope.project_id = $9 AND $12::boolean AND $11::text = ''
+	ORDER BY release.created DESC, release.id DESC LIMIT 1
+	FOR KEY SHARE OF release
+), selected_release AS (
+	SELECT id FROM named_release
+	UNION ALL
+	SELECT id FROM next_release
 ), changed AS (
 	UPDATE issue_events_issueindex observed SET status = $10
 	FROM visible_issue scope LEFT JOIN selected_release ON true
@@ -43,8 +55,9 @@ selected_release AS MATERIALIZED (
 `
 
 type issueRecordStatusInput struct {
-	status  issueStatus
-	release string
+	status      issueStatus
+	release     string
+	nextRelease bool
 }
 
 func readIssueRecordStatus(w http.ResponseWriter, r *http.Request) (issueRecordStatusInput, bool) {
@@ -53,11 +66,15 @@ func readIssueRecordStatus(w http.ResponseWriter, r *http.Request) (issueRecordS
 	if json.Unmarshal(fields["status"], &name) != nil {
 		return issueRecordStatusInput{}, false
 	}
+	nextRelease := name == "resolvedInNextRelease"
+	if nextRelease {
+		name = "resolved"
+	}
 	status, valid := parseBulkIssueStatus(name)
 	if !valid {
 		return issueRecordStatusInput{}, false
 	}
-	input := issueRecordStatusInput{status: status}
+	input := issueRecordStatusInput{status: status, nextRelease: nextRelease}
 	if len(fields) == 1 {
 		return input, true
 	}
@@ -66,10 +83,19 @@ func readIssueRecordStatus(w http.ResponseWriter, r *http.Request) (issueRecordS
 		json.Unmarshal(fields["statusDetails"], &details) != nil || len(details) != 1 {
 		return issueRecordStatusInput{}, false
 	}
-	if json.Unmarshal(details["inRelease"], &input.release) != nil ||
-		input.release == "" || strings.ContainsRune(input.release, 0) {
+	if named, present := details["inRelease"]; present {
+		if json.Unmarshal(named, &input.release) != nil ||
+			input.release == "" || strings.ContainsRune(input.release, 0) {
+			return issueRecordStatusInput{}, false
+		}
+		input.nextRelease = false
+		return input, true
+	}
+	var next *bool
+	if json.Unmarshal(details["inNextRelease"], &next) != nil {
 		return issueRecordStatusInput{}, false
 	}
+	input.nextRelease = input.nextRelease || (next != nil && *next)
 	return input, true
 }
 
@@ -103,7 +129,7 @@ func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// The capture writer holds this project lock. Recheck write scope after taking it.
-		if err := tx.QueryRow(ctx, issueRecordStatusWriteSQL, append(arguments, projectID, input.status, input.release)...).
+		if err := tx.QueryRow(ctx, issueRecordStatusWriteSQL, append(arguments, projectID, input.status, input.release, input.nextRelease)...).
 			Scan(&authenticated, &allowed, &orgVisible, &written); err != nil || !written {
 			return err
 		}
@@ -136,7 +162,7 @@ func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
 	case !issueVisible:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide an issue status or resolve the issue in a named release.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide an issue status or resolve the issue in a release.")
 	case !written || len(raw) == 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
 	default:

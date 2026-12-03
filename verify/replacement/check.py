@@ -3804,6 +3804,39 @@ def verify_issue_named_release_status_on_return(state):
     print("Returning GlitchTip read the same named REST issue resolution history and three captures on the unchanged DSN.")
 
 
+def verify_next_issue_resolution_api(state, *, candidate):
+    forms = {"known": {"status": "resolvedInNextRelease"},
+             "empty": {"status": "resolved", "statusDetails": {"inNextRelease": True}}}
+    actor = session_check.Browser(base)
+    writer = state["project_bulk_status"]["writer"]
+    checked = {}
+    for label, fixture in state["next_resolution"].items():
+        issue = fixture["issue"]
+        direct = f"/api/0/issues/{issue}/"
+        scoped = f"/api/0/organizations/{state['org']}/issues/{issue}/"
+        route = direct if label == "known" else scoped
+        before = read_issue_record(state, issue)
+        if candidate:
+            after = actor.document(route, method="PUT", payload={"status": "unresolved"}, headers=writer)
+            assert after["status"] == "unresolved" and after["statusDetails"] == {}
+        current = actor.document(route, method="PUT", payload=forms[label], headers=writer)
+        latest = fixture.get("candidate" if candidate else "reference")
+        assert current == before == read_issue_record(state, issue)
+        assert current["status"] == "resolved"
+        assert current["statusDetails"] == ({"inRelease": latest} if label == "known" else {})
+        assert current["assignedTo"]["id"] == fixture["team"]
+        checked[label] = current
+    if candidate:
+        state["next_release_status_api"] = checked
+        print("GoodSentry resolved issues through both next-release REST request forms and returned the original expected details.")
+
+
+def verify_next_issue_resolution_api_on_return(state):
+    for label, fixture in state["next_resolution"].items():
+        assert read_issue_record(state, fixture["issue"]) == state["next_release_status_api"][label]
+    print("Returning GlitchTip read identical next-release REST issue details for populated and empty project catalogs.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9366,6 +9399,7 @@ if phase == "reference":
     seed_project_status_selection(state)
     seed_single_issue_status(state)
     seed_issue_named_release_status(state)
+    verify_next_issue_resolution_api(state, candidate=False)
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -9524,6 +9558,7 @@ elif phase == "candidate":
     verify_changed_issue_records_in_candidate(state)
     verify_candidate_comment_moderation(state)
     verify_candidate_next_resolution(state)
+    verify_next_issue_resolution_api(state, candidate=True)
     verify_candidate_person_assignment(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
@@ -9711,6 +9746,7 @@ elif phase == "return":
     verify_named_resolution_on_return(state)
     verify_issue_comments_on_return(state)
     verify_comment_moderation_on_return(state)
+    verify_next_issue_resolution_api_on_return(state)
     verify_next_resolution_on_return(state)
     verify_person_assignment_on_return(state)
     verify_sdk_release_on_return(state)
