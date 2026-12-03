@@ -162,7 +162,11 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("SMTP email confirmation requires GOODSENTRY_GLITCHTIP_SECRET_KEY")
 		}
 	}
-	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs)
+	var logArchiveDir string
+	if strings.EqualFold(os.Getenv("GLITCHTIP_ENABLE_DUCKDB"), "true") {
+		logArchiveDir = os.Getenv("GLITCHTIP_COLD_STORAGE_DIR")
+	}
+	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,

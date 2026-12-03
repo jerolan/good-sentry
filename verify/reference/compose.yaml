@@ -23,6 +23,8 @@ services:
       - "127.0.0.1:${REFERENCE_PORT:?Use reference.sh}:8000"
     environment:
       GLITCHTIP_PII_SCRUB_DEFAULT:
+      GLITCHTIP_ENABLE_DUCKDB:
+      GLITCHTIP_COLD_STORAGE_DIR:
       GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE:
       DATA_UPLOAD_MAX_MEMORY_SIZE:
       DATABASE_URL: postgres://postgres:${REFERENCE_DATABASE_PASSWORD:?Use reference.sh}@postgres:5432/postgres

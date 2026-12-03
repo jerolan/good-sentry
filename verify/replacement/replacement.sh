@@ -9,6 +9,8 @@ reference="$root/verify/reference/reference.sh"
 scratch="$(mktemp -d /tmp/goodsentry-replacement.XXXXXXXXXXXX)"
 run=""
 export REFERENCE_ENABLE_SIGNUP=True
+export GLITCHTIP_ENABLE_DUCKDB=true
+export GLITCHTIP_COLD_STORAGE_DIR=/code/uploads/goodsentry-archive
 export GLITCHTIP_PII_SCRUB_DEFAULT='{"enabled":true,"scrub_emails":true,"safe_keys":["safe_token"]}'
 export CANDIDATE_IMAGE="goodsentry-replacement:${scratch##*.}"
 export REPLACEMENT_SMTP_FIXTURE="$here/smtp_fixture.py"
@@ -31,7 +33,7 @@ cleanup() {
     bash "$reference" stop "$run" || { (( status != 0 )) || status=1; }
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
+  rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
   rmdir -- "$scratch"
   exit "$status"
 }
@@ -162,12 +164,19 @@ check() {
 }
 
 check reference
+
+archive_command="$(python3 -B "$here/archive-log-detail.py" prepare "$url" "$scratch" "")"
+archived_log="$(compose exec -T web ./manage.py shell -c "$archive_command" | sed -n 's/^ARCHIVE_LOG_FIXTURE_ID //p')"
+[[ "$archived_log" =~ ^[0-9a-f-]{36}$ ]]
+python3 -B "$here/archive-log-detail.py" reference "$url" "$scratch" "$archived_log"
+
 compose stop -t 30 web
 [[ -z "$(compose ps -q web)" ]]
 compose run --rm --no-deps candidate migrate
 compose up -d --wait --no-deps smtp
 compose up -d --no-deps candidate
 check candidate
+python3 -B "$here/archive-log-detail.py" candidate "$url" "$scratch" "$archived_log"
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
 SELECT EXISTS (
     SELECT 1
@@ -184,5 +193,6 @@ compose stop -t 30 candidate
 [[ -z "$(compose ps -q candidate)" ]]
 compose up -d --no-deps web
 check return
+python3 -B "$here/archive-log-detail.py" return "$url" "$scratch" "$archived_log"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]
 echo "Replacement passed with one unchanged PostgreSQL container, public URL and SDK DSN."

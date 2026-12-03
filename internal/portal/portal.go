@@ -101,13 +101,14 @@ type portal struct {
 	allowOrgCreate   bool
 	ingestLimits     IngestLimits
 	otlpLogs         OTLPLogConfig
+	logArchive       *logArchive
 	publicURL        url.URL
 	operator         [32]byte
 	password         [32]byte
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir string) http.Handler {
 	p := &portal{
 		db:             db,
 		sessions:       newSessionRegistry(),
@@ -126,6 +127,9 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
 		p.eventStore = shared
 		p.sharedAccounts = shared
+		if logArchiveDir != "" {
+			p.logArchive = &logArchive{root: logArchiveDir, slots: make(chan struct{}, 2)}
+		}
 		mux.HandleFunc("POST /v1/logs", p.ingestOTLPLogs)
 		mux.HandleFunc("POST /v1/logs/{$}", p.ingestOTLPLogs)
 		mux.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)

@@ -5,6 +5,8 @@ services:
       - "127.0.0.1:${REFERENCE_PORT:?Use replacement.sh}:8000"
     environment:
       GLITCHTIP_PII_SCRUB_DEFAULT:
+      GLITCHTIP_ENABLE_DUCKDB:
+      GLITCHTIP_COLD_STORAGE_DIR: /reference-uploads/goodsentry-archive
       GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE:
       DATA_UPLOAD_MAX_MEMORY_SIZE:
       DATABASE_URL: postgres://postgres:${REFERENCE_DATABASE_PASSWORD:?Use replacement.sh}@postgres:5432/postgres
@@ -22,6 +24,8 @@ services:
       PORTAL_PASSWORD: ${REFERENCE_SECRET_KEY:?Use replacement.sh}
       GOODSENTRY_SIGNIN_PROXY_CIDRS: "172.16.0.0/12,10.147.0.0/16"
       PUBLIC_URL: http://127.0.0.1:${REFERENCE_PORT:?Use replacement.sh}
+    volumes:
+      - uploads:/reference-uploads:ro
 
   smtp:
     image: glitchtip/glitchtip:7.0.0@sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01

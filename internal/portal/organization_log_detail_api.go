@@ -3,6 +3,7 @@ package portal
 import (
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -26,7 +27,7 @@ const organizationLogFieldsSQL = `log.id, log.trace_id, log.span_id, log.severit
 
 const organizationLogDetailSQL = organizationLogScopeSQL + `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM scope), ` + organizationLogFieldsSQL + `
+	COALESCE((SELECT id FROM scope), 0), ` + organizationLogFieldsSQL + `
 FROM (SELECT 1) AS selected
 LEFT JOIN LATERAL (
 	SELECT entry.id, entry.trace_id, entry.span_id, entry.severity_number, entry.level,
@@ -68,8 +69,9 @@ func (p *portal) organizationLogDetailAPI(w http.ResponseWriter, r *http.Request
 	}
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	var row organizationLogRow
-	var authenticated, allowed, organizationVisible bool
-	destinations := append([]any{&authenticated, &allowed, &organizationVisible}, row.destinations()...)
+	var authenticated, allowed bool
+	var organizationID int64
+	destinations := append([]any{&authenticated, &allowed, &organizationID}, row.destinations()...)
 	err := p.db.QueryRow(r.Context(), organizationLogDetailSQL, session.accountID, session.passwordVersion[:],
 		token, glitchTipEventScopes, orgID, orgSlug, selected).Scan(destinations...)
 	switch {
@@ -79,18 +81,36 @@ func (p *portal) organizationLogDetailAPI(w http.ResponseWriter, r *http.Request
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
 		writeGlitchTipAPIError(w, http.StatusForbidden, "Forbidden")
-	case !organizationVisible:
+	case organizationID == 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
-	case !row.ID.Valid:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Log event not found")
 	default:
-		document, err := row.document()
-		if err != nil {
-			readError(w, r, "decode organization log detail", err)
+		p.writeOrganizationLogDetail(w, r, organizationID, selected, row)
+	}
+}
+
+func (p *portal) writeOrganizationLogDetail(w http.ResponseWriter, r *http.Request, organizationID int64, id pgtype.UUID, row organizationLogRow) {
+	if !row.ID.Valid {
+		var err error
+		row, err = p.logArchive.detail(r.Context(), organizationID, id)
+		if errors.Is(err, errLogArchiveBusy) {
+			writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Log archive is busy")
 			return
 		}
-		_ = json.NewEncoder(w).Encode(document)
+		if err != nil {
+			readError(w, r, "read archived organization log detail", err)
+			return
+		}
+		if !row.ID.Valid {
+			writeGlitchTipAPIError(w, http.StatusNotFound, "Log event not found")
+			return
+		}
 	}
+	document, err := row.document()
+	if err != nil {
+		readError(w, r, "decode organization log detail", err)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(document)
 }
 
 type organizationLogRow struct {
