@@ -4827,6 +4827,43 @@ def verify_candidate_prior_day_log(state):
     print("GoodSentry captured a prior-UTC-day log in its maintained shared range.")
 
 
+def verify_organization_log_stats(state, *, candidate):
+    organization = state["org"]
+    root = f"/api/0/organizations/{organization}/logs/stats/"
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    first_project = int(state["projects"][project_slug])
+    second_project = state["log_policy"]["project"]
+    current = state["hot_log_detail"]["list"] + state["written_logs"]
+    policy = state["log_policy"]["rows"]
+
+    def expected(rows):
+        def hour(row):
+            value = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
+            return value.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        pairs = [(hour(row), row["level"]) for row in rows]
+        intervals = sorted({timestamp for timestamp, _ in pairs})
+        levels = {level for _, level in pairs}
+        series = [{"name": level, "data": [pairs.count((timestamp, level)) for timestamp in intervals]}
+                  for level in ("trace", "debug", "info", "warn", "error", "fatal") if level in levels]
+        return {"intervals": intervals, "series": series}
+
+    assert client.document(root, headers=reader) == expected(current + policy)
+    for selected, rows in (
+        ([first_project], current),
+        ([second_project], policy),
+        ([second_project, first_project, first_project, -1], current + policy),
+        ([int(state["projects"]["control"]), -1], []),
+    ):
+        query = urlencode({"project": selected}, doseq=True)
+        assert client.document(root + "?" + query, headers=reader) == expected(rows)
+    if candidate:
+        print("GoodSentry returned scoped hourly statistics for the original and newly captured logs.")
+    else:
+        print("Returning GlitchTip returned the same scoped hourly statistics and severity series.")
+
+
 def verify_prior_day_log_on_return(state):
     root = f"/api/0/organizations/{state['org']}/logs/"
     project = int(state["projects"][project_slug])
@@ -10676,6 +10713,7 @@ elif phase == "candidate":
     verify_candidate_log_envelope(state)
     verify_candidate_prior_day_log(state)
     check_log_policy(state, "candidate")
+    verify_organization_log_stats(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10936,6 +10974,7 @@ elif phase == "return":
     verify_log_envelope_on_return(state)
     verify_prior_day_log_on_return(state)
     verify_log_policy_on_return(state)
+    verify_organization_log_stats(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
