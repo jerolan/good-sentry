@@ -864,6 +864,18 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 	case err != nil:
 		http.Error(w, err.Error(), invalidPayload)
 	case captured.Event.ID == "" && len(captured.Reports) == 0:
+		if p.sharedAccounts != nil && len(captured.Logs) != 0 {
+			saved, err := p.sharedAccounts.saveStructuredLogEnvelope(r.Context(), projectID, captured.Logs)
+			if err != nil {
+				readError(w, r, "save structured logs", err)
+				return
+			}
+			if saved {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":null}`))
+				return
+			}
+		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		occurrence := captured.Event

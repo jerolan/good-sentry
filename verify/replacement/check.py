@@ -4682,9 +4682,149 @@ def verify_organization_issue_date_window(state, *, candidate):
         print("Returning GlitchTip selected the same organization issues by first-seen windows.")
 
 
-def seed_hot_log_detail(state):
+def send_structured_log_envelope(state, payload):
     dsn = urlsplit(state["dsn"])
     assert dsn.hostname == "127.0.0.1" and dsn.port == urlsplit(base).port
+    headers = {"Content-Type": "application/x-sentry-envelope",
+               "X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={dsn.username}, sentry_client=goodsentry-log-fixture/1"}
+    envelope = json.dumps({"dsn": state["dsn"]}).encode()
+    item = json.dumps({"type": "log", "length": len(payload)}).encode()
+    req = Request(base + "/api" + dsn.path + "/envelope/", b"\n".join((envelope, item, payload, b"")), headers)
+    with build_opener(ProxyHandler({})).open(req, timeout=6) as response:
+        assert response.status == 200
+
+
+def configure_reference_log_policy(state):
+    organization = state["org"]
+    project = json.loads(request(f"/api/0/teams/{organization}/backend/projects/", 201, payload={
+        "name": "Project Log Scrub Policy", "platform": "python",
+    }))
+    root = f"/api/0/projects/{organization}/{project['slug']}/"
+    key, = json.loads(request(root + "keys/"))
+    policy = {
+        "enabled": True,
+        "placeholder": "[Log hidden]",
+        "scrub_emails": True,
+        "sensitive_keys": ["log_private_marker"],
+    }
+    configure_reference_tag_policy(project["id"], policy)
+    state["log_policy"] = {"project": int(project["id"]), "dsn": key["dsn"]["public"], "rows": []}
+    check_log_policy(state, "reference")
+
+
+def check_log_policy(state, label):
+    fixture = state["log_policy"]
+    marker = f"Project log scrub {label}"
+    expected_body = marker + " [Log hidden]"
+    payload = json.dumps({"items": [{
+        "timestamp": int(time.time()) - 1 + 0.250,
+        "level": "warn",
+        "body": marker + " sample-log-policy@example.test",
+        "attributes": {
+            "log_private_marker": {"type": "string", "value": "synthetic-redact-me"},
+            "visible_marker": {"type": "string", "value": "synthetic-keep-me"},
+        },
+        "fixture_context": {"log_private_marker": "synthetic-nested-value", "visible_marker": "nested-keep"},
+    }]}).encode()
+    send_structured_log_envelope(fixture, payload)
+    root = f"/api/0/organizations/{state['org']}/logs/"
+    read = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    path = root + "?" + urlencode({"project": fixture["project"]})
+    for attempt in range(45):
+        matches = [row for row in client.document(path, headers=read) if row["body"].startswith(marker)]
+        if matches:
+            break
+        if attempt == 44:
+            raise AssertionError("The project-specific log policy fixture did not become visible")
+        time.sleep(1)
+    row, = matches
+    assert row["body"] == expected_body, "The project-specific body scrubbing policy did not apply"
+    assert row["data"]["log_private_marker"] == "[Log hidden]", "The typed attribute needs project scrubbing"
+    assert row["data"]["visible_marker"] == "synthetic-keep-me"
+    assert row["data"]["fixture_context"] == {"log_private_marker": "[Log hidden]", "visible_marker": "nested-keep"}
+    assert client.document(root + row["id"] + "/", headers=read) == row
+    fixture["rows"].append(row)
+
+
+def verify_log_policy_on_return(state):
+    fixture = state["log_policy"]
+    root = f"/api/0/organizations/{state['org']}/logs/"
+    path = root + "?" + urlencode({"project": fixture["project"]})
+    read = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    expected = sorted(fixture["rows"], key=lambda row: row["id"], reverse=True)
+    assert client.document(path, headers=read) == expected
+    for row in expected:
+        assert client.document(root + row["id"] + "/", headers=read) == row
+    print("Returning GlitchTip confirmed project-specific scrubbing on original and GoodSentry log rows.")
+
+
+def verify_candidate_log_envelope(state):
+    trace = uuid4()
+    timestamp = int(time.time()) - 1 + 0.120
+    body = "GoodSentry candidate structured batch"
+    service, environment, host = "replacement-candidate-worker", "replacement-logs", "candidate-local"
+    payload = json.dumps({"items": [
+        {"timestamp": timestamp, "level": "warn", "body": body, "trace_id": trace.hex,
+         "span_id": "93456789abcdef01", "attributes": {
+             "sentry.service": {"value": service, "type": "string"},
+             "sentry.environment": {"value": environment, "type": "string"},
+             "host.name": {"value": host, "type": "string"},
+             "sentry.severity_number": {"value": 13, "type": "integer"},
+             "fixture.batch": {"value": 7, "type": "integer"},
+         }},
+        {"timestamp": int(timestamp) - 1, "level": "info", "body": body + " companion"},
+    ]}).encode()
+    send_structured_log_envelope(state, payload)
+    root = f"/api/0/organizations/{state['org']}/logs/"
+    project = int(state["projects"][project_slug])
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    path = root + "?" + urlencode({"project": project})
+    rows = client.document(path, headers=reader)
+    written = [row for row in rows if row["body"] in (body, body + " companion")]
+    assert len(written) == 2
+    first, second = written
+    assert first["body"] == body and first["severityNumber"] == 13 and first["level"] == "warn"
+    assert first["service"] == service and first["environment"] == environment and first["host"] == host
+    assert first["spanID"] == "93456789abcdef01" and first["traceID"] == str(trace) and first["data"]["fixture.batch"] == 7
+    assert second["level"] == "info" and second["traceID"] is None and second["spanID"] is None
+    old = state["hot_log_detail"]["list"]
+    assert rows == sorted(old + written, key=lambda row: row["id"], reverse=True)
+    for row in written:
+        assert row["projectId"] == project and client.document(root + row["id"] + "/", headers=reader) == row
+    assert client.document(root + "?" + urlencode({"project": state["projects"]["control"]}), headers=reader) == []
+    state["written_logs"] = written
+    print("GoodSentry captured the structured SDK log envelope and returned both newly stored records.")
+
+
+def verify_log_envelope_on_return(state):
+    root = f"/api/0/organizations/{state['org']}/logs/"
+    project = int(state["projects"][project_slug])
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    written = state["written_logs"]
+    expected = sorted(state["hot_log_detail"]["list"] + written, key=lambda row: row["id"], reverse=True)
+    assert client.document(root + "?" + urlencode({"project": project}), headers=reader) == expected
+    for row in written:
+        assert client.document(root + row["id"] + "/", headers=reader) == row
+    first = written[0]
+    filters = {"project": project, "level": "warn", "service": first["service"], "environment": first["environment"]}
+    volume = client.document(root + "stats/?" + urlencode(filters), headers=reader)
+    assert volume["series"] == [{"name": "warn", "data": [1]}]
+    timestamp = datetime.fromisoformat(first["timestamp"].replace("Z", "+00:00"))
+    hour = timestamp.replace(minute=0, second=0, microsecond=0)
+    interval, = volume["intervals"]
+    assert datetime.fromisoformat(interval.replace("Z", "+00:00")) == hour
+    for resource in ("service", "environment", "host"):
+        entries = client.document(root + "resources/?" + urlencode({"resource_type": resource}), headers=reader)
+        match = [item for item in entries if item["name"] == first[resource]]
+        assert len(match) == 1 and match[0]["type"] == resource
+    print("Returning GlitchTip read the GoodSentry log records, hourly counts and resource entries.")
+
+
+def seed_hot_log_detail(state):
     root = f"/api/0/organizations/{state['org']}/logs/"
     project = state["projects"][project_slug]
     trace = uuid4()
@@ -4704,14 +4844,7 @@ def seed_hot_log_detail(state):
             "fixture.accepted": {"value": True, "type": "boolean"},
         },
     }, {"timestamp": int(time.time()) - 3, "level": "info", "body": earlier}]}).encode()
-    headers = {"Content-Type": "application/x-sentry-envelope",
-               "X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={dsn.username}, sentry_client=goodsentry-log-fixture/1"}
-    envelope = json.dumps({"dsn": state["dsn"]}).encode()
-    item = json.dumps({"type": "log", "length": len(payload)}).encode()
-    req = Request(base + "/api" + dsn.path + "/envelope/", b"\n".join((envelope, item, payload, b"")), headers)
-    browser = build_opener(ProxyHandler({}))
-    with browser.open(req, timeout=6) as response:
-        assert response.status == 200
+    send_structured_log_envelope(state, payload)
     reader = release_bearer(state["token"])
     client = session_check.Browser(base)
     path = root + "?" + urlencode({"project": project, "query": body})
@@ -4752,16 +4885,19 @@ def verify_hot_log_detail(state, *, candidate):
 
 def verify_hot_log_list(state, *, candidate):
     stored = state["hot_log_detail"]
-    first, second = stored["list"]
+    expected = stored["list"] if candidate else sorted(stored["list"] + state["written_logs"],
+                                                      key=lambda row: row["id"], reverse=True)
+    first, second = expected[:2]
     root = f"/api/0/organizations/{state['org']}/logs/?"
     selected = [state["projects"][project_slug], state["projects"]["control"]]
     params = urlencode({"project": [*selected, selected[0]], "limit": 1}, doseq=True)
     browser = build_opener(ProxyHandler({}))
     reader = release_bearer(state["token"])
     rows, links, hits = read_catalog_page_with(browser, root + params, reader)
-    assert rows == [first] and hits == 2 and links["previous"] is None
+    assert rows == [first] and hits == len(expected) and links["previous"] is None
     rows, links, hits = read_catalog_page_with(browser, links["next"], reader)
-    assert rows == [second] and hits == 1 and links == {"previous": None, "next": None}
+    assert rows == [second] and hits == 1 and links["previous"] is None
+    assert (links["next"] is not None) == (len(expected) > 2)
     empty, _, hits = read_catalog_page_with(browser, root + urlencode({"project": selected[1]}), reader)
     assert empty == [] and hits == 0
     if candidate:
@@ -10428,6 +10564,7 @@ if phase == "reference":
     seed_project_issue_priority_order(state)
     seed_organization_issue_list(state)
     seed_hot_log_detail(state)
+    configure_reference_log_policy(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
     seed_issue_named_release_status(state)
@@ -10492,6 +10629,8 @@ elif phase == "candidate":
     verify_organization_issue_ids(state, candidate=True)
     verify_hot_log_detail(state, candidate=True)
     verify_hot_log_list(state, candidate=True)
+    verify_candidate_log_envelope(state)
+    check_log_policy(state, "candidate")
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10749,6 +10888,8 @@ elif phase == "return":
     verify_organization_issue_ids(state, candidate=False)
     verify_hot_log_detail(state, candidate=False)
     verify_hot_log_list(state, candidate=False)
+    verify_log_envelope_on_return(state)
+    verify_log_policy_on_return(state)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

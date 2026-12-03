@@ -187,6 +187,7 @@ type envelopeCapture struct {
 	ID      string
 	Event   event
 	Reports []userReport
+	Logs    []json.RawMessage
 }
 
 // parseEnvelope consumes length-delimited items as bytes; only lengthless items
@@ -236,6 +237,8 @@ func parseEnvelope(payload []byte) (envelopeCapture, error) {
 				return envelopeCapture{}, err
 			}
 			captured.Reports = append(captured.Reports, report)
+		case "log":
+			captured.Logs = append(captured.Logs, content)
 		case "event":
 			if captured.Event.ID != "" {
 				return envelopeCapture{}, errInvalidEnvelope

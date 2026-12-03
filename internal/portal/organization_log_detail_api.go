@@ -104,13 +104,14 @@ func (row *organizationLogRow) destinations() []any {
 		&row.Body, &row.Service, &row.Environment, &row.Host, &row.Data, &row.ProjectID}
 }
 
+var structuredLogLevels = [...]string{"trace", "debug", "info", "warn", "error", "fatal"}
+
 func (row organizationLogRow) document() (organizationLogDocument, error) {
 	document := row.organizationLogDocument
-	levels := [...]string{"trace", "debug", "info", "warn", "error", "fatal"}
-	if row.level < 0 || int(row.level) >= len(levels) {
+	if row.level < 0 || int(row.level) >= len(structuredLogLevels) {
 		return organizationLogDocument{}, fmt.Errorf("invalid log level %d", row.level)
 	}
-	document.Level = levels[row.level]
+	document.Level = structuredLogLevels[row.level]
 	if row.span != nil {
 		formatted := fmt.Sprintf("%016x", uint64(*row.span))
 		document.SpanID = &formatted

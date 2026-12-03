@@ -295,6 +295,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Transacciones y spans | Enviar una transacción con spans, localizar un grupo, filtrar métricas y abrir detalle, tendencia y desglose. [Rendimiento] · [ingesta] · [rendimiento API] | Pendiente | Pendiente |
 | Cuellos de botella | Consultar grupos de spans y detección N+1 con una transacción de prueba. [rendimiento API] | Pendiente | Pendiente |
 | Logs por envelope | Enviar un log estructurado desde un SDK Sentry u OTel con transporte compatible y consultar mensaje, severidad y atributos. [Logs] · [ingesta] | Pendiente | Pendiente |
+| Envelope SDK dedicado a logs en PostgreSQL | Capturar logs estructurados por el DSN existente y consultar los datos y sus efectos de almacenamiento. [Logs] · [ingesta] · [logs API] | Captura SDK observada con mensajes, atributos, conteos y recursos. [Corrida][prueba envelope de logs] | GoodSentry escribió registros nuevos. GlitchTip leyó los originales y los nuevos, sus conteos horarios y recursos en la misma PostgreSQL, URL y DSN. [Corrida][prueba envelope de logs] · [#271] |
 | Logs por OTLP/HTTP directo | Enviar un lote a `/v1/logs` atribuido a un DSN. El tag registra el receptor aunque la guía general de logs lo describe de otra forma. [rutas HTTP] · [ingesta] · [Logs] | Pendiente | Pendiente |
 | Investigación de logs | Buscar, filtrar y paginar, agrupar recursos, consultar estadísticas y abrir detalle con contexto de traza donde exista. [Logs] · [logs API] | Pendiente | Pendiente |
 | Detalle REST de logs en PostgreSQL | Abrir un registro existente y consultar su mensaje, atributos y referencias de traza. [Logs] · [logs API] | GlitchTip ingirió los registros de prueba y devolvió los detalles con controles de acceso. [Corrida][prueba detalle REST de logs] | GoodSentry y GlitchTip devolvieron los mismos detalles con la misma PostgreSQL, URL y DSN. [Corrida][prueba detalle REST de logs] · [#269] |
@@ -663,6 +664,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba IDs issues organización]: ../verify/replacement/organization-issue-id-evidence.md
 [prueba detalle REST de logs]: ../verify/replacement/hot-log-detail-evidence.md
 [prueba listado REST de logs]: ../verify/replacement/hot-log-list-evidence.md
+[prueba envelope de logs]: ../verify/replacement/log-envelope-evidence.md
 [prueba búsqueda issues organización]: ../verify/replacement/organization-issue-search-evidence.md
 [prueba consulta UUID issues organización]: ../verify/replacement/organization-issue-event-query-evidence.md
 [prueba consulta ID corto issues organización]: ../verify/replacement/organization-issue-short-query-evidence.md
