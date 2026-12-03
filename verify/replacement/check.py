@@ -3837,6 +3837,50 @@ def verify_next_issue_resolution_api_on_return(state):
     print("Returning GlitchTip read identical next-release REST issue details for populated and empty project catalogs.")
 
 
+def issue_team_assignment_facts(document):
+    keys = ("id", "status", "project", "assignedTo", "count", "statusDetails", "firstRelease", "lastRelease")
+    return {key: document[key] for key in keys}
+
+
+def verify_issue_team_api_in_candidate(state):
+    fixture = state["team_assignment"]
+    first, second = fixture["issues"]
+    route = issue_detail_path(state, first["id"])
+    other = f"/api/0/issues/{second['id']}/"
+    actor = session_check.Browser(base)
+    writer = state["project_bulk_status"]["writer"]
+    reader = release_bearer(state["token"])
+    before = read_issue_record(state, first["id"])
+    second_before = read_issue_record(state, second["id"])
+    foreign = "team:" + fixture["teams"]["foreign"]["slug"]
+    actor.request(route, 404, method="PUT", payload={"assignedTo": foreign}, headers=writer)
+    actor.request(route, 403, method="PUT", payload={"assignedTo": None}, headers=reader)
+    assert read_issue_record(state, first["id"]) == before
+    for label in ("reference", "candidate"):
+        chosen = fixture["teams"][label]
+        current = actor.document(route, method="PUT", payload={"assignedTo": "team:" + chosen["slug"]}, headers=writer)
+        assert current == read_issue_record(state, first["id"])
+        assert current["assignedTo"]["id"] == chosen["id"]
+        assert current["status"] == first["status"] and current["count"] == before["count"]
+    changed = actor.document(other, method="PUT", payload={
+        "assignedTo": "team:" + fixture["teams"]["reference"]["slug"],
+    }, headers=writer)
+    assert changed["assignedTo"]["id"] == fixture["teams"]["reference"]["id"]
+    cleared = actor.document(other, method="PUT", payload={"assignedTo": None}, headers=writer)
+    assert cleared == second_before == read_issue_record(state, second["id"])
+    state["issue_team_api"] = {item["id"]: issue_team_assignment_facts(item) for item in (current, cleared)}
+    print("GoodSentry assigned and cleared teams by REST while retaining both issue states and their capture counts.")
+
+
+def verify_issue_team_api_on_return(state):
+    fixture = state["team_assignment"]
+    for record in fixture["issues"]:
+        payload = read_issue_record(state, record["id"])
+        assert issue_team_assignment_facts(payload) == state["issue_team_api"][record["id"]]
+        assert grouping_reference_event(state, fixture, record["event"]) == record["id"]
+    print("Returning GlitchTip read both REST team-assignment results and kept the original issues and occurrences.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9548,6 +9592,7 @@ elif phase == "candidate":
     verify_candidate_release_deletion(state)
     verify_original_issue_records_in_candidate(state)
     verify_candidate_team_assignment(state)
+    verify_issue_team_api_in_candidate(state)
     verify_candidate_team_delete_api(state)
     verify_candidate_organization_member_removal(state)
     verify_candidate_team_projects_browser_add(state)
@@ -9738,6 +9783,7 @@ elif phase == "return":
     verify_body_sizes(state, "return")
     verify_issue_status_on_return(state)
     verify_team_assignment_on_return(state)
+    verify_issue_team_api_on_return(state)
     verify_team_delete_api_on_return(state)
     verify_team_projects_browser_add_on_return(state)
     verify_team_projects_browser_remove_on_return(state)

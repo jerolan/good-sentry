@@ -51,7 +51,27 @@ named_release AS (
 	FROM changed WHERE issue.id = changed.issue_id AND ($10::smallint <> 1 OR changed.release_id IS NOT NULL)
 	RETURNING issue.id
 )
-` + issueRecordAccessResultSQL + `, EXISTS (SELECT 1 FROM changed)
+` + issueRecordAccessResultSQL + `, EXISTS (SELECT 1 FROM changed), false
+`
+
+var issueRecordTeamWriteSQL = issueEventAccessSQL + `,
+selected_team AS (
+	SELECT team.id
+	FROM visible_issue scope
+	JOIN teams_team team ON team.organization_id = scope.organization_id
+	WHERE scope.project_id = $9 AND team.slug = $10::text
+	FOR KEY SHARE OF team
+), changed AS (
+	UPDATE issue_events_issue issue SET assigned_to_org_user_id = NULL,
+		assigned_to_team_id = (SELECT id FROM selected_team)
+	FROM visible_issue scope
+	WHERE scope.project_id = $9 AND issue.id = scope.id AND NOT issue.is_deleted
+		AND ($10::text IS NULL OR EXISTS (SELECT 1 FROM selected_team))
+	RETURNING issue.id
+)
+` + issueRecordAccessResultSQL + `, EXISTS (SELECT 1 FROM changed),
+	EXISTS (SELECT 1 FROM visible_issue) AND $10::text IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM selected_team)
 `
 
 type issueRecordStatusInput struct {
@@ -60,8 +80,7 @@ type issueRecordStatusInput struct {
 	nextRelease bool
 }
 
-func readIssueRecordStatus(w http.ResponseWriter, r *http.Request) (issueRecordStatusInput, bool) {
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+func readIssueRecordStatus(fields map[string]json.RawMessage) (issueRecordStatusInput, bool) {
 	var name string
 	if json.Unmarshal(fields["status"], &name) != nil {
 		return issueRecordStatusInput{}, false
@@ -99,7 +118,29 @@ func readIssueRecordStatus(w http.ResponseWriter, r *http.Request) (issueRecordS
 	return input, true
 }
 
-func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
+type issueRecordUpdateInput struct {
+	status   *issueRecordStatusInput
+	teamSlug *string
+}
+
+func readIssueRecordUpdate(w http.ResponseWriter, r *http.Request) (issueRecordUpdateInput, bool) {
+	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	if assignee, present := fields["assignedTo"]; present {
+		var value *string
+		if len(fields) != 1 || json.Unmarshal(assignee, &value) != nil {
+			return issueRecordUpdateInput{}, false
+		}
+		if value == nil || *value == "" {
+			return issueRecordUpdateInput{}, true
+		}
+		slug, team := strings.CutPrefix(*value, "team:")
+		return issueRecordUpdateInput{teamSlug: &slug}, team && !strings.ContainsRune(slug, 0)
+	}
+	status, valid := readIssueRecordStatus(fields)
+	return issueRecordUpdateInput{status: &status}, valid
+}
+
+func (p *portal) issueRecordUpdateAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
@@ -114,11 +155,11 @@ func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
 		issueID = 0
 	}
 
-	input, valid := readIssueRecordStatus(w, r)
+	input, valid := readIssueRecordUpdate(w, r)
 	arguments := []any{session.accountID, session.passwordVersion[:], token, glitchTipEventWriteScopes,
 		organization != "", orgID, orgSlug, int64(issueID)}
 	ctx := r.Context()
-	var authenticated, allowed, orgVisible, issueVisible, written bool
+	var authenticated, allowed, orgVisible, issueVisible, written, targetMissing bool
 	var raw json.RawMessage
 	var slug string
 	var shortID int64
@@ -129,8 +170,14 @@ func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// The capture writer holds this project lock. Recheck write scope after taking it.
-		if err := tx.QueryRow(ctx, issueRecordStatusWriteSQL, append(arguments, projectID, input.status, input.release, input.nextRelease)...).
-			Scan(&authenticated, &allowed, &orgVisible, &written); err != nil || !written {
+		query := issueRecordTeamWriteSQL
+		mutation := []any{projectID, input.teamSlug}
+		if status := input.status; status != nil {
+			query = issueRecordStatusWriteSQL
+			mutation = []any{projectID, status.status, status.release, status.nextRelease}
+		}
+		if err := tx.QueryRow(ctx, query, append(arguments, mutation...)...).
+			Scan(&authenticated, &allowed, &orgVisible, &written, &targetMissing); err != nil || !written {
 			return err
 		}
 		if err := tx.QueryRow(ctx, issueRecordDetailSQL,
@@ -146,7 +193,7 @@ func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
-		readError(w, r, "update issue status", err)
+		readError(w, r, "update issue", err)
 	case !authenticated:
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case issueID == 0:
@@ -162,7 +209,9 @@ func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
 	case !issueVisible:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide an issue status or resolve the issue in a release.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide an issue status, a release resolution, or a team assignment.")
+	case targetMissing:
+		writeGlitchTipAPIError(w, http.StatusNotFound, "Team not found")
 	case !written || len(raw) == 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
 	default:

@@ -1,0 +1,7 @@
+# Change or clear one issue's team over REST
+
+Pinned GlitchTip v7.0.0 selected a same-organization team by slug even when it was outside the project's team roster. Both issue update routes returned the complete issue. Clearing with null or empty text removed the assignment. A team in another organization returned 404 and left the issue unchanged. [Pinned issue assignment contract](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/issue_events/api/issues.py#L81)
+
+GoodSentry baseline 8da4c5a99282e3d285315d6221e9efd842283c1a returned 422 to both authorized team assignment requests. Focused image sha256:37d50950ffeea184fabaee424ffa20f876b09f8960aca8155398ef7cbfde00d4 replaced a person with a team, cleared another team's assignment, and retained statuses, resolution, counts and the existing feedback count. A matching SDK capture on the original DSN kept the assignment. Returning GlitchTip read both outcomes and the previous and new captures on one PostgreSQL container and public URL.
+
+Full local image sha256:9193fd2e0ce38c589d64f65b72083fb61217cf7e3a677c7adf0d3e3ff49d9d54 verified scoped and bare REST writes, denied an outside organization and preserved prior captures after replacement. Native smoke and Go checks passed. The write shares the existing issue authorization and response transaction. The scope covers a standalone team assignment or clear. Person assignment and combined edits have separate evidence.
