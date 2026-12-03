@@ -1,0 +1,7 @@
+# Rangos UTC diarios para logs compartidos
+
+- GlitchTip v7.0.0 fijado en [el mapa](../../docs/feature-map.md) creó rangos diarios UUIDv7 y subparticiones hash por organización. La base local recién iniciada no tenía el rango del día UTC anterior. GoodSentry `84fca3293392a8e862750d415bcb323389884e82` devolvió HTTP 500 para un log ordinario de ese día dentro de la tolerancia del SDK, sin cambiar los registros existentes.
+- La candidata agregó el rango ausente y su conjunto completo de hash sin modificar rangos existentes. Un segundo inicio conservó el catálogo y los registros. GoodSentry recibió el log por el DSN original y GlitchTip, al volver, mostró su detalle, cuenta horaria y recursos junto con los registros originales.
+- Una PostgreSQL, una URL y un DSN original, con un escritor a la vez. Imagen candidata `sha256:b6ff4262d205347512797c06b41485f6d5b251e9772252a97add9466544b3134`. Go, análisis estático, smoke nativo y reemplazo integral local aprobados.
+- El servicio concilia al arrancar y por hora, con tiempo de espera acotado. Si no consigue permisos o el bloqueo dentro de ese plazo, registra el fallo y vuelve a intentar en el siguiente ciclo, sin detener el resto del servicio.
+- La prueba de lunes prepara en la base desechable el rango semanal que necesita la cuenta horaria para poder aislar el rango diario. El mantenimiento semanal, la retención y el archivo quedan pendientes.

@@ -4799,6 +4799,50 @@ def verify_candidate_log_envelope(state):
     print("GoodSentry captured the structured SDK log envelope and returned both newly stored records.")
 
 
+def verify_candidate_prior_day_log(state):
+    now = datetime.now(timezone.utc)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    until_rollover = (midnight + timedelta(days=1) - now).total_seconds()
+    if until_rollover < 5:
+        time.sleep(until_rollover + 0.1)
+        midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    when = midnight - timedelta(milliseconds=750)
+    body = "Synthetic GoodSentry log before yesterday's UTC rollover"
+    resource = "daily-partition-fixture"
+    payload = json.dumps({"items": [{
+        "timestamp": when.timestamp(), "level": "warn", "body": body,
+        "service": resource, "environment": resource, "host": resource,
+    }]}).encode()
+    send_structured_log_envelope(state, payload)
+    root = f"/api/0/organizations/{state['org']}/logs/"
+    project = int(state["projects"][project_slug])
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    rows = client.document(root + "?" + urlencode({"project": project}), headers=reader)
+    found, = [row for row in rows if row["body"] == body]
+    assert datetime.fromisoformat(found["timestamp"].replace("Z", "+00:00")) == when
+    assert client.document(root + found["id"] + "/", headers=reader) == found
+    state["written_logs"].append(found)
+    state["prior_day_log"] = found
+    print("GoodSentry captured a prior-UTC-day log in its maintained shared range.")
+
+
+def verify_prior_day_log_on_return(state):
+    root = f"/api/0/organizations/{state['org']}/logs/"
+    project = int(state["projects"][project_slug])
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    row = state["prior_day_log"]
+    assert client.document(root + row["id"] + "/", headers=reader) == row
+    filters = {"project": project, "service": row["service"], "environment": row["environment"], "level": "warn"}
+    hourly = client.document(root + "stats/?" + urlencode(filters), headers=reader)
+    assert hourly["series"] == [{"name": "warn", "data": [1]}]
+    hour = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).replace(minute=0, second=0, microsecond=0)
+    interval, = hourly["intervals"]
+    assert datetime.fromisoformat(interval.replace("Z", "+00:00")) == hour
+    print("Returning GlitchTip read the prior-UTC-day log and its hourly count from the shared range.")
+
+
 def verify_log_envelope_on_return(state):
     root = f"/api/0/organizations/{state['org']}/logs/"
     project = int(state["projects"][project_slug])
@@ -10630,6 +10674,7 @@ elif phase == "candidate":
     verify_hot_log_detail(state, candidate=True)
     verify_hot_log_list(state, candidate=True)
     verify_candidate_log_envelope(state)
+    verify_candidate_prior_day_log(state)
     check_log_policy(state, "candidate")
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
@@ -10889,6 +10934,7 @@ elif phase == "return":
     verify_hot_log_detail(state, candidate=False)
     verify_hot_log_list(state, candidate=False)
     verify_log_envelope_on_return(state)
+    verify_prior_day_log_on_return(state)
     verify_log_policy_on_return(state)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)

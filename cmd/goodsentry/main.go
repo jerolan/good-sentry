@@ -167,6 +167,12 @@ func run(ctx context.Context, args []string) error {
 		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
+	if storage == portal.StorageGlitchTipV7 {
+		partitionCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		ensureDailyLogPartitions(partitionCtx, db)
+		go maintainDailyLogPartitions(partitionCtx, db)
+	}
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()
 
@@ -177,5 +183,29 @@ func run(ctx context.Context, args []string) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return server.Shutdown(shutdownCtx)
+	}
+}
+
+func maintainDailyLogPartitions(ctx context.Context, db *pgxpool.Pool) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			ensureDailyLogPartitions(ctx, db)
+		}
+	}
+}
+
+func ensureDailyLogPartitions(ctx context.Context, db *pgxpool.Pool) {
+	attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	created, err := portal.ReconcileGlitchTipLogDays(attempt, db, time.Now())
+	if err != nil && ctx.Err() == nil {
+		log.Printf("Maintain GlitchTip daily log partitions: %v", err)
+	} else if created != 0 {
+		log.Printf("Created %d GlitchTip daily log partition(s)", created)
 	}
 }

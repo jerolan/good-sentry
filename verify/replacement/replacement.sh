@@ -155,6 +155,20 @@ DebugSymbolBundle.objects.create(organization=catalog, release=protected_release
 """)
 PYSETUP
 
+compose exec -T web ./manage.py shell >/dev/null <<'PYLOGWEEK'
+from datetime import datetime, timedelta, timezone
+from glitchtip.partition_manager import PartitionManager
+
+# Isolate the daily log range from the weekly aggregate range at a Monday boundary.
+today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+if today.weekday() == 0:
+    PartitionManager().create_partitions_for_date_range(
+        parent_table="projects_logprojecthourlystatistic",
+        start_date=today - timedelta(weeks=1), end_date=today, partition_interval="WEEK",
+        hash_buckets=None, hash_column="organization_id", key_type="datetime",
+    )
+PYLOGWEEK
+
 check() {
   python3 -B "$here/check.py" "$1" "$url" "$run" "$scratch"
 }
