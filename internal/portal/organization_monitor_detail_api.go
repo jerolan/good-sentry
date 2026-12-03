@@ -22,7 +22,16 @@ const monitorLastChangeDateSQL = `to_char(%[1]s AT TIME ZONE 'UTC',
 		ELSE 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
 	END)`
 
-var monitorDetailSQL = organizationScopedViewerSQL + fmt.Sprintf(`,
+var monitorDocumentSQL = fmt.Sprintf(`jsonb_build_object(
+	'id', m.id, 'organizationID', m.organization_id, 'projectID', m.project_id::text,
+	'projectName', m.project_name, 'environmentID', m.environment_id, 'envName', NULL,
+	'monitorType', m.monitor_type, 'endpointID', m.endpoint_id, 'created', %s,
+	'name', m.name, 'url', m.url, 'expectedStatus', m.expected_status,
+	'expectedBody', m.expected_body, 'interval', m.interval, 'timeout', m.timeout,
+	'confirmationThreshold', m.confirmation_threshold, 'isUp', m.cached_is_up, 'lastChange', %s
+)`, fmt.Sprintf(accountProfileDateSQL, "m.created"), fmt.Sprintf(monitorLastChangeDateSQL, "m.cached_last_change"))
+
+var monitorDetailSQL = organizationScopedViewerSQL + `,
 monitor_detail AS (
 	SELECT m.*, o.slug AS organization_slug, p.name AS project_name
 	FROM organization_scope o
@@ -35,20 +44,13 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	COALESCE((SELECT viewer_role FROM organization_scope), -1),
 	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	(
-		SELECT jsonb_build_object(
-			'id', m.id, 'organizationID', m.organization_id, 'projectID', m.project_id::text,
-			'projectName', m.project_name, 'environmentID', m.environment_id, 'envName', NULL,
-			'monitorType', m.monitor_type, 'endpointID', m.endpoint_id, 'created', %s,
-			'name', m.name, 'url', m.url, 'expectedStatus', m.expected_status,
-			'expectedBody', m.expected_body, 'interval', m.interval, 'timeout', m.timeout,
-			'confirmationThreshold', m.confirmation_threshold, 'isUp', m.cached_is_up, 'lastChange', %s
-		)
+		SELECT ` + monitorDocumentSQL + `
 		FROM monitor_detail m
 	),
 	(SELECT organization_id FROM monitor_detail),
 	(SELECT organization_slug FROM monitor_detail),
 	(SELECT endpoint_id::text FROM monitor_detail)
-`, fmt.Sprintf(accountProfileDateSQL, "m.created"), fmt.Sprintf(monitorLastChangeDateSQL, "m.cached_last_change"))
+`
 
 var monitorDetailChecksSQL = fmt.Sprintf(`
 SELECT COALESCE(jsonb_agg(jsonb_build_object(
@@ -80,7 +82,7 @@ func (p *portal) organizationMonitorDetailAPI(w http.ResponseWriter, r *http.Req
 	ctx := r.Context()
 	tx, err := p.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		writeMonitorDetailReadError(w, r, err)
+		writeMonitorDatabaseError(w, r, err)
 		return
 	}
 	defer tx.Rollback(ctx)
@@ -95,7 +97,7 @@ func (p *portal) organizationMonitorDetailAPI(w http.ResponseWriter, r *http.Req
 		Scan(&authenticated, &scoped, &viewerRole, &roleAllowed, &document, &organizationID, &organizationSlug, &endpointID)
 	switch {
 	case err != nil:
-		writeMonitorDetailReadError(w, r, err)
+		writeMonitorDatabaseError(w, r, err)
 		return
 	case !authenticated:
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
@@ -120,25 +122,32 @@ func (p *portal) organizationMonitorDetailAPI(w http.ResponseWriter, r *http.Req
 	var checks json.RawMessage
 	err = tx.QueryRow(ctx, monitorDetailChecksSQL, pgx.QueryExecModeExec, *organizationID, int(monitorID), monitorDetailReadLimit).Scan(&checks)
 	if err != nil {
-		writeMonitorDetailReadError(w, r, err)
+		writeMonitorDatabaseError(w, r, err)
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {
-		writeMonitorDetailReadError(w, r, err)
+		writeMonitorDatabaseError(w, r, err)
 		return
 	}
 
+	p.writeMonitorDocument(w, http.StatusOK, document, checks, *organizationSlug, endpointID)
+}
+
+func (p *portal) writeMonitorDocument(w http.ResponseWriter, status int, document map[string]json.RawMessage,
+	checks json.RawMessage, organizationSlug string, endpointID *string,
+) {
 	document["checks"] = checks
 	document["heartbeatEndpoint"] = json.RawMessage("null")
 	if endpointID != nil {
-		endpoint := p.publicURL.JoinPath("/api/0/organizations/", url.PathEscape(*organizationSlug), "heartbeat_check", *endpointID+"/")
+		endpoint := p.publicURL.JoinPath("/api/0/organizations/", url.PathEscape(organizationSlug), "heartbeat_check", *endpointID+"/")
 		document["heartbeatEndpoint"], _ = json.Marshal(endpoint.String())
 	}
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(document)
 }
 
-func writeMonitorDetailReadError(w http.ResponseWriter, r *http.Request, err error) {
+func writeMonitorDatabaseError(w http.ResponseWriter, r *http.Request, err error) {
 	// The underlying error can include query details. This route handles capability URLs.
-	slog.ErrorContext(r.Context(), "organization monitor detail database read failed", "type", fmt.Sprintf("%T", err))
+	slog.ErrorContext(r.Context(), "organization monitor database operation failed", "type", fmt.Sprintf("%T", err))
 	writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
 }
