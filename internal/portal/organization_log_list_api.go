@@ -29,6 +29,7 @@ matched AS NOT MATERIALIZED (
 		AND ($15::text = '' OR entry.service = $15)
 		AND ($16::text = '' OR entry.environment = $16)
 		AND ($17::text = '' OR entry.host = $17)
+		AND ($18::uuid IS NULL OR entry.trace_id = $18)
 ), page AS (
 	SELECT id, trace_id, span_id, severity_number, level, body, service, environment, host, data, project_id
 	FROM matched
@@ -67,7 +68,7 @@ func organizationLogPosition(raw string) pgtype.UUID {
 	return position
 }
 
-func organizationLogResourceSelector(values []string) string {
+func organizationLogScalarSelector(values []string) string {
 	if len(values) == 0 {
 		return ""
 	}
@@ -102,25 +103,30 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	}
 	for name := range params {
 		switch name {
-		case "project", "level", "service", "environment", "host", "cursor", "limit":
+		case "project", "level", "service", "environment", "host", "traceId", "cursor", "limit":
 		default:
 			valid = false
 		}
 	}
 
+	var trace pgtype.UUID
+	if raw := organizationLogScalarSelector(params["traceId"]); raw != "" {
+		err = trace.Scan(raw)
+		valid = valid && err == nil
+	}
 	if !valid {
 		limit = 1
 	}
 	position := organizationLogPosition(params.Get("cursor"))
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	now := time.Now().UTC()
-	service := organizationLogResourceSelector(params["service"])
-	environment := organizationLogResourceSelector(params["environment"])
-	host := organizationLogResourceSelector(params["host"])
+	service := organizationLogScalarSelector(params["service"])
+	environment := organizationLogScalarSelector(params["environment"])
+	host := organizationLogScalarSelector(params["host"])
 	rows, err := p.db.Query(r.Context(), organizationLogListSQL, session.accountID, session.passwordVersion[:], token,
 		glitchTipEventScopes, orgID, orgSlug, organizationLogTimeBound(now.Add(-organizationLogLookback)),
 		organizationLogTimeBound(now), projectIDs, position, int64(limit)+1, catalogMaxHits, valid, structuredLogLevelSelection(params["level"]),
-		service, environment, host)
+		service, environment, host, trace)
 	if err != nil {
 		readError(w, r, "list organization logs", err)
 		return
@@ -158,7 +164,7 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	case !organizationVisible:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, cursor or limit.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, trace ID, cursor or limit.")
 	default:
 		var next *catalogCursor[string]
 		if len(items) > limit {

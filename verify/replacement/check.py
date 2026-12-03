@@ -5084,6 +5084,22 @@ def verify_hot_log_list(state, *, candidate):
             rows, _, hits = read_catalog_page_with(browser, root + query, reader)
             assert rows == [written] and hits == 1
         print("Returning GlitchTip returned the same exact resource-filtered log records.")
+    traced = [row for row in expected if row["traceID"]]
+    assert len(traced) == (1 if candidate else 2)
+    for document in traced:
+        trace = document["traceID"]
+        for selector in (trace, trace.upper(), trace.replace("-", "")):
+            query = urlencode({"project": selected, "traceId": selector, "level": "warning"}, doseq=True)
+            rows, _, hits = read_catalog_page_with(browser, root + query, reader)
+            assert rows == [document] and hits == 1
+    for selector, wanted in (("", expected), (str(uuid4()), [])):
+        query = urlencode({"project": selected, "traceId": selector}, doseq=True)
+        rows, _, hits = read_catalog_page_with(browser, root + query, reader)
+        assert rows == wanted and hits == len(wanted)
+    if candidate:
+        print("GoodSentry selected the original log trace by its exact ID.")
+    else:
+        print("Returning GlitchTip selected original and candidate log traces by exact ID.")
     if candidate:
         print("GoodSentry listed severity-filtered structured logs and continued their forward pages.")
     else:
