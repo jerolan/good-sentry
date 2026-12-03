@@ -2706,8 +2706,17 @@
             </fieldset>
             <fieldset class="logs-project-filter">
               <legend>Projects</legend>
-              {{range .Projects}}
-                <label><input type="checkbox" name="project" value="{{.ID}}"{{if .Selected}} checked{{end}}> {{.Label}}</label>
+              {{if .Projects}}
+                <div class="logs-project-finder">
+                  <label for="logs-project-search">Search projects</label>
+                  <input id="logs-project-search" type="search">
+                </div>
+                <div class="logs-project-options">
+                  {{range .Projects}}
+                    <label data-log-project-option><input type="checkbox" name="project" value="{{.ID}}"{{if .Selected}} checked{{end}}> {{.Label}}</label>
+                  {{end}}
+                </div>
+                <span id="logs-project-no-matches" role="status" hidden>No projects found</span>
               {{else}}
                 <span>No projects</span>
               {{end}}

@@ -150,6 +150,23 @@
     if (customEnd) event.formData.set("end", customEnd);
   });
 
+  const projectSearch = region.querySelector("#logs-project-search");
+  if (projectSearch) {
+    const options = [...region.querySelectorAll("[data-log-project-option]")].map(label => ({
+      label,
+      name: label.textContent.trim().toLowerCase(),
+    }));
+    const noMatches = region.querySelector("#logs-project-no-matches");
+    projectSearch.addEventListener("input", () => {
+      const query = projectSearch.value.toLowerCase();
+      for (const option of options) option.label.hidden = !option.name.includes(query);
+      noMatches.hidden = options.some(option => !option.label.hidden);
+    });
+    projectSearch.addEventListener("keydown", event => {
+      if (event.key === "Enter") event.preventDefault();
+    });
+  }
+
   more.addEventListener("click", load);
   retry.addEventListener("click", load);
   load();

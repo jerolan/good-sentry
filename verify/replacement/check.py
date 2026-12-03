@@ -10913,6 +10913,8 @@ def verify_browser_logs_shell(state):
         _, long_range = owner.request(request_path + f"?start=now-{days}d")
         assert f'value="now-{days}d" selected>Last {days} days' in long_range
     print("GoodSentry rendered the 7-, 14- and 30-day browser log range presets.")
+    assert 'id="logs-project-search" type="search"' in selected_projects
+    print("GoodSentry rendered project name search in the log browser.")
     restricted = state["mixed_sdk_envelope"]["organization"]["slug"]
     owner.request(f"/{restricted}/logs", 404)
     print("GoodSentry served the scoped organization logs page and its integrity-checked script.")

@@ -896,7 +896,7 @@ dd {
   white-space:nowrap;
 }
 .logs-search .logs-level-filter input,
-.logs-search .logs-project-filter input {
+.logs-search .logs-project-filter input[type="checkbox"] {
   min-width:0;
   width:auto;
   margin-right:3px;
@@ -913,12 +913,32 @@ dd {
 }
 
 .logs-project-filter {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr);
   max-width:min(100%, 26rem);
+}
+.logs-project-finder {
+  display:grid;
+  gap:6px;
+}
+.logs-project-finder input {
+  width:100%;
+  min-width:0;
+}
+.logs-project-options {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px 12px;
+}
+.logs-project-options {
   max-height:10rem;
   overflow:auto;
 }
-.logs-project-filter label {
+.logs-project-options label {
   overflow-wrap:anywhere;
+}
+.logs-project-options label[hidden] {
+  display:none;
 }
 
 .logs-time-dialog {
