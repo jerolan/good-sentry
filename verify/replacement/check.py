@@ -4413,6 +4413,7 @@ def seed_organization_issue_list(state):
         root = f"/api/0/projects/{org}/{project['slug']}/"
         key, = json.loads(request(root + "keys/"))
         fixture = {"root": root, "dsn": key["dsn"]["public"]}
+        fixture["id"] = project["id"]
         projects.append(fixture)
         issues.insert(0, capture_issue_level(state, fixture, "warning", "overview-" + label.lower()))
     state["organization_issue_list"] = {"organization": organization, "projects": projects, "issues": issues}
@@ -4453,6 +4454,45 @@ def verify_organization_issue_list(state, *, candidate):
     else:
         check()
         print("Returning GlitchTip listed the same issues and organization cursors across projects.")
+
+
+def verify_organization_issue_project_selection(state, *, candidate):
+    fixture = state["organization_issue_list"]
+    org = fixture["organization"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    scoped = {**state, "org": org["slug"]}
+    root = f"/api/0/organizations/{org['slug']}/issues/"
+    expected = [read_issue_record(scoped, issue) for issue in fixture["issues"]]
+    for row in expected:
+        row.pop("userReportCount")
+
+    def check(selected, limit=None):
+        params = [("project", project_id) for project_id in selected]
+        if limit:
+            params.append(("limit", limit))
+        return read_catalog_page_with(browser, root + "?" + urlencode(params), reader)
+
+    first, second = [project["id"] for project in fixture["projects"]]
+    for selected in (first, second):
+        wanted = [row for row in expected if row["project"]["id"] == str(selected)]
+        rows, _, hits = check([selected])
+        assert rows == wanted and hits == len(wanted)
+    unrelated = state["environment_filter"]["id"]
+    rows, _, hits = check([second, unrelated, first, second, -1])
+    assert rows == expected and hits == len(expected)
+    rows, _, hits = check([unrelated, -1, 0])
+    assert rows == [] and hits == 0
+    wanted = [row for row in expected if row["project"]["id"] == str(second)]
+    rows, links, hits = check([second, second], limit=1)
+    assert rows == wanted[:1] and hits == len(wanted)
+    following, _, hits = read_catalog_page_with(browser, links["next"], reader)
+    assert following == wanted[1:] and hits == len(wanted)
+    read_catalog_page_with(browser, root + "?" + urlencode({"project": "invalid"}), reader, 422)
+    if candidate:
+        print("GoodSentry preserved selected organization projects, scoped counts and cursors across new captures.")
+    else:
+        print("Returning GlitchTip returned the same selected organization projects and issue pages.")
 
 
 def login_comment_author():
@@ -10073,6 +10113,7 @@ elif phase == "candidate":
     verify_project_issue_count_order(state, candidate=True)
     verify_project_issue_priority_order(state, candidate=True)
     verify_organization_issue_list(state, candidate=True)
+    verify_organization_issue_project_selection(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10320,6 +10361,7 @@ elif phase == "return":
     verify_project_issue_count_order(state, candidate=False)
     verify_project_issue_priority_order(state, candidate=False)
     verify_organization_issue_list(state, candidate=False)
+    verify_organization_issue_project_selection(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

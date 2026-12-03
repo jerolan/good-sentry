@@ -29,6 +29,7 @@ organization_visible AS (
 	FROM organization_visible organization
 	JOIN projects_project project ON project.organization_id = organization.id
 	WHERE NOT project.is_deleted AND ($7::text IS NULL OR project.slug = $7)
+		AND ($26::bigint[] IS NULL OR project.id = ANY($26::bigint[]))
 ), matching_event_issues AS NOT MATERIALIZED (
 	SELECT event.issue_id
 	FROM visible_project project
@@ -338,6 +339,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 type issueListRequest struct {
 	credentials   []any
 	project       *string
+	projectIDs    []int64
 	query         projectIssueQuery
 	environments  []string
 	ids           []int64
@@ -380,7 +382,7 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 		cursor.Keyset.ID, offset, limit+1)
 	arguments = append(arguments, input.query.status, input.environments, input.ids, input.query.text,
 		input.eventID, input.serverEventID, input.shortNumber, input.query.level, input.query.hasTag,
-		input.query.tagKey, input.query.tagValue, input.start, input.end)
+		input.query.tagKey, input.query.tagValue, input.start, input.end, input.projectIDs)
 	var authenticated, scoped, visible, shortHit bool
 	var hits int
 	var items []catalogItem[T]
@@ -396,7 +398,7 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 	case !input.valid:
 		message := "Provide valid issue IDs, cursor, limit, first-seen bounds, time, count or priority sort, text, status, severity or tag query, or environment filter."
 		if input.project == nil {
-			message = "Provide a valid cursor, limit or latest-first sort."
+			message = "Provide valid project IDs, a cursor, a limit or latest-first sort."
 		}
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, message)
 		return

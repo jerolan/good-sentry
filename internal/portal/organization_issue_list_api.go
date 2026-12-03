@@ -17,10 +17,11 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 
 	parameters, err := url.ParseQuery(r.URL.RawQuery)
 	limit, cursor, valid := catalogQuery(parameters)
-	valid = valid && err == nil && (!parameters.Has("sort") || parameters.Get("sort") == "-last_seen")
+	projects, validProjects := parseProjectIssueIDs(parameters["project"])
+	valid = valid && validProjects && err == nil && (!parameters.Has("sort") || parameters.Get("sort") == "-last_seen")
 	for key := range parameters {
 		switch key {
-		case "limit", "cursor", "sort":
+		case "limit", "cursor", "sort", "project":
 		default:
 			valid = false
 		}
@@ -28,6 +29,7 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	input := issueListRequest{
 		credentials: []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug},
+		projectIDs:  projects,
 		column:      "last_seen",
 		descending:  true,
 		valid:       valid,
