@@ -5032,10 +5032,24 @@ def verify_hot_log_list(state, *, candidate):
     assert (links["next"] is not None) == (len(expected) > 2)
     empty, _, hits = read_catalog_page_with(browser, root + urlencode({"project": selected[1]}), reader)
     assert empty == [] and hits == 0
+    for values, wanted in (
+        (["WARNING", "warn", "unknown"], [row for row in expected if row["level"] == "warn"]),
+        (["INFO", "info"], [row for row in expected if row["level"] == "info"]),
+        (["invalid", ""], expected),
+        (["fatal", "trace"], []),
+    ):
+        query = urlencode({"project": selected, "level": values, "limit": 1}, doseq=True)
+        rows, links, hits = read_catalog_page_with(browser, root + query, reader)
+        assert rows == wanted[:1] and hits == len(wanted) and links["previous"] is None
+        if len(wanted) > 1:
+            rows, _, hits = read_catalog_page_with(browser, links["next"], reader)
+            assert rows == wanted[1:2] and hits == 1
+        else:
+            assert links["next"] is None
     if candidate:
-        print("GoodSentry listed the original structured logs and paged within the selected projects.")
+        print("GoodSentry listed severity-filtered structured logs and continued their forward pages.")
     else:
-        print("Returning GlitchTip listed the same structured logs and forward pages.")
+        print("Returning GlitchTip returned the same severity-filtered log list and forward pages.")
 
 
 def read_organization_log_resources(state, *, organization=None, kind=None):

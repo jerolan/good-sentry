@@ -24,6 +24,7 @@ matched AS NOT MATERIALIZED (
 	JOIN scope ON scope.id = entry.organization_id
 	WHERE $13::boolean AND entry.id >= $7::uuid AND entry.id < $8::uuid
 		AND ($9::bigint[] IS NULL OR entry.project_id = ANY($9::bigint[]))
+		AND ($14::smallint[] IS NULL OR entry.level = ANY($14))
 ), page AS (
 	SELECT id, trace_id, span_id, severity_number, level, body, service, environment, host, data, project_id
 	FROM matched
@@ -80,7 +81,7 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	}
 	for name := range params {
 		switch name {
-		case "project", "cursor", "limit":
+		case "project", "level", "cursor", "limit":
 		default:
 			valid = false
 		}
@@ -94,7 +95,7 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	now := time.Now().UTC()
 	rows, err := p.db.Query(r.Context(), organizationLogListSQL, session.accountID, session.passwordVersion[:], token,
 		glitchTipEventScopes, orgID, orgSlug, organizationLogTimeBound(now.Add(-organizationLogLookback)),
-		organizationLogTimeBound(now), projectIDs, position, int64(limit)+1, catalogMaxHits, valid)
+		organizationLogTimeBound(now), projectIDs, position, int64(limit)+1, catalogMaxHits, valid, structuredLogLevelSelection(params["level"]))
 	if err != nil {
 		readError(w, r, "list organization logs", err)
 		return
@@ -132,7 +133,7 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	case !organizationVisible:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, cursor or limit.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, cursor or limit.")
 	default:
 		var next *catalogCursor[string]
 		if len(items) > limit {

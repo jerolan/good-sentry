@@ -307,6 +307,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Investigación de logs | Buscar, filtrar y paginar, agrupar recursos, consultar estadísticas y abrir detalle con contexto de traza donde exista. [Logs] · [logs API] | Pendiente | Pendiente |
 | Detalle REST de logs en PostgreSQL | Abrir un registro existente y consultar su mensaje, atributos y referencias de traza. [Logs] · [logs API] | GlitchTip ingirió los registros de prueba y devolvió los detalles con controles de acceso. [Corrida][prueba detalle REST de logs] | GoodSentry y GlitchTip devolvieron los mismos detalles con la misma PostgreSQL, URL y DSN. [Corrida][prueba detalle REST de logs] · [#269] |
 | Listar logs por proyecto en PostgreSQL | Descubrir registros en el ámbito de la organización con la ventana predeterminada, filtro por proyectos y paginación hacia adelante. [Logs] · [logs API] | Orden, selección, totales y cursores observados en dos proyectos. [Corrida][prueba listado REST de logs] | Ambas aplicaciones devolvieron los mismos detalles y continuaron cursores con la misma PostgreSQL, URL y DSN. [Corrida][prueba listado REST de logs] · [#270] |
+| Filtrar registros de log por nivel | Seleccionar niveles y proyectos en el listado REST, con conteos y cursores hacia adelante. [Logs] · [logs API] | Niveles repetidos, alias, nombres desconocidos y páginas filtradas observados. [Corrida][prueba nivel del listado de logs] | Ambos servicios devolvieron registros anteriores y nuevos con la selección y continuaron los cursores en la misma PostgreSQL, URL y DSN. [Corrida][prueba nivel del listado de logs] · [#279](https://github.com/jerolan/good-sentry/issues/279) |
 | Monitores activos | Configurar un chequeo de disponibilidad, observar caída y recuperación y consultar historial y configuración. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
 | Heartbeats | Configurar monitor de heartbeat, registrar un ping, observar atraso y recuperación. [Uptime] · [disponibilidad API] | Pendiente | Pendiente |
 | Página de estado | Configurar una página con monitores seleccionados y consultar estado e historial públicos. [Uptime] · [disponibilidad API] · [rutas HTTP] | Pendiente | Pendiente |
@@ -671,6 +672,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba IDs issues organización]: ../verify/replacement/organization-issue-id-evidence.md
 [prueba detalle REST de logs]: ../verify/replacement/hot-log-detail-evidence.md
 [prueba listado REST de logs]: ../verify/replacement/hot-log-list-evidence.md
+[prueba nivel del listado de logs]: ../verify/replacement/organization-log-list-level-evidence.md
 [prueba envelope de logs]: ../verify/replacement/log-envelope-evidence.md
 [prueba rangos diarios de logs]: ../verify/replacement/log-partition-evidence.md
 [prueba rangos semanales de logs]: ../verify/replacement/log-weekly-evidence.md

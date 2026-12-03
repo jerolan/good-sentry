@@ -151,6 +151,16 @@ func structuredLogLevelIndex(value string) int {
 	return slices.Index(structuredLogLevels[:], level)
 }
 
+func structuredLogLevelSelection(values []string) []int16 {
+	var levels []int16
+	for _, value := range values {
+		if index := structuredLogLevelIndex(value); index >= 0 {
+			levels = append(levels, int16(index))
+		}
+	}
+	return levels
+}
+
 func structuredLogText(fields, attributes map[string]any, key string, aliases ...string) string {
 	if value, ok := fields[key].(string); ok && value != "" {
 		return value

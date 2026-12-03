@@ -60,12 +60,7 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	var levels []int16
-	for _, value := range parameters["level"] {
-		if index := structuredLogLevelIndex(value); index >= 0 {
-			levels = append(levels, int16(index))
-		}
-	}
+	levels := structuredLogLevelSelection(parameters["level"])
 
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	now := time.Now().UTC()
