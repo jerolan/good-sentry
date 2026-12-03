@@ -3,6 +3,7 @@ package portal
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 
 const projectIssueBulkStatusPath = "/api/0/projects/{organization}/{project}/issues/{$}"
 const glitchTipEventWriteScopes = (1 << 8) | (1 << 9)
+const projectStatusSelectionLimit = 50
 
 var projectIssueBulkStatusLockSQL = projectEventAccessSQL + `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -24,21 +26,33 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `
 
 var projectIssueBulkStatusChangeSQL = projectEventAccessSQL + `,
-updated AS (
-	UPDATE issue_events_issueindex observed SET status = $10
-	FROM issue_events_issue issue, visible_project project
-	WHERE project.id = $8 AND issue.project_id = project.id AND NOT issue.is_deleted
-		AND issue.id = ANY($9::bigint[])
-		AND observed.issue_id = issue.id AND observed.organization_id = project.organization_id
+selected AS MATERIALIZED (
+	SELECT issue.id, project.organization_id
+	FROM issue_events_issue issue
+	JOIN visible_project project ON project.id = issue.project_id
+	JOIN issue_events_issueindex observed
+		ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
+	WHERE project.id = $8 AND NOT issue.is_deleted
+		AND ($9::bigint[] IS NULL OR issue.id = ANY($9::bigint[]))
 		AND ($11::smallint IS NULL OR observed.status = $11)
-	RETURNING issue.id
+	LIMIT CASE WHEN $9::bigint[] IS NULL THEN $12::int + 1 END
+), selection_size AS (
+	SELECT $9::bigint[] IS NULL AND COUNT(*) > $12::int AS over_limit FROM selected
+), updated AS (
+	UPDATE issue_events_issueindex observed SET status = $10
+	FROM selected
+	WHERE observed.issue_id = selected.id AND observed.organization_id = selected.organization_id
+		AND NOT (SELECT over_limit FROM selection_size)
+		AND ($11::smallint IS NULL OR observed.status = $11)
+	RETURNING selected.id
 ), cleared AS (
 	UPDATE issue_events_issue issue SET resolved_in_release_id = NULL
 	FROM updated WHERE updated.id = issue.id AND $10::smallint <> 1
 	RETURNING issue.id
 )
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM visible_project WHERE id = $8)
+	EXISTS (SELECT 1 FROM visible_project WHERE id = $8),
+	(SELECT over_limit FROM selection_size)
 `
 
 type projectIssueBulkStatusInput struct {
@@ -50,18 +64,18 @@ type projectIssueBulkStatusInput struct {
 }
 
 func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectIssueBulkStatusInput {
-	query := r.URL.Query()
-	values := query["id"]
-	if len(values) == 0 {
-		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Provide one or more issue IDs."}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid query parameters."}
 	}
+	values := query["id"]
 	for key := range query {
 		if key != "id" && key != "status" {
 			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity,
-				errorText: "Only an issue ID list and a status filter are supported here."}
+				errorText: "Only issue IDs and a status filter are supported here."}
 		}
 	}
-	ids := make([]int64, 0, len(values))
+	var ids []int64
 	for _, value := range values {
 		id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 		if err != nil {
@@ -70,6 +84,13 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 		ids = append(ids, id)
 	}
 	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	if len(ids) == 0 {
+		for name := range fields {
+			if name != "status" && name != "statusDetails" && name != "status_details" {
+				return projectIssueBulkStatusInput{errorCode: http.StatusBadRequest, errorText: "Only a status change may omit id"}
+			}
+		}
+	}
 	var name string
 	if len(fields) != 1 || json.Unmarshal(fields["status"], &name) != nil {
 		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Provide an issue status."}
@@ -85,6 +106,9 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 			return projectIssueBulkStatusInput{errorCode: http.StatusBadRequest, errorText: "Invalid status filter."}
 		}
 		prior = &filter
+	} else if len(ids) == 0 {
+		unresolved := issueUnresolved
+		prior = &unresolved
 	}
 	return projectIssueBulkStatusInput{ids: ids, status: status, prior: prior}
 }
@@ -109,7 +133,7 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 	arguments := []any{session.accountID, session.passwordVersion[:], token, glitchTipEventWriteScopes,
 		orgID, orgSlug, r.PathValue("project")}
 	ctx := r.Context()
-	var authenticated, allowed, visible bool
+	var authenticated, allowed, visible, overLimit bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		var projectID int64
 		if err := tx.QueryRow(ctx, projectIssueBulkStatusLockSQL, append(arguments, input.errorCode == 0)...).
@@ -121,9 +145,10 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		}
 		// The capture writer holds the same row lock while it updates issue status.
 		// The mutation query checks actor and project visibility again after the lock.
+		// Bound the writes for an implicit selection while holding that lock.
 		return tx.QueryRow(ctx, projectIssueBulkStatusChangeSQL,
-			append(arguments, projectID, input.ids, input.status, input.prior)...).
-			Scan(&authenticated, &allowed, &visible)
+			append(arguments, projectID, input.ids, input.status, input.prior, projectStatusSelectionLimit)...).
+			Scan(&authenticated, &allowed, &visible, &overLimit)
 	})
 	switch {
 	case err != nil:
@@ -137,6 +162,9 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case input.errorCode != 0:
 		writeGlitchTipAPIError(w, input.errorCode, input.errorText)
+	case overLimit:
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity,
+			"Select at most "+strconv.Itoa(projectStatusSelectionLimit)+" matching issues, or provide issue IDs.")
 	default:
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status": input.status.Code(), "status_details": nil, "merge": nil, "assigned_to": nil,
