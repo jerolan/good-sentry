@@ -1,0 +1,5 @@
+# Logs OTLP/HTTP en JSON canónico
+
+- Referencia GlitchTip v7.0.0 fijada en [el mapa](../../docs/feature-map.md) y [especificación de OTLP/HTTP](https://opentelemetry.io/docs/specs/otlp/#json-protobuf-encoding). GoodSentry 60597dabe6a2fc565a7c1f3f61a8cfd153dc6fd5 autenticó el proyecto y respondió HTTP 415 para JSON.
+- Se probaron lotes ordinarios con y sin gzip, respuesta JSON de éxito, identificadores hexadecimales, fechas numéricas y decimales como cadenas, precedencia con la misma clave y atributos escalares. En el formato probado, GlitchTip conserva el valor de entero como cadena cuando llega entre comillas y como número cuando llega en forma numérica.
+- GoodSentry sha256:cd924e195098c1afaa9d30a9b08e029b664c6acb5a267b78bb62a5e2c3cec213 leyó registros de GlitchTip y añadió nuevos. La rotación con la misma PostgreSQL, URL y DSN conservó los datos y conteos nuevos, la política de depuración del proyecto y el receptor protobuf. La prueba enfocada, el smoke nativo y el reemplazo integral local usaron una imagen compacta en la VM. La CI repitió la prueba con el Dockerfile estándar.

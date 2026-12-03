@@ -4808,11 +4808,88 @@ def check_otlp_sdk_logs(state, label):
         print("GoodSentry accepted protobuf OTLP logs and applied the same project scrub policy.")
 
 
-def verify_otlp_sdk_logs_on_return(state):
+def capture_otlp_json_logs(state, label):
+    fixture = state["log_policy"]
+    dsn = urlsplit(fixture["dsn"])
+    assert dsn.hostname == "127.0.0.1" and dsn.port == urlsplit(base).port
+    service = "otlp-json-" + label
+    environment, host = "otlp-json-local", "otlp-json-linux"
+    trace, span = uuid4(), "1820abcdef607080"
+    millis = (int(time.time()) - 1) * 1000 + 187
+    nanos = millis * 1_000_000
+    first = f"OTLP JSON {label} inventory "
+    companion = f"OTLP JSON {label} companion"
+
+    def attribute(key, field, value):
+        return {"key": key, "value": {field: value}}
+
+    resource = {"attributes": [
+        attribute("service.name", "stringValue", service),
+        attribute("deployment.environment.name", "stringValue", environment),
+        attribute("host.name", "stringValue", host),
+        attribute("fixture.override", "stringValue", "resource"),
+    ]}
+    logs = [{
+        "timeUnixNano": str(nanos), "severityNumber": 13,
+        "body": {"stringValue": first + "local-person@example.test"},
+        "traceId": trace.hex.upper(), "spanId": span.upper(),
+        "attributes": [
+            attribute("fixture.override", "stringValue", "record"),
+            attribute("pool.size", "intValue", "7"),
+            attribute("queue.depth", "intValue", 3),
+            attribute("log_private_marker", "stringValue", "synthetic-redact-me"),
+        ],
+    }, {
+        "observedTimeUnixNano": nanos - 1_000_000_000, "severityNumber": 9,
+        "body": {"stringValue": companion},
+    }]
+    payload = json.dumps({"resourceLogs": [{"resource": resource, "scopeLogs": [{"logRecords": logs}]}]}).encode()
+    headers = {"Authorization": f"Bearer {dsn.username}", "Content-Type": "application/json"}
+    if label == "reference":
+        payload = gzip.compress(payload)
+        headers["Content-Encoding"] = "gzip"
+
+    browser = session_check.Browser(base)
+    wire = Request(base + "/v1/logs", data=payload, headers=headers, method="POST")
+    with browser.opener.open(wire, timeout=6) as reply:
+        assert reply.status == 200 and reply.headers["Content-Type"] == "application/json"
+        assert json.loads(reply.read()) == {}
+    reader = release_bearer(state["token"])
+    root = f"/api/0/organizations/{state['org']}/logs/"
+    query = urlencode({"project": fixture["project"], "service": service})
+    for attempt in range(45):
+        rows = browser.document(root + "?" + query, headers=reader)
+        if len(rows) == 2:
+            break
+        if attempt == 44:
+            raise AssertionError("Two accepted OTLP JSON records did not become visible")
+        time.sleep(1)
+    warn, info = rows
+    assert warn["body"] == first + "[Log hidden]" and info["body"] == companion
+    assert (warn["traceID"], warn["spanID"]) == (str(trace), span)
+    assert info["traceID"] is None and info["spanID"] is None
+    assert warn["data"] == {"fixture.override": "record", "pool.size": "7", "queue.depth": 3,
+                            "log_private_marker": "[Log hidden]"}
+    assert info["data"] == {"fixture.override": "resource"}
+    for row, level, number, at in ((warn, "warn", 13, millis), (info, "info", 9, millis - 1000)):
+        assert row["level"] == level and row["severityNumber"] == number
+        assert (row["projectId"], row["service"], row["environment"], row["host"]) == (
+            fixture["project"], service, environment, host)
+        assert int(row["id"].replace("-", "")[:12], 16) == at
+        assert browser.document(root + row["id"] + "/", headers=reader) == row
+    fixture["rows"].extend(rows)
+    state.setdefault("otlp_json_rows", {})[label] = rows
+    if label == "reference":
+        print("Pinned GlitchTip accepted canonical OTLP JSON and preserved hexadecimal identifiers and decimal-string values.")
+    else:
+        print("GoodSentry accepted canonical OTLP JSON and applied the same project scrub policy.")
+
+
+def verify_otlp_log_counts_on_return(state, captures):
     root = f"/api/0/organizations/{state['org']}/logs/"
     reader = release_bearer(state["token"])
     browser = session_check.Browser(base)
-    for rows in state["otlp_sdk_rows"].values():
+    for rows in captures.values():
         for row in rows:
             assert browser.document(root + row["id"] + "/", headers=reader) == row
             params = {"project": row["projectId"], "level": row["level"], "service": row["service"],
@@ -4822,7 +4899,12 @@ def verify_otlp_sdk_logs_on_return(state):
             hour = datetime.fromisoformat(row["timestamp"]).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
             interval, = stats["intervals"]
             assert datetime.fromisoformat(interval) == hour
+
+def verify_otlp_sdk_logs_on_return(state):
+    verify_otlp_log_counts_on_return(state, state["otlp_sdk_rows"])
     print("Returning GlitchTip read original and candidate protobuf OTLP logs and hourly counts.")
+    verify_otlp_log_counts_on_return(state, state["otlp_json_rows"])
+    print("Returning GlitchTip read original and candidate OTLP JSON logs and hourly counts.")
 
 
 def verify_log_policy_on_return(state):
@@ -5239,7 +5321,7 @@ def read_organization_log_resources(state, *, organization=None, kind=None):
 
 
 def seed_organization_log_resource_rows(state):
-    rows = state["hot_log_detail"]["list"] + state["otlp_sdk_rows"]["reference"]
+    rows = state["hot_log_detail"]["list"] + state["otlp_sdk_rows"]["reference"] + state["otlp_json_rows"]["reference"]
     expected = {(kind, row[kind]) for row in rows
                 for kind in ("service", "environment", "host") if row[kind]}
     for attempt in range(45):
@@ -5253,14 +5335,15 @@ def seed_organization_log_resource_rows(state):
 
 
 def verify_organization_log_resources(state, *, candidate):
-    otlp = state["otlp_sdk_rows"]
-    rows = state["hot_log_detail"]["list"] + state["written_logs"] + otlp["reference"] + otlp["candidate"]
+    old_otlp = state["otlp_sdk_rows"]["reference"] + state["otlp_json_rows"]["reference"]
+    new_otlp = state["otlp_sdk_rows"]["candidate"] + state["otlp_json_rows"]["candidate"]
+    rows = state["hot_log_detail"]["list"] + state["written_logs"] + old_otlp + new_otlp
     kinds = ("service", "environment", "host")
     expected_keys = {(kind, row[kind]) for row in rows for kind in kinds if row[kind]}
     actual = read_organization_log_resources(state)
     seen_by_key = {(kind, name): seen for kind, name, seen in actual}
     assert set(seen_by_key) == expected_keys
-    updated = {(kind, row[kind]) for row in otlp["candidate"] for kind in kinds if row[kind]}
+    updated = {(kind, row[kind]) for row in new_otlp for kind in kinds if row[kind]}
     for kind, name, original in state["original_log_resources"]:
         observed = seen_by_key[(kind, name)]
         if (kind, name) in updated:
@@ -10941,6 +11024,7 @@ if phase == "reference":
     seed_hot_log_detail(state)
     configure_reference_log_policy(state)
     check_otlp_sdk_logs(state, "reference")
+    capture_otlp_json_logs(state, "reference")
     seed_organization_log_resource_rows(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
@@ -11010,6 +11094,7 @@ elif phase == "candidate":
     verify_candidate_prior_day_log(state)
     check_log_policy(state, "candidate")
     check_otlp_sdk_logs(state, "candidate")
+    capture_otlp_json_logs(state, "candidate")
     verify_organization_log_stats(state, candidate=True)
     verify_organization_log_resources(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)

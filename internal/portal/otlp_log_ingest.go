@@ -21,6 +21,7 @@ import (
 )
 
 const otlpProtobufType = "application/x-protobuf"
+const otlpJSONType = "application/json"
 const maxOTLPLogRecords = 2048
 
 var errOTLPLogBatchTooLarge = errors.New("OTLP log batch exceeds the record or decoded size limit")
@@ -53,10 +54,11 @@ func (p *portal) ingestOTLPLogs(w http.ResponseWriter, r *http.Request) {
 		writeIngestThrottle(w, envelopeTransport, retrySeconds)
 		return
 	}
+	mediaType := otlpProtobufType
 	if contentType := r.Header.Get("Content-Type"); contentType != "" {
-		mediaType, _, err := mime.ParseMediaType(contentType)
-		if err != nil || mediaType != otlpProtobufType {
-			writeGlitchTipAPIError(w, http.StatusUnsupportedMediaType, "Use application/x-protobuf")
+		mediaType, _, err = mime.ParseMediaType(contentType)
+		if err != nil || (mediaType != otlpProtobufType && mediaType != otlpJSONType) {
+			writeGlitchTipAPIError(w, http.StatusUnsupportedMediaType, "Use application/x-protobuf or application/json")
 			return
 		}
 	}
@@ -70,7 +72,11 @@ func (p *portal) ingestOTLPLogs(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusBadRequest, "Invalid compressed body")
 		return
 	}
-	records, err := decodeOTLPLogs(payload, p.ingestLimits.decodedBytes)
+	decode := decodeOTLPLogs
+	if mediaType == otlpJSONType {
+		decode = decodeOTLPJSONLogs
+	}
+	records, err := decode(payload, p.ingestLimits.decodedBytes)
 	if errors.Is(err, errOTLPLogBatchTooLarge) {
 		writeGlitchTipAPIError(w, http.StatusRequestEntityTooLarge, err.Error())
 		return
@@ -95,8 +101,11 @@ func (p *portal) ingestOTLPLogs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	w.Header().Set("Content-Type", otlpProtobufType)
+	w.Header().Set("Content-Type", mediaType)
 	w.WriteHeader(http.StatusOK)
+	if mediaType == otlpJSONType {
+		_, _ = w.Write([]byte("{}"))
+	}
 }
 
 func otlpProjectKey(r *http.Request) string {
@@ -182,18 +191,10 @@ func otlpLogBatchSize(request *logspb.LogsData, remaining int64) (int, bool) {
 }
 
 func normalizeOTLPLog(record *logspb.LogRecord, resourceAttributes map[string]any) (otlpLog, error) {
-	var body string
-	if raw := otlpAttribute(record.GetBody()); raw != nil {
-		var valid bool
-		if body, valid = raw.(string); !valid {
-			return otlpLog{}, errors.New("OTLP log body must be text")
-		}
-	}
 	nanos := record.GetTimeUnixNano()
 	if nanos == 0 {
 		nanos = record.GetObservedTimeUnixNano()
 	}
-	timestamp := time.Unix(int64(nanos/1e9), int64(nanos%1e9)).UTC()
 	attributes := make(map[string]any, len(resourceAttributes)+len(record.GetAttributes()))
 	for key, value := range resourceAttributes {
 		attributes[key] = value
@@ -201,8 +202,17 @@ func normalizeOTLPLog(record *logspb.LogRecord, resourceAttributes map[string]an
 	for _, attribute := range record.GetAttributes() {
 		attributes[attribute.GetKey()] = otlpAttribute(attribute.GetValue())
 	}
-	severity := int(record.GetSeverityNumber())
-	level := strings.ToLower(record.GetSeverityText())
+	return newOTLPLog(nanos, otlpAttribute(record.GetBody()), int(record.GetSeverityNumber()),
+		record.GetSeverityText(), record.GetTraceId(), record.GetSpanId(), attributes)
+}
+
+func newOTLPLog(nanos uint64, bodyValue any, severity int, severityText string, trace, span []byte, attributes map[string]any) (otlpLog, error) {
+	body, text := bodyValue.(string)
+	if bodyValue != nil && !text {
+		return otlpLog{}, errors.New("OTLP log body must be text")
+	}
+	timestamp := time.Unix(int64(nanos/1e9), int64(nanos%1e9)).UTC()
+	level := strings.ToLower(severityText)
 	if severity >= 1 && severity <= 24 {
 		level = structuredLogLevels[(severity-1)/4]
 	}
@@ -210,10 +220,10 @@ func normalizeOTLPLog(record *logspb.LogRecord, resourceAttributes map[string]an
 	if severity > 0 && severity <= math.MaxInt16 {
 		fields["severity_number"] = json.Number(strconv.Itoa(severity))
 	}
-	if trace := record.GetTraceId(); len(trace) == 16 {
+	if len(trace) == 16 {
 		fields["trace_id"] = hex.EncodeToString(trace)
 	}
-	if span := record.GetSpanId(); len(span) == 8 && binary.BigEndian.Uint64(span) != 0 {
+	if len(span) == 8 && binary.BigEndian.Uint64(span) != 0 {
 		fields["span_id"] = hex.EncodeToString(span)
 	}
 	return otlpLog{timestamp: timestamp, body: body, fields: fields}, nil
