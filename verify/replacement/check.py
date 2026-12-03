@@ -4401,6 +4401,60 @@ def verify_project_issue_priority_order(state, *, candidate):
         print("Returning GlitchTip ranked the same project issues by priority after the GoodSentry recurrence.")
 
 
+def seed_organization_issue_list(state):
+    organization = json.loads(request("/api/0/organizations/", 201, payload={"name": "Issue Overview Fixtures"}))
+    org = organization["slug"]
+    team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "overview"}))
+    projects, issues = [], []
+    for label in ("First", "Second"):
+        project = json.loads(request(f"/api/0/teams/{org}/{team['slug']}/projects/", 201, payload={
+            "name": f"Issue Overview {label}", "platform": "python",
+        }))
+        root = f"/api/0/projects/{org}/{project['slug']}/"
+        key, = json.loads(request(root + "keys/"))
+        fixture = {"root": root, "dsn": key["dsn"]["public"]}
+        projects.append(fixture)
+        issues.insert(0, capture_issue_level(state, fixture, "warning", "overview-" + label.lower()))
+    state["organization_issue_list"] = {"organization": organization, "projects": projects, "issues": issues}
+
+
+def verify_organization_issue_list(state, *, candidate):
+    fixture = state["organization_issue_list"]
+    org = fixture["organization"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    scoped = {**state, "org": org["slug"]}
+
+    def check():
+        expected = [read_issue_record(scoped, issue) for issue in fixture["issues"]]
+        for row in expected:
+            row.pop("userReportCount")
+        root = f"/api/0/organizations/{org['slug']}/issues/"
+        numeric = f"/api/0/organizations/{org['id']}/issues/"
+        for path in (root, numeric):
+            rows, _, hits = read_catalog_page_with(browser, path, reader)
+            assert rows == expected and hits == len(expected)
+        first, links, hits = read_catalog_page_with(browser, root + "?limit=1", reader)
+        assert first == expected[:1] and hits == len(expected)
+        second, links, hits = read_catalog_page_with(browser, links["next"], reader)
+        assert second == expected[1:2] and hits == len(expected)
+        prior, _, _ = read_catalog_page_with(browser, links["previous"], reader)
+        assert prior == expected[:1]
+        empty = f"/api/0/organizations/{state['lookup_control_org']}/issues/"
+        rows, _, hits = read_catalog_page_with(browser, empty, reader)
+        assert rows == [] and hits == 0
+
+    if candidate:
+        check()
+        new = capture_issue_level(state, fixture["projects"][1], "warning", "overview-new")
+        fixture["issues"].insert(0, new)
+        check()
+        print("GoodSentry listed and paginated old and new issues across organization projects.")
+    else:
+        check()
+        print("Returning GlitchTip listed the same issues and organization cursors across projects.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9964,6 +10018,7 @@ if phase == "reference":
     seed_project_issue_level_query(state)
     seed_project_issue_count_order(state)
     seed_project_issue_priority_order(state)
+    seed_organization_issue_list(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
     seed_issue_named_release_status(state)
@@ -10017,6 +10072,7 @@ elif phase == "candidate":
     verify_project_issue_relative_window(state, candidate=True)
     verify_project_issue_count_order(state, candidate=True)
     verify_project_issue_priority_order(state, candidate=True)
+    verify_organization_issue_list(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10263,6 +10319,7 @@ elif phase == "return":
     verify_project_issue_relative_window(state, candidate=False)
     verify_project_issue_count_order(state, candidate=False)
     verify_project_issue_priority_order(state, candidate=False)
+    verify_organization_issue_list(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

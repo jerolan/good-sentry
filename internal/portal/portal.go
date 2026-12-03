@@ -306,6 +306,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+issueHashListPath, p.issueHashListAPI)
 		mux.Handle("DELETE "+issueHashListPath, crossOrigin.Handler(http.HandlerFunc(p.issueHashRemoveAPI)))
 		mux.HandleFunc("GET "+projectIssueBulkStatusPath, p.projectIssueListAPI)
+		mux.HandleFunc("GET "+organizationIssueListPath, p.organizationIssueListAPI)
 		mux.Handle("PUT "+projectIssueBulkStatusPath, crossOrigin.Handler(http.HandlerFunc(p.projectIssueBulkStatusAPI)))
 		mux.HandleFunc("GET /api/0/organizations/{organization}/issues/{issue}/tags/{$}", shared.issueTagsAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{version}/{$}", shared.releaseAPI)

@@ -16,14 +16,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-var projectIssueListAccessSQL = projectEventAccessSQL + `,
+var issueListAccessSQL = organizationAPICredentialSQL + `,
 organization_visible AS (
-	SELECT 1
+	SELECT DISTINCT organization.id
 	FROM credential c
 	JOIN organizations_ext_organizationuser member ON member.user_id = c.user_id
 	JOIN organizations_ext_organization organization ON organization.id = member.organization_id
 	WHERE c.allowed AND member.role IN (0, 1, 2, 3) AND NOT organization.is_deleted
 		AND (($5::int <> 0 AND organization.id = $5) OR ($5 = 0 AND $6 <> '' AND organization.slug = $6))
+), visible_project AS (
+	SELECT project.id, project.organization_id
+	FROM organization_visible organization
+	JOIN projects_project project ON project.organization_id = organization.id
+	WHERE NOT project.is_deleted AND ($7::text IS NULL OR project.slug = $7)
 ), matching_event_issues AS NOT MATERIALIZED (
 	SELECT event.issue_id
 	FROM visible_project project
@@ -95,7 +100,7 @@ func projectIssueTimeOrder(code string) (column string, descending bool, valid b
 	}
 }
 
-func projectIssueListSQL(column string, descending, reverse bool) string {
+func issueListSQL(column string, descending, reverse bool) string {
 	order, seek := "ASC", ">"
 	if descending != reverse {
 		order, seek = "DESC", "<"
@@ -107,7 +112,7 @@ func projectIssueListSQL(column string, descending, reverse bool) string {
 	case "issue_priority":
 		positionType = "double precision"
 	}
-	return projectIssueListAccessSQL + fmt.Sprintf(`,
+	return issueListAccessSQL + fmt.Sprintf(`,
 page AS (
 	SELECT id, project_id, organization_id, %[4]s AS position
 	FROM visible_issues
@@ -303,41 +308,47 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		order = parameters.Get("sort")
 	}
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
-	input := projectIssueListRequest{
-		credentials: []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug, projectSlug},
-		filters: []any{issueQuery.status, environments, ids, issueQuery.text, eventID, serverEventID, shortNumber,
-			issueQuery.level, issueQuery.hasTag, issueQuery.tagKey, issueQuery.tagValue, start, end},
-		eventID: eventID,
-		valid:   valid,
+	input := issueListRequest{
+		credentials: []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug},
+		project:     &projectSlug, query: issueQuery, environments: environments, ids: ids,
+		eventID: eventID, serverEventID: serverEventID, shortNumber: shortNumber, start: start, end: end,
+		valid: valid,
 	}
 	if order == "priority" || order == "-priority" {
 		input.column, input.descending = "issue_priority", order == "-priority"
 		limit, cursor, validCursor := readCatalogQuery(parameters, parseProjectIssuePriority, parseProjectIssuePriority)
 		input.valid = input.valid && validCursor
-		serveProjectIssuePage(p, w, r, input, limit, cursor, formatProjectIssuePriority)
+		serveIssueListPage(p, w, r, input, limit, cursor, formatProjectIssuePriority)
 		return
 	}
 	if order == "count" || order == "-count" {
 		input.column, input.descending = "occurrence_count", order == "-count"
 		limit, cursor, validCursor := readCatalogQuery(parameters, parseProjectIssueCount, parseProjectIssueCount)
 		input.valid = input.valid && validCursor
-		serveProjectIssuePage(p, w, r, input, limit, cursor, formatProjectIssueCount)
+		serveIssueListPage(p, w, r, input, limit, cursor, formatProjectIssueCount)
 		return
 	}
 	column, descending, validOrder := projectIssueTimeOrder(order)
 	input.column, input.descending = column, descending
 	limit, cursor, validCursor := catalogQuery(parameters)
 	input.valid = input.valid && validOrder && validCursor
-	serveProjectIssuePage(p, w, r, input, limit, cursor, formatCatalogTime)
+	serveIssueListPage(p, w, r, input, limit, cursor, formatCatalogTime)
 }
 
-type projectIssueListRequest struct {
-	credentials []any
-	filters     []any
-	eventID     pgtype.UUID
-	column      string
-	descending  bool
-	valid       bool
+type issueListRequest struct {
+	credentials   []any
+	project       *string
+	query         projectIssueQuery
+	environments  []string
+	ids           []int64
+	eventID       pgtype.UUID
+	serverEventID bool
+	shortNumber   *int32
+	start         *time.Time
+	end           *time.Time
+	column        string
+	descending    bool
+	valid         bool
 }
 
 func parseProjectIssueCount(value string) (int64, bool) {
@@ -358,29 +369,36 @@ func formatProjectIssuePriority(priority float64) string {
 	return strconv.FormatFloat(priority, 'g', -1, 64)
 }
 
-func serveProjectIssuePage[T catalogValue](p *portal, w http.ResponseWriter, r *http.Request,
-	input projectIssueListRequest, limit int, cursor catalogCursor[T], format func(T) string,
+func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *http.Request,
+	input issueListRequest, limit int, cursor catalogCursor[T], format func(T) string,
 ) {
 	position, offset := cursor.Position, cursor.Offset
 	if cursor.Keyset.Position != nil {
 		position, offset = cursor.Keyset.Position, 0
 	}
-	arguments := append(input.credentials, position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1)
-	arguments = append(arguments, input.filters...)
+	arguments := append(input.credentials, input.project, position, strings.TrimRight(p.publicURL.String(), "/"),
+		cursor.Keyset.ID, offset, limit+1)
+	arguments = append(arguments, input.query.status, input.environments, input.ids, input.query.text,
+		input.eventID, input.serverEventID, input.shortNumber, input.query.level, input.query.hasTag,
+		input.query.tagKey, input.query.tagValue, input.start, input.end)
 	var authenticated, scoped, visible, shortHit bool
 	var hits int
 	var items []catalogItem[T]
-	err := p.db.QueryRow(r.Context(), projectIssueListSQL(input.column, input.descending, cursor.Reverse), arguments...).
+	err := p.db.QueryRow(r.Context(), issueListSQL(input.column, input.descending, cursor.Reverse), arguments...).
 		Scan(&authenticated, &scoped, &visible, &shortHit, &hits, &items)
 	switch {
 	case err != nil:
-		readError(w, r, "read project issues", err)
+		readError(w, r, "read issues", err)
 		return
 	case !authenticated:
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !input.valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, first-seen bounds, time, count or priority sort, text, status, severity or tag query, or environment filter.")
+		message := "Provide valid issue IDs, cursor, limit, first-seen bounds, time, count or priority sort, text, status, severity or tag query, or environment filter."
+		if input.project == nil {
+			message = "Provide a valid cursor, limit or latest-first sort."
+		}
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, message)
 		return
 	case !scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
