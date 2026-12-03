@@ -902,6 +902,12 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 				return
 			}
 		}
+		if occurrence.ID != "" && p.sharedAccounts != nil && !p.otlpLogs.Disabled && len(captured.Logs) > 0 {
+			if _, err := p.sharedAccounts.saveStructuredLogEnvelope(r.Context(), projectID, captured.Logs); err != nil {
+				readError(w, r, "save structured logs from event envelope", err)
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if transport == legacyStoreTransport {
 			if issueID == 0 {

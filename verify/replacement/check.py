@@ -33,6 +33,7 @@ scratch = Path(scratch)
 repo = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo / "verify/fixtures"))
 from ingest_wire import COMPRESSION_FORMATS, GZIP_DECODED_LIMITS, PLAIN_WIRE_LIMITS, send_ingest
+from mixed_sdk_envelope import verify_mixed_sdk_envelopes
 cookies = CookieJar()
 http = build_opener(ProxyHandler({}), HTTPCookieProcessor(cookies))
 project_name = "Synthetic Backend"
@@ -11030,6 +11031,7 @@ if phase == "reference":
     seed_single_issue_status(state)
     seed_issue_named_release_status(state)
     verify_next_issue_resolution_api(state, candidate=False)
+    verify_mixed_sdk_envelopes(base, "reference", state)
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -11276,6 +11278,7 @@ elif phase == "candidate":
     state["issue_event_json_after"] = issue_event_export(state, state["issue_event_after"])
     state["issue_hash_after"] = issue_grouping_hashes(
         state, state["issue_event_after"], state["issue_event_json_after"])
+    verify_mixed_sdk_envelopes(base, "candidate", state)
     state_path.write_text(json.dumps(state))
 elif phase == "return":
     state = json.loads(state_path.read_text())
@@ -11482,5 +11485,6 @@ elif phase == "return":
     verify_reference_password_recovery(state)
     verify_reference_existing_organization_invite(state)
     verify_organization_member_removal_on_return(state)
+    verify_mixed_sdk_envelopes(base, "return", state)
 else:
     raise SystemExit("Unknown replacement phase")
