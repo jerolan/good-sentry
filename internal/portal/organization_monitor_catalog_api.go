@@ -163,7 +163,7 @@ func serveMonitorCatalog[T catalogValue](p *portal, w http.ResponseWriter, r *ht
 
 	page, previous, next := catalogPage(items, requested.limit, cursor)
 	monitors := make([]catalogMonitor, len(page))
-	ids := make([]int32, len(page))
+	ids := make([]int64, len(page))
 	for i, item := range page {
 		if err := json.Unmarshal(item.Document, &monitors[i]); err != nil {
 			writeMonitorDatabaseError(w, r, err)

@@ -73,7 +73,7 @@ func (p *portal) organizationMonitorDetailAPI(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	monitorID, err := strconv.ParseUint(r.PathValue("monitor"), 10, 31)
+	monitorID, err := strconv.ParseUint(r.PathValue("monitor"), 10, 63)
 	if err != nil || monitorID == 0 {
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
 		return
@@ -93,7 +93,7 @@ func (p *portal) organizationMonitorDetailAPI(w http.ResponseWriter, r *http.Req
 	var organizationID *int
 	var organizationSlug, endpointID *string
 	err = tx.QueryRow(ctx, monitorDetailSQL, session.accountID, session.passwordVersion[:], token,
-		organizationDetailTokenReadScope, orgID, slug, int(monitorID), organizationDetailScopeByRole[:]).
+		organizationDetailTokenReadScope, orgID, slug, int64(monitorID), organizationDetailScopeByRole[:]).
 		Scan(&authenticated, &scoped, &viewerRole, &roleAllowed, &document, &organizationID, &organizationSlug, &endpointID)
 	switch {
 	case err != nil:
@@ -120,7 +120,7 @@ func (p *portal) organizationMonitorDetailAPI(w http.ResponseWriter, r *http.Req
 
 	// Give PostgreSQL the organization up front so the partitioned history can use a custom plan.
 	var checks json.RawMessage
-	err = tx.QueryRow(ctx, monitorDetailChecksSQL, pgx.QueryExecModeExec, *organizationID, int(monitorID), monitorDetailReadLimit).Scan(&checks)
+	err = tx.QueryRow(ctx, monitorDetailChecksSQL, pgx.QueryExecModeExec, *organizationID, int64(monitorID), monitorDetailReadLimit).Scan(&checks)
 	if err != nil {
 		writeMonitorDatabaseError(w, r, err)
 		return

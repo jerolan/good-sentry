@@ -102,16 +102,16 @@ managed AS MATERIALIZED (
 selected AS MATERIALIZED (
 	SELECT m.id, page.id AS page_id
 	FROM managed page JOIN uptime_monitor m ON m.organization_id = page.organization_id
-	WHERE m.id = ANY ($6::int[])
+	WHERE m.id = ANY ($6::bigint[])
 ),
 writable AS (
 	SELECT id FROM managed
-	WHERE (SELECT count(*) FROM selected) = cardinality($6::int[])
+	WHERE (SELECT count(*) FROM selected) = cardinality($6::bigint[])
 ),
 removed AS (
 	DELETE FROM uptime_statuspage_monitors link
 	USING writable page
-	WHERE link.statuspage_id = page.id AND NOT (link.monitor_id = ANY ($6::int[]))
+	WHERE link.statuspage_id = page.id AND NOT (link.monitor_id = ANY ($6::bigint[]))
 ),
 added AS (
 	INSERT INTO uptime_statuspage_monitors (statuspage_id, monitor_id)
@@ -156,7 +156,7 @@ type statusPageAdminEditor struct {
 }
 
 type statusPageAdminMonitor struct {
-	ID       int32  `json:"id"`
+	ID       int64  `json:"id"`
 	Name     string `json:"name"`
 	Selected bool   `json:"selected"`
 }
@@ -238,17 +238,17 @@ func (p *portal) saveStatusPageAdminEditor(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	public := r.PostForm.Get("is_public") == "on"
-	monitorIDs := make([]int32, 0, len(r.PostForm["monitors"]))
-	seen := make(map[int32]bool)
+	monitorIDs := make([]int64, 0, len(r.PostForm["monitors"]))
+	seen := make(map[int64]bool)
 	for _, candidate := range r.PostForm["monitors"] {
-		id, err := strconv.ParseInt(candidate, 10, 32)
+		id, err := strconv.ParseInt(candidate, 10, 64)
 		if err != nil || id < 1 {
 			p.renderStatusPageAdminEditor(w, r, http.StatusUnprocessableEntity, "Select monitors from this organization.")
 			return
 		}
-		if !seen[int32(id)] {
-			monitorIDs = append(monitorIDs, int32(id))
-			seen[int32(id)] = true
+		if !seen[id] {
+			monitorIDs = append(monitorIDs, id)
+			seen[id] = true
 		}
 	}
 
@@ -267,7 +267,7 @@ func (p *portal) saveStatusPageAdminEditor(w http.ResponseWriter, r *http.Reques
 }
 
 func (p *portal) saveStatusPageConfiguration(ctx context.Context, session browserSession, pageID int64,
-	name string, public bool, monitorIDs []int32,
+	name string, public bool, monitorIDs []int64,
 ) (editable, saved bool, err error) {
 	tx, err := p.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {

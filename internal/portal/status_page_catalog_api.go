@@ -60,7 +60,7 @@ var monitorCatalogHistorySQL = fmt.Sprintf(`
 SELECT requested.id, COALESCE(jsonb_agg(jsonb_build_object(
 	'isUp', checks.is_up, 'reason', checks.reason, 'startCheck', %s
 ) ORDER BY checks.id DESC) FILTER (WHERE checks.id IS NOT NULL), '[]'::jsonb)
-FROM unnest($2::int[]) AS requested(id)
+FROM unnest($2::bigint[]) AS requested(id)
 LEFT JOIN LATERAL (
 	SELECT id, is_up, reason
 	FROM uptime_monitorcheck
@@ -79,7 +79,7 @@ type statusPageCatalogDocument struct {
 }
 
 type catalogMonitor struct {
-	ID         int32                      `json:"id"`
+	ID         int64                      `json:"id"`
 	EndpointID *string                    `json:"endpointID"`
 	Document   map[string]json.RawMessage `json:"document"`
 }
@@ -149,7 +149,7 @@ func (p *portal) statusCatalogDocuments(ctx context.Context, tx pgx.Tx, page []d
 	orgID *int, orgSlug *string,
 ) ([]map[string]any, error) {
 	records := make([]statusPageCatalogDocument, len(page))
-	ids := make(map[int32]bool)
+	ids := make(map[int64]bool)
 	for i, item := range page {
 		if err := json.Unmarshal(item.Document, &records[i]); err != nil {
 			return nil, err
@@ -158,7 +158,7 @@ func (p *portal) statusCatalogDocuments(ctx context.Context, tx pgx.Tx, page []d
 			ids[monitor.ID] = true
 		}
 	}
-	monitorIDs := make([]int32, 0, len(ids))
+	monitorIDs := make([]int64, 0, len(ids))
 	for id := range ids {
 		monitorIDs = append(monitorIDs, id)
 	}
@@ -183,8 +183,8 @@ func (p *portal) statusCatalogDocuments(ctx context.Context, tx pgx.Tx, page []d
 
 // readCatalogMonitorHistory loads the bounded collection projection for the
 // selected monitors with one organization key for partition pruning.
-func readCatalogMonitorHistory(ctx context.Context, tx pgx.Tx, orgID *int, monitorIDs []int32) (map[int32]json.RawMessage, error) {
-	histories := make(map[int32]json.RawMessage, len(monitorIDs))
+func readCatalogMonitorHistory(ctx context.Context, tx pgx.Tx, orgID *int, monitorIDs []int64) (map[int64]json.RawMessage, error) {
+	histories := make(map[int64]json.RawMessage, len(monitorIDs))
 	if len(monitorIDs) == 0 {
 		return histories, nil
 	}
@@ -194,7 +194,7 @@ func readCatalogMonitorHistory(ctx context.Context, tx pgx.Tx, orgID *int, monit
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id int32
+		var id int64
 		var history json.RawMessage
 		if err := rows.Scan(&id, &history); err != nil {
 			return nil, err

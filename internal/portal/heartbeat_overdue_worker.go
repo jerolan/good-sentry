@@ -28,7 +28,7 @@ WITH missed AS MATERIALIZED (
 		CASE WHEN m.cached_consecutive_down + 1 >= GREATEST(m.confirmation_threshold, 1)
 			THEN false ELSE m.cached_is_up END AS current_state
 	FROM uptime_monitor m
-	WHERE m.id = ANY ($1::int[])
+	WHERE m.id = ANY ($1::bigint[])
 		AND NOT EXISTS (
 			SELECT 1 FROM uptime_monitorcheck c
 			WHERE c.monitor_id = m.id AND c.organization_id = m.organization_id
@@ -68,7 +68,7 @@ func RecordOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool, from, tick t
 		if err != nil {
 			return err
 		}
-		monitorIDs, err := pgx.CollectRows(rows, pgx.RowTo[int32])
+		monitorIDs, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 		if err != nil || len(monitorIDs) == 0 {
 			return err
 		}

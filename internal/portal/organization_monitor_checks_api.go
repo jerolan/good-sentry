@@ -57,7 +57,7 @@ func (p *portal) organizationMonitorChecksAPI(w http.ResponseWriter, r *http.Req
 		return
 	}
 	// Out-of-range IDs still name no monitor in the organization-scoped list.
-	monitorID, err := strconv.ParseUint(monitor, 10, 31)
+	monitorID, err := strconv.ParseUint(monitor, 10, 63)
 	if err != nil {
 		monitorID = 0
 	}
@@ -83,7 +83,7 @@ func (p *portal) organizationMonitorChecksAPI(w http.ResponseWriter, r *http.Req
 	var items []catalogItem[string]
 	err = p.db.QueryRow(r.Context(), monitorChecksCatalogSQL(cursor.Reverse), pgx.QueryExecModeExec,
 		session.accountID, session.passwordVersion[:], token, organizationDetailTokenReadScope,
-		orgID, slug, int(monitorID), organizationDetailScopeByRole[:], isChange, position, cursor.Offset, limit+1).
+		orgID, slug, int64(monitorID), organizationDetailScopeByRole[:], isChange, position, cursor.Offset, limit+1).
 		Scan(&authenticated, &scoped, &hits, &items)
 	switch {
 	case err != nil:

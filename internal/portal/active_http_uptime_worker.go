@@ -100,7 +100,7 @@ WHERE m.id = state.id AND m.organization_id = recorded.organization_id
 `
 
 type activeHTTPMonitor struct {
-	id             int32
+	id             int64
 	organizationID int32
 	target         string
 	expectedStatus int32
@@ -148,7 +148,7 @@ func (worker *ActiveHTTPWorker) runRound(ctx context.Context) {
 		logActiveHTTPFailure(ctx, err)
 		return
 	}
-	monitors, err := pgx.CollectRows(rows, pgx.RowTo[int32])
+	monitors, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	cancel()
 	if err != nil {
 		logActiveHTTPFailure(ctx, err)
@@ -166,7 +166,7 @@ func (worker *ActiveHTTPWorker) runRound(ctx context.Context) {
 	lanes.Wait()
 }
 
-func (worker *ActiveHTTPWorker) checkMonitor(ctx context.Context, id int32) error {
+func (worker *ActiveHTTPWorker) checkMonitor(ctx context.Context, id int64) error {
 	query, cancel := context.WithTimeout(ctx, 5*time.Second)
 	conn, err := worker.db.Acquire(query)
 	if err != nil {
@@ -174,8 +174,7 @@ func (worker *ActiveHTTPWorker) checkMonitor(ctx context.Context, id int32) erro
 		return err
 	}
 
-	var locked bool
-	err = conn.QueryRow(query, "SELECT pg_try_advisory_lock($1::int, $2::int)", activeHTTPWorkerLock, id).Scan(&locked)
+	locked, err := activeHTTPMonitorLock(query, conn, id, true)
 	cancel()
 	if err != nil {
 		closeActiveHTTPConnection(ctx, conn)
@@ -215,17 +214,34 @@ func (worker *ActiveHTTPWorker) checkMonitor(ctx context.Context, id int32) erro
 	return err
 }
 
-func releaseActiveHTTPMonitor(ctx context.Context, conn *pgxpool.Conn, monitorID int32) {
+func releaseActiveHTTPMonitor(ctx context.Context, conn *pgxpool.Conn, monitorID int64) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
-	var unlocked bool
-	err := conn.QueryRow(cleanup, "SELECT pg_advisory_unlock($1::int, $2::int)", activeHTTPWorkerLock, monitorID).
-		Scan(&unlocked)
+	unlocked, err := activeHTTPMonitorLock(cleanup, conn, monitorID, false)
 	if err == nil && unlocked {
 		conn.Release()
 		return
 	}
 	closeActiveHTTPConnection(ctx, conn)
+}
+
+func activeHTTPMonitorLock(ctx context.Context, conn *pgxpool.Conn, monitorID int64, acquire bool) (bool, error) {
+	statement := "SELECT pg_advisory_unlock"
+	if acquire {
+		statement = "SELECT pg_try_advisory_lock"
+	}
+
+	var affected bool
+	var err error
+	if monitorID <= 1<<31-1 {
+		// Preserve the existing small-ID key across app versions.
+		err = conn.QueryRow(ctx, statement+"($1::int, $2::int)", activeHTTPWorkerLock, int32(monitorID)).Scan(&affected)
+	} else {
+		// Single-bigint advisory locks have a separate namespace. Use
+		// negative keys for the larger positive monitor IDs.
+		err = conn.QueryRow(ctx, statement+"($1::bigint)", -monitorID).Scan(&affected)
+	}
+	return affected, err
 }
 
 func closeActiveHTTPConnection(ctx context.Context, conn *pgxpool.Conn) {
