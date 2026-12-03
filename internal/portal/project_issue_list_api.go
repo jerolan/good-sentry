@@ -311,16 +311,20 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 			valid = false
 		}
 	}
-	order := "-last_seen"
-	if parameters.Has("sort") {
-		order = parameters.Get("sort")
-	}
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	input := issueListRequest{
 		credentials: []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug},
 		project:     &projectSlug, query: issueQuery, environments: environments, ids: ids,
 		eventID: eventID, shortProject: shortProject, shortNumber: shortNumber, start: start, end: end,
 		valid: valid,
+	}
+	p.serveIssueList(w, r, parameters, input)
+}
+
+func (p *portal) serveIssueList(w http.ResponseWriter, r *http.Request, parameters url.Values, input issueListRequest) {
+	order := "-last_seen"
+	if parameters.Has("sort") {
+		order = parameters.Get("sort")
 	}
 	if order == "priority" || order == "-priority" {
 		input.column, input.descending = "issue_priority", order == "-priority"
@@ -406,7 +410,7 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 	case !input.valid:
 		message := "Provide valid issue IDs, cursor, limit, first-seen bounds, time, count or priority sort, text, status, severity or tag query, or environment filter."
 		if input.project == nil {
-			message = "Provide valid project IDs, environments, search query, first-seen bounds, cursor, limit or latest-first sort."
+			message = "Provide valid project IDs, environments, search query, first-seen bounds, cursor, limit or sort."
 		}
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, message)
 		return

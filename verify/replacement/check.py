@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import html
 from http.cookiejar import CookieJar
+from math import log10
 import json
 import os
 from pathlib import Path
@@ -4320,7 +4321,7 @@ def seed_project_issue_order_fixture(state, slug, name, issues):
     }))
     root = f"/api/0/projects/{org}/{project['slug']}/"
     key, = json.loads(request(root + "keys/"))
-    fixture = {"root": root, "dsn": key["dsn"]["public"], "rows": []}
+    fixture = {"root": root, "dsn": key["dsn"]["public"], "id": project["id"], "rows": []}
     for label, count in issues:
         group = capture_issue_level(state, fixture, "warning", label)
         for _ in range(count - 1):
@@ -4341,11 +4342,11 @@ def seed_project_issue_priority_order(state):
     )
 
 
-def walk_project_issue_order(state, fixture, sort, expected):
+def walk_issue_order(state, fixture, sort, expected, **filters):
     reader = release_bearer(state["token"])
     browser = build_opener(ProxyHandler({}))
-    params = {"sort": sort, "environment": "issue-level-replacement", "query": "level:warning", "limit": 1}
-    path = fixture["root"] + "issues/?" + urlencode(params)
+    params = {"sort": sort, "environment": "issue-level-replacement", "query": "level:warning", "limit": 1, **filters}
+    path = fixture["root"] + "issues/?" + urlencode(params, doseq=True)
     for index in range(len(expected)):
         rows, links, total = read_catalog_page_with(browser, path, reader)
         assert total == len(expected)
@@ -4363,7 +4364,7 @@ def verify_project_issue_count_order(state, *, candidate):
     def walk():
         for sort in ("count", "-count"):
             expected = sorted(map(tuple, fixture["rows"]), key=lambda entry: entry[1], reverse=sort.startswith("-"))
-            walk_project_issue_order(state, fixture, sort, expected)
+            walk_issue_order(state, fixture, sort, expected)
 
     walk()
     if candidate:
@@ -4388,7 +4389,7 @@ def verify_project_issue_priority_order(state, *, candidate):
             if sort.startswith("-"):
                 expected.reverse()
             if candidate:
-                walk_project_issue_order(state, fixture, sort, expected)
+                walk_issue_order(state, fixture, sort, expected)
             else:
                 params = {"sort": sort, "environment": "issue-level-replacement", "query": "level:warning"}
                 rows = client.document(fixture["root"] + "issues/?" + urlencode(params), headers=reader)
@@ -4679,6 +4680,43 @@ def verify_organization_issue_date_window(state, *, candidate):
         print("GoodSentry selected old and new organization issues using absolute and relative first-seen windows.")
     else:
         print("Returning GlitchTip selected the same organization issues by first-seen windows.")
+
+
+def verify_organization_issue_sort(state, *, candidate):
+    count_fixture = state["project_issue_count_order"]
+    priority_fixture = state["project_issue_priority_order"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    root = f"/api/0/organizations/{state['org']}/"
+    coalesced = [*count_fixture["rows"], *priority_fixture["rows"]]
+    documents = {item: read_issue_record(state, item) for item, _ in coalesced}
+
+    def key(row, family):
+        issue, count = row
+        if family == "count":
+            return count
+        if family == "first_seen":
+            return datetime.fromisoformat(documents[issue]["firstSeen"])
+        observed = datetime.fromisoformat(documents[issue]["lastSeen"])
+        if family == "last_seen":
+            return observed
+        return log10(count) + observed.timestamp() / 300000
+
+    for family in ("first_seen", "last_seen", "count", "priority"):
+        rows = count_fixture["rows"] if family == "count" else coalesced
+        selected = [count_fixture["id"]] if family == "count" else [count_fixture["id"], priority_fixture["id"]]
+        for sort in (family, "-" + family):
+            expected = sorted(map(tuple, rows), key=lambda row: key(row, family), reverse=sort.startswith("-"))
+            if candidate or family != "priority":
+                walk_issue_order(state, {"root": root}, sort, expected, project=selected)
+            else:
+                params = {"sort": sort, "project": selected, "environment": "issue-level-replacement", "query": "level:warning"}
+                observed = client.document(root + "issues/?" + urlencode(params, doseq=True), headers=reader)
+                assert [(row["id"], int(row["count"])) for row in observed] == expected
+    if candidate:
+        print("GoodSentry sorted organization issue results by time, count and priority with scoped pages.")
+    else:
+        print("Returning GlitchTip ranked the same organization issues and continued time and count pages.")
 
 
 def login_comment_author():
@@ -10305,6 +10343,7 @@ elif phase == "candidate":
     verify_organization_issue_event_query(state, candidate=True)
     verify_organization_issue_short_query(state, candidate=True)
     verify_organization_issue_date_window(state, candidate=True)
+    verify_organization_issue_sort(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10558,6 +10597,7 @@ elif phase == "return":
     verify_organization_issue_event_query(state, candidate=False)
     verify_organization_issue_short_query(state, candidate=False)
     verify_organization_issue_date_window(state, candidate=False)
+    verify_organization_issue_sort(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
