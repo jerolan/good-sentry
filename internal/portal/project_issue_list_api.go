@@ -4,8 +4,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -212,15 +215,36 @@ func projectIssueEventID(query string) pgtype.UUID {
 	return id
 }
 
-func parseProjectIssueDateBound(parameters url.Values, name string) (*time.Time, bool) {
+var projectIssueLookbackPattern = regexp.MustCompile(`^now *- *([0-9]+) *([mhd]) *$`)
+
+func parseProjectIssueDateBound(parameters url.Values, name string, now time.Time) (*time.Time, bool) {
 	if !parameters.Has(name) {
 		return nil, true
 	}
-	value, err := time.Parse(time.RFC3339Nano, parameters.Get(name))
+	value := parameters.Get(name)
+	if value == "now" {
+		return &now, true
+	}
+	if parts := projectIssueLookbackPattern.FindStringSubmatch(value); parts != nil {
+		unit := time.Minute
+		switch parts[2] {
+		case "h":
+			unit = time.Hour
+		case "d":
+			unit = 24 * time.Hour
+		}
+		amount, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || amount > math.MaxInt64/int64(unit) {
+			return nil, false
+		}
+		bound := now.Add(-time.Duration(amount) * unit)
+		return &bound, true
+	}
+	bound, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
 		return nil, false
 	}
-	return &value, true
+	return &bound, true
 }
 
 func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
@@ -234,8 +258,9 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	parameters, parameterErr := url.ParseQuery(r.URL.RawQuery)
 	limit, cursor, valid := catalogQuery(parameters)
 	ids, validIDs := parseProjectIssueIDs(parameters["id"])
-	start, validStart := parseProjectIssueDateBound(parameters, "start")
-	end, validEnd := parseProjectIssueDateBound(parameters, "end")
+	now := time.Now()
+	start, validStart := parseProjectIssueDateBound(parameters, "start", now)
+	end, validEnd := parseProjectIssueDateBound(parameters, "end", now)
 	valid = valid && validIDs && validStart && validEnd && parameterErr == nil
 	query := parameters.Get("query")
 	projectSlug := r.PathValue("project")

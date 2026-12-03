@@ -4285,6 +4285,30 @@ def verify_project_issue_first_seen_window(state, *, candidate):
         print("Returning GlitchTip selected the same project issues by absolute first-seen dates.")
 
 
+def verify_project_issue_relative_window(state, *, candidate):
+    fixture = state["project_issue_level_query"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    endpoint = fixture["root"] + "issues/?"
+    control = f"/api/0/projects/{state['org']}/control/issues/?"
+    for issue, query in ((fixture["warning"], "level:warning alder"), (fixture["fatal"], "level:fatal cobalt")):
+        date = read_issue_record(state, issue)["firstSeen"]
+        for start, end, expected in (("now - 60 m", "now", [issue]), (date, "now-0h", [issue]),
+                                     ("now-2h", "now-1h", []), (None, "now-1d", [])):
+            params = {"query": query, "id": issue, "end": end}
+            if start:
+                params["start"] = start
+            tail = urlencode(params)
+            rows = client.document(endpoint + tail, headers=reader)
+            assert [row["id"] for row in rows] == expected
+            assert client.document(control + tail, headers=reader) == []
+    client.request(endpoint + urlencode({"start": "now+1h"}), 422, headers=reader)
+    if candidate:
+        print("GoodSentry selected old and new issues by relative project first-seen dates.")
+    else:
+        print("Returning GlitchTip selected the same project issues using rolling first-seen dates.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9896,6 +9920,7 @@ elif phase == "candidate":
     verify_project_issue_tag_presence(state, candidate=True)
     verify_project_issue_tag_values(state, candidate=True)
     verify_project_issue_first_seen_window(state, candidate=True)
+    verify_project_issue_relative_window(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10139,6 +10164,7 @@ elif phase == "return":
     verify_project_issue_tag_presence(state, candidate=False)
     verify_project_issue_tag_values(state, candidate=False)
     verify_project_issue_first_seen_window(state, candidate=False)
+    verify_project_issue_relative_window(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
