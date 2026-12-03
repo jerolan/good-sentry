@@ -18,6 +18,7 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 
 	parameters, err := url.ParseQuery(r.URL.RawQuery)
 	projects, validProjects := parseProjectIssueIDs(parameters["project"])
+	ids, validIDs := parseProjectIssueIDs(parameters["id"])
 	environments := parameters["environment"]
 	rawQuery := parameters.Get("query")
 	query, eventID, validQuery := parseIssueListSearch(rawQuery)
@@ -25,10 +26,10 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 	now := time.Now()
 	start, validStart := parseIssueDateBound(parameters, "start", now)
 	end, validEnd := parseIssueDateBound(parameters, "end", now)
-	valid := validProjects && validQuery && validStart && validEnd && validIssueEnvironmentFilters(environments) && err == nil
+	valid := validProjects && validIDs && validQuery && validStart && validEnd && validIssueEnvironmentFilters(environments) && err == nil
 	for key := range parameters {
 		switch key {
-		case "limit", "cursor", "sort", "project", "environment", "query", "shortIdLookup", "start", "end":
+		case "limit", "cursor", "sort", "project", "id", "environment", "query", "shortIdLookup", "start", "end":
 		default:
 			valid = false
 		}
@@ -37,6 +38,7 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 	input := issueListRequest{
 		credentials:  []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug},
 		projectIDs:   projects,
+		ids:          ids,
 		environments: environments,
 		query:        query,
 		eventID:      eventID,

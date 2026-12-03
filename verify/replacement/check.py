@@ -4682,6 +4682,62 @@ def verify_organization_issue_date_window(state, *, candidate):
         print("Returning GlitchTip selected the same organization issues by first-seen windows.")
 
 
+def verify_organization_issue_ids(state, *, candidate):
+    fixture = state["organization_issue_list"]
+    org = fixture["organization"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    root = f"/api/0/organizations/{org['slug']}/issues/?"
+    scoped = {**state, "org": org["slug"]}
+    expected = [read_issue_record(scoped, issue) for issue in fixture["issues"]]
+    for row in expected:
+        row.pop("userReportCount")
+
+    first, second = fixture["projects"]
+    first_row = next(row for row in expected if row["id"] == first["event"]["groupID"])
+    second_row = next(row for row in expected if row["id"] == second["event"]["groupID"])
+    unrelated = state["before_event_document"]["groupID"]
+
+    def page(ids, **filters):
+        params = urlencode({"id": ids, **filters}, doseq=True)
+        return read_catalog_page_with(browser, root + params, reader)
+
+    rows, _, hits = page(first_row["id"])
+    assert rows == [first_row] and hits == 1
+    ids = [row["id"] for row in expected]
+    rows, _, hits = page([*ids, ids[0], unrelated, -1], environment="overview-staging",
+                         query="level:warning", sort="-first_seen")
+    wanted = [row for row in expected if fixture["environments"][row["id"]] == "overview-staging"]
+    assert rows == wanted and hits == len(wanted)
+    rows, _, hits = page([*ids, unrelated], project=second["id"], environment="overview-production")
+    assert rows == [second_row] and hits == 1
+    rows, _, hits = page([unrelated, 0])
+    assert rows == [] and hits == 0
+
+    rows, links, hits = page([*ids, ids[0], unrelated], sort="-first_seen", limit=1)
+    assert rows == expected[:1] and hits == len(expected)
+    rows, links, hits = read_catalog_page_with(browser, links["next"], reader)
+    assert rows == expected[1:2] and hits == len(expected)
+    rows, _, hits = read_catalog_page_with(browser, links["previous"], reader)
+    assert rows == expected[:1] and hits == len(expected)
+
+    direct_cases = (
+        ({"query": second_row["shortId"], "shortIdLookup": 1}, [second_row]),
+        ({"query": second["event"]["eventID"]}, []),
+    )
+    for filters, wanted in direct_cases:
+        query = urlencode({"id": first_row["id"], **filters})
+        with browser.open(Request(base + root + query, headers=reader), timeout=5) as reply:
+            assert reply.headers.get("X-Sentry-Direct-Hit") == "1"
+            assert int(reply.headers["X-Hits"]) == len(wanted)
+            assert json.load(reply) == wanted
+    read_catalog_page_with(browser, root + urlencode({"id": [ids[0], "invalid"]}, doseq=True), reader, 422)
+    if candidate:
+        print("GoodSentry selected old and new organization issues by explicit numeric IDs.")
+    else:
+        print("Returning GlitchTip selected the same explicit organization issue IDs and pages.")
+
+
 def verify_organization_issue_sort(state, *, candidate):
     count_fixture = state["project_issue_count_order"]
     priority_fixture = state["project_issue_priority_order"]
@@ -10344,6 +10400,7 @@ elif phase == "candidate":
     verify_organization_issue_short_query(state, candidate=True)
     verify_organization_issue_date_window(state, candidate=True)
     verify_organization_issue_sort(state, candidate=True)
+    verify_organization_issue_ids(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10598,6 +10655,7 @@ elif phase == "return":
     verify_organization_issue_short_query(state, candidate=False)
     verify_organization_issue_date_window(state, candidate=False)
     verify_organization_issue_sort(state, candidate=False)
+    verify_organization_issue_ids(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

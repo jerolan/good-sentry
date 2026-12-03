@@ -410,7 +410,7 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 	case !input.valid:
 		message := "Provide valid issue IDs, cursor, limit, first-seen bounds, time, count or priority sort, text, status, severity or tag query, or environment filter."
 		if input.project == nil {
-			message = "Provide valid project IDs, environments, search query, first-seen bounds, cursor, limit or sort."
+			message = "Provide valid project and issue IDs, environments, search query, first-seen bounds, cursor, limit or sort."
 		}
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, message)
 		return
