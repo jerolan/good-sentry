@@ -56,7 +56,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 `, seek, order, catalogMaxHits)
 }
 
-var statusPageMonitorHistorySQL = fmt.Sprintf(`
+var monitorCatalogHistorySQL = fmt.Sprintf(`
 SELECT requested.id, COALESCE(jsonb_agg(jsonb_build_object(
 	'isUp', checks.is_up, 'reason', checks.reason, 'startCheck', %s
 ) ORDER BY checks.id DESC) FILTER (WHERE checks.id IS NOT NULL), '[]'::jsonb)
@@ -72,13 +72,13 @@ GROUP BY requested.id
 `, fmt.Sprintf(accountProfileDateSQL, "uuid_extract_timestamp(checks.id)"))
 
 type statusPageCatalogDocument struct {
-	Name     string                     `json:"name"`
-	Slug     string                     `json:"slug"`
-	IsPublic bool                       `json:"isPublic"`
-	Monitors []statusPageCatalogMonitor `json:"monitors"`
+	Name     string           `json:"name"`
+	Slug     string           `json:"slug"`
+	IsPublic bool             `json:"isPublic"`
+	Monitors []catalogMonitor `json:"monitors"`
 }
 
-type statusPageCatalogMonitor struct {
+type catalogMonitor struct {
 	ID         int32                      `json:"id"`
 	EndpointID *string                    `json:"endpointID"`
 	Document   map[string]json.RawMessage `json:"document"`
@@ -158,28 +158,13 @@ func (p *portal) statusCatalogDocuments(ctx context.Context, tx pgx.Tx, page []d
 			ids[monitor.ID] = true
 		}
 	}
-	histories := make(map[int32]json.RawMessage, len(ids))
-	if len(ids) > 0 {
-		monitorIDs := make([]int32, 0, len(ids))
-		for id := range ids {
-			monitorIDs = append(monitorIDs, id)
-		}
-		rows, err := tx.Query(ctx, statusPageMonitorHistorySQL, pgx.QueryExecModeExec, *orgID, monitorIDs, monitorDetailReadLimit)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id int32
-			var history json.RawMessage
-			if err := rows.Scan(&id, &history); err != nil {
-				return nil, err
-			}
-			histories[id] = history
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
+	monitorIDs := make([]int32, 0, len(ids))
+	for id := range ids {
+		monitorIDs = append(monitorIDs, id)
+	}
+	histories, err := readCatalogMonitorHistory(ctx, tx, orgID, monitorIDs)
+	if err != nil {
+		return nil, err
 	}
 
 	documents := make([]map[string]any, 0, len(page))
@@ -194,4 +179,27 @@ func (p *portal) statusCatalogDocuments(ctx context.Context, tx pgx.Tx, page []d
 		})
 	}
 	return documents, nil
+}
+
+// readCatalogMonitorHistory loads the bounded collection projection for the
+// selected monitors with one organization key for partition pruning.
+func readCatalogMonitorHistory(ctx context.Context, tx pgx.Tx, orgID *int, monitorIDs []int32) (map[int32]json.RawMessage, error) {
+	histories := make(map[int32]json.RawMessage, len(monitorIDs))
+	if len(monitorIDs) == 0 {
+		return histories, nil
+	}
+	rows, err := tx.Query(ctx, monitorCatalogHistorySQL, pgx.QueryExecModeExec, *orgID, monitorIDs, monitorDetailReadLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int32
+		var history json.RawMessage
+		if err := rows.Scan(&id, &history); err != nil {
+			return nil, err
+		}
+		histories[id] = history
+	}
+	return histories, rows.Err()
 }

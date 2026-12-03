@@ -240,6 +240,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+organizationMonitorDetailPath, p.organizationMonitorDetailAPI)
 		mux.HandleFunc("GET "+organizationMonitorChecksPath, p.organizationMonitorChecksAPI)
 		mux.Handle("POST "+organizationMonitorCreatePath, crossOrigin.Handler(http.HandlerFunc(p.organizationMonitorCreateAPI)))
+		mux.HandleFunc("GET "+organizationMonitorCreatePath, p.organizationMonitorCatalogAPI)
 		mux.HandleFunc("POST "+organizationHeartbeatCheckinPath, p.organizationHeartbeatCheckinAPI)
 		mux.HandleFunc("GET "+publicStatusPagePath, p.showPublicStatusPage)
 		mux.Handle("POST "+statusPageCreatePath, crossOrigin.Handler(http.HandlerFunc(p.createStatusPageAPI)))
