@@ -899,7 +899,7 @@
               <div>
                 <h1>{{if .ActiveOrganization}}{{.ActiveOrganization.Name}}{{else}}Projects{{end}}</h1>
                 {{if not .ActiveOrganization}}<p class="subtitle">Monitor application errors across your projects.</p>{{end}}
-                {{if .ActiveOrganization}}<p><a href="/{{.ActiveOrganization.Slug}}/settings/members">Members</a> · <a href="/{{.ActiveOrganization.Slug}}/settings/teams">Teams</a> · <a href="/{{.ActiveOrganization.Slug}}/settings">Organization settings</a></p>{{end}}
+                {{if .ActiveOrganization}}<p><a href="/{{.ActiveOrganization.Slug}}/logs">Logs</a> · <a href="/{{.ActiveOrganization.Slug}}/settings/members">Members</a> · <a href="/{{.ActiveOrganization.Slug}}/settings/teams">Teams</a> · <a href="/{{.ActiveOrganization.Slug}}/settings">Organization settings</a></p>{{end}}
               </div>
             </div>
             {{if .SharedAccount}}
@@ -2674,4 +2674,49 @@
     <p id="setup-error" role="alert"></p>
     <button type="button" data-setup-cancel hidden>Cancel setup</button>
   </div>
+{{end}}
+
+{{define "organization-logs"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Logs · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+      <script defer src="/organization-logs.js" integrity="{{.Integrity}}"></script>
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/?organization={{.OrganizationSlug | urlquery}}">{{.OrganizationName}}</a></p>
+            <h1>Logs</h1>
+          </div>
+        </div>
+        <section class="card" data-organization-logs data-endpoint="/api/0/organizations/{{.OrganizationSlug}}/logs/" aria-label="Organization logs">
+          <form method="get" action="/{{.OrganizationSlug}}/logs" class="create-form logs-search">
+            <label for="logs-query">Search logs</label>
+            <input id="logs-query" name="query" type="search" value="{{.Query}}">
+            <button type="submit">Search</button>
+            {{if .Query}}<a href="/{{.OrganizationSlug}}/logs">Clear search</a>{{end}}
+          </form>
+          <p id="logs-status" class="logs-status" role="status">Loading logs</p>
+          <p id="logs-failure" class="logs-status" role="alert" hidden>Could not load logs.</p>
+          <div id="logs-table" class="table-wrap" hidden>
+            <table class="logs-table" aria-label="Log records">
+              <thead>
+                <tr><th scope="col">Time (UTC)</th><th scope="col">Level</th><th scope="col">Service</th><th scope="col">Message</th></tr>
+              </thead>
+              <tbody id="logs-rows"></tbody>
+            </table>
+          </div>
+          <div class="logs-actions">
+            <button id="logs-more" type="button" hidden>Load more</button>
+            <button id="logs-retry" type="button" hidden>Try again</button>
+          </div>
+        </section>
+      </main>
+    </body>
+  </html>
 {{end}}

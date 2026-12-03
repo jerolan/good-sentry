@@ -10864,6 +10864,29 @@ def verify_compressed_codec(state, phase, codec, formats):
     print(f"{codec} wire outcomes in {phase}: {statuses}")
 
 
+def verify_browser_logs_shell(state):
+    owner = sign_in_for_account_token_catalog({"credentials": {
+        "email": "deployment-member@example.com",
+        "password": (scratch / "deploy-member-password").read_text().strip(),
+    }}, "candidate")
+    slug = "comment-manager"
+    request_path = f"/{slug}/logs"
+    with owner.opener.open(Request(base + request_path), timeout=5) as response:
+        assert response.status == 200
+        csp = response.headers["Content-Security-Policy"]
+        page = response.read().decode()
+    assert "<h1>Logs</h1>" in page
+    assert 'name="query"' in page and 'id="logs-more"' in page
+    assert f'data-endpoint="/api/0/organizations/{slug}/logs/"' in page
+    _, script = owner.request("/organization-logs.js")
+    integrity = "sha256-" + base64.b64encode(sha256(script.encode()).digest()).decode()
+    assert f'integrity="{integrity}"' in page
+    assert f"script-src '{integrity}'" in csp and "connect-src 'self'" in csp
+    restricted = state["mixed_sdk_envelope"]["organization"]["slug"]
+    owner.request(f"/{restricted}/logs", 404)
+    print("GoodSentry served the scoped organization logs page and its integrity-checked script.")
+
+
 state_path = scratch / "state.json"
 if phase == "reference":
     state = seed_state()
@@ -11279,6 +11302,7 @@ elif phase == "candidate":
     state["issue_hash_after"] = issue_grouping_hashes(
         state, state["issue_event_after"], state["issue_event_json_after"])
     verify_mixed_sdk_envelopes(base, "candidate", state)
+    verify_browser_logs_shell(state)
     state_path.write_text(json.dumps(state))
 elif phase == "return":
     state = json.loads(state_path.read_text())

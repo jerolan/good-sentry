@@ -120,7 +120,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	}
 	operator := http.NewServeMux()
 	mux := http.NewServeMux()
-	teamDirectory := http.NewServeMux()
+	organizationPages := http.NewServeMux()
 	crossOrigin := http.NewCrossOriginProtection()
 	if storage == StorageGlitchTipV7 {
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
@@ -234,26 +234,26 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.Handle("PUT "+organizationDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationDetailAPI)))
 		mux.HandleFunc("GET /api/0/organizations/{organization}/members/{$}", p.organizationMemberCatalogAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/teams/{$}", p.organizationTeamCatalogAPI)
-		teamDirectory.Handle("GET "+organizationTeamsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeams), false))
-		teamDirectory.Handle("GET "+organizationTeamCreatePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamCreatePortal), false))
-		teamDirectory.Handle("GET "+organizationTeamMembersPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamMembers), false))
+		organizationPages.Handle("GET "+organizationTeamsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeams), false))
+		organizationPages.Handle("GET "+organizationTeamCreatePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamCreatePortal), false))
+		organizationPages.Handle("GET "+organizationTeamMembersPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamMembers), false))
 		mux.Handle("POST "+organizationTeamMembersPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.addOrganizationTeamMemberFromRoster), true)))
-		teamDirectory.Handle("GET "+organizationTeamRemoveMemberPortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamRemoveMemberPortal), false))
+		organizationPages.Handle("GET "+organizationTeamRemoveMemberPortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamRemoveMemberPortal), false))
 		mux.Handle("POST "+organizationTeamRemoveMemberPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamRemoveMemberPortal), true)))
-		teamDirectory.Handle("GET "+organizationTeamProjectsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamProjects), false))
+		organizationPages.Handle("GET "+organizationTeamProjectsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamProjects), false))
 		mux.Handle("POST "+organizationTeamProjectsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationTeamProjects), true)))
-		teamDirectory.Handle("GET "+organizationTeamProjectRemovePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamProjectRemovePortal), false))
+		organizationPages.Handle("GET "+organizationTeamProjectRemovePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamProjectRemovePortal), false))
 		mux.Handle("POST "+organizationTeamProjectRemovePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamProjectRemovePortal), true)))
-		teamDirectory.Handle("GET "+organizationTeamSettingsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamSettings), false))
+		organizationPages.Handle("GET "+organizationTeamSettingsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamSettings), false))
 		mux.Handle("POST "+organizationTeamSettingsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationTeamSettings), true)))
-		teamDirectory.Handle("GET "+organizationTeamDeletePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamDeletePortal), false))
+		organizationPages.Handle("GET "+organizationTeamDeletePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamDeletePortal), false))
 		mux.Handle("POST "+organizationTeamDeletePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamDeletePortal), true)))
 		mux.HandleFunc("GET "+organizationTeamSlugEditorPath, serveOrganizationTeamSlugEditorScript)
 		mux.Handle("POST "+organizationTeamCreatePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamCreatePortal), true)))
 		mux.Handle("POST "+organizationTeamJoinPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.joinOrganizationTeamFromDirectory), true)))
-		teamDirectory.Handle("GET "+organizationTeamLeavePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamLeavePortal), false))
+		organizationPages.Handle("GET "+organizationTeamLeavePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamLeavePortal), false))
 		mux.Handle("POST "+organizationTeamLeavePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamLeavePortal), true)))
-		teamDirectory.Handle("GET "+organizationTeamRosterLeavePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamRosterLeavePortal), false))
+		organizationPages.Handle("GET "+organizationTeamRosterLeavePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamRosterLeavePortal), false))
 		mux.Handle("POST "+organizationTeamRosterLeavePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamRosterLeavePortal), true)))
 		mux.Handle("POST /api/0/organizations/{organization}/teams/{$}", crossOrigin.Handler(http.HandlerFunc(p.organizationTeamCreateAPI)))
 		mux.Handle("GET "+organizationSettingsPortalPath, p.authenticate(http.HandlerFunc(p.organizationSettings), false))
@@ -312,6 +312,9 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+projectIssueBulkStatusPath, p.projectIssueListAPI)
 		mux.HandleFunc("GET "+organizationIssueListPath, p.organizationIssueListAPI)
 		mux.HandleFunc("GET "+organizationLogDetailPath, p.organizationLogDetailAPI)
+		organizationPages.Handle("GET "+organizationLogsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationLogs), false))
+		organizationPages.Handle("GET "+organizationLogsPortalPath+"/{$}", p.authenticate(http.HandlerFunc(p.showOrganizationLogs), false))
+		mux.HandleFunc("GET "+organizationLogsScriptPath, serveOrganizationLogsScript)
 		mux.HandleFunc("GET "+organizationLogListPath, p.organizationLogListAPI)
 		mux.HandleFunc("GET "+organizationLogStatsPath, p.organizationLogStatsAPI)
 		mux.HandleFunc("GET "+organizationLogResourcesPath, p.organizationLogResourcesAPI)
@@ -418,9 +421,9 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy)
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			// The organization directory overlaps the untyped project and invitation patterns.
-			if _, pattern := teamDirectory.Handler(r); pattern != "" {
-				teamDirectory.ServeHTTP(w, r)
+			// Organization pages overlap the untyped project and invitation patterns.
+			if _, pattern := organizationPages.Handler(r); pattern != "" {
+				organizationPages.ServeHTTP(w, r)
 				return
 			}
 		}

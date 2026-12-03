@@ -1,0 +1,6 @@
+# Listado de logs de la organización en el navegador
+
+- Referencia GlitchTip v7.0.0 fijada en [el mapa](../../docs/feature-map.md). Chromium observó 200 registros recientes, cargó los cinco restantes y comprobó búsqueda y resultado vacío. GoodSentry c6cddd2752748f802540d801cdce324ef3320754 devolvió HTTP 404 en la misma ruta con la sesión iniciada.
+- GoodSentry sha256:b36232ced3b8d137074799d0ba1e77d8e7f6af1552f243d20f76c344ed109d17 mostró hora, nivel, servicio y mensaje, abrió la vista desde la organización, conservó registros al cargar más, buscó y denegó el acceso a otra organización. La vista usa el listado REST con la sesión existente.
+- Se añadieron registros por el DSN original y se observaron al volver a GlitchTip con la misma PostgreSQL y URL. El humo nativo y las pruebas exactas verificaron las rutas y la página autenticada. La prueba local usó la imagen compacta y la CI ejecutó el Dockerfile estándar.
+- Chromium probó el flujo con un viewport de escritorio. La primera corrida integral se detuvo porque el fixture de la página usó el inicio de sesión de referencia en GoodSentry. La corrida corregida usó el formulario de GoodSentry y verificó el alcance y la integridad del script.

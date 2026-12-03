@@ -849,3 +849,35 @@ dd {
   opacity:.65;
   cursor:default
 }
+
+.logs-search {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:12px;
+  padding:16px 18px;
+}
+.logs-search input {
+  flex:1;
+  min-width:min(100%, 16rem);
+}
+.logs-status {
+  margin:0;
+  padding:12px 18px;
+}
+.logs-status:empty {
+  display:none;
+}
+.logs-table th:last-child, .logs-table td:last-child {
+  width:auto;
+  overflow-wrap:anywhere;
+}
+.logs-table time {
+  white-space:nowrap;
+}
+.logs-actions button:not([hidden]) {
+  margin:16px 18px;
+}
+.logs-actions button[hidden], .logs-status[hidden], #logs-table[hidden] {
+  display:none;
+}
