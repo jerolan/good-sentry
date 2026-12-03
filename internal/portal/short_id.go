@@ -22,6 +22,19 @@ type issueLocation struct {
 
 var issueShortIDPattern = regexp.MustCompile(`^([A-Za-z0-9_-]{1,50})-([0-9A-Va-v]{1,13})$`)
 
+func parseGlitchTipIssueShortID(value string) (string, *int32) {
+	match := issueShortIDPattern.FindStringSubmatch(strings.TrimSpace(value))
+	if len(match) == 0 || len(match[2]) > 7 {
+		return "", nil
+	}
+	parsed, err := strconv.ParseInt(match[2], 32, 32)
+	if err != nil {
+		return "", nil
+	}
+	number := int32(parsed)
+	return strings.ToLower(match[1]), &number
+}
+
 func displayShortID(selected project, number int64) string {
 	if number < 0 {
 		return ""

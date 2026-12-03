@@ -4132,6 +4132,29 @@ def verify_project_issue_short_queries(state, *, candidate):
         print("Returning GlitchTip found the same issues by project short ID.")
 
 
+def verify_organization_issue_short_api(state, *, candidate):
+    fixture = state["environment_filter"]
+    occurrence = state["search_occurrence"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    org = state["org"]
+    for issue in (fixture["different"], occurrence["issue_id"]):
+        group = read_issue_record(state, issue)
+        group.pop("userReportCount")
+        short_id = group["shortId"]
+        escaped = quote(" " + short_id.lower() + " ", safe="")
+        path = f"/api/0/organizations/{org}/shortids/{escaped}/"
+        result = client.document(path, headers=reader)
+        assert result == {"organizationSlug": org, "projectSlug": fixture["slug"], "groupId": issue,
+                          "group": group, "shortId": short_id}
+        control = f"/api/0/organizations/{state['lookup_control_org']}/shortids/{escaped}/"
+        client.request(control, 404, headers=reader)
+    if candidate:
+        print("GoodSentry returned old and new issue summaries from the organization short-ID endpoint.")
+    else:
+        print("Returning GlitchTip returned the same issue summaries from the organization short-ID endpoint.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9737,6 +9760,7 @@ elif phase == "candidate":
     verify_project_issue_text_queries(state, candidate=True)
     verify_project_issue_event_queries(state, candidate=True)
     verify_project_issue_short_queries(state, candidate=True)
+    verify_organization_issue_short_api(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -9975,6 +9999,7 @@ elif phase == "return":
     verify_project_issue_text_queries(state, candidate=False)
     verify_project_issue_event_queries(state, candidate=False)
     verify_project_issue_short_queries(state, candidate=False)
+    verify_organization_issue_short_api(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

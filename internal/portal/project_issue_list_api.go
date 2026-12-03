@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -142,19 +141,6 @@ func projectIssueEventID(query string) pgtype.UUID {
 	return id
 }
 
-func projectIssueShortNumber(query, projectSlug string) *int32 {
-	match := issueShortIDPattern.FindStringSubmatch(strings.TrimSpace(query))
-	if len(match) == 0 || len(match[2]) > 7 || strings.ToLower(match[1]) != projectSlug {
-		return nil
-	}
-	value, err := strconv.ParseInt(match[2], 32, 32)
-	if err != nil {
-		return nil
-	}
-	number := int32(value)
-	return &number
-}
-
 func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
@@ -171,7 +157,9 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	projectSlug := r.PathValue("project")
 	var shortNumber *int32
 	if parameters.Get("shortIdLookup") == "1" {
-		shortNumber = projectIssueShortNumber(query, projectSlug)
+		if shortProject, number := parseGlitchTipIssueShortID(query); shortProject == projectSlug {
+			shortNumber = number
+		}
 	}
 	eventID := projectIssueEventID(query)
 	serverEventID := eventID.Bytes[6]>>4 == 7 && eventID.Bytes[8]&0xc0 == 0x80
