@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -42,6 +43,8 @@ organization_visible AS (
 		($15::bigint[] IS NULL OR issue.id = ANY($15::bigint[]))
 		AND ($13::smallint IS NULL OR observed.status = $13)
 		AND ($20::smallint IS NULL OR observed.level = $20)
+		AND ($24::timestamptz IS NULL OR issue.first_seen >= $24)
+		AND ($25::timestamptz IS NULL OR issue.first_seen <= $25)
 		AND ($21::text IS NULL OR EXISTS (
 			SELECT 1
 			FROM issue_events_issuetag tag
@@ -209,6 +212,17 @@ func projectIssueEventID(query string) pgtype.UUID {
 	return id
 }
 
+func parseProjectIssueDateBound(parameters url.Values, name string) (*time.Time, bool) {
+	if !parameters.Has(name) {
+		return nil, true
+	}
+	value, err := time.Parse(time.RFC3339Nano, parameters.Get(name))
+	if err != nil {
+		return nil, false
+	}
+	return &value, true
+}
+
 func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
@@ -220,7 +234,9 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	parameters, parameterErr := url.ParseQuery(r.URL.RawQuery)
 	limit, cursor, valid := catalogQuery(parameters)
 	ids, validIDs := parseProjectIssueIDs(parameters["id"])
-	valid = valid && validIDs && parameterErr == nil
+	start, validStart := parseProjectIssueDateBound(parameters, "start")
+	end, validEnd := parseProjectIssueDateBound(parameters, "end")
+	valid = valid && validIDs && validStart && validEnd && parameterErr == nil
 	query := parameters.Get("query")
 	projectSlug := r.PathValue("project")
 	var shortNumber *int32
@@ -243,7 +259,9 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		valid = valid && validEnvironment
 	}
 	for key := range parameters {
-		if key != "limit" && key != "cursor" && key != "sort" && key != "query" && key != "environment" && key != "id" && key != "shortIdLookup" {
+		switch key {
+		case "limit", "cursor", "sort", "query", "environment", "id", "shortIdLookup", "start", "end":
+		default:
 			valid = false
 		}
 	}
@@ -264,7 +282,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	err := p.db.QueryRow(r.Context(), projectIssueListSQL(column, descending, cursor.Reverse),
 		session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug,
 		projectSlug, position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, issueQuery.status, environments, ids, issueQuery.text,
-		eventID, serverEventID, shortNumber, issueQuery.level, issueQuery.hasTag, issueQuery.tagKey, issueQuery.tagValue,
+		eventID, serverEventID, shortNumber, issueQuery.level, issueQuery.hasTag, issueQuery.tagKey, issueQuery.tagValue, start, end,
 	).Scan(&authenticated, &scoped, &visible, &shortHit, &hits, &items)
 	switch {
 	case err != nil:
@@ -274,7 +292,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, occurrence sort, text, status, severity or tag query, or environment filter.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, first-seen bounds, occurrence sort, text, status, severity or tag query, or environment filter.")
 		return
 	case !scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
