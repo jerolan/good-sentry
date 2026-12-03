@@ -920,3 +920,26 @@ dd {
 .logs-project-filter label {
   overflow-wrap:anywhere;
 }
+
+.logs-time-dialog {
+  max-width:min(calc(100% - 2rem), 26rem);
+  padding:18px;
+  border:1px solid #dfe5ec;
+  border-radius:8px;
+}
+.logs-time-dialog::backdrop {
+  background:rgb(0 0 0 / 45%);
+}
+.logs-time-dialog form {
+  display:grid;
+  gap:8px;
+}
+.logs-time-dialog h2 {
+  margin:0 0 6px;
+}
+.logs-time-actions {
+  display:flex;
+  justify-content:end;
+  gap:8px;
+  margin-top:8px;
+}

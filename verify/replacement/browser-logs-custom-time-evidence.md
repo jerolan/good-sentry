@@ -1,0 +1,5 @@
+# Intervalos personalizados en el navegador de logs
+
+- En [GlitchTip v7.0.0](../../docs/feature-map.md), Chromium interpretó los valores de la hora introducida como UTC con zonas de navegador UTC y America/Los_Angeles. Conservó proyecto, servicio, nivel y búsqueda. Cancelar conservó la URL. Se observó el inicio inclusivo, fin exclusivo y recarga. GoodSentry b6f7fc5c4f67a7f8b6e17326f5583382e37f5a12 carecía del control y no aplicaba las fechas de ese enlace.
+- GoodSentry sha256:81d63de7f679eaa1daa48f1032c21d70bf3f7f5b6182ef12e6ae2d5e5df84d50 expuso un selector de fechas con la zona UTC explícita. Chromium verificó edición de las fechas de un enlace, cancelación por botón y Escape, aplicación por teclado, filtros combinados, restauración y retorno a la última hora. Se comprobaron registros anteriores y nuevos en la misma PostgreSQL, URL y DSN.
+- Chromium y smoke nativo usaron la imagen compacta local. La CI usó el Dockerfile estándar. Los datos archivados y los demás intervalos predefinidos quedan pendientes.

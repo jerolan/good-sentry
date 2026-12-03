@@ -2695,7 +2695,7 @@
           </div>
         </div>
         <section class="card" data-organization-logs data-endpoint="/api/0/organizations/{{.OrganizationSlug}}/logs/" aria-label="Organization logs">
-          <form method="get" action="/{{.OrganizationSlug}}/logs" class="create-form logs-search">
+          <form id="logs-filters" method="get" action="/{{.OrganizationSlug}}/logs" class="create-form logs-search">
             <label for="logs-query">Search logs</label>
             <input id="logs-query" name="query" type="search" value="{{.Query}}">
             <fieldset class="logs-level-filter">
@@ -2726,10 +2726,25 @@
                 <option value="">All times</option>
                 <option value="now-1h"{{if eq .TimePreset "now-1h"}} selected{{end}}>Last hour</option>
                 <option value="now-1d"{{if eq .TimePreset "now-1d"}} selected{{end}}>Last 24 hours</option>
+                <option value="custom"{{if eq .TimePreset "custom"}} selected{{else}} hidden{{end}}>Custom range</option>
               </select>
+              <button id="logs-custom-time-open" type="button">Custom range</button>
             </div>
             {{if .HasFilters}}<a href="/{{.OrganizationSlug}}/logs">Clear filters</a>{{end}}
           </form>
+          <dialog id="logs-custom-time" class="logs-time-dialog" aria-labelledby="logs-custom-time-title">
+            <form method="dialog" id="logs-custom-time-form">
+              <h2 id="logs-custom-time-title">Custom log time range</h2>
+              <label for="logs-custom-start">Start (UTC)</label>
+              <input id="logs-custom-start" type="datetime-local" step="0.001">
+              <label for="logs-custom-end">End (UTC)</label>
+              <input id="logs-custom-end" type="datetime-local" step="0.001">
+              <div class="logs-time-actions">
+                <button id="logs-custom-time-cancel" type="button">Cancel</button>
+                <button type="submit">Apply</button>
+              </div>
+            </form>
+          </dialog>
           <p id="logs-service-failure" class="logs-status" role="alert" hidden>Could not load services.</p>
           <p id="logs-status" class="logs-status" role="status">Loading logs</p>
           <p id="logs-failure" class="logs-status" role="alert" hidden>Could not load logs.</p>

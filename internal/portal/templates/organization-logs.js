@@ -14,12 +14,21 @@
   const query = filters.get("query");
   const levels = filters.getAll("level").filter(Boolean);
   const service = serviceField.value;
-  const start = region.querySelector("#logs-time-range").value;
+  const timeRange = region.querySelector("#logs-time-range");
+  const customTime = region.querySelector("#logs-custom-time");
+  const customStartInput = region.querySelector("#logs-custom-start");
+  const customEndInput = region.querySelector("#logs-custom-end");
+  const filtersForm = region.querySelector("#logs-filters");
+  let customStart = filters.getAll("start").at(-1) ?? "";
+  let customEnd = filters.getAll("end").at(-1) ?? "";
+  const start = timeRange.value === "custom" ? customStart : timeRange.value;
+  const end = timeRange.value === "custom" ? customEnd : "";
   const projects = filters.getAll("project");
   if (query) first.searchParams.set("query", query);
   for (const level of levels) first.searchParams.append("level", level);
   if (service) first.searchParams.set("service", service);
   if (start) first.searchParams.set("start", start);
+  if (end) first.searchParams.set("end", end);
   for (const project of projects) first.searchParams.append("project", project);
   first.searchParams.set("limit", "200");
 
@@ -98,7 +107,7 @@
       more.hidden = next === null;
       status.textContent = displayed > 0
         ? `${displayed} ${displayed === 1 ? "log" : "logs"} shown`
-        : (query || levels.length || service || projects.length || start ? "No matching logs" : "No logs yet");
+        : (query || levels.length || service || projects.length || start || end ? "No matching logs" : "No logs yet");
     } catch {
       if (!displayed) status.textContent = "";
       failure.hidden = retry.hidden = false;
@@ -109,6 +118,37 @@
       region.setAttribute("aria-busy", "false");
     }
   }
+
+  function utcDateTimeFieldValue(raw) {
+    if (!raw) return "";
+    const date = new Date(raw);
+    return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, -1);
+  }
+
+  region.querySelector("#logs-custom-time-open").addEventListener("click", () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const isCustom = timeRange.value === "custom";
+    customStartInput.value = isCustom ? utcDateTimeFieldValue(customStart) : today + "T00:00";
+    customEndInput.value = isCustom ? utcDateTimeFieldValue(customEnd) : today + "T23:59:59.999";
+    customTime.showModal();
+  });
+
+  region.querySelector("#logs-custom-time-cancel").addEventListener("click", () => customTime.close());
+  region.querySelector("#logs-custom-time-form").addEventListener("submit", event => {
+    event.preventDefault();
+    customStart = customStartInput.value ? new Date(customStartInput.value + "Z").toISOString() : "";
+    customEnd = customEndInput.value ? new Date(customEndInput.value + "Z").toISOString() : "";
+    timeRange.value = "custom";
+    customTime.close();
+    filtersForm.requestSubmit();
+  });
+
+  filtersForm.addEventListener("formdata", event => {
+    if (timeRange.value !== "custom") return;
+    event.formData.delete("start");
+    if (customStart) event.formData.set("start", customStart);
+    if (customEnd) event.formData.set("end", customEnd);
+  });
 
   more.addEventListener("click", load);
   retry.addEventListener("click", load);
