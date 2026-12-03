@@ -2710,10 +2710,14 @@
                 <div class="logs-project-finder">
                   <label for="logs-project-search">Search projects</label>
                   <input id="logs-project-search" type="search">
+                  <div class="logs-project-actions">
+                    <button id="logs-project-select-all" type="button">Select all projects</button>
+                    <button id="logs-project-clear" type="button">Clear project selection</button>
+                  </div>
                 </div>
                 <div class="logs-project-options">
                   {{range .Projects}}
-                    <label data-log-project-option><input type="checkbox" name="project" value="{{.ID}}"{{if .Selected}} checked{{end}}> {{.Label}}</label>
+                    <label data-log-project-option><input type="checkbox" name="project" value="{{.ID}}"{{if .Selected}} checked{{end}}{{if .Available}} data-log-project-available{{end}}> {{.Label}}</label>
                   {{end}}
                 </div>
                 <span id="logs-project-no-matches" role="status" hidden>No projects found</span>

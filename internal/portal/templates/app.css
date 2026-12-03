@@ -925,6 +925,7 @@ dd {
   width:100%;
   min-width:0;
 }
+.logs-project-actions,
 .logs-project-options {
   display:flex;
   flex-wrap:wrap;

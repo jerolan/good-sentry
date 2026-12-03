@@ -27,9 +27,10 @@ type organizationLogLevelFilter struct {
 }
 
 type organizationLogProjectFilter struct {
-	ID       int64
-	Label    string
-	Selected bool
+	ID        int64
+	Label     string
+	Selected  bool
+	Available bool
 }
 
 type organizationLogsPage struct {
@@ -102,7 +103,7 @@ func (p *portal) showOrganizationLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, item := range projects {
 		page.Projects = append(page.Projects, organizationLogProjectFilter{
-			ID: item.ID, Label: item.Name, Selected: remaining[item.ID],
+			ID: item.ID, Label: item.Name, Selected: remaining[item.ID], Available: true,
 		})
 		delete(remaining, item.ID)
 	}

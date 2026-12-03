@@ -155,15 +155,28 @@
     const options = [...region.querySelectorAll("[data-log-project-option]")].map(label => ({
       label,
       name: label.textContent.trim().toLowerCase(),
+      checkbox: label.querySelector("input"),
     }));
     const noMatches = region.querySelector("#logs-project-no-matches");
-    projectSearch.addEventListener("input", () => {
+    const selectProjects = region.querySelector("#logs-project-select-all");
+    const canSelect = option => !option.label.hidden && option.checkbox.hasAttribute("data-log-project-available");
+    function updateProjectSearch() {
       const query = projectSearch.value.toLowerCase();
       for (const option of options) option.label.hidden = !option.name.includes(query);
       noMatches.hidden = options.some(option => !option.label.hidden);
-    });
+      selectProjects.textContent = query ? "Select matching projects" : "Select all projects";
+      selectProjects.disabled = !options.some(canSelect);
+    }
+    projectSearch.addEventListener("input", updateProjectSearch);
+    updateProjectSearch();
     projectSearch.addEventListener("keydown", event => {
       if (event.key === "Enter") event.preventDefault();
+    });
+    selectProjects.addEventListener("click", () => {
+      for (const option of options) option.checkbox.checked = canSelect(option);
+    });
+    region.querySelector("#logs-project-clear").addEventListener("click", () => {
+      for (const option of options) option.checkbox.checked = false;
     });
   }
 

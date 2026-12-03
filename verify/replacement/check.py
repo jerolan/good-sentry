@@ -10915,6 +10915,11 @@ def verify_browser_logs_shell(state):
     print("GoodSentry rendered the 7-, 14- and 30-day browser log range presets.")
     assert 'id="logs-project-search" type="search"' in selected_projects
     print("GoodSentry rendered project name search in the log browser.")
+    assert 'id="logs-project-select-all" type="button"' in selected_projects
+    assert 'id="logs-project-clear" type="button"' in selected_projects
+    assert f'value="{project_id}" checked data-log-project-available' in selected_projects
+    assert f'value="{foreign_id}" checked data-log-project-available' not in selected_projects
+    print("GoodSentry rendered scoped bulk project selection controls in the log browser.")
     restricted = state["mixed_sdk_envelope"]["organization"]["slug"]
     owner.request(f"/{restricted}/logs", 404)
     print("GoodSentry served the scoped organization logs page and its integrity-checked script.")
