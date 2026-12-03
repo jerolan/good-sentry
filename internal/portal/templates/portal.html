@@ -2726,6 +2726,9 @@
                 <option value="">All times</option>
                 <option value="now-1h"{{if eq .TimePreset "now-1h"}} selected{{end}}>Last hour</option>
                 <option value="now-1d"{{if eq .TimePreset "now-1d"}} selected{{end}}>Last 24 hours</option>
+                <option value="now-7d"{{if eq .TimePreset "now-7d"}} selected{{end}}>Last 7 days</option>
+                <option value="now-14d"{{if eq .TimePreset "now-14d"}} selected{{end}}>Last 14 days</option>
+                <option value="now-30d"{{if eq .TimePreset "now-30d"}} selected{{end}}>Last 30 days</option>
                 <option value="custom"{{if eq .TimePreset "custom"}} selected{{else}} hidden{{end}}>Custom range</option>
               </select>
               <button id="logs-custom-time-open" type="button">Custom range</button>

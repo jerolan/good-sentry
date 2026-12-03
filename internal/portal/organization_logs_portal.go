@@ -74,7 +74,7 @@ func (p *portal) showOrganizationLogs(w http.ResponseWriter, r *http.Request) {
 	service := organizationLogScalarSelector(query["service"])
 	timePreset := organizationLogScalarSelector(query["start"])
 	switch timePreset {
-	case "", "now-1h", "now-1d":
+	case "", "now-1h", "now-1d", "now-7d", "now-14d", "now-30d":
 	default:
 		timePreset = "custom"
 	}
