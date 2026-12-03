@@ -32,8 +32,8 @@ organization_visible AS (
 		AND ($26::bigint[] IS NULL OR project.id = ANY($26::bigint[]))
 ), matching_event_issues AS NOT MATERIALIZED (
 	SELECT event.issue_id
-	FROM visible_project project
-	JOIN issue_events_issueevent event ON event.organization_id = project.organization_id
+	FROM organization_visible organization
+	JOIN issue_events_issueevent event ON event.organization_id = organization.id
 	WHERE ($18::boolean AND event.id = $17::uuid) OR (NOT $18 AND event.event_id = $17)
 ), short_issue AS (
 	SELECT issue.id
@@ -222,12 +222,13 @@ func parseIssueListQuery(raw string) (issueListQuery, bool) {
 	return query, true
 }
 
-func projectIssueEventID(query string) pgtype.UUID {
-	var id pgtype.UUID
-	if id.Scan(query) != nil || (len(query) == 36 && !strings.EqualFold(query, id.String())) {
-		return pgtype.UUID{}
+func parseIssueListSearch(raw string) (issueListQuery, pgtype.UUID, bool) {
+	var eventID pgtype.UUID
+	if eventID.Scan(raw) == nil && eventID.Valid && (len(raw) != 36 || strings.EqualFold(raw, eventID.String())) {
+		return issueListQuery{}, eventID, true
 	}
-	return id
+	query, valid := parseIssueListQuery(raw)
+	return query, pgtype.UUID{}, valid
 }
 
 var projectIssueLookbackPattern = regexp.MustCompile(`^now *- *([0-9]+) *([mhd]) *$`)
@@ -293,14 +294,8 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 			shortNumber = number
 		}
 	}
-	eventID := projectIssueEventID(query)
-	serverEventID := eventID.Bytes[6]>>4 == 7 && eventID.Bytes[8]&0xc0 == 0x80
-	var issueQuery issueListQuery
-	if !eventID.Valid {
-		var validQuery bool
-		issueQuery, validQuery = parseIssueListQuery(query)
-		valid = valid && validQuery
-	}
+	issueQuery, eventID, validQuery := parseIssueListSearch(query)
+	valid = valid && validQuery
 	environments := parameters["environment"]
 	valid = valid && validIssueEnvironmentFilters(environments)
 	for key := range parameters {
@@ -318,7 +313,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	input := issueListRequest{
 		credentials: []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug},
 		project:     &projectSlug, query: issueQuery, environments: environments, ids: ids,
-		eventID: eventID, serverEventID: serverEventID, shortNumber: shortNumber, start: start, end: end,
+		eventID: eventID, shortNumber: shortNumber, start: start, end: end,
 		valid: valid,
 	}
 	if order == "priority" || order == "-priority" {
@@ -343,20 +338,19 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 type issueListRequest struct {
-	credentials   []any
-	project       *string
-	projectIDs    []int64
-	query         issueListQuery
-	environments  []string
-	ids           []int64
-	eventID       pgtype.UUID
-	serverEventID bool
-	shortNumber   *int32
-	start         *time.Time
-	end           *time.Time
-	column        string
-	descending    bool
-	valid         bool
+	credentials  []any
+	project      *string
+	projectIDs   []int64
+	query        issueListQuery
+	environments []string
+	ids          []int64
+	eventID      pgtype.UUID
+	shortNumber  *int32
+	start        *time.Time
+	end          *time.Time
+	column       string
+	descending   bool
+	valid        bool
 }
 
 func parseProjectIssueCount(value string) (int64, bool) {
@@ -386,8 +380,9 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 	}
 	arguments := append(input.credentials, input.project, position, strings.TrimRight(p.publicURL.String(), "/"),
 		cursor.Keyset.ID, offset, limit+1)
+	serverEventID := input.eventID.Bytes[6]>>4 == 7 && input.eventID.Bytes[8]&0xc0 == 0x80
 	arguments = append(arguments, input.query.status, input.environments, input.ids, input.query.text,
-		input.eventID, input.serverEventID, input.shortNumber, input.query.level, input.query.hasTag,
+		input.eventID, serverEventID, input.shortNumber, input.query.level, input.query.hasTag,
 		input.query.tagKey, input.query.tagValue, input.start, input.end, input.projectIDs)
 	var authenticated, scoped, visible, shortHit bool
 	var hits int

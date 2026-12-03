@@ -4155,11 +4155,15 @@ def verify_organization_issue_short_api(state, *, candidate):
         print("Returning GlitchTip returned the same issue summaries from the organization short-ID endpoint.")
 
 
-def capture_issue_level(state, fixture, level, label, tags=None, environment="issue-level-replacement"):
+def capture_issue_level_event(state, fixture, level, label, tags=None, environment="issue-level-replacement"):
     event_id = send_legacy_exception(fixture, level=level, environment=environment, tags=json.dumps(tags or {}),
                                     value=f"severity fixture {label}", fingerprint=json.dumps(["severity", label]))
     reader = release_bearer(state["token"])
-    return read_project_event_by_path(fixture["root"], event_id, reader)["groupID"]
+    return read_project_event_by_path(fixture["root"], event_id, reader)
+
+
+def capture_issue_level(state, fixture, level, label, tags=None, environment="issue-level-replacement"):
+    return capture_issue_level_event(state, fixture, level, label, tags, environment)["groupID"]
 
 
 def seed_project_issue_level_query(state):
@@ -4416,8 +4420,10 @@ def seed_organization_issue_list(state):
         fixture["id"] = project["id"]
         projects.append(fixture)
         level, value = ("warning", "indexed  & blue") if label == "First" else ("error", "branch")
-        issue = capture_issue_level(state, fixture, level, "overview-" + label.lower(), {"overview_marker": value},
-                                    environment=environment)
+        event = capture_issue_level_event(state, fixture, level, "overview-" + label.lower(),
+                                          {"overview_marker": value}, environment=environment)
+        fixture["event"] = event
+        issue = event["groupID"]
         if label == "Second":
             request(f"/api/0/organizations/{org}/issues/{issue}/", method="PUT", payload={"status": "resolved"})
         issues.insert(0, issue)
@@ -4454,8 +4460,10 @@ def verify_organization_issue_list(state, *, candidate):
 
     if candidate:
         check()
-        new = capture_issue_level(state, fixture["projects"][1], "warning", "overview-new",
-                                  {"overview_marker": "delivered  & ready"}, environment="overview-staging")
+        event = capture_issue_level_event(state, fixture["projects"][1], "warning", "overview-new",
+                                          {"overview_marker": "delivered  & ready"}, environment="overview-staging")
+        fixture["new_event"] = event
+        new = event["groupID"]
         fixture["issues"].insert(0, new)
         fixture["environments"][new] = "overview-staging"
         check()
@@ -4575,6 +4583,41 @@ def verify_organization_issue_search(state, *, candidate):
         print("GoodSentry searched and paginated scoped organization issues using stable query predicates.")
     else:
         print("Returning GlitchTip found the same organization issue query results across projects.")
+
+
+def verify_organization_issue_event_query(state, *, candidate):
+    fixture = state["organization_issue_list"]
+    org = fixture["organization"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    root = f"/api/0/organizations/{org['slug']}/issues/"
+    scoped = {**state, "org": org["slug"]}
+
+    def lookup(selected, wanted, **filters):
+        params = urlencode({"query": selected, **filters})
+        with browser.open(Request(base + root + "?" + params, headers=reader), timeout=5) as reply:
+            rows = json.load(reply)
+            assert reply.headers["X-Sentry-Direct-Hit"] == "1"
+            assert int(reply.headers["X-Hits"]) == len(wanted)
+        assert rows == wanted
+
+    first, second = fixture["projects"]
+    cases = (
+        (first["event"], first["id"], "overview-staging"),
+        (second["event"], second["id"], "overview-production"),
+        (fixture["new_event"], second["id"], "overview-staging"),
+    )
+    for event, project, environment in cases:
+        row = read_issue_record(scoped, event["groupID"])
+        row.pop("userReportCount")
+        lookup(event["eventID"], [dict(row, matchingEventId=event["eventID"])], project=project)
+        lookup(event["id"], [dict(row, matchingEventId=event["id"])], environment=environment)
+        lookup(event["eventID"], [], environment="missing-overview-event-environment")
+    lookup(state["before_event_document"]["eventID"], [])
+    if candidate:
+        print("GoodSentry found original and new organization issues by SDK and server event UUIDs.")
+    else:
+        print("Returning GlitchTip found the same organization issues by both event UUID forms.")
 
 
 def login_comment_author():
@@ -10198,6 +10241,7 @@ elif phase == "candidate":
     verify_organization_issue_project_selection(state, candidate=True)
     verify_organization_issue_environment(state, candidate=True)
     verify_organization_issue_search(state, candidate=True)
+    verify_organization_issue_event_query(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10448,6 +10492,7 @@ elif phase == "return":
     verify_organization_issue_project_selection(state, candidate=False)
     verify_organization_issue_environment(state, candidate=False)
     verify_organization_issue_search(state, candidate=False)
+    verify_organization_issue_event_query(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

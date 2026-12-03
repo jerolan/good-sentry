@@ -19,7 +19,7 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 	limit, cursor, valid := catalogQuery(parameters)
 	projects, validProjects := parseProjectIssueIDs(parameters["project"])
 	environments := parameters["environment"]
-	query, validQuery := parseIssueListQuery(parameters.Get("query"))
+	query, eventID, validQuery := parseIssueListSearch(parameters.Get("query"))
 	valid = valid && validProjects && validQuery && validIssueEnvironmentFilters(environments) && err == nil &&
 		(!parameters.Has("sort") || parameters.Get("sort") == "-last_seen")
 	for key := range parameters {
@@ -35,6 +35,7 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 		projectIDs:   projects,
 		environments: environments,
 		query:        query,
+		eventID:      eventID,
 		column:       "last_seen",
 		descending:   true,
 		valid:        valid,
