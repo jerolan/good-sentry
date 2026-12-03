@@ -139,7 +139,7 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `, order, seek, catalogMaxHits, column, positionType)
 }
 
-type projectIssueQuery struct {
+type issueListQuery struct {
 	status   *issueStatus
 	level    *int16
 	hasTag   *string
@@ -148,8 +148,8 @@ type projectIssueQuery struct {
 	text     string
 }
 
-func parseProjectIssueQuery(raw string) (projectIssueQuery, bool) {
-	var query projectIssueQuery
+func parseIssueListQuery(raw string) (issueListQuery, bool) {
+	var query issueListQuery
 	if _, valid := catalogText(raw); !valid {
 		return query, false
 	}
@@ -164,31 +164,31 @@ func parseProjectIssueQuery(raw string) (projectIssueQuery, bool) {
 			break
 		}
 		if key == "" || strings.ContainsAny(key, "\"'\\") {
-			return projectIssueQuery{}, false
+			return issueListQuery{}, false
 		}
 		if value != "" && (value[0] == '"' || value[0] == '\'') {
 			rawValue := remaining[len(key)+1:]
 			closing := strings.IndexByte(rawValue[1:], rawValue[0])
 			if closing < 0 {
-				return projectIssueQuery{}, false
+				return issueListQuery{}, false
 			}
 			value, next = rawValue[1:closing+1], rawValue[closing+2:]
 			if next != "" && strings.IndexFunc(next, unicode.IsSpace) != 0 {
-				return projectIssueQuery{}, false
+				return issueListQuery{}, false
 			}
 		} else if strings.ContainsAny(value, "\"'\\") {
-			return projectIssueQuery{}, false
+			return issueListQuery{}, false
 		}
 		switch key {
 		case "is":
 			status, known := parseIssueStatus(value)
 			if !known || query.status != nil {
-				return projectIssueQuery{}, false
+				return issueListQuery{}, false
 			}
 			query.status = &status
 		case "level":
 			if query.level != nil {
-				return projectIssueQuery{}, false
+				return issueListQuery{}, false
 			}
 			level := int16(-1) // An unknown reference severity has no matching issue.
 			switch value {
@@ -198,12 +198,12 @@ func parseProjectIssueQuery(raw string) (projectIssueQuery, bool) {
 			query.level = &level
 		case "has":
 			if query.hasTag != nil {
-				return projectIssueQuery{}, false
+				return issueListQuery{}, false
 			}
 			query.hasTag = &value
 		default:
 			if query.tagKey != nil {
-				return projectIssueQuery{}, false
+				return issueListQuery{}, false
 			}
 			query.tagKey, query.tagValue = &key, value
 		}
@@ -214,10 +214,10 @@ func parseProjectIssueQuery(raw string) (projectIssueQuery, bool) {
 	}
 	query.text = strings.Join(strings.Fields(remaining), " ")
 	if strings.ContainsAny(query.text, "\"'\\") {
-		return projectIssueQuery{}, false
+		return issueListQuery{}, false
 	}
 	if _, directID := parseUUIDCatalogPosition(query.text); directID {
-		return projectIssueQuery{}, false
+		return issueListQuery{}, false
 	}
 	return query, true
 }
@@ -295,10 +295,10 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	eventID := projectIssueEventID(query)
 	serverEventID := eventID.Bytes[6]>>4 == 7 && eventID.Bytes[8]&0xc0 == 0x80
-	var issueQuery projectIssueQuery
+	var issueQuery issueListQuery
 	if !eventID.Valid {
 		var validQuery bool
-		issueQuery, validQuery = parseProjectIssueQuery(query)
+		issueQuery, validQuery = parseIssueListQuery(query)
 		valid = valid && validQuery
 	}
 	environments := parameters["environment"]
@@ -346,7 +346,7 @@ type issueListRequest struct {
 	credentials   []any
 	project       *string
 	projectIDs    []int64
-	query         projectIssueQuery
+	query         issueListQuery
 	environments  []string
 	ids           []int64
 	eventID       pgtype.UUID
@@ -404,7 +404,7 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 	case !input.valid:
 		message := "Provide valid issue IDs, cursor, limit, first-seen bounds, time, count or priority sort, text, status, severity or tag query, or environment filter."
 		if input.project == nil {
-			message = "Provide valid project IDs, environments, a cursor, a limit or latest-first sort."
+			message = "Provide valid project IDs, environments, search query, cursor, limit or latest-first sort."
 		}
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, message)
 		return

@@ -4415,7 +4415,11 @@ def seed_organization_issue_list(state):
         fixture = {"root": root, "dsn": key["dsn"]["public"]}
         fixture["id"] = project["id"]
         projects.append(fixture)
-        issue = capture_issue_level(state, fixture, "warning", "overview-" + label.lower(), environment=environment)
+        level, value = ("warning", "indexed  & blue") if label == "First" else ("error", "branch")
+        issue = capture_issue_level(state, fixture, level, "overview-" + label.lower(), {"overview_marker": value},
+                                    environment=environment)
+        if label == "Second":
+            request(f"/api/0/organizations/{org}/issues/{issue}/", method="PUT", payload={"status": "resolved"})
         issues.insert(0, issue)
         environments[issue] = environment
     state["organization_issue_list"] = {"organization": organization, "projects": projects,
@@ -4450,7 +4454,8 @@ def verify_organization_issue_list(state, *, candidate):
 
     if candidate:
         check()
-        new = capture_issue_level(state, fixture["projects"][1], "warning", "overview-new", environment="overview-staging")
+        new = capture_issue_level(state, fixture["projects"][1], "warning", "overview-new",
+                                  {"overview_marker": "delivered  & ready"}, environment="overview-staging")
         fixture["issues"].insert(0, new)
         fixture["environments"][new] = "overview-staging"
         check()
@@ -4535,6 +4540,41 @@ def verify_organization_issue_environment(state, *, candidate):
         print("GoodSentry listed old and new organization issues by selected environments and projects.")
     else:
         print("Returning GlitchTip listed the same organization issues by environment.")
+
+
+def verify_organization_issue_search(state, *, candidate):
+    fixture = state["organization_issue_list"]
+    org = fixture["organization"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    root = f"/api/0/organizations/{org['slug']}/issues/"
+    scoped = {**state, "org": org["slug"]}
+    new, second, first = (read_issue_record(scoped, issue) for issue in fixture["issues"])
+    for row in (new, second, first):
+        row.pop("userReportCount")
+
+    def check(query, wanted, **filters):
+        rows, links, hits = read_catalog_page_with(browser, root + "?" + urlencode({"query": query, **filters}), reader)
+        assert rows == wanted[:filters.get("limit")] and hits == len(wanted)
+        return links
+
+    check("overview first", [first])
+    check("overview-fir*", [first], environment="overview-staging")
+    check('is:unresolved level:warning has:overview_marker overview', [new, first], environment="overview-staging")
+    check('overview_marker:"indexed  & blue"', [first], project=fixture["projects"][0]["id"])
+    check('overview_marker:"indexed & blue"', [])
+    check("level:error is:resolved", [second], project=fixture["projects"][1]["id"])
+    check('overview_marker:"delivered  & ready"', [new])
+    check("level:warning overview", [], project=state["environment_filter"]["id"])
+    links = check("has:overview_marker level:warning", [new, first], limit=1)
+    rows, links, hits = read_catalog_page_with(browser, links["next"], reader)
+    assert rows == [first] and hits == 2
+    rows, _, _ = read_catalog_page_with(browser, links["previous"], reader)
+    assert rows == [new]
+    if candidate:
+        print("GoodSentry searched and paginated scoped organization issues using stable query predicates.")
+    else:
+        print("Returning GlitchTip found the same organization issue query results across projects.")
 
 
 def login_comment_author():
@@ -10157,6 +10197,7 @@ elif phase == "candidate":
     verify_organization_issue_list(state, candidate=True)
     verify_organization_issue_project_selection(state, candidate=True)
     verify_organization_issue_environment(state, candidate=True)
+    verify_organization_issue_search(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10406,6 +10447,7 @@ elif phase == "return":
     verify_organization_issue_list(state, candidate=False)
     verify_organization_issue_project_selection(state, candidate=False)
     verify_organization_issue_environment(state, candidate=False)
+    verify_organization_issue_search(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
