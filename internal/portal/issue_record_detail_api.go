@@ -9,6 +9,8 @@ import (
 )
 
 const (
+	issueCommitListPath               = "/api/0/issues/{issue}/commits/{$}"
+	organizationIssueCommitListPath   = "/api/0/organizations/{organization}/issues/{issue}/commits/{$}"
 	issueRecordDetailPath             = "/api/0/issues/{issue}/{$}"
 	organizationIssueRecordDetailPath = "/api/0/organizations/{organization}/issues/{issue}/{$}"
 )
@@ -67,7 +69,15 @@ document AS (
 	LEFT JOIN users_user assignee ON assignee.id = assigned_member.user_id
 	LEFT JOIN teams_team team ON team.id = issue.assigned_to_team_id AND team.organization_id = scope.organization_id
 )
-SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
+`, fmt.Sprintf(accountProfileDateSQL, "first_release.created"), fmt.Sprintf(accountProfileDateSQL, "first_release.released"),
+	fmt.Sprintf(accountProfileDateSQL, "last_release.created"), fmt.Sprintf(accountProfileDateSQL, "last_release.released"),
+	fmt.Sprintf(accountProfileDateSQL, "issue.first_seen"), fmt.Sprintf(accountProfileDateSQL, "observed.last_seen")) + issueRecordAccessResultSQL + `,
+	(SELECT value FROM document),
+	COALESCE((SELECT slug FROM document), ''),
+	COALESCE((SELECT short_id FROM document), -1)
+`
+
+const issueRecordAccessResultSQL = `SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	NOT $5::boolean OR EXISTS (
 		SELECT 1 FROM credential c
 		JOIN organizations_ext_organizationuser member ON member.user_id = c.user_id
@@ -75,15 +85,27 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 		WHERE NOT organization.is_deleted AND (
 			($6::int <> 0 AND organization.id = $6) OR ($6 = 0 AND $7 <> '' AND organization.slug = $7)
 		)
-	),
-	(SELECT value FROM document),
-	COALESCE((SELECT slug FROM document), ''),
-	COALESCE((SELECT short_id FROM document), -1)
-`, fmt.Sprintf(accountProfileDateSQL, "first_release.created"), fmt.Sprintf(accountProfileDateSQL, "first_release.released"),
-	fmt.Sprintf(accountProfileDateSQL, "last_release.created"), fmt.Sprintf(accountProfileDateSQL, "last_release.released"),
-	fmt.Sprintf(accountProfileDateSQL, "issue.first_seen"), fmt.Sprintf(accountProfileDateSQL, "observed.last_seen"))
+	)
+`
+
+var issueCommitListSQL = issueEventAccessSQL + `,
+document AS (
+    SELECT ` + glitchTipReleaseCommitDocumentSQL + ` AS value
+    FROM visible_issue scope
+    JOIN issue_events_issue issue ON issue.id = scope.id
+    LEFT JOIN releases_release r ON r.id = issue.first_release_id AND r.organization_id = scope.organization_id
+)
+` + issueRecordAccessResultSQL + `, (SELECT value FROM document)`
 
 func (p *portal) issueRecordDetailAPI(w http.ResponseWriter, r *http.Request) {
+	p.serveIssueRecordRead(w, r, false)
+}
+
+func (p *portal) issueCommitListAPI(w http.ResponseWriter, r *http.Request) {
+	p.serveIssueRecordRead(w, r, true)
+}
+
+func (p *portal) serveIssueRecordRead(w http.ResponseWriter, r *http.Request, commits bool) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
@@ -101,9 +123,17 @@ func (p *portal) issueRecordDetailAPI(w http.ResponseWriter, r *http.Request) {
 	var raw json.RawMessage
 	var slug string
 	var shortID int64
-	err := p.db.QueryRow(r.Context(), issueRecordDetailSQL, session.accountID, session.passwordVersion[:], token,
-		glitchTipEventScopes, organization != "", orgID, orgSlug, int64(issueID), strings.TrimRight(p.publicURL.String(), "/"),
-	).Scan(&authenticated, &allowed, &organizationVisible, &raw, &slug, &shortID)
+	query := issueRecordDetailSQL
+	arguments := []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes,
+		organization != "", orgID, orgSlug, int64(issueID)}
+	destination := []any{&authenticated, &allowed, &organizationVisible, &raw}
+	if commits {
+		query = issueCommitListSQL
+	} else {
+		arguments = append(arguments, strings.TrimRight(p.publicURL.String(), "/"))
+		destination = append(destination, &slug, &shortID)
+	}
+	err := p.db.QueryRow(r.Context(), query, arguments...).Scan(destination...)
 	switch {
 	case err != nil:
 		readError(w, r, "read issue detail", err)
@@ -121,6 +151,8 @@ func (p *portal) issueRecordDetailAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
 	case len(raw) == 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+	case commits:
+		_, _ = w.Write(raw)
 	default:
 		var document map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &document); err != nil {

@@ -7,9 +7,7 @@ import (
 	"strings"
 )
 
-const glitchTipCommitAPIRead = glitchTipReleaseChildTarget + `
-, result AS (
-	SELECT COALESCE((
+const glitchTipReleaseCommitDocumentSQL = `COALESCE((
 		SELECT jsonb_agg(jsonb_build_object(
 			'id', item.value->'id',
 			'message', COALESCE(item.value->'message', '""'::jsonb),
@@ -20,7 +18,11 @@ const glitchTipCommitAPIRead = glitchTipReleaseChildTarget + `
 		FROM jsonb_array_elements(
 			CASE WHEN jsonb_typeof(r.data->'commits') = 'array' THEN r.data->'commits' ELSE '[]'::jsonb END
 		) WITH ORDINALITY AS item(value, position)
-	), '[]'::jsonb) AS document
+	), '[]'::jsonb)`
+
+const glitchTipCommitAPIRead = glitchTipReleaseChildTarget + `
+, result AS (
+	SELECT ` + glitchTipReleaseCommitDocumentSQL + ` AS document
 	FROM releases_release r JOIN visible_release v ON v.id = r.id
 )
 ` + glitchTipReleaseChildResult

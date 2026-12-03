@@ -3632,6 +3632,58 @@ def verify_issue_records_on_return(state):
     print("Returning GlitchTip read the identical changed issue documents, with the new comments and SDK captures.")
 
 
+def issue_commit_documents(state, issue):
+    headers = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    scoped = client.document(f"/api/0/organizations/{state['org']}/issues/{issue}/commits/", headers=headers)
+    other = client.document(f"/api/0/issues/{issue}/commits/", headers=headers)
+    assert scoped == other
+    return scoped
+
+
+def set_issue_commit_list(state, version, payload):
+    client = session_check.Browser(base)
+    endpoint = deployment_api(state, version) + "commits/"
+    writer = release_bearer(state["deploy_api"]["tokens"]["project:write"])
+    changed = client.document(endpoint, method="POST", payload=payload, headers=writer)
+    assert changed["commitCount"] == len(payload)
+    return client.document(endpoint, headers=writer)
+
+
+def seed_issue_commit_routes(state):
+    fixture = state["named_resolution"]
+    latest = set_issue_commit_list(state, fixture["available"], [{"id": "8" * 40, "message": "Latest release only"}])
+    assert issue_commit_documents(state, fixture["issue"]) == []
+    first = set_issue_commit_list(state, fixture["reference"], [
+        {"id": "7" * 40, "message": "First release metadata", "authorName": "Commit fixture"},
+        {"id": "6" * 40},
+    ])
+    assert issue_commit_documents(state, fixture["issue"]) == first
+    state["issue_commit_routes"] = {"first": first, "latest": latest}
+
+
+def verify_issue_commit_routes_in_candidate(state):
+    fixture = state["named_resolution"]
+    recorded = state["issue_commit_routes"]
+    assert issue_commit_documents(state, fixture["issue"]) == recorded["first"]
+    header = release_bearer(state["deploy_api"]["tokens"]["project:write"])
+    client = session_check.Browser(base)
+    latest = deployment_api(state, fixture["available"]) + "commits/"
+    assert client.document(latest, headers=header) == recorded["latest"]
+    recorded["changed"] = set_issue_commit_list(state, fixture["reference"], [
+        {"id": "9" * 40, "message": "Updated first release after another capture"},
+    ])
+    assert issue_commit_documents(state, fixture["issue"]) == recorded["changed"]
+    assert client.document(latest, headers=header) == recorded["latest"]
+    print("GoodSentry read only the first release's current ordered commits through both issue routes.")
+
+
+def verify_issue_commit_routes_on_return(state):
+    fixture = state["named_resolution"]
+    assert issue_commit_documents(state, fixture["issue"]) == state["issue_commit_routes"]["changed"]
+    print("Returning GlitchTip read the updated first-release issue commits from the same database.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9163,6 +9215,7 @@ if phase == "reference":
     seed_team_projects_browser_add(state)
     seed_team_projects_browser_remove(state)
     seed_named_release_resolution(state)
+    seed_issue_commit_routes(state)
     seed_issue_comments(state)
     seed_issue_record_detail(state)
     seed_comment_moderation(state)
@@ -9342,6 +9395,7 @@ elif phase == "candidate":
     verify_candidate_team_projects_browser_add(state)
     verify_candidate_team_projects_browser_remove(state)
     verify_candidate_named_resolution(state)
+    verify_issue_commit_routes_in_candidate(state)
     verify_candidate_issue_comments(state)
     verify_changed_issue_records_in_candidate(state)
     verify_candidate_comment_moderation(state)
@@ -9527,6 +9581,7 @@ elif phase == "return":
     verify_team_projects_browser_add_on_return(state)
     verify_team_projects_browser_remove_on_return(state)
     verify_issue_records_on_return(state)
+    verify_issue_commit_routes_on_return(state)
     verify_named_resolution_on_return(state)
     verify_issue_comments_on_return(state)
     verify_comment_moderation_on_return(state)
