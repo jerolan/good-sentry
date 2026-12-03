@@ -3916,6 +3916,47 @@ def verify_issue_person_api_on_return(state):
     print("Returning GlitchTip read both REST person-assignment results from the original issue records.")
 
 
+def read_project_issue_summaries(state, *, limit=None):
+    fixture = state["project_bulk_status"]
+    reader = release_bearer(state["token"])
+    url = fixture["root"] + "issues/"
+    if limit:
+        url += "?" + urlencode({"limit": limit})
+    return session_check.Browser(base).document(url, headers=reader)
+
+
+def seed_project_issue_summaries(state):
+    fixture = state["project_bulk_status"]
+    rows = read_project_issue_summaries(state)
+    expected = [item["issue"] for item in reversed(fixture["records"])]
+    assert [item["id"] for item in rows] == expected
+    for row in rows:
+        detail = read_issue_record(state, row["id"])
+        assert row == {name: value for name, value in detail.items() if name != "userReportCount"}
+    state["project_issue_summaries"] = {"reference": rows}
+
+
+def verify_original_project_issue_summaries_in_candidate(state):
+    assert read_project_issue_summaries(state) == state["project_issue_summaries"]["reference"]
+
+
+def verify_updated_project_issue_summaries_in_candidate(state):
+    fixture = state["project_bulk_status"]
+    first, second, other = fixture["records"]
+    rows = read_project_issue_summaries(state)
+    assert [entry["id"] for entry in rows] == [first["issue"], other["issue"], second["issue"]]
+    assert [item["status"] for item in rows] == ["unresolved", "unresolved", "resolved"]
+    assert [item["count"] for item in rows] == ["2", "1", "1"]
+    assert read_project_issue_summaries(state, limit=1) == rows[:1]
+    state["project_issue_summaries"]["changed"] = rows
+    print("GoodSentry returned complete unfiltered project issue summaries in latest occurrence order.")
+
+
+def verify_project_issue_summaries_on_return(state):
+    assert read_project_issue_summaries(state) == state["project_issue_summaries"]["changed"]
+    print("Returning GlitchTip read the identical reordered project issue summaries on the unchanged database.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9475,6 +9516,7 @@ if phase == "reference":
         state, state["issue_event_before"], state["issue_event_json_before"])
     seed_hash_removal(state)
     seed_project_bulk_status(state)
+    seed_project_issue_summaries(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
     seed_issue_named_release_status(state)
@@ -9499,7 +9541,9 @@ elif phase == "candidate":
     assert issue_grouping_hashes(state, before, state["issue_event_json_before"]) == state["issue_hash_before"]
     print("GoodSentry matched the pinned issue grouping hashes and their latest events.")
     verify_hash_removal_in_candidate(state)
+    verify_original_project_issue_summaries_in_candidate(state)
     verify_project_bulk_status_in_candidate(state)
+    verify_updated_project_issue_summaries_in_candidate(state)
     verify_project_status_selection_in_candidate(state)
     verify_single_issue_status_in_candidate(state)
     verify_issue_named_release_status_in_candidate(state)
@@ -9716,6 +9760,7 @@ elif phase == "return":
     print("Returning GlitchTip matched the GoodSentry issue hashes and their latest events.")
     verify_hash_removal_on_return(state)
     verify_project_bulk_status_on_return(state)
+    verify_project_issue_summaries_on_return(state)
     verify_project_status_selection_on_return(state)
     verify_single_issue_status_on_return(state)
     verify_issue_named_release_status_on_return(state)

@@ -15,9 +15,7 @@ const (
 	organizationIssueRecordDetailPath = "/api/0/organizations/{organization}/issues/{issue}/{$}"
 )
 
-var issueRecordDetailSQL = issueEventAccessSQL + fmt.Sprintf(`,
-document AS (
-	SELECT project.slug, issue.short_id, jsonb_build_object(
+var issueRecordDocumentFieldsSQL = fmt.Sprintf(`
 		'id', issue.id::text,
 		'title', issue.title,
 		'culprit', COALESCE(issue.culprit, ''),
@@ -29,8 +27,6 @@ document AS (
 		'project', jsonb_build_object('id', project.id::text, 'slug', project.slug,
 			'name', project.name, 'platform', project.platform),
 		'numComments', (SELECT COUNT(*) FROM issue_events_comment WHERE issue_id = issue.id),
-		'userReportCount', (SELECT COUNT(*) FROM issue_events_userreport
-			WHERE issue_id = issue.id AND project_id = scope.project_id),
 		'stats', '{"24h":[]}'::jsonb,
 		'shareId', NULL, 'logger', NULL, 'subscriptionDetails', NULL,
 		'userCount', 0, 'matchingEventId', NULL,
@@ -53,8 +49,11 @@ document AS (
 				'type', 'team', 'id', team.id::text, 'name', team.slug, 'slug', team.slug,
 				'username', NULL, 'email', NULL)
 		END
-	) AS value
-	FROM visible_issue scope
+`, fmt.Sprintf(accountProfileDateSQL, "first_release.created"), fmt.Sprintf(accountProfileDateSQL, "first_release.released"),
+	fmt.Sprintf(accountProfileDateSQL, "last_release.created"), fmt.Sprintf(accountProfileDateSQL, "last_release.released"),
+	fmt.Sprintf(accountProfileDateSQL, "issue.first_seen"), fmt.Sprintf(accountProfileDateSQL, "observed.last_seen"))
+
+const issueRecordDocumentJoinsSQL = `
 	JOIN issue_events_issue issue ON issue.id = scope.id
 	JOIN projects_project project ON project.id = scope.project_id
 	JOIN issue_events_issueindex observed ON observed.issue_id = scope.id AND observed.organization_id = scope.organization_id
@@ -68,10 +67,18 @@ document AS (
 		AND assigned_member.organization_id = scope.organization_id
 	LEFT JOIN users_user assignee ON assignee.id = assigned_member.user_id
 	LEFT JOIN teams_team team ON team.id = issue.assigned_to_team_id AND team.organization_id = scope.organization_id
+`
+
+var issueRecordDetailSQL = issueEventAccessSQL + `,
+document AS (
+	SELECT project.slug, issue.short_id, jsonb_build_object(
+		` + issueRecordDocumentFieldsSQL + `,
+		'userReportCount', (SELECT COUNT(*) FROM issue_events_userreport
+			WHERE issue_id = issue.id AND project_id = scope.project_id)
+	) AS value
+	FROM visible_issue scope` + issueRecordDocumentJoinsSQL + `
 )
-`, fmt.Sprintf(accountProfileDateSQL, "first_release.created"), fmt.Sprintf(accountProfileDateSQL, "first_release.released"),
-	fmt.Sprintf(accountProfileDateSQL, "last_release.created"), fmt.Sprintf(accountProfileDateSQL, "last_release.released"),
-	fmt.Sprintf(accountProfileDateSQL, "issue.first_seen"), fmt.Sprintf(accountProfileDateSQL, "observed.last_seen")) + issueRecordAccessResultSQL + `,
+` + issueRecordAccessResultSQL + `,
 	(SELECT value FROM document),
 	COALESCE((SELECT slug FROM document), ''),
 	COALESCE((SELECT short_id FROM document), -1)
@@ -159,11 +166,19 @@ func (p *portal) serveIssueRecordRead(w http.ResponseWriter, r *http.Request, co
 }
 
 func writeIssueRecordDocument(w http.ResponseWriter, r *http.Request, raw json.RawMessage, slug string, shortID int64) {
-	var document map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &document); err != nil {
+	document, err := decodeIssueRecordDocument(raw, slug, shortID)
+	if err != nil {
 		readError(w, r, "decode issue detail", err)
 		return
 	}
-	document["shortId"], _ = json.Marshal(displayShortID(project{Slug: slug}, shortID))
 	_ = json.NewEncoder(w).Encode(document)
+}
+
+func decodeIssueRecordDocument(raw json.RawMessage, slug string, shortID int64) (map[string]json.RawMessage, error) {
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &document); err != nil {
+		return nil, err
+	}
+	document["shortId"], _ = json.Marshal(displayShortID(project{Slug: slug}, shortID))
+	return document, nil
 }
