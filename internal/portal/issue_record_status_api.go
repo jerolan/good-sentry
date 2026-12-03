@@ -23,18 +23,55 @@ target AS (
 `
 
 var issueRecordStatusWriteSQL = issueEventAccessSQL + `,
-changed AS (
-	UPDATE issue_events_issueindex observed SET status = $10
+selected_release AS MATERIALIZED (
+	SELECT release.id
 	FROM visible_issue scope
+	JOIN releases_release release ON release.organization_id = scope.organization_id
+	WHERE scope.project_id = $9 AND $11::text <> '' AND release.version = $11
+	FOR KEY SHARE OF release
+), changed AS (
+	UPDATE issue_events_issueindex observed SET status = $10
+	FROM visible_issue scope LEFT JOIN selected_release ON true
 	WHERE scope.project_id = $9 AND observed.issue_id = scope.id AND observed.organization_id = scope.organization_id
-	RETURNING observed.issue_id
-), cleared AS (
-	UPDATE issue_events_issue issue SET resolved_in_release_id = NULL
-	FROM changed WHERE issue.id = changed.issue_id AND $10::smallint <> 1
+	RETURNING observed.issue_id, selected_release.id AS release_id
+), release_resolution AS (
+	UPDATE issue_events_issue issue SET resolved_in_release_id = changed.release_id
+	FROM changed WHERE issue.id = changed.issue_id AND ($10::smallint <> 1 OR changed.release_id IS NOT NULL)
 	RETURNING issue.id
 )
 ` + issueRecordAccessResultSQL + `, EXISTS (SELECT 1 FROM changed)
 `
+
+type issueRecordStatusInput struct {
+	status  issueStatus
+	release string
+}
+
+func readIssueRecordStatus(w http.ResponseWriter, r *http.Request) (issueRecordStatusInput, bool) {
+	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	var name string
+	if json.Unmarshal(fields["status"], &name) != nil {
+		return issueRecordStatusInput{}, false
+	}
+	status, valid := parseBulkIssueStatus(name)
+	if !valid {
+		return issueRecordStatusInput{}, false
+	}
+	input := issueRecordStatusInput{status: status}
+	if len(fields) == 1 {
+		return input, true
+	}
+	var details map[string]json.RawMessage
+	if status != issueResolved || len(fields) != 2 ||
+		json.Unmarshal(fields["statusDetails"], &details) != nil || len(details) != 1 {
+		return issueRecordStatusInput{}, false
+	}
+	if json.Unmarshal(details["inRelease"], &input.release) != nil ||
+		input.release == "" || strings.ContainsRune(input.release, 0) {
+		return issueRecordStatusInput{}, false
+	}
+	return input, true
+}
 
 func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
@@ -51,11 +88,7 @@ func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
 		issueID = 0
 	}
 
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
-	var name string
-	basic := len(fields) == 1 && json.Unmarshal(fields["status"], &name) == nil
-	status, valid := parseBulkIssueStatus(name)
-	valid = basic && valid
+	input, valid := readIssueRecordStatus(w, r)
 	arguments := []any{session.accountID, session.passwordVersion[:], token, glitchTipEventWriteScopes,
 		organization != "", orgID, orgSlug, int64(issueID)}
 	ctx := r.Context()
@@ -70,7 +103,7 @@ func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// The capture writer holds this project lock. Recheck write scope after taking it.
-		if err := tx.QueryRow(ctx, issueRecordStatusWriteSQL, append(arguments, projectID, status)...).
+		if err := tx.QueryRow(ctx, issueRecordStatusWriteSQL, append(arguments, projectID, input.status, input.release)...).
 			Scan(&authenticated, &allowed, &orgVisible, &written); err != nil || !written {
 			return err
 		}
@@ -103,7 +136,7 @@ func (p *portal) issueRecordStatusAPI(w http.ResponseWriter, r *http.Request) {
 	case !issueVisible:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide a basic issue status.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide an issue status or resolve the issue in a named release.")
 	case !written || len(raw) == 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
 	default:

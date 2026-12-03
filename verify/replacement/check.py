@@ -3738,6 +3738,72 @@ def verify_single_issue_status_on_return(state):
     print("Returning GlitchTip read the same single issue status record and both captures on the unchanged DSN.")
 
 
+def seed_issue_named_release_status(state):
+    organization = state["org"]
+    project = json.loads(request(f"/api/0/teams/{organization}/backend/projects/", 201, payload={
+        "name": "Single Issue Named Resolution", "slug": "single-issue-named-resolution", "platform": "go",
+    }))
+    path = f"/api/0/projects/{organization}/{project['slug']}/"
+    key, = json.loads(request(path + "keys/"))
+    writer = state["project_bulk_status"]["writer"]
+    reader = release_bearer(state["token"])
+    fixture = {"root": path, "key": key, "dsn": key["dsn"]["public"],
+               "initial": "single-issue-named@1", "named": "single-issue-named@2", "following": "single-issue-named@3"}
+    original = send_exception(fixture, release=fixture["initial"])
+    issue = read_project_event_by_path(path, original, reader)["groupID"]
+    scoped = f"/api/0/organizations/{organization}/issues/{issue}/"
+    bare = f"/api/0/issues/{issue}/"
+    created = json.loads(request(f"/api/0/organizations/{organization}/releases/", 201, payload={
+        "version": fixture["named"], "projects": ["control"],
+    }))
+    assert created["version"] == fixture["named"]
+    actor = session_check.Browser(base)
+    observed = actor.document(scoped, method="PUT", payload={
+        "status": "resolved", "statusDetails": {"inRelease": fixture["initial"]},
+    }, headers=writer)
+    assert observed["statusDetails"] == {"inRelease": fixture["initial"]}
+    assert read_issue_record(state, issue) == observed
+    fixture.update(issue=issue, old=original, scoped=scoped, bare=bare, original=observed)
+    state["issue_named_release_status"] = fixture
+
+
+def verify_issue_named_release_status_in_candidate(state):
+    fixture = state["issue_named_release_status"]
+    writer = state["project_bulk_status"]["writer"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    issue = fixture["issue"]
+    assert read_issue_record(state, issue) == fixture["original"]
+    for route, release in ((fixture["scoped"], fixture["named"]), (fixture["bare"], "unknown-named-release")):
+        observed = client.document(route, method="PUT", payload={
+            "status": "resolved", "statusDetails": {"inRelease": release},
+        }, headers=writer)
+        assert observed == read_issue_record(state, issue)
+        assert observed["status"] == "resolved" and observed["statusDetails"] == {"inRelease": fixture["named"]}
+    new_events = []
+    for release, status in ((fixture["named"], "resolved"), (fixture["following"], "unresolved")):
+        chosen = send_exception(fixture, release=release)
+        assert read_project_event_by_path(fixture["root"], chosen, reader)["groupID"] == issue
+        observed = read_issue_record(state, issue)
+        assert observed["status"] == status and observed["lastRelease"]["version"] == release
+        assert observed["firstRelease"]["version"] == fixture["initial"]
+        assert observed["statusDetails"] == ({"inRelease": release} if status == "resolved" else {})
+        new_events.append(chosen)
+    fixture.update(new_events=new_events, observed=observed)
+    print("GoodSentry returned the named REST resolution, kept it for a matching release, and reopened the issue for a different release.")
+
+
+def verify_issue_named_release_status_on_return(state):
+    fixture = state["issue_named_release_status"]
+    reader = release_bearer(state["token"])
+    assert read_issue_record(state, fixture["issue"]) == fixture["observed"]
+    for selected in (fixture["old"], *fixture["new_events"]):
+        assert read_project_event_by_path(fixture["root"], selected, reader)["groupID"] == fixture["issue"]
+    key, = json.loads(request(fixture["root"] + "keys/", headers=reader))
+    assert key["id"] == fixture["key"]["id"] and key["dsn"]["public"] == fixture["dsn"]
+    print("Returning GlitchTip read the same named REST issue resolution history and three captures on the unchanged DSN.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9299,6 +9365,7 @@ if phase == "reference":
     seed_project_bulk_status(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
+    seed_issue_named_release_status(state)
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -9322,6 +9389,7 @@ elif phase == "candidate":
     verify_project_bulk_status_in_candidate(state)
     verify_project_status_selection_in_candidate(state)
     verify_single_issue_status_in_candidate(state)
+    verify_issue_named_release_status_in_candidate(state)
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
     verify_candidate_legacy_grouping(state)
@@ -9534,6 +9602,7 @@ elif phase == "return":
     verify_project_bulk_status_on_return(state)
     verify_project_status_selection_on_return(state)
     verify_single_issue_status_on_return(state)
+    verify_issue_named_release_status_on_return(state)
     assert read_glitchtip_csp(state, "reference") == state["csp_before"]
     assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
     read_browser_reference(state, state["browser_before"], "reference")
