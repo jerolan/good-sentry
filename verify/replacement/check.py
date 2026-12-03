@@ -3684,6 +3684,60 @@ def verify_issue_commit_routes_on_return(state):
     print("Returning GlitchTip read the updated first-release issue commits from the same database.")
 
 
+def seed_single_issue_status(state):
+    organization = state["org"]
+    project = json.loads(request(f"/api/0/teams/{organization}/backend/projects/", 201, payload={
+        "name": "Single Issue Status", "slug": "single-issue-status", "platform": "go",
+    }))
+    root = f"/api/0/projects/{organization}/{project['slug']}/"
+    key, = json.loads(request(root + "keys/"))
+    headers = release_bearer(state["token"])
+    sample = {"root": root, "key": key, "dsn": key["dsn"]["public"]}
+    old = send_exception(sample, release="single-detail-status@1")
+    issue = read_project_event_by_path(root, old, headers)["groupID"]
+    bare = f"/api/0/issues/{issue}/"
+    scoped = f"/api/0/organizations/{organization}/issues/{issue}/"
+    client = session_check.Browser(base)
+    writer = state["project_bulk_status"]["writer"]
+    result = client.document(bare, method="PUT", payload={"status": "muted"}, headers=writer)
+    assert result == read_issue_record(state, issue) and result["status"] == "ignored"
+    sample.update(issue=issue, old=old, bare=bare, scoped=scoped, first=result)
+    state["single_issue_status"] = sample
+
+
+def verify_single_issue_status_in_candidate(state):
+    sample = state["single_issue_status"]
+    writer = state["project_bulk_status"]["writer"]
+    headers = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    assert read_issue_record(state, sample["issue"]) == sample["first"]
+    client.request(sample["scoped"], 403, method="PUT", payload={"status": "resolved"}, headers=headers)
+    for route, status, expected in ((sample["scoped"], "unresolved", "unresolved"),
+                                    (sample["bare"], "resolved", "resolved")):
+        result = client.document(route, method="PUT", payload={"status": status}, headers=writer)
+        assert result == read_issue_record(state, sample["issue"]) and result["status"] == expected
+        assert result["count"] == sample["first"]["count"] and result["firstRelease"] == sample["first"]["firstRelease"]
+    new = send_exception(sample, release="single-detail-status@2")
+    assert read_project_event_by_path(sample["root"], new, headers)["groupID"] == sample["issue"]
+    current = read_issue_record(state, sample["issue"])
+    assert current["status"] == "unresolved" and current["statusDetails"] == {}
+    assert current["firstRelease"] == sample["first"]["firstRelease"]
+    assert current["lastRelease"]["version"] == "single-detail-status@2" and int(current["count"]) == int(sample["first"]["count"]) + 1
+    sample.update(new=new, current=current)
+    print("GoodSentry returned the single issue's changed status through both REST routes and reopened it after another SDK capture.")
+
+
+def verify_single_issue_status_on_return(state):
+    sample = state["single_issue_status"]
+    assert read_issue_record(state, sample["issue"]) == sample["current"]
+    headers = release_bearer(state["token"])
+    for selected in (sample["old"], sample["new"]):
+        assert read_project_event_by_path(sample["root"], selected, headers)["groupID"] == sample["issue"]
+    key, = json.loads(request(sample["root"] + "keys/", headers=headers))
+    assert key["id"] == sample["key"]["id"] and key["dsn"]["public"] == sample["dsn"]
+    print("Returning GlitchTip read the same single issue status record and both captures on the unchanged DSN.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9244,6 +9298,7 @@ if phase == "reference":
     seed_hash_removal(state)
     seed_project_bulk_status(state)
     seed_project_status_selection(state)
+    seed_single_issue_status(state)
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -9266,6 +9321,7 @@ elif phase == "candidate":
     verify_hash_removal_in_candidate(state)
     verify_project_bulk_status_in_candidate(state)
     verify_project_status_selection_in_candidate(state)
+    verify_single_issue_status_in_candidate(state)
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
     verify_candidate_legacy_grouping(state)
@@ -9477,6 +9533,7 @@ elif phase == "return":
     verify_hash_removal_on_return(state)
     verify_project_bulk_status_on_return(state)
     verify_project_status_selection_on_return(state)
+    verify_single_issue_status_on_return(state)
     assert read_glitchtip_csp(state, "reference") == state["csp_before"]
     assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
     read_browser_reference(state, state["browser_before"], "reference")

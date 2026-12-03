@@ -154,12 +154,16 @@ func (p *portal) serveIssueRecordRead(w http.ResponseWriter, r *http.Request, co
 	case commits:
 		_, _ = w.Write(raw)
 	default:
-		var document map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &document); err != nil {
-			readError(w, r, "decode issue detail", err)
-			return
-		}
-		document["shortId"], _ = json.Marshal(displayShortID(project{Slug: slug}, shortID))
-		_ = json.NewEncoder(w).Encode(document)
+		writeIssueRecordDocument(w, r, raw, slug, shortID)
 	}
+}
+
+func writeIssueRecordDocument(w http.ResponseWriter, r *http.Request, raw json.RawMessage, slug string, shortID int64) {
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &document); err != nil {
+		readError(w, r, "decode issue detail", err)
+		return
+	}
+	document["shortId"], _ = json.Marshal(displayShortID(project{Slug: slug}, shortID))
+	_ = json.NewEncoder(w).Encode(document)
 }
