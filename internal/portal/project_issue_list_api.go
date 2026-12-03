@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -49,6 +50,14 @@ organization_visible AS (
 				AND tag_key.key = $21
 		))
 		AND ($17::uuid IS NULL OR issue.id IN (SELECT issue_id FROM matching_event_issues))
+		AND ($22::text IS NULL OR EXISTS (
+			SELECT 1
+			FROM issue_events_issuetag tag
+			JOIN issue_events_tagkey tag_key ON tag_key.id = tag.tag_key_id
+			JOIN issue_events_tagvalue tag_value ON tag_value.id = tag.tag_value_id
+			WHERE tag.issue_id = issue.id AND tag.organization_id = project.organization_id
+				AND tag_key.key = $22 AND tag_value.value = $23::text
+		))
 		AND ($16::text = '' OR observed.fts_document @@ plainto_tsquery('english', $16)
 			OR (strpos($16, '*') > 0 AND issue.title ILIKE '%' || replace($16, '*', '%') || '%'))
 		AND (COALESCE(cardinality($14::text[]), 0) = 0 OR EXISTS (
@@ -110,10 +119,12 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 }
 
 type projectIssueQuery struct {
-	status *issueStatus
-	level  *int16
-	hasTag *string
-	text   string
+	status   *issueStatus
+	level    *int16
+	hasTag   *string
+	tagKey   *string
+	tagValue string
+	text     string
 }
 
 func parseProjectIssueQuery(raw string) (projectIssueQuery, bool) {
@@ -121,14 +132,31 @@ func parseProjectIssueQuery(raw string) (projectIssueQuery, bool) {
 	if _, valid := catalogText(raw); !valid {
 		return query, false
 	}
-	terms := strings.Fields(raw)
-	for len(terms) > 0 {
-		key, value, structured := strings.Cut(terms[0], ":")
+	remaining := strings.TrimSpace(raw)
+	for remaining != "" {
+		field, next := remaining, ""
+		if boundary := strings.IndexFunc(remaining, unicode.IsSpace); boundary >= 0 {
+			field, next = remaining[:boundary], remaining[boundary:]
+		}
+		key, value, structured := strings.Cut(field, ":")
 		if !structured {
 			break
 		}
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
-			value = value[1 : len(value)-1]
+		if key == "" || strings.ContainsAny(key, "\"'\\") {
+			return projectIssueQuery{}, false
+		}
+		if value != "" && (value[0] == '"' || value[0] == '\'') {
+			rawValue := remaining[len(key)+1:]
+			closing := strings.IndexByte(rawValue[1:], rawValue[0])
+			if closing < 0 {
+				return projectIssueQuery{}, false
+			}
+			value, next = rawValue[1:closing+1], rawValue[closing+2:]
+			if next != "" && strings.IndexFunc(next, unicode.IsSpace) != 0 {
+				return projectIssueQuery{}, false
+			}
+		} else if strings.ContainsAny(value, "\"'\\") {
+			return projectIssueQuery{}, false
 		}
 		switch key {
 		case "is":
@@ -153,14 +181,17 @@ func parseProjectIssueQuery(raw string) (projectIssueQuery, bool) {
 			}
 			query.hasTag = &value
 		default:
-			return projectIssueQuery{}, false
+			if query.tagKey != nil {
+				return projectIssueQuery{}, false
+			}
+			query.tagKey, query.tagValue = &key, value
 		}
-		terms = terms[1:]
+		remaining = strings.TrimSpace(next)
 	}
-	if len(terms) == 0 {
+	if remaining == "" {
 		return query, true
 	}
-	query.text = strings.Join(terms, " ")
+	query.text = strings.Join(strings.Fields(remaining), " ")
 	if strings.ContainsAny(query.text, "\"'\\") {
 		return projectIssueQuery{}, false
 	}
@@ -233,7 +264,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	err := p.db.QueryRow(r.Context(), projectIssueListSQL(column, descending, cursor.Reverse),
 		session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug,
 		projectSlug, position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, issueQuery.status, environments, ids, issueQuery.text,
-		eventID, serverEventID, shortNumber, issueQuery.level, issueQuery.hasTag,
+		eventID, serverEventID, shortNumber, issueQuery.level, issueQuery.hasTag, issueQuery.tagKey, issueQuery.tagValue,
 	).Scan(&authenticated, &scoped, &visible, &shortHit, &hits, &items)
 	switch {
 	case err != nil:
@@ -243,7 +274,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, occurrence sort, text, status, severity or tag-presence query, or environment filter.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, occurrence sort, text, status, severity or tag query, or environment filter.")
 		return
 	case !scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)

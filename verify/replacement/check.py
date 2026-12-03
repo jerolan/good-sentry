@@ -4170,7 +4170,7 @@ def seed_project_issue_level_query(state):
     root = f"/api/0/projects/{org}/{project['slug']}/"
     key, = json.loads(request(root + "keys/"))
     fixture = {"root": root, "dsn": key["dsn"]["public"]}
-    fixture["warning"] = capture_issue_level(state, fixture, "warning", "alder", {"fixture_marker": "prior"})
+    fixture["warning"] = capture_issue_level(state, fixture, "warning", "alder", {"fixture_marker": "indexed  & blue"})
     untagged = capture_issue_level(state, fixture, "warning", "alder", {"other_marker": "without target"},
                                    environment="issue-level-secondary")
     assert untagged == fixture["warning"]
@@ -4183,7 +4183,7 @@ def verify_project_issue_level_query(state, *, candidate):
     reader = release_bearer(state["token"])
     client = session_check.Browser(base)
     if candidate:
-        fixture["fatal"] = capture_issue_level(state, fixture, "fatal", "cobalt", {"fixture_marker": "candidate"})
+        fixture["fatal"] = capture_issue_level(state, fixture, "fatal", "cobalt", {"fixture_marker": "delivered  & stored"})
     environment = "issue-level-replacement"
     cases = (
         ('is:unresolved level:"warning" alder', environment, [(fixture["warning"], "warning")]),
@@ -4231,6 +4231,35 @@ def verify_project_issue_tag_presence(state, *, candidate):
         print("GoodSentry selected old and new project issues by tag presence with whole-issue counts.")
     else:
         print("Returning GlitchTip selected the same old and new project issues by tag presence.")
+
+
+def verify_project_issue_tag_values(state, *, candidate):
+    fixture = state["project_issue_level_query"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    old, new = fixture["warning"], fixture["fatal"]
+    cases = (
+        ('fixture_marker:"indexed  & blue"', None, {old: "2"}),
+        ("has:fixture_marker fixture_marker:'indexed  & blue' is:unresolved alder", "issue-level-secondary", {old: "2"}),
+        ('fixture_marker:"delivered  & stored" level:fatal cobalt', "issue-level-replacement", {new: "1"}),
+        ('fixture_marker:"indexed & blue"', None, {}),
+        ('FIXTURE_MARKER:"indexed  & blue"', None, {}),
+    )
+    for query, environment, expected in cases:
+        parameters = {"query": query}
+        if environment:
+            parameters["environment"] = environment
+        path = fixture["root"] + "issues/?" + urlencode(parameters)
+        rows = client.document(path, headers=reader)
+        assert len(rows) == len(expected)
+        assert {row["id"]: row["count"] for row in rows} == expected
+    control = f"/api/0/projects/{state['org']}/control/issues/"
+    path = control + "?" + urlencode({"query": 'fixture_marker:"indexed  & blue"', "id": old})
+    assert client.document(path, headers=reader) == []
+    if candidate:
+        print("GoodSentry found old and new project issues by exact tag values with preserved spaces.")
+    else:
+        print("Returning GlitchTip found the same old and new project issues by exact tag values.")
 
 
 def login_comment_author():
@@ -9842,6 +9871,7 @@ elif phase == "candidate":
     verify_organization_issue_short_api(state, candidate=True)
     verify_project_issue_level_query(state, candidate=True)
     verify_project_issue_tag_presence(state, candidate=True)
+    verify_project_issue_tag_values(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10083,6 +10113,7 @@ elif phase == "return":
     verify_organization_issue_short_api(state, candidate=False)
     verify_project_issue_level_query(state, candidate=False)
     verify_project_issue_tag_presence(state, candidate=False)
+    verify_project_issue_tag_values(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
