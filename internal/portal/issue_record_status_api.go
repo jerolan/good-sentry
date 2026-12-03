@@ -54,24 +54,34 @@ named_release AS (
 ` + issueRecordAccessResultSQL + `, EXISTS (SELECT 1 FROM changed), false
 `
 
-var issueRecordTeamWriteSQL = issueEventAccessSQL + `,
+var issueRecordAssigneeWriteSQL = issueEventAccessSQL + `,
 selected_team AS (
 	SELECT team.id
 	FROM visible_issue scope
 	JOIN teams_team team ON team.organization_id = scope.organization_id
 	WHERE scope.project_id = $9 AND team.slug = $10::text
 	FOR KEY SHARE OF team
+), selected_person AS (
+	SELECT membership.id
+	FROM visible_issue scope
+	JOIN organizations_ext_organizationuser membership ON membership.organization_id = scope.organization_id
+	JOIN users_user account ON account.id = membership.user_id
+	WHERE scope.project_id = $9 AND (account.id = $11::bigint OR account.email = $12::text)
+	FOR KEY SHARE OF membership
 ), changed AS (
-	UPDATE issue_events_issue issue SET assigned_to_org_user_id = NULL,
+	UPDATE issue_events_issue issue SET assigned_to_org_user_id = (SELECT id FROM selected_person),
 		assigned_to_team_id = (SELECT id FROM selected_team)
 	FROM visible_issue scope
 	WHERE scope.project_id = $9 AND issue.id = scope.id AND NOT issue.is_deleted
 		AND ($10::text IS NULL OR EXISTS (SELECT 1 FROM selected_team))
+		AND (($11::bigint IS NULL AND $12::text IS NULL) OR EXISTS (SELECT 1 FROM selected_person))
 	RETURNING issue.id
 )
 ` + issueRecordAccessResultSQL + `, EXISTS (SELECT 1 FROM changed),
-	EXISTS (SELECT 1 FROM visible_issue) AND $10::text IS NOT NULL
-		AND NOT EXISTS (SELECT 1 FROM selected_team)
+	EXISTS (SELECT 1 FROM visible_issue) AND (
+		($10::text IS NOT NULL AND NOT EXISTS (SELECT 1 FROM selected_team))
+		OR (($11::bigint IS NOT NULL OR $12::text IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM selected_person))
+	)
 `
 
 type issueRecordStatusInput struct {
@@ -119,25 +129,44 @@ func readIssueRecordStatus(fields map[string]json.RawMessage) (issueRecordStatus
 }
 
 type issueRecordUpdateInput struct {
-	status   *issueRecordStatusInput
-	teamSlug *string
+	status      *issueRecordStatusInput
+	teamSlug    *string
+	personID    *int64
+	personEmail *string
 }
 
-func readIssueRecordUpdate(w http.ResponseWriter, r *http.Request) (issueRecordUpdateInput, bool) {
+func readIssueRecordUpdate(w http.ResponseWriter, r *http.Request) (issueRecordUpdateInput, int) {
 	fields := readGlitchTipAPIFields(w, r, 16<<10)
 	if assignee, present := fields["assignedTo"]; present {
 		var value *string
 		if len(fields) != 1 || json.Unmarshal(assignee, &value) != nil {
-			return issueRecordUpdateInput{}, false
+			return issueRecordUpdateInput{}, http.StatusUnprocessableEntity
 		}
 		if value == nil || *value == "" {
-			return issueRecordUpdateInput{}, true
+			return issueRecordUpdateInput{}, 0
 		}
-		slug, team := strings.CutPrefix(*value, "team:")
-		return issueRecordUpdateInput{teamSlug: &slug}, team && !strings.ContainsRune(slug, 0)
+		if strings.ContainsRune(*value, 0) {
+			return issueRecordUpdateInput{}, http.StatusUnprocessableEntity
+		}
+		if slug, team := strings.CutPrefix(*value, "team:"); team {
+			return issueRecordUpdateInput{teamSlug: &slug}, 0
+		}
+		if raw, person := strings.CutPrefix(*value, "user:"); person {
+			id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+			if errors.Is(err, strconv.ErrRange) {
+				id = 0
+			} else if err != nil {
+				return issueRecordUpdateInput{}, http.StatusBadRequest
+			}
+			return issueRecordUpdateInput{personID: &id}, 0
+		}
+		return issueRecordUpdateInput{personEmail: value}, 0
 	}
 	status, valid := readIssueRecordStatus(fields)
-	return issueRecordUpdateInput{status: &status}, valid
+	if !valid {
+		return issueRecordUpdateInput{}, http.StatusUnprocessableEntity
+	}
+	return issueRecordUpdateInput{status: &status}, 0
 }
 
 func (p *portal) issueRecordUpdateAPI(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +184,7 @@ func (p *portal) issueRecordUpdateAPI(w http.ResponseWriter, r *http.Request) {
 		issueID = 0
 	}
 
-	input, valid := readIssueRecordUpdate(w, r)
+	input, validationStatus := readIssueRecordUpdate(w, r)
 	arguments := []any{session.accountID, session.passwordVersion[:], token, glitchTipEventWriteScopes,
 		organization != "", orgID, orgSlug, int64(issueID)}
 	ctx := r.Context()
@@ -165,13 +194,13 @@ func (p *portal) issueRecordUpdateAPI(w http.ResponseWriter, r *http.Request) {
 	var shortID int64
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		var projectID int64
-		if err := tx.QueryRow(ctx, issueRecordStatusLockSQL, append(arguments, valid)...).
+		if err := tx.QueryRow(ctx, issueRecordStatusLockSQL, append(arguments, validationStatus == 0)...).
 			Scan(&authenticated, &allowed, &orgVisible, &issueVisible, &projectID); err != nil || projectID == 0 {
 			return err
 		}
 		// The capture writer holds this project lock. Recheck write scope after taking it.
-		query := issueRecordTeamWriteSQL
-		mutation := []any{projectID, input.teamSlug}
+		query := issueRecordAssigneeWriteSQL
+		mutation := []any{projectID, input.teamSlug, input.personID, input.personEmail}
 		if status := input.status; status != nil {
 			query = issueRecordStatusWriteSQL
 			mutation = []any{projectID, status.status, status.release, status.nextRelease}
@@ -208,10 +237,16 @@ func (p *portal) issueRecordUpdateAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !issueVisible:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
-	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide an issue status, a release resolution, or a team assignment.")
+	case validationStatus == http.StatusBadRequest:
+		writeGlitchTipAPIError(w, validationStatus, "Invalid assignedTo format")
+	case validationStatus != 0:
+		writeGlitchTipAPIError(w, validationStatus, "Provide an issue status, a release resolution, or an assignee.")
 	case targetMissing:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Team not found")
+		detail := "User is not a member of this organization"
+		if input.teamSlug != nil {
+			detail = "Team not found"
+		}
+		writeGlitchTipAPIError(w, http.StatusNotFound, detail)
 	case !written || len(raw) == 0:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
 	default:

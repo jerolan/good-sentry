@@ -3881,6 +3881,41 @@ def verify_issue_team_api_on_return(state):
     print("Returning GlitchTip read both REST team-assignment results and kept the original issues and occurrences.")
 
 
+def verify_issue_person_api_in_candidate(state):
+    actor = session_check.Browser(base)
+    writer = state["project_bulk_status"]["writer"]
+    snapshots = {}
+    for fixture in state["person_assignments"]:
+        scoped = {**state, "org": fixture["org"]}
+        issue = fixture["issue"]
+        endpoint = issue_detail_path(scoped, issue)
+        bare = f"/api/0/issues/{issue}/"
+        before = read_issue_record(scoped, issue)
+        assert before["assignedTo"]["id"] == fixture["chosen"]["id"]
+        actor.request(endpoint, 404, method="PUT", payload={"assignedTo": "user:" + fixture["foreign_id"]},
+                      headers=writer)
+        actor.request(endpoint, 400, method="PUT", payload={"assignedTo": "user:fixture-unknown"}, headers=writer)
+        assert read_issue_record(scoped, issue) == before
+        alternative = next(user for user in fixture["people"] if user["id"] != fixture["chosen"]["id"])
+        other = actor.document(bare, method="PUT", payload={"assignedTo": "user:" + alternative["id"]}, headers=writer)
+        assert other == read_issue_record(scoped, issue)
+        assert other["assignedTo"]["email"] == alternative["email"] and other["count"] == before["count"]
+        restored = actor.document(endpoint, method="PUT",
+                                  payload={"assignedTo": fixture["chosen"]["email"].upper()}, headers=writer)
+        assert restored == before == read_issue_record(scoped, issue)
+        snapshots[issue] = issue_team_assignment_facts(restored)
+    state["issue_person_api"] = snapshots
+    print("GoodSentry assigned linked people through both REST routes by account id or case-insensitive email.")
+
+
+def verify_issue_person_api_on_return(state):
+    for fixture in state["person_assignments"]:
+        scoped = {**state, "org": fixture["org"]}
+        issue = fixture["issue"]
+        assert issue_team_assignment_facts(read_issue_record(scoped, issue)) == state["issue_person_api"][issue]
+    print("Returning GlitchTip read both REST person-assignment results from the original issue records.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9605,6 +9640,7 @@ elif phase == "candidate":
     verify_candidate_next_resolution(state)
     verify_next_issue_resolution_api(state, candidate=True)
     verify_candidate_person_assignment(state)
+    verify_issue_person_api_in_candidate(state)
     session_check.Browser(base).request("/", 401, headers=release_bearer(state["token"]))
     session_check.verify_candidate(base, state)
     if candidate_relay_configured():
@@ -9795,6 +9831,7 @@ elif phase == "return":
     verify_next_issue_resolution_api_on_return(state)
     verify_next_resolution_on_return(state)
     verify_person_assignment_on_return(state)
+    verify_issue_person_api_on_return(state)
     verify_sdk_release_on_return(state)
     verify_release_repository_on_return(state)
     verify_release_metadata_on_return(state)

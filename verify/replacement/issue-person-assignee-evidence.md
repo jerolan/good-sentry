@@ -1,0 +1,7 @@
+# Assign a linked person to one active issue over REST
+
+Pinned GlitchTip v7.0.0 accepted a global user ID or the member's email with case variation. Both routes returned the full issue document and could replace a team with a person. Pending invitations and accounts outside the organization returned 404. A malformed user ID returned 400. [Pinned issue assignment contract](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/issue_events/api/issues.py#L81)
+
+GoodSentry baseline c0f207b749b6cbcf0adc9c207735a2f32dbd1168 returned 422 to both authorized person selectors. Focused image sha256:1d23afb6cb848bae6da611648303c30372db92e96dc40d30758a8fa247ab11bd verified both forms, another assignee in the same organization, invalid input, record preservation and origin protection. A matching SDK capture retained the person, and returning GlitchTip read the same assignments and events through one PostgreSQL container, public URL and original DSN.
+
+Full local image sha256:a55790b5c84df76730974b5637630e5fcaf8beca1315cdc62aa1cde34db5b633 verified both person selectors, the preserved issue records and rejection of outsiders. Native smoke and Go checks passed. The write checks current organization membership and protects the selected membership row until the foreign-key update. It preserves previously verified team, clear and status requests. This proof covers linked accounts with ordinary ASCII user IDs or account email. Combined and bulk edits remain separate.
