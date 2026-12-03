@@ -4620,6 +4620,41 @@ def verify_organization_issue_event_query(state, *, candidate):
         print("Returning GlitchTip found the same organization issues by both event UUID forms.")
 
 
+def verify_organization_issue_short_query(state, *, candidate):
+    fixture = state["organization_issue_list"]
+    org = fixture["organization"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    root = f"/api/0/organizations/{org['slug']}/issues/"
+    scoped = {**state, "org": org["slug"]}
+
+    def lookup(code, wanted, enabled, **filters):
+        params = urlencode({"query": code, "shortIdLookup": enabled, **filters})
+        with browser.open(Request(base + root + "?" + params, headers=reader), timeout=5) as reply:
+            rows = json.load(reply)
+            assert reply.headers.get("X-Sentry-Direct-Hit") == ("1" if wanted else None)
+            assert int(reply.headers["X-Hits"]) == len(wanted)
+        assert rows == wanted
+
+    first, second = fixture["projects"]
+    cases = ((first["event"], second["id"]), (second["event"], first["id"]),
+             (fixture["new_event"], first["id"]))
+    for event, other_project in cases:
+        row = read_issue_record(scoped, event["groupID"])
+        row.pop("userReportCount")
+        assert row["matchingEventId"] is None
+        code = " " + row["shortId"].lower() + " "
+        filters = {"project": other_project, "environment": "missing-overview-short-query-environment"}
+        lookup(code, [row], "1", **filters)
+        lookup(code, [], "0", **filters)
+    unrelated = read_issue_record(state, state["before_event_document"]["groupID"])
+    lookup(unrelated["shortId"], [], "1", environment="missing-overview-short-query-environment")
+    if candidate:
+        print("GoodSentry returned old and new organization issues with scoped short-ID precedence.")
+    else:
+        print("Returning GlitchTip returned the same organization short-ID hits and fallbacks.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -10242,6 +10277,7 @@ elif phase == "candidate":
     verify_organization_issue_environment(state, candidate=True)
     verify_organization_issue_search(state, candidate=True)
     verify_organization_issue_event_query(state, candidate=True)
+    verify_organization_issue_short_query(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10493,6 +10529,7 @@ elif phase == "return":
     verify_organization_issue_environment(state, candidate=False)
     verify_organization_issue_search(state, candidate=False)
     verify_organization_issue_event_query(state, candidate=False)
+    verify_organization_issue_short_query(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

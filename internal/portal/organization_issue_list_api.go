@@ -19,12 +19,14 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 	limit, cursor, valid := catalogQuery(parameters)
 	projects, validProjects := parseProjectIssueIDs(parameters["project"])
 	environments := parameters["environment"]
-	query, eventID, validQuery := parseIssueListSearch(parameters.Get("query"))
+	rawQuery := parameters.Get("query")
+	query, eventID, validQuery := parseIssueListSearch(rawQuery)
+	shortProject, shortNumber := parseIssueListShortLookup(parameters.Get("shortIdLookup"), rawQuery)
 	valid = valid && validProjects && validQuery && validIssueEnvironmentFilters(environments) && err == nil &&
 		(!parameters.Has("sort") || parameters.Get("sort") == "-last_seen")
 	for key := range parameters {
 		switch key {
-		case "limit", "cursor", "sort", "project", "environment", "query":
+		case "limit", "cursor", "sort", "project", "environment", "query", "shortIdLookup":
 		default:
 			valid = false
 		}
@@ -36,6 +38,8 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 		environments: environments,
 		query:        query,
 		eventID:      eventID,
+		shortProject: shortProject,
+		shortNumber:  shortNumber,
 		column:       "last_seen",
 		descending:   true,
 		valid:        valid,

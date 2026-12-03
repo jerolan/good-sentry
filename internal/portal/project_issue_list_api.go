@@ -24,24 +24,28 @@ organization_visible AS (
 	JOIN organizations_ext_organization organization ON organization.id = member.organization_id
 	WHERE c.allowed AND member.role IN (0, 1, 2, 3) AND NOT organization.is_deleted
 		AND (($5::int <> 0 AND organization.id = $5) OR ($5 = 0 AND $6 <> '' AND organization.slug = $6))
-), visible_project AS (
-	SELECT project.id, project.organization_id
+), scoped_projects AS (
+	SELECT project.id, project.organization_id, project.slug
 	FROM organization_visible organization
 	JOIN projects_project project ON project.organization_id = organization.id
 	WHERE NOT project.is_deleted AND ($7::text IS NULL OR project.slug = $7)
-		AND ($26::bigint[] IS NULL OR project.id = ANY($26::bigint[]))
+), short_issue AS (
+	SELECT issue.id, project.id AS project_id
+	FROM scoped_projects project
+	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
+	WHERE project.slug = $27 AND issue.short_id = $19::integer
+	ORDER BY issue.id
+	LIMIT 1
+), visible_project AS (
+	SELECT project.id, project.organization_id
+	FROM scoped_projects project
+	WHERE $26::bigint[] IS NULL OR project.id = ANY($26::bigint[])
+		OR project.id = (SELECT project_id FROM short_issue)
 ), matching_event_issues AS NOT MATERIALIZED (
 	SELECT event.issue_id
 	FROM organization_visible organization
 	JOIN issue_events_issueevent event ON event.organization_id = organization.id
 	WHERE ($18::boolean AND event.id = $17::uuid) OR (NOT $18 AND event.event_id = $17)
-), short_issue AS (
-	SELECT issue.id
-	FROM visible_project project
-	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
-	WHERE issue.short_id = $19::integer
-	ORDER BY issue.id
-	LIMIT 1
 ), visible_issues AS NOT MATERIALIZED (
 	SELECT issue.id, project.id AS project_id, project.organization_id, observed.last_seen, issue.first_seen, observed.count AS occurrence_count,
 		(LOG(10, GREATEST(observed.count, 1)) + EXTRACT(EPOCH FROM observed.last_seen) / 300000.0)
@@ -263,6 +267,13 @@ func parseProjectIssueDateBound(parameters url.Values, name string, now time.Tim
 	return &bound, true
 }
 
+func parseIssueListShortLookup(option, query string) (string, *int32) {
+	if option != "1" {
+		return "", nil
+	}
+	return parseGlitchTipIssueShortID(query)
+}
+
 func validIssueEnvironmentFilters(environments []string) bool {
 	for _, environment := range environments {
 		if _, valid := catalogText(environment); !valid {
@@ -288,12 +299,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	valid := validIDs && validStart && validEnd && parameterErr == nil
 	query := parameters.Get("query")
 	projectSlug := r.PathValue("project")
-	var shortNumber *int32
-	if parameters.Get("shortIdLookup") == "1" {
-		if shortProject, number := parseGlitchTipIssueShortID(query); shortProject == projectSlug {
-			shortNumber = number
-		}
-	}
+	shortProject, shortNumber := parseIssueListShortLookup(parameters.Get("shortIdLookup"), query)
 	issueQuery, eventID, validQuery := parseIssueListSearch(query)
 	valid = valid && validQuery
 	environments := parameters["environment"]
@@ -313,7 +319,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	input := issueListRequest{
 		credentials: []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug},
 		project:     &projectSlug, query: issueQuery, environments: environments, ids: ids,
-		eventID: eventID, shortNumber: shortNumber, start: start, end: end,
+		eventID: eventID, shortProject: shortProject, shortNumber: shortNumber, start: start, end: end,
 		valid: valid,
 	}
 	if order == "priority" || order == "-priority" {
@@ -345,6 +351,7 @@ type issueListRequest struct {
 	environments []string
 	ids          []int64
 	eventID      pgtype.UUID
+	shortProject string
 	shortNumber  *int32
 	start        *time.Time
 	end          *time.Time
@@ -383,7 +390,7 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 	serverEventID := input.eventID.Bytes[6]>>4 == 7 && input.eventID.Bytes[8]&0xc0 == 0x80
 	arguments = append(arguments, input.query.status, input.environments, input.ids, input.query.text,
 		input.eventID, serverEventID, input.shortNumber, input.query.level, input.query.hasTag,
-		input.query.tagKey, input.query.tagValue, input.start, input.end, input.projectIDs)
+		input.query.tagKey, input.query.tagValue, input.start, input.end, input.projectIDs, input.shortProject)
 	var authenticated, scoped, visible, shortHit bool
 	var hits int
 	var items []catalogItem[T]
