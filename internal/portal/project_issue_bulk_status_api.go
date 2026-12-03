@@ -75,13 +75,9 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 				errorText: "Only issue IDs and a status filter are supported here."}
 		}
 	}
-	var ids []int64
-	for _, value := range values {
-		id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-		if err != nil {
-			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue ID."}
-		}
-		ids = append(ids, id)
+	ids, validIDs := parseProjectIssueIDs(values)
+	if !validIDs {
+		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue ID."}
 	}
 	fields := readGlitchTipAPIFields(w, r, 16<<10)
 	if len(ids) == 0 {
@@ -111,6 +107,18 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 		prior = &unresolved
 	}
 	return projectIssueBulkStatusInput{ids: ids, status: status, prior: prior}
+}
+
+func parseProjectIssueIDs(values []string) ([]int64, bool) {
+	var ids []int64
+	for _, value := range values {
+		id, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err != nil {
+			return nil, false
+		}
+		ids = append(ids, id)
+	}
+	return ids, true
 }
 
 func parseBulkIssueStatus(name string) (issueStatus, bool) {

@@ -4017,6 +4017,27 @@ def verify_project_issue_time_orders(state, *, candidate):
         print("Returning GlitchTip returned identical first- and latest-occurrence orders on the shared database.")
 
 
+def verify_project_issue_id_filter(state, *, candidate):
+    fixture = state["project_bulk_status"]
+    left, right, other = fixture["records"]
+    foreign = state["project_status_selection"]["records"][0]["issue"]
+    expected = state["project_issue_summaries"]["changed"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    route = fixture["root"] + "issues/?"
+    ids = urlencode([("id", item) for item in (right["issue"], foreign, left["issue"], left["issue"])])
+    selected = [item for item in expected if item["id"] in {left["issue"], right["issue"]}]
+    assert client.document(route + ids, headers=reader) == selected
+    assert client.document(route + ids + "&limit=1", headers=reader) == selected[:1]
+    assert client.document(route + ids + "&" + urlencode({"query": "is:resolved"}), headers=reader) == selected[1:]
+    assert client.document(route + urlencode({"id": foreign}), headers=reader) == []
+    client.request(route + urlencode([("id", other["issue"]), ("id", "")]), 422, headers=reader)
+    if candidate:
+        print("GoodSentry listed only the selected scoped issue IDs and retained the active status predicate.")
+    else:
+        print("Returning GlitchTip read the same selected project issue IDs and status subset.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9604,6 +9625,7 @@ elif phase == "candidate":
     verify_original_project_issue_summaries_in_candidate(state)
     verify_project_bulk_status_in_candidate(state)
     verify_updated_project_issue_summaries_in_candidate(state)
+    verify_project_issue_id_filter(state, candidate=True)
     verify_project_issue_time_orders(state, candidate=True)
     verify_project_issue_status_queries(state, candidate=True)
     verify_project_status_selection_in_candidate(state)
@@ -9824,6 +9846,7 @@ elif phase == "return":
     verify_hash_removal_on_return(state)
     verify_project_bulk_status_on_return(state)
     verify_project_issue_summaries_on_return(state)
+    verify_project_issue_id_filter(state, candidate=False)
     verify_project_issue_time_orders(state, candidate=False)
     verify_project_issue_status_queries(state, candidate=False)
     verify_project_status_selection_on_return(state)
