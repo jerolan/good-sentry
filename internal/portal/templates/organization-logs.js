@@ -7,12 +7,16 @@
   const failure = region.querySelector("#logs-failure");
   const more = region.querySelector("#logs-more");
   const retry = region.querySelector("#logs-retry");
+  const serviceField = region.querySelector("#logs-service");
+  const serviceFailure = region.querySelector("#logs-service-failure");
   const first = new URL(region.dataset.endpoint, window.location.origin);
   const filters = new URLSearchParams(window.location.search);
   const query = filters.get("query");
   const levels = filters.getAll("level").filter(Boolean);
+  const service = serviceField.value;
   if (query) first.searchParams.set("query", query);
   for (const level of levels) first.searchParams.append("level", level);
+  if (service) first.searchParams.set("service", service);
   first.searchParams.set("limit", "200");
 
   let next = first;
@@ -46,6 +50,32 @@
     displayed += records.length;
   }
 
+  async function loadServices() {
+    const url = new URL("resources/", first);
+    url.searchParams.set("resource_type", "service");
+    try {
+      const response = await fetch(url, {headers: {Accept: "application/json"}});
+      if (!response.ok) throw new Error("Service catalog request failed");
+      const resources = await response.json();
+      const selected = serviceField.value;
+      const names = new Set(resources.filter(resource =>
+        resource.type === "service" && typeof resource.name === "string" && resource.name
+      ).map(resource => resource.name));
+      if (selected) names.add(selected);
+      serviceField.options.length = 1;
+      for (const name of names) {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        serviceField.append(option);
+      }
+      serviceField.value = selected;
+      serviceField.disabled = names.size === 0;
+    } catch {
+      serviceFailure.hidden = false;
+    }
+  }
+
   async function load() {
     if (loading || !next) return;
     loading = true;
@@ -64,7 +94,7 @@
       more.hidden = next === null;
       status.textContent = displayed > 0
         ? `${displayed} ${displayed === 1 ? "log" : "logs"} shown`
-        : (query || levels.length ? "No matching logs" : "No logs yet");
+        : (query || levels.length || service ? "No matching logs" : "No logs yet");
     } catch {
       if (!displayed) status.textContent = "";
       failure.hidden = retry.hidden = false;
@@ -79,4 +109,5 @@
   more.addEventListener("click", load);
   retry.addEventListener("click", load);
   load();
+  loadServices();
 })();

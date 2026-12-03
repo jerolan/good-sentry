@@ -2704,9 +2704,17 @@
                 <label><input type="checkbox" name="level" value="{{.Name}}"{{if .Selected}} checked{{end}}> {{.Label}}</label>
               {{end}}
             </fieldset>
+            <div class="logs-service">
+              <label for="logs-service">Service</label>
+              <select id="logs-service" name="service"{{if not .Service}} disabled{{end}}>
+                <option value="">All services</option>
+                {{if .Service}}<option value="{{.Service}}" selected>{{.Service}}</option>{{end}}
+              </select>
+            </div>
             <button type="submit">Apply filters</button>
             {{if .HasFilters}}<a href="/{{.OrganizationSlug}}/logs">Clear filters</a>{{end}}
           </form>
+          <p id="logs-service-failure" class="logs-status" role="alert" hidden>Could not load services.</p>
           <p id="logs-status" class="logs-status" role="status">Loading logs</p>
           <p id="logs-failure" class="logs-status" role="alert" hidden>Could not load logs.</p>
           <div id="logs-table" class="table-wrap" hidden>

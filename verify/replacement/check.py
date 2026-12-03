@@ -10887,6 +10887,10 @@ def verify_browser_logs_shell(state):
     assert 'name="level" value="info" checked' in selected
     assert 'name="level" value="error" checked' not in selected
     print("GoodSentry rendered the selected browser log severity controls.")
+    _, selected_service = owner.request(request_path + "?service=warehouse-west")
+    assert 'name="service"' in selected_service
+    assert 'value="warehouse-west" selected' in selected_service
+    print("GoodSentry rendered the browser service selector and preserved its selected value.")
     restricted = state["mixed_sdk_envelope"]["organization"]["slug"]
     owner.request(f"/{restricted}/logs", 404)
     print("GoodSentry served the scoped organization logs page and its integrity-checked script.")

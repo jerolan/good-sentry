@@ -899,3 +899,11 @@ dd {
   width:auto;
   margin-right:3px;
 }
+
+.logs-service {
+  display:grid;
+  gap:4px;
+}
+.logs-service select {
+  max-width:100%;
+}

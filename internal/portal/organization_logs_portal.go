@@ -29,6 +29,7 @@ type organizationLogsPage struct {
 	OrganizationName string
 	OrganizationSlug string
 	Query            string
+	Service          string
 	Levels           []organizationLogLevelFilter
 	HasFilters       bool
 	Integrity        string
@@ -51,11 +52,13 @@ func (p *portal) showOrganizationLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	query := r.URL.Query()
 	levelSelection := structuredLogLevelSelection(query["level"])
+	service := organizationLogScalarSelector(query["service"])
 	page := organizationLogsPage{
 		OrganizationName: organizations[index].Name,
 		OrganizationSlug: orgSlug,
 		Query:            query.Get("query"),
-		HasFilters:       query.Get("query") != "" || len(levelSelection) != 0,
+		Service:          service,
+		HasFilters:       query.Get("query") != "" || len(levelSelection) != 0 || service != "",
 		Integrity:        setPortalScriptPolicy(w, organizationLogsScript),
 	}
 	for index, level := range structuredLogLevels {
