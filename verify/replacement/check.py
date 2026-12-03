@@ -4000,6 +4000,23 @@ def verify_project_issue_environment_rest(state, *, candidate):
         print("Returning GlitchTip read the same project REST environment and status combinations on the shared database.")
 
 
+def verify_project_issue_time_orders(state, *, candidate):
+    fixture = state["project_bulk_status"]
+    expected = state["project_issue_summaries"]["changed"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    for order in ("first_seen", "-first_seen", "last_seen", "-last_seen"):
+        field = "firstSeen" if order.endswith("first_seen") else "lastSeen"
+        rows = sorted(expected, key=lambda item: datetime.fromisoformat(item[field]), reverse=order.startswith("-"))
+        endpoint = fixture["root"] + "issues/?" + urlencode({"sort": order})
+        assert client.document(endpoint, headers=reader) == rows
+        assert client.document(endpoint + "&limit=1", headers=reader) == rows[:1]
+    if candidate:
+        print("GoodSentry returned all four explicit project issue occurrence orders and their expected leading rows.")
+    else:
+        print("Returning GlitchTip returned identical first- and latest-occurrence orders on the shared database.")
+
+
 def login_comment_author():
     author = session_check.Browser(base)
     author.request(session_check.SESSION_API, 401)
@@ -9587,6 +9604,7 @@ elif phase == "candidate":
     verify_original_project_issue_summaries_in_candidate(state)
     verify_project_bulk_status_in_candidate(state)
     verify_updated_project_issue_summaries_in_candidate(state)
+    verify_project_issue_time_orders(state, candidate=True)
     verify_project_issue_status_queries(state, candidate=True)
     verify_project_status_selection_in_candidate(state)
     verify_single_issue_status_in_candidate(state)
@@ -9806,6 +9824,7 @@ elif phase == "return":
     verify_hash_removal_on_return(state)
     verify_project_bulk_status_on_return(state)
     verify_project_issue_summaries_on_return(state)
+    verify_project_issue_time_orders(state, candidate=False)
     verify_project_issue_status_queries(state, candidate=False)
     verify_project_status_selection_on_return(state)
     verify_single_issue_status_on_return(state)

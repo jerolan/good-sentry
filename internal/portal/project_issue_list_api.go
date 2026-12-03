@@ -16,7 +16,7 @@ organization_visible AS (
 	WHERE c.allowed AND member.role IN (0, 1, 2, 3) AND NOT organization.is_deleted
 		AND (($5::int <> 0 AND organization.id = $5) OR ($5 = 0 AND $6 <> '' AND organization.slug = $6))
 ), visible_issues AS NOT MATERIALIZED (
-	SELECT issue.id, project.id AS project_id, project.organization_id, observed.last_seen
+	SELECT issue.id, project.id AS project_id, project.organization_id, observed.last_seen, issue.first_seen
 	FROM visible_project project
 	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
 	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
@@ -32,20 +32,36 @@ organization_visible AS (
 )
 `
 
-func projectIssueListSQL(reverse bool) string {
-	order, seek := "DESC", "<"
-	if reverse {
-		order, seek = "ASC", ">"
+func projectIssueTimeOrder(code string) (column string, descending bool, valid bool) {
+	switch code {
+	case "-last_seen":
+		return "last_seen", true, true
+	case "last_seen":
+		return "last_seen", false, true
+	case "-first_seen":
+		return "first_seen", true, true
+	case "first_seen":
+		return "first_seen", false, true
+	default:
+		return "last_seen", true, false
+	}
+}
+
+func projectIssueListSQL(column string, descending, reverse bool) string {
+	order, seek := "ASC", ">"
+	if descending != reverse {
+		order, seek = "DESC", "<"
 	}
 	return projectIssueListAccessSQL + fmt.Sprintf(`,
 page AS (
-	SELECT * FROM visible_issues
-	WHERE $8::timestamptz IS NULL OR last_seen %[2]s $8
-		OR ($10::bigint > 0 AND last_seen = $8 AND id %[2]s $10)
-	ORDER BY last_seen %[1]s, id %[1]s
+	SELECT id, project_id, organization_id, %[4]s AS position
+	FROM visible_issues
+	WHERE $8::timestamptz IS NULL OR %[4]s %[2]s $8
+		OR ($10::bigint > 0 AND %[4]s = $8 AND id %[2]s $10)
+	ORDER BY position %[1]s, id %[1]s
 	OFFSET $11 LIMIT $12
 ), documents AS (
-	SELECT scope.id, scope.last_seen, jsonb_build_object(
+	SELECT scope.id, scope.position, jsonb_build_object(
 		'slug', project.slug,
 		'shortId', COALESCE(issue.short_id, -1),
 		'issue', jsonb_build_object(`+issueRecordDocumentFieldsSQL+`)
@@ -55,11 +71,11 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 	EXISTS (SELECT 1 FROM organization_visible),
 	(SELECT count(*) FROM (SELECT id FROM visible_issues LIMIT %[3]d) counted),
 	COALESCE(
-		(SELECT jsonb_agg(jsonb_build_object('id', id, 'position', last_seen, 'document', document)
-			ORDER BY last_seen %[1]s, id %[1]s) FROM documents),
+		(SELECT jsonb_agg(jsonb_build_object('id', id, 'position', position, 'document', document)
+			ORDER BY position %[1]s, id %[1]s) FROM documents),
 		'[]'::jsonb
 	)
-`, order, seek, catalogMaxHits)
+`, order, seek, catalogMaxHits, column)
 }
 
 func projectIssueStatusQuery(raw string) (*issueStatus, bool) {
@@ -100,9 +116,12 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 			valid = false
 		}
 	}
-	if parameters.Has("sort") && parameters.Get("sort") != "-last_seen" {
-		valid = false
+	order := "-last_seen"
+	if parameters.Has("sort") {
+		order = parameters.Get("sort")
 	}
+	column, descending, validOrder := projectIssueTimeOrder(order)
+	valid = valid && validOrder
 	position, offset := cursor.Position, cursor.Offset
 	if cursor.Keyset.Position != nil {
 		position, offset = cursor.Keyset.Position, 0
@@ -111,7 +130,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	var authenticated, scoped, visible bool
 	var hits int
 	var items []datedCatalogItem
-	err := p.db.QueryRow(r.Context(), projectIssueListSQL(cursor.Reverse),
+	err := p.db.QueryRow(r.Context(), projectIssueListSQL(column, descending, cursor.Reverse),
 		session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug,
 		r.PathValue("project"), position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, status, environments,
 	).Scan(&authenticated, &scoped, &visible, &hits, &items)
@@ -123,7 +142,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide a valid cursor, limit, single status query, or environment filter.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide a valid cursor, limit, occurrence sort, single status query, or environment filter.")
 		return
 	case !scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
