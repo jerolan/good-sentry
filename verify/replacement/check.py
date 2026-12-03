@@ -4689,6 +4689,7 @@ def seed_hot_log_detail(state):
     project = state["projects"][project_slug]
     trace = uuid4()
     body = "Existing structured log detail fixture"
+    earlier = body + " companion"
     payload = json.dumps({"items": [{
         "timestamp": int(time.time()) - 2 + 0.120,
         "level": "warn",
@@ -4702,7 +4703,7 @@ def seed_hot_log_detail(state):
             "sentry.severity_number": {"value": 13, "type": "integer"},
             "fixture.accepted": {"value": True, "type": "boolean"},
         },
-    }]}).encode()
+    }, {"timestamp": int(time.time()) - 3, "level": "info", "body": earlier}]}).encode()
     headers = {"Content-Type": "application/x-sentry-envelope",
                "X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={dsn.username}, sentry_client=goodsentry-log-fixture/1"}
     envelope = json.dumps({"dsn": state["dsn"]}).encode()
@@ -4715,13 +4716,14 @@ def seed_hot_log_detail(state):
     client = session_check.Browser(base)
     path = root + "?" + urlencode({"project": project, "query": body})
     for attempt in range(45):
-        rows = [row for row in client.document(path, headers=reader) if row["body"] == body]
-        if rows:
+        rows = [row for row in client.document(path, headers=reader) if row["body"] in (body, earlier)]
+        if len(rows) == 2:
             break
         if attempt == 44:
             raise AssertionError("The accepted structured log did not become visible")
         time.sleep(1)
-    document, = rows
+    document, companion = rows
+    assert document["body"] == body and companion["body"] == earlier
     assert document["projectId"] == int(project) and document["level"] == "warn"
     assert document["traceID"] == str(trace) and document["spanID"] == "8a01020304b0c0d0"
     assert document["severityNumber"] == 13 and document["data"]["fixture.accepted"] is True
@@ -4729,7 +4731,7 @@ def seed_hot_log_detail(state):
     assert document["host"] == "local"
     detail = root + document["id"] + "/"
     assert client.document(detail, headers=reader) == document
-    state["hot_log_detail"] = {"path": detail, "document": document}
+    state["hot_log_detail"] = {"path": detail, "document": document, "list": rows}
     print("Pinned GlitchTip exposed an authorized structured log detail after envelope capture.")
 
 
@@ -4746,6 +4748,26 @@ def verify_hot_log_detail(state, *, candidate):
         print("GoodSentry read the original structured log detail through the shared PostgreSQL schema.")
     else:
         print("Returning GlitchTip read the same original structured log detail.")
+
+
+def verify_hot_log_list(state, *, candidate):
+    stored = state["hot_log_detail"]
+    first, second = stored["list"]
+    root = f"/api/0/organizations/{state['org']}/logs/?"
+    selected = [state["projects"][project_slug], state["projects"]["control"]]
+    params = urlencode({"project": [*selected, selected[0]], "limit": 1}, doseq=True)
+    browser = build_opener(ProxyHandler({}))
+    reader = release_bearer(state["token"])
+    rows, links, hits = read_catalog_page_with(browser, root + params, reader)
+    assert rows == [first] and hits == 2 and links["previous"] is None
+    rows, links, hits = read_catalog_page_with(browser, links["next"], reader)
+    assert rows == [second] and hits == 1 and links == {"previous": None, "next": None}
+    empty, _, hits = read_catalog_page_with(browser, root + urlencode({"project": selected[1]}), reader)
+    assert empty == [] and hits == 0
+    if candidate:
+        print("GoodSentry listed the original structured logs and paged within the selected projects.")
+    else:
+        print("Returning GlitchTip listed the same structured logs and forward pages.")
 
 
 def verify_organization_issue_ids(state, *, candidate):
@@ -10469,6 +10491,7 @@ elif phase == "candidate":
     verify_organization_issue_sort(state, candidate=True)
     verify_organization_issue_ids(state, candidate=True)
     verify_hot_log_detail(state, candidate=True)
+    verify_hot_log_list(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10725,6 +10748,7 @@ elif phase == "return":
     verify_organization_issue_sort(state, candidate=False)
     verify_organization_issue_ids(state, candidate=False)
     verify_hot_log_detail(state, candidate=False)
+    verify_hot_log_list(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
