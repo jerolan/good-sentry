@@ -160,6 +160,80 @@ def project_event_detail_document(state, event_id):
     return event
 
 
+def read_project_event_by_path(root, event_id, reader):
+    for attempt in range(40):
+        status, raw = session_check.Browser(base).request(root + "events/" + event_id + "/", (200, 404), headers=reader)
+        if status == 200:
+            outcome = json.loads(raw)
+            assert outcome["eventID"] == event_id
+            return outcome
+        if attempt == 39:
+            raise AssertionError("The grouping fixture could not read its SDK occurrence")
+        time.sleep(1)
+
+
+def seed_hash_removal(state):
+    organization = state["org"]
+    project = json.loads(request(f"/api/0/teams/{organization}/backend/projects/", 201, payload={
+        "name": "Grouping Identity Removal", "slug": "grouping-identity-removal", "platform": "python",
+    }))
+    root = f"/api/0/projects/{organization}/{project['slug']}/"
+    key, = json.loads(request(root + "keys/"))
+    actor = json.loads(request("/api/0/api-tokens/", 201, payload={
+        "label": "Grouping removal writer", "scopes": ["event:admin"],
+    }))
+    dsn = key["dsn"]["public"]
+    parameters = {"fingerprint": '["permanent-hash-removal-fixture"]'}
+    old_id = send_legacy_exception({"dsn": dsn}, **parameters)
+    reader = {"Authorization": "Bearer " + state["token"]}
+    old = read_project_event_by_path(root, old_id, reader)
+    raw = issue_event_export(state, old)
+    remove, = raw["hashes"]
+    path = f"/api/0/organizations/{organization}/issues/{old['groupID']}/hashes/"
+    rows = json.loads(request(path, headers=reader))
+    assert {row["id"] for row in rows} == {remove}
+    state["hash_remove"] = {"root": root, "key": key, "old": old, "raw": raw,
+                            "hash": remove, "path": path, "parameters": parameters,
+                            "admin": {"Authorization": "Bearer " + actor["token"]}}
+
+
+def verify_hash_removal_in_candidate(state):
+    fixture = state["hash_remove"]
+    reader = {"Authorization": "Bearer " + state["token"]}
+    client = session_check.Browser(base)
+    route = fixture["path"] + "?id=" + fixture["hash"]
+    client.request(route, 403, method="DELETE", headers=reader)
+    assert [row["id"] for row in client.document(fixture["path"], headers=reader)] == [fixture["hash"]]
+    for _ in range(2):
+        _, body = client.request(route, 202, method="DELETE", headers=fixture["admin"])
+        assert body == ""
+    assert client.document(fixture["path"], headers=reader) == []
+    assert issue_event_export(state, fixture["old"]) == fixture["raw"]
+    next_id = send_legacy_exception({"dsn": fixture["key"]["dsn"]["public"]}, **fixture["parameters"])
+    event = read_project_event_by_path(fixture["root"], next_id, reader)
+    assert event["groupID"] != fixture["old"]["groupID"]
+    fixture["new"] = event
+    new_path = f"/api/0/organizations/{state['org']}/issues/{event['groupID']}/hashes/"
+    row, = client.document(new_path, headers=reader)
+    assert row["id"] == fixture["hash"] and row["latestEvent"]["eventID"] == next_id
+    fixture["new_path"] = new_path
+    print("GoodSentry removed only the grouping hash and put the next matching capture in a different issue.")
+
+
+def verify_hash_removal_on_return(state):
+    fixture = state["hash_remove"]
+    reader = {"Authorization": "Bearer " + state["token"]}
+    client = session_check.Browser(base)
+    assert client.document(fixture["path"], headers=reader) == []
+    assert issue_event_export(state, fixture["old"]) == fixture["raw"]
+    event = fixture["new"]
+    row, = client.document(fixture["new_path"], headers=reader)
+    assert row["id"] == fixture["hash"] and row["latestEvent"]["eventID"] == event["eventID"]
+    key, = client.document(fixture["root"] + "keys/", headers=reader)
+    assert key["id"] == fixture["key"]["id"] and key["dsn"]["public"] == fixture["key"]["dsn"]["public"]
+    print("Returning GlitchTip read the retained event, removed mapping and new issue on the original DSN.")
+
+
 def issue_grouping_hashes(state, event, exported):
     headers = {"Authorization": "Bearer " + state["token"]}
     route = f"/api/0/organizations/{state['org']}/issues/{event['groupID']}/hashes/"
@@ -8926,6 +9000,7 @@ if phase == "reference":
     state["issue_event_json_before"] = issue_event_export(state, state["issue_event_before"])
     state["issue_hash_before"] = issue_grouping_hashes(
         state, state["issue_event_before"], state["issue_event_json_before"])
+    seed_hash_removal(state)
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -8945,6 +9020,7 @@ elif phase == "candidate":
     print("GoodSentry matched the pinned raw issue event JSON by both identifiers.")
     assert issue_grouping_hashes(state, before, state["issue_event_json_before"]) == state["issue_hash_before"]
     print("GoodSentry matched the pinned issue grouping hashes and their latest events.")
+    verify_hash_removal_in_candidate(state)
     verify_candidate_environments(state)
     verify_candidate_grouping(state)
     verify_candidate_legacy_grouping(state)
@@ -9150,6 +9226,7 @@ elif phase == "return":
     assert issue_grouping_hashes(
         state, state["issue_event_after"], state["issue_event_json_after"]) == state["issue_hash_after"]
     print("Returning GlitchTip matched the GoodSentry issue hashes and their latest events.")
+    verify_hash_removal_on_return(state)
     assert read_glitchtip_csp(state, "reference") == state["csp_before"]
     assert read_glitchtip_csp(state, "candidate") == state["csp_after"]
     read_browser_reference(state, state["browser_before"], "reference")

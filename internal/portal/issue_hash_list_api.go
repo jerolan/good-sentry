@@ -11,7 +11,7 @@ import (
 const issueHashListPath = "/api/0/organizations/{organization}/issues/{issue}/hashes/{$}"
 const issueHashReadScope = 1 << 7
 
-const issueHashListScopeSQL = organizationAPICredentialSQL + `,
+const issueHashOrganizationScopeSQL = organizationAPICredentialSQL + `,
 visible_organization AS NOT MATERIALIZED (
 	SELECT organization.id
 	FROM credential c
@@ -20,7 +20,9 @@ visible_organization AS NOT MATERIALIZED (
 	WHERE c.allowed AND member.role IN (0, 1, 2, 3) AND NOT organization.is_deleted
 		AND (($5::int <> 0 AND organization.id = $5)
 			OR ($5 = 0 AND $6 <> '' AND organization.slug = $6))
-),
+)`
+
+const issueHashListScopeSQL = issueHashOrganizationScopeSQL + `,
 visible_hashes AS NOT MATERIALIZED (
 	SELECT hash_record.value, hash_record.project_id, organization.id AS organization_id
 	FROM visible_organization organization
