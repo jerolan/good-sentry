@@ -51,7 +51,7 @@ func (p *portal) eventListAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	limit, cursor, valid := readCatalogQuery(r.URL.Query(), parseProjectEventCursor, parseProjectEventCursor)
+	limit, cursor, valid := readCatalogQuery(r.URL.Query(), parseUUIDCatalogPosition, parseUUIDCatalogPosition)
 	cursor.Keyset = catalogKeyset[string]{}
 	var position pgtype.UUID
 	if cursor.Position != nil {
@@ -94,17 +94,7 @@ func (p *portal) eventListAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page := items[:min(len(items), limit)]
-	previous, next := catalogLinks(page, items[len(page):], cursor)
-	// A server event UUID uniquely identifies a page position in the scoped list.
-	for _, link := range []*catalogCursor[string]{previous, next} {
-		if link != nil {
-			link.Keyset = catalogKeyset[string]{}
-		}
-	}
-	if cursor.Reverse {
-		slices.Reverse(page)
-	}
+	page, previous, next := uuidCatalogPage(items, limit, cursor)
 	documents := make([]map[string]any, 0, len(page))
 	for _, item := range page {
 		var row projectEventRow
@@ -147,7 +137,24 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `, position, position+1, position+2, seek, order, catalogMaxHits)
 }
 
-func parseProjectEventCursor(value string) (string, bool) {
+func uuidCatalogPage(items []catalogItem[string], limit int, cursor catalogCursor[string]) (
+	[]catalogItem[string], *catalogCursor[string], *catalogCursor[string],
+) {
+	page := items[:min(len(items), limit)]
+	previous, next := catalogLinks(page, items[len(page):], cursor)
+	// A server event UUID uniquely identifies a page position in the scoped list.
+	for _, link := range []*catalogCursor[string]{previous, next} {
+		if link != nil {
+			link.Keyset = catalogKeyset[string]{}
+		}
+	}
+	if cursor.Reverse {
+		slices.Reverse(page)
+	}
+	return page, previous, next
+}
+
+func parseUUIDCatalogPosition(value string) (string, bool) {
 	var position pgtype.UUID
 	if position.Scan(value) != nil || !position.Valid {
 		return "", false
