@@ -5059,8 +5059,14 @@ def verify_hot_log_list(state, *, candidate):
             rows, links, hits = read_catalog_page_with(browser, root + query, reader)
             assert rows == wanted[:1] and hits == len(wanted) and links["previous"] is None
             if len(wanted) > 1:
-                rows, _, hits = read_catalog_page_with(browser, links["next"], reader)
-                assert rows == wanted[1:2] and hits == 1
+                following = wanted[1:2]
+                next_path = links["next"]
+                if query_value == [value, ""]:
+                    link_values = parse_qs(urlsplit(next_path).query, keep_blank_values=True)
+                    assert link_values[resource] == [value]
+                    following = [row for row in expected[1:] if row[resource] == value][:1]
+                rows, _, hits = read_catalog_page_with(browser, next_path, reader)
+                assert rows == following and hits == len(following), (resource, query_value)
             else:
                 assert links["next"] is None
     query = urlencode({"project": selected, "level": "warning",

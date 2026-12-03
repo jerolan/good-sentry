@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -71,6 +72,16 @@ func organizationLogResourceSelector(values []string) string {
 		return ""
 	}
 	return values[len(values)-1]
+}
+
+func organizationLogPaginationRequest(r *http.Request, params url.Values) *http.Request {
+	// GlitchTip omits empty values from log pagination links after applying the request filters.
+	for name, values := range params {
+		params[name] = slices.DeleteFunc(values, func(value string) bool { return value == "" })
+	}
+	linkRequest := r.Clone(r.Context())
+	linkRequest.URL.RawQuery = params.Encode()
+	return linkRequest
 }
 
 func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) {
@@ -158,7 +169,8 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 		if position.Valid {
 			hits = len(items)
 		}
-		writeCatalogHeaders(w, r, p.publicURL, hits, nil, next, func(value string) string { return value })
+		linkRequest := organizationLogPaginationRequest(r, params)
+		writeCatalogHeaders(w, linkRequest, p.publicURL, hits, nil, next, func(value string) string { return value })
 		_ = json.NewEncoder(w).Encode(items)
 	}
 }
