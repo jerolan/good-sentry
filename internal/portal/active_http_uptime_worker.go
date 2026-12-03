@@ -20,7 +20,7 @@ const (
 )
 
 const eligibleActiveHTTPMonitorSQL = `
-	m.monitor_type = 'GET' AND m.url <> '' AND m.expected_status BETWEEN 100 AND 599
+	(m.monitor_type = 'Ping' OR (m.monitor_type = 'GET' AND m.expected_status BETWEEN 100 AND 599)) AND m.url <> ''
 	AND m.interval BETWEEN 1 AND 86400
 	AND (m.timeout IS NULL OR m.timeout BETWEEN 1 AND 60)
 	AND m.confirmation_threshold BETWEEN 1 AND 100
@@ -43,7 +43,7 @@ LIMIT $3
 `
 
 const activeHTTPMonitorInputSQL = `
-SELECT m.id, m.organization_id, m.url, m.expected_status, m.expected_body,
+SELECT m.id, m.organization_id, m.monitor_type, m.url, m.expected_status, m.expected_body,
 	m.interval, m.timeout, m.confirmation_threshold, uuidv7()
 FROM uptime_monitor m
 JOIN organizations_ext_organization o ON o.id = m.organization_id
@@ -60,7 +60,7 @@ WITH probe_monitor AS MATERIALIZED (
 	SELECT m.*
 	FROM uptime_monitor m
 	JOIN organizations_ext_organization o ON o.id = m.organization_id
-	WHERE m.id = $1 AND m.organization_id = $2 AND m.url = $3 AND m.expected_status = $4
+	WHERE m.id = $1 AND m.organization_id = $2 AND m.monitor_type = $13 AND m.url = $3 AND m.expected_status IS NOT DISTINCT FROM $4
 		AND m.expected_body = $5 AND m.interval = $6 AND m.timeout IS NOT DISTINCT FROM $7
 		AND m.confirmation_threshold = $8 AND ` + eligibleActiveHTTPMonitorSQL + `
 	FOR UPDATE OF m
@@ -102,8 +102,9 @@ WHERE m.id = state.id AND m.organization_id = recorded.organization_id
 type activeHTTPMonitor struct {
 	id             int64
 	organizationID int32
+	kind           string
 	target         string
-	expectedStatus int32
+	expectedStatus *int32
 	expectedBody   string
 	interval       int32
 	timeout        *int32
@@ -116,7 +117,7 @@ type ActiveHTTPWorker struct {
 	probe activeHTTPProbe
 }
 
-// NewActiveHTTPWorker runs existing GET monitors on the shared GlitchTip schema.
+// NewActiveHTTPWorker runs existing Ping and GET monitors on the shared GlitchTip schema.
 func NewActiveHTTPWorker(db *pgxpool.Pool, loopbackOrigin string) (*ActiveHTTPWorker, error) {
 	probe, err := newActiveHTTPProbe(loopbackOrigin)
 	if err != nil {
@@ -192,7 +193,7 @@ func (worker *ActiveHTTPWorker) checkMonitor(ctx context.Context, id int64) erro
 	query, cancel = context.WithTimeout(ctx, 5*time.Second)
 	var monitor activeHTTPMonitor
 	err = conn.QueryRow(query, activeHTTPMonitorInputSQL, id, organizationLogTimeBound(now.Add(-24*time.Hour)), now).
-		Scan(&monitor.id, &monitor.organizationID, &monitor.target, &monitor.expectedStatus,
+		Scan(&monitor.id, &monitor.organizationID, &monitor.kind, &monitor.target, &monitor.expectedStatus,
 			&monitor.expectedBody, &monitor.interval, &monitor.timeout, &monitor.threshold, &monitor.checkID)
 	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -210,7 +211,7 @@ func (worker *ActiveHTTPWorker) checkMonitor(ctx context.Context, id int64) erro
 	defer cancel()
 	_, err = conn.Exec(query, storeActiveHTTPMonitorSQL, monitor.id, monitor.organizationID,
 		monitor.target, monitor.expectedStatus, monitor.expectedBody, monitor.interval, monitor.timeout,
-		monitor.threshold, monitor.checkID, result.up, result.reason, result.duration)
+		monitor.threshold, monitor.checkID, result.up, result.reason, result.duration, monitor.kind)
 	return err
 }
 

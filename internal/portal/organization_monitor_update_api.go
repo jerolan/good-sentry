@@ -90,7 +90,7 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 	if rejectMonitorUpdate(w, access, issues, kind, input.monitorType) {
 		return
 	}
-	if input.monitorType == "GET" {
+	if monitorUsesHTTP(input.monitorType) {
 		if err := p.validateUptimeMonitorTarget(ctx, input.url); err != nil {
 			writeMonitorWriteRejection(w, access, []glitchTipValidationIssue{monitorCreateValueError(err.Error())})
 			return

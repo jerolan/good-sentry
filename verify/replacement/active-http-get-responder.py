@@ -8,7 +8,28 @@ mode_path = Path(sys.argv[1])
 
 
 class UptimeFixture(BaseHTTPRequestHandler):
+    def do_HEAD(self):
+        if self.path != "/ping":
+            self.respond(404, b"")
+            return
+        mode = mode_path.with_name("ping").read_text().strip()
+        if mode == "slow":
+            time.sleep(3)
+        try:
+            # An ordinary error response still shows an HTTP peer is reachable.
+            self.respond(503, b"")
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
     def do_GET(self):
+        if self.path == "/ping":
+            # The HEAD-specific fixture would time out if sent a GET instead.
+            time.sleep(3)
+            try:
+                self.respond(503, b"")
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            return
         if self.path == "/_fixture/ready":
             self.respond(200, b"ready")
             return

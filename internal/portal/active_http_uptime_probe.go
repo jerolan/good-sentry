@@ -210,7 +210,11 @@ func (p activeHTTPProbe) fetch(ctx context.Context, monitor activeHTTPMonitor) a
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, monitor.target, nil)
+	method := http.MethodGet
+	if monitor.kind == "Ping" {
+		method = http.MethodHead
+	}
+	request, err := http.NewRequestWithContext(ctx, method, monitor.target, nil)
 	if err != nil || !validHTTPProbeURL(request.URL) ||
 		(activeHTTPAuthority(request.URL) == p.loopback && request.URL.Scheme != "http") {
 		return failedActiveHTTPProbe(errUptimeDestination)
@@ -223,11 +227,14 @@ func (p activeHTTPProbe) fetch(ctx context.Context, monitor activeHTTPMonitor) a
 	}
 	defer response.Body.Close()
 
-	outcome := activeHTTPOutcome{up: response.StatusCode == int(monitor.expectedStatus)}
+	// Ping establishes HTTP reachability even when the peer sends an error status.
+	outcome := activeHTTPOutcome{
+		up: monitor.kind == "Ping" || (monitor.expectedStatus != nil && response.StatusCode == int(*monitor.expectedStatus)),
+	}
 	var reason int16
 	if !outcome.up {
 		reason = probeStatusReason
-	} else if monitor.expectedBody != "" {
+	} else if monitor.kind == "GET" && monitor.expectedBody != "" {
 		body, err := io.ReadAll(io.LimitReader(response.Body, activeHTTPMaxBody))
 		if err != nil {
 			return failedActiveHTTPProbe(err)
