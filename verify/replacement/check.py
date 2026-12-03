@@ -4155,8 +4155,8 @@ def verify_organization_issue_short_api(state, *, candidate):
         print("Returning GlitchTip returned the same issue summaries from the organization short-ID endpoint.")
 
 
-def capture_issue_level(state, fixture, level, label):
-    event_id = send_legacy_exception(fixture, level=level, environment="issue-level-replacement",
+def capture_issue_level(state, fixture, level, label, tags=None, environment="issue-level-replacement"):
+    event_id = send_legacy_exception(fixture, level=level, environment=environment, tags=json.dumps(tags or {}),
                                     value=f"severity fixture {label}", fingerprint=json.dumps(["severity", label]))
     reader = release_bearer(state["token"])
     return read_project_event_by_path(fixture["root"], event_id, reader)["groupID"]
@@ -4170,7 +4170,10 @@ def seed_project_issue_level_query(state):
     root = f"/api/0/projects/{org}/{project['slug']}/"
     key, = json.loads(request(root + "keys/"))
     fixture = {"root": root, "dsn": key["dsn"]["public"]}
-    fixture["warning"] = capture_issue_level(state, fixture, "warning", "alder")
+    fixture["warning"] = capture_issue_level(state, fixture, "warning", "alder", {"fixture_marker": "prior"})
+    untagged = capture_issue_level(state, fixture, "warning", "alder", {"other_marker": "without target"},
+                                   environment="issue-level-secondary")
+    assert untagged == fixture["warning"]
     fixture["error"] = capture_issue_level(state, fixture, "error", "birch")
     state["project_issue_level_query"] = fixture
 
@@ -4180,7 +4183,7 @@ def verify_project_issue_level_query(state, *, candidate):
     reader = release_bearer(state["token"])
     client = session_check.Browser(base)
     if candidate:
-        fixture["fatal"] = capture_issue_level(state, fixture, "fatal", "cobalt")
+        fixture["fatal"] = capture_issue_level(state, fixture, "fatal", "cobalt", {"fixture_marker": "candidate"})
     environment = "issue-level-replacement"
     cases = (
         ('is:unresolved level:"warning" alder', environment, [(fixture["warning"], "warning")]),
@@ -4200,6 +4203,34 @@ def verify_project_issue_level_query(state, *, candidate):
         print("GoodSentry selected old and new issues by stored project severity.")
     else:
         print("Returning GlitchTip selected the same old and new issues by stored project severity.")
+
+
+def verify_project_issue_tag_presence(state, *, candidate):
+    fixture = state["project_issue_level_query"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+    old, new = fixture["warning"], fixture["fatal"]
+    cases = (
+        ("has:fixture_marker", None, {old: "2", new: "1"}),
+        ('level:warning has:"fixture_marker" is:unresolved alder', "issue-level-secondary", {old: "2"}),
+        ("has:fixture_marker", "unmatched-tag-presence", {}),
+        ("has:FIXTURE_MARKER", None, {}),
+    )
+    for query, environment, expected in cases:
+        parameters = {"query": query}
+        if environment:
+            parameters["environment"] = environment
+        path = fixture["root"] + "issues/?" + urlencode(parameters)
+        rows = client.document(path, headers=reader)
+        assert len(rows) == len(expected)
+        assert {row["id"]: row["count"] for row in rows} == expected
+    control = f"/api/0/projects/{state['org']}/control/issues/"
+    path = control + "?" + urlencode({"query": "has:fixture_marker", "id": old})
+    assert client.document(path, headers=reader) == []
+    if candidate:
+        print("GoodSentry selected old and new project issues by tag presence with whole-issue counts.")
+    else:
+        print("Returning GlitchTip selected the same old and new project issues by tag presence.")
 
 
 def login_comment_author():
@@ -9810,6 +9841,7 @@ elif phase == "candidate":
     verify_project_issue_short_queries(state, candidate=True)
     verify_organization_issue_short_api(state, candidate=True)
     verify_project_issue_level_query(state, candidate=True)
+    verify_project_issue_tag_presence(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10050,6 +10082,7 @@ elif phase == "return":
     verify_project_issue_short_queries(state, candidate=False)
     verify_organization_issue_short_api(state, candidate=False)
     verify_project_issue_level_query(state, candidate=False)
+    verify_project_issue_tag_presence(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

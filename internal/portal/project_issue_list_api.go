@@ -41,6 +41,13 @@ organization_visible AS (
 		($15::bigint[] IS NULL OR issue.id = ANY($15::bigint[]))
 		AND ($13::smallint IS NULL OR observed.status = $13)
 		AND ($20::smallint IS NULL OR observed.level = $20)
+		AND ($21::text IS NULL OR EXISTS (
+			SELECT 1
+			FROM issue_events_issuetag tag
+			JOIN issue_events_tagkey tag_key ON tag_key.id = tag.tag_key_id
+			WHERE tag.issue_id = issue.id AND tag.organization_id = project.organization_id
+				AND tag_key.key = $21
+		))
 		AND ($17::uuid IS NULL OR issue.id IN (SELECT issue_id FROM matching_event_issues))
 		AND ($16::text = '' OR observed.fts_document @@ plainto_tsquery('english', $16)
 			OR (strpos($16, '*') > 0 AND issue.title ILIKE '%' || replace($16, '*', '%') || '%'))
@@ -105,6 +112,7 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 type projectIssueQuery struct {
 	status *issueStatus
 	level  *int16
+	hasTag *string
 	text   string
 }
 
@@ -139,6 +147,11 @@ func parseProjectIssueQuery(raw string) (projectIssueQuery, bool) {
 				level = glitchTipV7Level(value)
 			}
 			query.level = &level
+		case "has":
+			if query.hasTag != nil {
+				return projectIssueQuery{}, false
+			}
+			query.hasTag = &value
 		default:
 			return projectIssueQuery{}, false
 		}
@@ -220,7 +233,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	err := p.db.QueryRow(r.Context(), projectIssueListSQL(column, descending, cursor.Reverse),
 		session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug,
 		projectSlug, position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, issueQuery.status, environments, ids, issueQuery.text,
-		eventID, serverEventID, shortNumber, issueQuery.level,
+		eventID, serverEventID, shortNumber, issueQuery.level, issueQuery.hasTag,
 	).Scan(&authenticated, &scoped, &visible, &shortHit, &hits, &items)
 	switch {
 	case err != nil:
@@ -230,7 +243,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, occurrence sort, text, status or severity query, or environment filter.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, occurrence sort, text, status, severity or tag-presence query, or environment filter.")
 		return
 	case !scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
