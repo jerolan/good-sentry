@@ -2720,6 +2720,14 @@
               </select>
             </div>
             <button type="submit">Apply filters</button>
+            <div class="logs-time-range">
+              <label for="logs-time-range">Time range</label>
+              <select id="logs-time-range" name="start">
+                <option value="">All times</option>
+                <option value="now-1h"{{if eq .TimePreset "now-1h"}} selected{{end}}>Last hour</option>
+                <option value="now-1d"{{if eq .TimePreset "now-1d"}} selected{{end}}>Last 24 hours</option>
+              </select>
+            </div>
             {{if .HasFilters}}<a href="/{{.OrganizationSlug}}/logs">Clear filters</a>{{end}}
           </form>
           <p id="logs-service-failure" class="logs-status" role="alert" hidden>Could not load services.</p>

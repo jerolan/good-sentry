@@ -902,11 +902,13 @@ dd {
   margin-right:3px;
 }
 
-.logs-service {
+.logs-service,
+.logs-time-range {
   display:grid;
   gap:4px;
 }
-.logs-service select {
+.logs-service select,
+.logs-time-range select {
   max-width:100%;
 }
 

@@ -10899,6 +10899,10 @@ def verify_browser_logs_shell(state):
     assert f'Unavailable project ({foreign_id})' in selected_projects
     assert state["mixed_sdk_envelope"]["project"]["name"] not in selected_projects
     print("GoodSentry rendered scoped browser project controls and concealed foreign project metadata.")
+    _, time_range = owner.request(request_path + "?start=now-1h")
+    assert 'id="logs-time-range" name="start"' in time_range
+    assert 'value="now-1h" selected' in time_range
+    print("GoodSentry rendered browser log time-range presets and preserved the requested selection.")
     restricted = state["mixed_sdk_envelope"]["organization"]["slug"]
     owner.request(f"/{restricted}/logs", 404)
     print("GoodSentry served the scoped organization logs page and its integrity-checked script.")

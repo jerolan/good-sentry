@@ -14,10 +14,12 @@
   const query = filters.get("query");
   const levels = filters.getAll("level").filter(Boolean);
   const service = serviceField.value;
+  const start = region.querySelector("#logs-time-range").value;
   const projects = filters.getAll("project");
   if (query) first.searchParams.set("query", query);
   for (const level of levels) first.searchParams.append("level", level);
   if (service) first.searchParams.set("service", service);
+  if (start) first.searchParams.set("start", start);
   for (const project of projects) first.searchParams.append("project", project);
   first.searchParams.set("limit", "200");
 
@@ -96,7 +98,7 @@
       more.hidden = next === null;
       status.textContent = displayed > 0
         ? `${displayed} ${displayed === 1 ? "log" : "logs"} shown`
-        : (query || levels.length || service || projects.length ? "No matching logs" : "No logs yet");
+        : (query || levels.length || service || projects.length || start ? "No matching logs" : "No logs yet");
     } catch {
       if (!displayed) status.textContent = "";
       failure.hidden = retry.hidden = false;
