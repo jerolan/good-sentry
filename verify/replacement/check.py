@@ -4309,41 +4309,57 @@ def verify_project_issue_relative_window(state, *, candidate):
         print("Returning GlitchTip selected the same project issues using rolling first-seen dates.")
 
 
-def seed_project_issue_count_order(state):
+def seed_project_issue_order_fixture(state, slug, name, issues):
     org = state["org"]
     project = json.loads(request(f"/api/0/teams/{org}/backend/projects/", 201, payload={
-        "name": "Issue Count Order", "slug": "issue-count-order", "platform": "python",
+        "name": name, "slug": slug, "platform": "python",
     }))
     root = f"/api/0/projects/{org}/{project['slug']}/"
     key, = json.loads(request(root + "keys/"))
     fixture = {"root": root, "dsn": key["dsn"]["public"], "rows": []}
-    for count, label in enumerate(("willow", "poplar", "juniper"), 1):
+    for label, count in issues:
         group = capture_issue_level(state, fixture, "warning", label)
         for _ in range(count - 1):
             assert capture_issue_level(state, fixture, "warning", label) == group
         fixture["rows"].append((group, count))
-    state["project_issue_count_order"] = fixture
+    return fixture
+
+
+def seed_project_issue_count_order(state):
+    state["project_issue_count_order"] = seed_project_issue_order_fixture(
+        state, "issue-count-order", "Issue Count Order", (("willow", 1), ("poplar", 2), ("juniper", 3)),
+    )
+
+
+def seed_project_issue_priority_order(state):
+    state["project_issue_priority_order"] = seed_project_issue_order_fixture(
+        state, "issue-priority-order", "Issue Priority Order", (("willow", 1), ("poplar", 1), ("juniper", 2)),
+    )
+
+
+def walk_project_issue_order(state, fixture, sort, expected):
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    params = {"sort": sort, "environment": "issue-level-replacement", "query": "level:warning", "limit": 1}
+    path = fixture["root"] + "issues/?" + urlencode(params)
+    for index in range(len(expected)):
+        rows, links, total = read_catalog_page_with(browser, path, reader)
+        assert total == len(expected)
+        assert [(row["id"], int(row["count"])) for row in rows] == expected[index:index + 1]
+        if index:
+            prior, _, _ = read_catalog_page_with(browser, links["previous"], reader)
+            assert [(row["id"], int(row["count"])) for row in prior] == expected[index - 1:index]
+        path = links["next"]
+    assert path is None
 
 
 def verify_project_issue_count_order(state, *, candidate):
     fixture = state["project_issue_count_order"]
-    reader = release_bearer(state["token"])
-    browser = build_opener(ProxyHandler({}))
 
     def walk():
         for sort in ("count", "-count"):
             expected = sorted(map(tuple, fixture["rows"]), key=lambda entry: entry[1], reverse=sort.startswith("-"))
-            params = {"sort": sort, "environment": "issue-level-replacement", "query": "level:warning", "limit": 1}
-            path = fixture["root"] + "issues/?" + urlencode(params)
-            for index in range(len(expected)):
-                rows, links, total = read_catalog_page_with(browser, path, reader)
-                assert total == len(expected)
-                assert [(row["id"], int(row["count"])) for row in rows] == expected[index:index + 1]
-                if index:
-                    prior, _, _ = read_catalog_page_with(browser, links["previous"], reader)
-                    assert [(row["id"], int(row["count"])) for row in prior] == expected[index - 1:index]
-                path = links["next"]
-            assert path is None
+            walk_project_issue_order(state, fixture, sort, expected)
 
     walk()
     if candidate:
@@ -4355,6 +4371,34 @@ def verify_project_issue_count_order(state, *, candidate):
         print("GoodSentry sorted project issues by occurrence count and paged the reordered results.")
     else:
         print("Returning GlitchTip sorted the same project issues by count after the GoodSentry recurrence.")
+
+
+def verify_project_issue_priority_order(state, *, candidate):
+    fixture = state["project_issue_priority_order"]
+    reader = release_bearer(state["token"])
+    client = session_check.Browser(base)
+
+    def check_order():
+        for sort in ("priority", "-priority"):
+            expected = list(map(tuple, fixture["rows"]))
+            if sort.startswith("-"):
+                expected.reverse()
+            if candidate:
+                walk_project_issue_order(state, fixture, sort, expected)
+            else:
+                params = {"sort": sort, "environment": "issue-level-replacement", "query": "level:warning"}
+                rows = client.document(fixture["root"] + "issues/?" + urlencode(params), headers=reader)
+                assert [(row["id"], int(row["count"])) for row in rows] == expected
+
+    check_order()
+    if candidate:
+        issue, count = fixture["rows"].pop(0)
+        assert capture_issue_level(state, fixture, "warning", "willow") == issue
+        fixture["rows"].append((issue, count + 1))
+        check_order()
+        print("GoodSentry sorted project issues by priority and paged the reordered results.")
+    else:
+        print("Returning GlitchTip ranked the same project issues by priority after the GoodSentry recurrence.")
 
 
 def login_comment_author():
@@ -9919,6 +9963,7 @@ if phase == "reference":
     seed_project_issue_summaries(state)
     seed_project_issue_level_query(state)
     seed_project_issue_count_order(state)
+    seed_project_issue_priority_order(state)
     seed_project_status_selection(state)
     seed_single_issue_status(state)
     seed_issue_named_release_status(state)
@@ -9971,6 +10016,7 @@ elif phase == "candidate":
     verify_project_issue_first_seen_window(state, candidate=True)
     verify_project_issue_relative_window(state, candidate=True)
     verify_project_issue_count_order(state, candidate=True)
+    verify_project_issue_priority_order(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -10216,6 +10262,7 @@ elif phase == "return":
     verify_project_issue_first_seen_window(state, candidate=False)
     verify_project_issue_relative_window(state, candidate=False)
     verify_project_issue_count_order(state, candidate=False)
+    verify_project_issue_priority_order(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)

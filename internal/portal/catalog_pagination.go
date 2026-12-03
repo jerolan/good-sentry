@@ -16,7 +16,7 @@ import (
 const catalogMaxHits = 1000
 
 type catalogValue interface {
-	string | time.Time | int64
+	string | time.Time | int64 | float64
 }
 
 type catalogItem[T catalogValue] struct {

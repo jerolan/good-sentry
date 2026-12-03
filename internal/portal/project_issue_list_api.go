@@ -37,7 +37,9 @@ organization_visible AS (
 	ORDER BY issue.id
 	LIMIT 1
 ), visible_issues AS NOT MATERIALIZED (
-	SELECT issue.id, project.id AS project_id, project.organization_id, observed.last_seen, issue.first_seen, observed.count AS occurrence_count
+	SELECT issue.id, project.id AS project_id, project.organization_id, observed.last_seen, issue.first_seen, observed.count AS occurrence_count,
+		(LOG(10, GREATEST(observed.count, 1)) + EXTRACT(EPOCH FROM observed.last_seen) / 300000.0)
+			::double precision AS issue_priority
 	FROM visible_project project
 	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
 	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
@@ -99,8 +101,11 @@ func projectIssueListSQL(column string, descending, reverse bool) string {
 		order, seek = "DESC", "<"
 	}
 	positionType := "timestamptz"
-	if column == "occurrence_count" {
+	switch column {
+	case "occurrence_count":
 		positionType = "bigint"
+	case "issue_priority":
+		positionType = "double precision"
 	}
 	return projectIssueListAccessSQL + fmt.Sprintf(`,
 page AS (
@@ -305,6 +310,13 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 		eventID: eventID,
 		valid:   valid,
 	}
+	if order == "priority" || order == "-priority" {
+		input.column, input.descending = "issue_priority", order == "-priority"
+		limit, cursor, validCursor := readCatalogQuery(parameters, parseProjectIssuePriority, parseProjectIssuePriority)
+		input.valid = input.valid && validCursor
+		serveProjectIssuePage(p, w, r, input, limit, cursor, formatProjectIssuePriority)
+		return
+	}
 	if order == "count" || order == "-count" {
 		input.column, input.descending = "occurrence_count", order == "-count"
 		limit, cursor, validCursor := readCatalogQuery(parameters, parseProjectIssueCount, parseProjectIssueCount)
@@ -337,6 +349,15 @@ func formatProjectIssueCount(count int64) string {
 	return strconv.FormatInt(count, 10)
 }
 
+func parseProjectIssuePriority(value string) (float64, bool) {
+	priority, err := strconv.ParseFloat(value, 64)
+	return priority, err == nil && !math.IsNaN(priority) && !math.IsInf(priority, 0)
+}
+
+func formatProjectIssuePriority(priority float64) string {
+	return strconv.FormatFloat(priority, 'g', -1, 64)
+}
+
 func serveProjectIssuePage[T catalogValue](p *portal, w http.ResponseWriter, r *http.Request,
 	input projectIssueListRequest, limit int, cursor catalogCursor[T], format func(T) string,
 ) {
@@ -359,7 +380,7 @@ func serveProjectIssuePage[T catalogValue](p *portal, w http.ResponseWriter, r *
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !input.valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, first-seen bounds, time or count sort, text, status, severity or tag query, or environment filter.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid issue IDs, cursor, limit, first-seen bounds, time, count or priority sort, text, status, severity or tag query, or environment filter.")
 		return
 	case !scoped:
 		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
