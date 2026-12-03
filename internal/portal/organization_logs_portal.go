@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -25,12 +26,19 @@ type organizationLogLevelFilter struct {
 	Selected bool
 }
 
+type organizationLogProjectFilter struct {
+	ID       int64
+	Label    string
+	Selected bool
+}
+
 type organizationLogsPage struct {
 	OrganizationName string
 	OrganizationSlug string
 	Query            string
 	Service          string
 	Levels           []organizationLogLevelFilter
+	Projects         []organizationLogProjectFilter
 	HasFilters       bool
 	Integrity        string
 }
@@ -51,6 +59,16 @@ func (p *portal) showOrganizationLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
+	selectedProjects, valid := parseProjectIssueIDs(query["project"])
+	if !valid {
+		http.Error(w, "Invalid project filter.", http.StatusUnprocessableEntity)
+		return
+	}
+	projects, err := p.sharedAccounts.projectsForOrganization(r.Context(), &orgSlug)
+	if err != nil {
+		readError(w, r, "read log projects", err)
+		return
+	}
 	levelSelection := structuredLogLevelSelection(query["level"])
 	service := organizationLogScalarSelector(query["service"])
 	page := organizationLogsPage{
@@ -58,7 +76,7 @@ func (p *portal) showOrganizationLogs(w http.ResponseWriter, r *http.Request) {
 		OrganizationSlug: orgSlug,
 		Query:            query.Get("query"),
 		Service:          service,
-		HasFilters:       query.Get("query") != "" || len(levelSelection) != 0 || service != "",
+		HasFilters:       query.Get("query") != "" || len(levelSelection) != 0 || service != "" || len(selectedProjects) != 0,
 		Integrity:        setPortalScriptPolicy(w, organizationLogsScript),
 	}
 	for index, level := range structuredLogLevels {
@@ -66,6 +84,24 @@ func (p *portal) showOrganizationLogs(w http.ResponseWriter, r *http.Request) {
 			Name: level, Label: strings.ToUpper(level[:1]) + level[1:],
 			Selected: slices.Contains(levelSelection, int16(index)),
 		})
+	}
+	remaining := make(map[int64]bool, len(selectedProjects))
+	for _, id := range selectedProjects {
+		remaining[id] = true
+	}
+	for _, item := range projects {
+		page.Projects = append(page.Projects, organizationLogProjectFilter{
+			ID: item.ID, Label: item.Name, Selected: remaining[item.ID],
+		})
+		delete(remaining, item.ID)
+	}
+	for _, id := range selectedProjects {
+		if remaining[id] {
+			page.Projects = append(page.Projects, organizationLogProjectFilter{
+				ID: id, Label: "Unavailable project (" + strconv.FormatInt(id, 10) + ")", Selected: true,
+			})
+			delete(remaining, id)
+		}
 	}
 	const csp = "Content-Security-Policy"
 	w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'")

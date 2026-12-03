@@ -882,7 +882,8 @@ dd {
   display:none;
 }
 
-.logs-level-filter {
+.logs-level-filter,
+.logs-project-filter {
   display:flex;
   flex-wrap:wrap;
   gap:8px 14px;
@@ -894,7 +895,8 @@ dd {
 .logs-level-filter label {
   white-space:nowrap;
 }
-.logs-search .logs-level-filter input {
+.logs-search .logs-level-filter input,
+.logs-search .logs-project-filter input {
   min-width:0;
   width:auto;
   margin-right:3px;
@@ -906,4 +908,13 @@ dd {
 }
 .logs-service select {
   max-width:100%;
+}
+
+.logs-project-filter {
+  max-width:min(100%, 26rem);
+  max-height:10rem;
+  overflow:auto;
+}
+.logs-project-filter label {
+  overflow-wrap:anywhere;
 }

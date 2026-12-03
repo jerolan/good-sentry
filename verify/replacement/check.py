@@ -10891,6 +10891,14 @@ def verify_browser_logs_shell(state):
     assert 'name="service"' in selected_service
     assert 'value="warehouse-west" selected' in selected_service
     print("GoodSentry rendered the browser service selector and preserved its selected value.")
+    project_id = next(fixture["group"]["id"] for fixture in state["comment_moderation"] if fixture["org"] == slug)
+    foreign_id = state["mixed_sdk_envelope"]["project"]["id"]
+    params = urlencode({"project": [project_id, foreign_id]}, doseq=True)
+    _, selected_projects = owner.request(request_path + "?" + params)
+    assert f'name="project" value="{project_id}" checked' in selected_projects
+    assert f'Unavailable project ({foreign_id})' in selected_projects
+    assert state["mixed_sdk_envelope"]["project"]["name"] not in selected_projects
+    print("GoodSentry rendered scoped browser project controls and concealed foreign project metadata.")
     restricted = state["mixed_sdk_envelope"]["organization"]["slug"]
     owner.request(f"/{restricted}/logs", 404)
     print("GoodSentry served the scoped organization logs page and its integrity-checked script.")

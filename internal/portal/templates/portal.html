@@ -2704,6 +2704,14 @@
                 <label><input type="checkbox" name="level" value="{{.Name}}"{{if .Selected}} checked{{end}}> {{.Label}}</label>
               {{end}}
             </fieldset>
+            <fieldset class="logs-project-filter">
+              <legend>Projects</legend>
+              {{range .Projects}}
+                <label><input type="checkbox" name="project" value="{{.ID}}"{{if .Selected}} checked{{end}}> {{.Label}}</label>
+              {{else}}
+                <span>No projects</span>
+              {{end}}
+            </fieldset>
             <div class="logs-service">
               <label for="logs-service">Service</label>
               <select id="logs-service" name="service"{{if not .Service}} disabled{{end}}>
