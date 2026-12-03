@@ -5111,6 +5111,27 @@ def verify_hot_log_list(state, *, candidate):
             assert rows == wanted[1:2] and hits == 1
         else:
             assert links["next"] is None
+    sample = stored["document"]
+    first_ms = int(sample["id"].replace("-", "")[:12], 16)
+    start = datetime.fromtimestamp(first_ms / 1000, timezone.utc)
+    next_ms = start + timedelta(milliseconds=1)
+    within_millisecond = start + timedelta(microseconds=500)
+    for bounds, wanted in (
+        ({"start": start.isoformat(), "end": next_ms.isoformat()},
+         [row for row in expected if int(row["id"].replace("-", "")[:12], 16) == first_ms]),
+        ({"start": start.isoformat(), "end": within_millisecond.isoformat()}, []),
+        ({"end": start.isoformat()},
+         [row for row in expected if int(row["id"].replace("-", "")[:12], 16) < first_ms]),
+        ({"start": start.isoformat()},
+         [row for row in expected if int(row["id"].replace("-", "")[:12], 16) >= first_ms]),
+    ):
+        query = urlencode({"project": selected, **bounds}, doseq=True)
+        rows, links, hits = read_catalog_page_with(browser, root + query, reader)
+        assert rows == wanted and hits == len(wanted) and links["next"] is None
+    if candidate:
+        print("GoodSentry matched inclusive and exclusive hot log time bounds.")
+    else:
+        print("Returning GlitchTip returned the same time-windowed hot log records.")
     if candidate:
         print("GoodSentry searched stored log bodies as literal text and continued filtered pages.")
     else:

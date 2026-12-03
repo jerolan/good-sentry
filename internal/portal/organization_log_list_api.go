@@ -35,7 +35,7 @@ matched AS NOT MATERIALIZED (
 ), page AS (
 	SELECT id, trace_id, span_id, severity_number, level, body, service, environment, host, data, project_id
 	FROM matched
-	WHERE $10::uuid IS NULL OR id < $10
+	WHERE id >= $20::uuid AND ($10::uuid IS NULL OR id < $10)
 	ORDER BY id DESC
 	LIMIT $11
 )
@@ -51,7 +51,8 @@ ORDER BY log.id DESC
 func organizationLogTimeBound(t time.Time) pgtype.UUID {
 	var bound pgtype.UUID
 	bound.Valid = true
-	binary.BigEndian.PutUint64(bound.Bytes[:8], uint64(t.UnixMilli())<<16)
+	millis := min(max(t.UnixMilli(), 0), 1<<48-1)
+	binary.BigEndian.PutUint64(bound.Bytes[:8], uint64(millis)<<16)
 	bound.Bytes[6], bound.Bytes[8] = 0x70, 0x80
 	return bound
 }
@@ -105,12 +106,28 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 		limit, err = strconv.Atoi(params.Get("limit"))
 		valid = valid && err == nil && limit >= 1 && limit <= organizationLogMaxPageSize
 	}
-	for name := range params {
+	dateParams := url.Values{}
+	for name, values := range params {
 		switch name {
 		case "project", "level", "service", "environment", "host", "traceId", "query", "cursor", "limit":
+		case "start", "end":
+			dateParams.Set(name, organizationLogScalarSelector(values))
 		default:
 			valid = false
 		}
+	}
+
+	now := time.Now().UTC()
+	hotStart := now.Add(-organizationLogLookback)
+	start, end := hotStart, now
+	requestStart, validStart := parseIssueDateBound(dateParams, "start", now)
+	requestEnd, validEnd := parseIssueDateBound(dateParams, "end", now)
+	valid = valid && validStart && validEnd
+	if requestStart != nil {
+		start = *requestStart
+	}
+	if requestEnd != nil {
+		end = *requestEnd
 	}
 
 	var trace pgtype.UUID
@@ -123,7 +140,6 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	}
 	position := organizationLogPosition(params.Get("cursor"))
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
-	now := time.Now().UTC()
 	service := organizationLogScalarSelector(params["service"])
 	environment := organizationLogScalarSelector(params["environment"])
 	host := organizationLogScalarSelector(params["host"])
@@ -132,9 +148,9 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 		pattern = "%" + organizationLogBodyEscaper.Replace(pattern) + "%"
 	}
 	rows, err := p.db.Query(r.Context(), organizationLogListSQL, session.accountID, session.passwordVersion[:], token,
-		glitchTipEventScopes, orgID, orgSlug, organizationLogTimeBound(now.Add(-organizationLogLookback)),
-		organizationLogTimeBound(now), projectIDs, position, int64(limit)+1, catalogMaxHits, valid, structuredLogLevelSelection(params["level"]),
-		service, environment, host, trace, pattern)
+		glitchTipEventScopes, orgID, orgSlug, organizationLogTimeBound(start),
+		organizationLogTimeBound(end), projectIDs, position, int64(limit)+1, catalogMaxHits, valid, structuredLogLevelSelection(params["level"]),
+		service, environment, host, trace, pattern, organizationLogTimeBound(hotStart))
 	if err != nil {
 		readError(w, r, "list organization logs", err)
 		return
@@ -172,7 +188,7 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	case !organizationVisible:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, trace ID, cursor or limit.")
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, trace ID, dates, cursor or limit.")
 	default:
 		var next *catalogCursor[string]
 		if len(items) > limit {
