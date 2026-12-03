@@ -1,11 +1,14 @@
 package portal
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 var projectIssueListAccessSQL = projectEventAccessSQL + `,
@@ -16,6 +19,11 @@ organization_visible AS (
 	JOIN organizations_ext_organization organization ON organization.id = member.organization_id
 	WHERE c.allowed AND member.role IN (0, 1, 2, 3) AND NOT organization.is_deleted
 		AND (($5::int <> 0 AND organization.id = $5) OR ($5 = 0 AND $6 <> '' AND organization.slug = $6))
+), matching_event_issues AS NOT MATERIALIZED (
+	SELECT event.issue_id
+	FROM visible_project project
+	JOIN issue_events_issueevent event ON event.organization_id = project.organization_id
+	WHERE ($18::boolean AND event.id = $17::uuid) OR (NOT $18 AND event.event_id = $17)
 ), visible_issues AS NOT MATERIALIZED (
 	SELECT issue.id, project.id AS project_id, project.organization_id, observed.last_seen, issue.first_seen
 	FROM visible_project project
@@ -23,6 +31,7 @@ organization_visible AS (
 	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
 	WHERE ($15::bigint[] IS NULL OR issue.id = ANY($15::bigint[]))
 		AND ($13::smallint IS NULL OR observed.status = $13)
+		AND ($17::uuid IS NULL OR issue.id IN (SELECT issue_id FROM matching_event_issues))
 		AND ($16::text = '' OR observed.fts_document @@ plainto_tsquery('english', $16)
 			OR (strpos($16, '*') > 0 AND issue.title ILIKE '%' || replace($16, '*', '%') || '%'))
 		AND (COALESCE(cardinality($14::text[]), 0) = 0 OR EXISTS (
@@ -114,6 +123,14 @@ func parseProjectIssueQuery(raw string) (status *issueStatus, text string, valid
 	return status, text, true
 }
 
+func projectIssueEventID(query string) pgtype.UUID {
+	var id pgtype.UUID
+	if id.Scan(query) != nil || (len(query) == 36 && !strings.EqualFold(query, id.String())) {
+		return pgtype.UUID{}
+	}
+	return id
+}
+
 func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
@@ -126,8 +143,16 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	limit, cursor, valid := catalogQuery(parameters)
 	ids, validIDs := parseProjectIssueIDs(parameters["id"])
 	valid = valid && validIDs && parameterErr == nil
-	status, searchText, validQuery := parseProjectIssueQuery(parameters.Get("query"))
-	valid = valid && validQuery
+	query := parameters.Get("query")
+	eventID := projectIssueEventID(query)
+	serverEventID := eventID.Bytes[6]>>4 == 7 && eventID.Bytes[8]&0xc0 == 0x80
+	var status *issueStatus
+	var searchText string
+	if !eventID.Valid {
+		var validQuery bool
+		status, searchText, validQuery = parseProjectIssueQuery(query)
+		valid = valid && validQuery
+	}
 	environments := parameters["environment"]
 	for _, environment := range environments {
 		_, validEnvironment := catalogText(environment)
@@ -155,6 +180,7 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 	err := p.db.QueryRow(r.Context(), projectIssueListSQL(column, descending, cursor.Reverse),
 		session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug,
 		r.PathValue("project"), position, strings.TrimRight(p.publicURL.String(), "/"), cursor.Keyset.ID, offset, limit+1, status, environments, ids, searchText,
+		eventID, serverEventID,
 	).Scan(&authenticated, &scoped, &visible, &hits, &items)
 	switch {
 	case err != nil:
@@ -192,6 +218,13 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		documents = append(documents, document)
+	}
+	if eventID.Valid {
+		matchingEventID, _ := json.Marshal(hex.EncodeToString(eventID.Bytes[:]))
+		for _, document := range documents {
+			document["matchingEventId"] = matchingEventID
+		}
+		w.Header().Set("X-Sentry-Direct-Hit", "1")
 	}
 	writeCatalogHeaders(w, r, p.publicURL, hits, previous, next, formatCatalogTime)
 	_ = json.NewEncoder(w).Encode(documents)

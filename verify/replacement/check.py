@@ -1270,6 +1270,7 @@ def seed_environment_filter(state):
     group["ordinary"] = grouping_reference_event(state, group, a)
     assert grouping_reference_event(state, group, b) == group["ordinary"]
     group["different"] = grouping_reference_event(state, group, c)
+    group["original_event"] = c
     expect_reference_issue_filter(state, group, "filter-preprod", {group["ordinary"]: 2})
     expect_reference_issue_filter(state, group, "filter-production", {
         group["ordinary"]: 2, group["different"]: 1,
@@ -4063,6 +4064,42 @@ def verify_project_issue_text_queries(state, *, candidate):
         print("GoodSentry matched project REST issue text and wildcard searches within state and environment filters.")
     else:
         print("Returning GlitchTip found the identical old and new issues through project REST text search.")
+
+
+def verify_project_issue_event_queries(state, *, candidate):
+    fixture = state["environment_filter"]
+    occurrence = state["search_occurrence"]
+    reader = release_bearer(state["token"])
+    browser = build_opener(ProxyHandler({}))
+    root = f"/api/0/projects/{state['org']}/{fixture['slug']}/"
+    control = f"/api/0/projects/{state['org']}/control/"
+
+    def lookup(scope, selected, expected, **filters):
+        query = urlencode({"query": selected, **filters})
+        lookup_request = Request(base + scope + "issues/?" + query, headers=reader)
+        with browser.open(lookup_request, timeout=5) as reply:
+            rows = json.load(reply)
+            assert reply.status == 200 and reply.headers["X-Sentry-Direct-Hit"] == "1"
+            assert int(reply.headers["X-Hits"]) == (expected is not None)
+        assert [(row["id"], row["matchingEventId"]) for row in rows] == (
+            [(expected, selected)] if expected is not None else []
+        )
+
+    cases = (
+        (fixture["original_event"], fixture["different"], "filter-production"),
+        (occurrence["event_id"], occurrence["issue_id"], "search-only"),
+    )
+    for sdk_id, expected, environment in cases:
+        event = read_project_event_by_path(root, sdk_id, reader)
+        assert event["groupID"] == expected
+        lookup(root, sdk_id, expected, environment=environment)
+        lookup(root, event["id"], expected, id=expected)
+        lookup(root, sdk_id, None, environment="missing-event-query-env")
+        lookup(control, event["id"], None)
+    if candidate:
+        print("GoodSentry found old and new project issues through SDK and server event IDs.")
+    else:
+        print("Returning GlitchTip found the same issues by both project event ID forms.")
 
 
 def login_comment_author():
@@ -9668,6 +9705,7 @@ elif phase == "candidate":
     verify_issue_order(state, candidate=True)
     verify_candidate_issue_search(state)
     verify_project_issue_text_queries(state, candidate=True)
+    verify_project_issue_event_queries(state, candidate=True)
     verify_issue_tag_api(state, candidate=True)
     verify_portal_issue_tags(state)
     verify_candidate_tag_filters(state)
@@ -9904,6 +9942,7 @@ elif phase == "return":
     verify_issue_order(state, recurred=True)
     verify_issue_search_on_return(state)
     verify_project_issue_text_queries(state, candidate=False)
+    verify_project_issue_event_queries(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_sdk_text_scrub_on_return(state)
