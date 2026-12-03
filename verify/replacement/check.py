@@ -5096,6 +5096,25 @@ def verify_hot_log_list(state, *, candidate):
         query = urlencode({"project": selected, "traceId": selector}, doseq=True)
         rows, _, hits = read_catalog_page_with(browser, root + query, reader)
         assert rows == wanted and hits == len(wanted)
+    matching = [row for row in expected if "structured" in row["body"].lower()]
+    assert len(matching) >= 2
+    for value, wanted in (
+        ("sTRucTURed", matching), (" structured ", matching),
+        (["never-matches", "structured"], matching), ("", expected),
+        ("%", []), ("_", []), (chr(92), []),
+    ):
+        query = urlencode({"project": selected, "query": value, "limit": 1}, doseq=True)
+        rows, links, hits = read_catalog_page_with(browser, root + query, reader)
+        assert rows == wanted[:1] and hits == len(wanted) and links["previous"] is None
+        if len(wanted) > 1:
+            rows, _, hits = read_catalog_page_with(browser, links["next"], reader)
+            assert rows == wanted[1:2] and hits == 1
+        else:
+            assert links["next"] is None
+    if candidate:
+        print("GoodSentry searched stored log bodies as literal text and continued filtered pages.")
+    else:
+        print("Returning GlitchTip returned the same literal log body matches and filtered pages.")
     if candidate:
         print("GoodSentry selected the original log trace by its exact ID.")
     else:

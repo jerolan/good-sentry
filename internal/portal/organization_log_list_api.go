@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -30,6 +31,7 @@ matched AS NOT MATERIALIZED (
 		AND ($16::text = '' OR entry.environment = $16)
 		AND ($17::text = '' OR entry.host = $17)
 		AND ($18::uuid IS NULL OR entry.trace_id = $18)
+		AND ($19::text = '' OR entry.body ILIKE $19)
 ), page AS (
 	SELECT id, trace_id, span_id, severity_number, level, body, service, environment, host, data, project_id
 	FROM matched
@@ -75,6 +77,8 @@ func organizationLogScalarSelector(values []string) string {
 	return values[len(values)-1]
 }
 
+var organizationLogBodyEscaper = strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_")
+
 func organizationLogPaginationRequest(r *http.Request, params url.Values) *http.Request {
 	// GlitchTip omits empty values from log pagination links after applying the request filters.
 	for name, values := range params {
@@ -103,7 +107,7 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	}
 	for name := range params {
 		switch name {
-		case "project", "level", "service", "environment", "host", "traceId", "cursor", "limit":
+		case "project", "level", "service", "environment", "host", "traceId", "query", "cursor", "limit":
 		default:
 			valid = false
 		}
@@ -123,10 +127,14 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	service := organizationLogScalarSelector(params["service"])
 	environment := organizationLogScalarSelector(params["environment"])
 	host := organizationLogScalarSelector(params["host"])
+	pattern := organizationLogScalarSelector(params["query"])
+	if pattern != "" {
+		pattern = "%" + organizationLogBodyEscaper.Replace(pattern) + "%"
+	}
 	rows, err := p.db.Query(r.Context(), organizationLogListSQL, session.accountID, session.passwordVersion[:], token,
 		glitchTipEventScopes, orgID, orgSlug, organizationLogTimeBound(now.Add(-organizationLogLookback)),
 		organizationLogTimeBound(now), projectIDs, position, int64(limit)+1, catalogMaxHits, valid, structuredLogLevelSelection(params["level"]),
-		service, environment, host, trace)
+		service, environment, host, trace, pattern)
 	if err != nil {
 		readError(w, r, "list organization logs", err)
 		return
