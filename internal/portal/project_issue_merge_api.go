@@ -8,7 +8,7 @@ const (
 var projectIssueMergeSQL = projectEventAccessSQL + `,
 merge_plan AS (
 	SELECT $8::bigint AS project_id, $9::bigint[] AS issue_ids, $10::smallint AS prior,
-		$11::int AS inline_limit, $12::int AS total_limit, NULL::bigint AS required_target
+		$11::int AS inline_limit, $12::int AS total_limit, NULL::bigint AS required_target, false AS require_all
 )
 ` + projectIssueMergeMutationSQL + `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -33,6 +33,8 @@ selected AS MATERIALIZED (
 ), target AS (
 	SELECT id, organization_id FROM selected
 	WHERE id = COALESCE((SELECT required_target FROM merge_plan), (SELECT max(id) FROM selected))
+		AND (NOT (SELECT require_all FROM merge_plan)
+			OR (SELECT count(*) FROM selected) = (SELECT cardinality(issue_ids) FROM merge_plan))
 ), sources AS MATERIALIZED (
 	SELECT selected.id, selected.organization_id FROM selected, target WHERE selected.id <> target.id
 ), event_ids AS MATERIALIZED (

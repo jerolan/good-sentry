@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -62,7 +63,7 @@ func runReferenceIssueMergeTask(ctx context.Context, tx pgx.Tx, cursor *string) 
 		}
 		var visible, overLimit bool
 		if err := tx.QueryRow(ctx, issueMergeContinuationSQL, projectID, task.Organization, task.UserID,
-			task.Filters.IDs, task.Update.Merge, projectIssueMergeEventLimit).Scan(&visible, &overLimit); err != nil {
+			task.Filters.IDs, task.Update.Merge, projectIssueMergeEventLimit, task.prior).Scan(&visible, &overLimit); err != nil {
 			return err
 		}
 		if !visible || overLimit {
@@ -112,19 +113,38 @@ func readReferenceIssueMergeTask(raw []byte) (issueMergeTaskInput, bool) {
 		return issueMergeTaskInput{}, false
 	}
 
-	ids := input.Filters.IDs
-	if input.Organization == "" || input.UserID <= 0 || len(ids) < 2 || len(ids) > projectStatusSelectionLimit ||
-		len(input.Filters.Projects) > 1 || input.Filters.Start != nil || input.Filters.End != nil ||
-		input.Filters.Environment != nil || input.Filters.Query != nil ||
+	requested := input.Filters.IDs
+	selected := input.ExcludeIDs
+	if input.Organization == "" || input.UserID <= 0 || len(requested) < 2 || len(requested) > projectStatusSelectionLimit ||
+		len(selected) < 2 || len(selected) > len(requested) || len(input.Filters.Projects) > 1 ||
+		input.Filters.Start != nil || input.Filters.End != nil || input.Filters.Environment != nil ||
 		input.Update.Status != nil || input.Update.StatusDetails != nil || input.Update.AssignedTo != nil ||
-		slices.Min(ids) <= 0 || input.MaxID != slices.Max(ids) || input.Update.Merge != input.MaxID ||
-		!slices.Equal(slices.Sorted(slices.Values(ids)), slices.Sorted(slices.Values(input.ExcludeIDs))) {
+		slices.Min(requested) <= 0 || input.MaxID != slices.Max(selected) || input.Update.Merge != input.MaxID {
 		return issueMergeTaskInput{}, false
+	}
+	var prior *issueStatus
+	if input.Filters.Query == nil {
+		if !slices.Equal(slices.Sorted(slices.Values(requested)), slices.Sorted(slices.Values(selected))) {
+			return issueMergeTaskInput{}, false
+		}
+	} else {
+		value, statusOnly := strings.CutPrefix(*input.Filters.Query, "is:")
+		status, known := parseIssueStatus(value)
+		if !statusOnly || !known || len(input.Filters.Projects) != 1 || input.Filters.Projects[0] <= 0 {
+			return issueMergeTaskInput{}, false
+		}
+		for _, id := range selected {
+			if !slices.Contains(requested, id) {
+				return issueMergeTaskInput{}, false
+			}
+		}
+		prior = &status
 	}
 	return issueMergeTaskInput{
 		Organization: input.Organization, UserID: input.UserID,
-		Filters: input.Filters.issueMergeFilters, Update: input.Update.issueMergeUpdate,
-		ExcludeIDs: input.ExcludeIDs, MaxID: input.MaxID,
+		Filters: issueMergeFilters{IDs: selected, Projects: input.Filters.Projects},
+		Update:  input.Update.issueMergeUpdate, ExcludeIDs: selected, MaxID: input.MaxID,
+		prior: prior,
 	}, true
 }
 

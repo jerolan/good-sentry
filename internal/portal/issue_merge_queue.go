@@ -28,6 +28,7 @@ type issueMergeTaskInput struct {
 	Update       issueMergeUpdate  `json:"update_params"`
 	ExcludeIDs   []int64           `json:"exclude_ids"`
 	MaxID        int64             `json:"max_id"`
+	prior        *issueStatus
 }
 
 type issueMergeFilters struct {
@@ -63,9 +64,7 @@ func mergeSelectedProjectIssues(ctx context.Context, tx pgx.Tx, arguments []any,
 		if pending {
 			return errIssueMergePending
 		}
-		if input.prior == nil {
-			limit = projectIssueMergeTotalLimit
-		}
+		limit = projectIssueMergeTotalLimit
 	}
 
 	var needsDrain bool
@@ -81,10 +80,12 @@ func mergeSelectedProjectIssues(ctx context.Context, tx pgx.Tx, arguments []any,
 	task := issueMergeTaskInput{
 		Organization: organization,
 		UserID:       userID,
-		Filters:      issueMergeFilters{IDs: ids, Projects: []int64{projectID}},
-		Update:       issueMergeUpdate{Merge: target},
-		ExcludeIDs:   ids,
-		MaxID:        target,
+		// The inline selection already applied the status filter. Freeze those
+		// IDs on handoff so later status changes cannot add an unselected issue.
+		Filters:    issueMergeFilters{IDs: ids, Projects: []int64{projectID}},
+		Update:     issueMergeUpdate{Merge: target},
+		ExcludeIDs: ids,
+		MaxID:      target,
 	}
 	return enqueueIssueMerge(ctx, tx, key, task)
 }
@@ -162,7 +163,7 @@ func runIssueMergeTask(ctx context.Context, db *pgxpool.Pool, referenceCursor *s
 		}
 		var visible, overLimit bool
 		if err := tx.QueryRow(ctx, issueMergeContinuationSQL, projectID, task.Organization, task.UserID,
-			task.Filters.IDs, task.Update.Merge, projectIssueMergeEventLimit).Scan(&visible, &overLimit); err != nil {
+			task.Filters.IDs, task.Update.Merge, projectIssueMergeEventLimit, task.prior).Scan(&visible, &overLimit); err != nil {
 			return err
 		}
 		if overLimit {
@@ -208,8 +209,8 @@ WITH visible_project AS MATERIALIZED (
 		)
 	FOR UPDATE OF p
 ), merge_plan AS (
-	SELECT $1::bigint AS project_id, $4::bigint[] AS issue_ids, NULL::smallint AS prior,
-		$6::int AS inline_limit, $6::int AS total_limit, $5::bigint AS required_target
+	SELECT $1::bigint AS project_id, $4::bigint[] AS issue_ids, $7::smallint AS prior,
+		$6::int AS inline_limit, $6::int AS total_limit, $5::bigint AS required_target, ($7::smallint IS NOT NULL) AS require_all
 )
 ` + projectIssueMergeMutationSQL + `
 SELECT EXISTS (SELECT 1 FROM target), (SELECT over_limit FROM merge_limits)

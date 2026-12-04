@@ -12,7 +12,8 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 phase, origin, workspace, postgres = sys.argv[1:]
 assert phase in ("reference", "candidate", "handoff", "pending", "return",
-                 "reverse-seed", "reverse-queue", "reverse-candidate", "reverse-return")
+                 "reverse-seed", "reverse-queue", "reverse-candidate", "reverse-return",
+                 "filtered-seed", "filtered-queue", "filtered-candidate", "filtered-handoff", "filtered-return")
 assert re.fullmatch(r"goodsentry-ref-[a-z0-9]+-postgres-1", postgres)
 work = Path(workspace)
 state = json.loads((work / "sdk.json").read_text())
@@ -131,7 +132,80 @@ def recur(pair, count=1003):
     return event
 
 
-if phase == "reverse-seed":
+def make_filtered_pair(side):
+    source, target, excluded = [capture(f"filtered merge {side} {word}") for word in ("source", "dest", "excluded")]
+    assert source["issue"] < target["issue"] < excluded["issue"]
+    _, document = request(f"/api/0/issues/{excluded['issue']}/", {"status": "ignored"})
+    assert document["status"] == "ignored"
+    return {"source": source, "target": target, "excluded": excluded, "seeded": seed(source)}
+
+
+def submit_filtered(pair):
+    params = [("id", pair[name]["issue"]) for name in ("source", "target", "excluded")]
+    params.append(("status", "unresolved"))
+    assert listings(pair) == {pair["source"]["issue"]: 1001, pair["target"]["issue"]: 1}
+    assert request(project + "/issues/?" + urlencode(params), {"merge": 1}) == (
+        200, {"status": None, "status_details": None, "merge": 1, "assigned_to": None},
+    )
+    check_excluded(pair)
+
+
+def check_excluded(pair):
+    excluded = pair["excluded"]
+    _, issue = request(f"/api/0/issues/{excluded['issue']}/")
+    _, event = request(project + f"/events/{excluded['event']}/")
+    assert issue["status"] == "ignored" and int(issue["count"]) == 1
+    assert int(event["groupID"]) == excluded["issue"] and event["id"] == excluded["server_id"]
+
+
+def read_filtered_task(pair, keyed):
+    raw = psql("""
+SELECT json_build_object('id', id, 'status', status, 'unique_key', unique_key,
+                         'data', convert_from(data, 'UTF8')::jsonb)
+FROM db_queuedtask WHERE queue = 'default' AND status = 'QUEUED'
+    AND ((:'keyed' = 'true' AND unique_key = :'key')
+      OR (:'keyed' = 'false' AND unique_key IS NULL
+        AND strpos(encode(data, 'escape'), '{"func":"apps.issue_events.tasks.update_issues_task",') = 1));
+""", "-v", f"keyed={str(keyed).lower()}", "-v", f"key=goodsentry:issue-merge:{project_id}")
+    row = json.loads(raw)
+    assert row["status"] == "QUEUED"
+    assert row["data"]["kwargs"]["update_params"]["merge"] == pair["target"]["issue"]
+    print(json.dumps(row, sort_keys=True))
+    return row["id"]
+
+
+if phase == "filtered-seed":
+    pairs = {side: make_filtered_pair(side) for side in ("reference", "candidate")}
+    proof.write_text(json.dumps(pairs))
+    print(json.dumps(pairs, sort_keys=True))
+elif phase.startswith("filtered-"):
+    pairs = json.loads(proof.read_text())
+    reference, candidate = pairs["reference"], pairs["candidate"]
+    if phase == "filtered-queue":
+        submit_filtered(reference)
+        assert listings(reference) == {reference["source"]["issue"]: 1001, reference["target"]["issue"]: 1001}
+        reference["task"] = read_filtered_task(reference, False)
+    elif phase == "filtered-candidate":
+        check_finished(reference)
+        assert psql("SELECT count(*) FROM db_queuedtask WHERE id = :'id'::uuid;", "-v", f"id={reference['task']}") == "0"
+        reference["candidate_event"] = recur(reference)
+        check_excluded(reference)
+    elif phase == "filtered-handoff":
+        submit_filtered(candidate)
+        assert listings(candidate) == {candidate["source"]["issue"]: 1001, candidate["target"]["issue"]: 1001}
+        candidate["task"] = read_filtered_task(candidate, True)
+    else:
+        check_finished(reference, 1003)
+        event = request(project + f"/events/{reference['candidate_event']['event']}/")[1]
+        assert event["id"] == reference["candidate_event"]["server_id"]
+        assert int(event["groupID"]) == reference["target"]["issue"]
+        check_finished(candidate)
+        assert psql("SELECT count(*) FROM db_queuedtask WHERE id = :'id'::uuid;", "-v", f"id={candidate['task']}") == "0"
+        recur(candidate)
+        check_excluded(reference)
+        check_excluded(candidate)
+    proof.write_text(json.dumps(pairs))
+elif phase == "reverse-seed":
     source, target = [capture(f"reverse merge {word}") for word in ("source", "dest")]
     assert source["issue"] < target["issue"]
     pair = {"source": source, "target": target, "seeded": seed(source)}
