@@ -211,8 +211,11 @@ func (p activeHTTPProbe) fetch(ctx context.Context, monitor activeHTTPMonitor) a
 	defer cancel()
 
 	method := http.MethodGet
-	if monitor.kind == "Ping" {
+	switch monitor.kind {
+	case "Ping":
 		method = http.MethodHead
+	case "POST":
+		method = http.MethodPost
 	}
 	request, err := http.NewRequestWithContext(ctx, method, monitor.target, nil)
 	if err != nil || !validHTTPProbeURL(request.URL) ||
@@ -234,7 +237,7 @@ func (p activeHTTPProbe) fetch(ctx context.Context, monitor activeHTTPMonitor) a
 	var reason int16
 	if !outcome.up {
 		reason = probeStatusReason
-	} else if monitor.kind == "GET" && monitor.expectedBody != "" {
+	} else if monitor.kind != "Ping" && monitor.expectedBody != "" {
 		body, err := io.ReadAll(io.LimitReader(response.Body, activeHTTPMaxBody))
 		if err != nil {
 			return failedActiveHTTPProbe(err)

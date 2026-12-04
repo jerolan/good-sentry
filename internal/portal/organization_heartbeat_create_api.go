@@ -202,7 +202,7 @@ func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInp
 		input.monitorType = "Ping"
 	case json.Unmarshal(kind, &input.monitorType) != nil ||
 		(input.monitorType != "Heartbeat" && !monitorUsesHTTP(input.monitorType)):
-		add(location, "value_error", "Only Heartbeat, Ping and HTTP GET monitors are supported", nil)
+		add(location, "value_error", "Only Heartbeat, Ping, HTTP GET and HTTP POST monitors are supported", nil)
 	}
 	project, location := (monitorInputField{name: "project"}).read(fields)
 	if project != nil && string(project) != "null" {
@@ -258,9 +258,9 @@ func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInp
 	if len(issues) == 0 && monitorUsesHTTP(input.monitorType) && input.url == "" {
 		issues = append(issues, monitorCreateValueError("URL is required for "+input.monitorType))
 	}
-	if len(issues) == 0 && input.monitorType == "GET" {
+	if len(issues) == 0 && (input.monitorType == "GET" || input.monitorType == "POST") {
 		if input.expectedStatus == nil {
-			issues = append(issues, monitorCreateValueError("Expected status is required for GET"))
+			issues = append(issues, monitorCreateValueError("Expected status is required for "+input.monitorType))
 		} else if *input.expectedStatus < 100 || *input.expectedStatus > 599 {
 			issues = append(issues, monitorCreateValueError("Expected status must be a valid HTTP response status"))
 		}
@@ -269,7 +269,7 @@ func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInp
 }
 
 func monitorUsesHTTP(kind string) bool {
-	return kind == "GET" || kind == "Ping"
+	return kind == "GET" || kind == "POST" || kind == "Ping"
 }
 
 func monitorInteger(raw json.RawMessage) (int64, bool) {

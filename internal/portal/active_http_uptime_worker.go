@@ -20,7 +20,7 @@ const (
 )
 
 const eligibleActiveHTTPMonitorSQL = `
-	(m.monitor_type = 'Ping' OR (m.monitor_type = 'GET' AND m.expected_status BETWEEN 100 AND 599)) AND m.url <> ''
+	(m.monitor_type = 'Ping' OR (m.monitor_type IN ('GET', 'POST') AND m.expected_status BETWEEN 100 AND 599)) AND m.url <> ''
 	AND m.interval BETWEEN 1 AND 86400
 	AND (m.timeout IS NULL OR m.timeout BETWEEN 1 AND 60)
 	AND m.confirmation_threshold BETWEEN 1 AND 100
@@ -117,7 +117,7 @@ type ActiveHTTPWorker struct {
 	probe activeHTTPProbe
 }
 
-// NewActiveHTTPWorker runs existing Ping and GET monitors on the shared GlitchTip schema.
+// NewActiveHTTPWorker runs existing Ping, GET and POST monitors on the shared GlitchTip schema.
 func NewActiveHTTPWorker(db *pgxpool.Pool, loopbackOrigin string) (*ActiveHTTPWorker, error) {
 	probe, err := newActiveHTTPProbe(loopbackOrigin)
 	if err != nil {

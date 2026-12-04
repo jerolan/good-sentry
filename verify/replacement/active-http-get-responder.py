@@ -21,6 +21,27 @@ class UptimeFixture(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             return
 
+    def do_POST(self):
+        if self.headers.get("Content-Length", "0") != "0" or self.headers.get("Transfer-Encoding"):
+            self.respond(400, b"Expected an empty request")
+            return
+        if self.path == "/post-redirect":
+            self.send_response(307)
+            self.send_header("Location", "/post-check")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self.path != "/post-check":
+            self.respond(404, b"not found")
+            return
+        mode = mode_path.with_name("post").read_text().strip()
+        if mode == "healthy":
+            self.respond(202, b"Ready from empty POST")
+        elif mode == "wrong-body":
+            self.respond(202, b"Still warming up")
+        else:
+            self.respond(503, b"Disposable service unavailable")
+
     def do_GET(self):
         if self.path == "/ping":
             # The HEAD-specific fixture would time out if sent a GET instead.
