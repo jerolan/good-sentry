@@ -353,6 +353,11 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		}
 		mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{$}", catalog)
 		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{$}", catalog)
+		artifacts := func(w http.ResponseWriter, r *http.Request) {
+			shared.releaseArtifactCatalogAPI(w, r, p.publicURL)
+		}
+		mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{version}/files/{$}", artifacts)
+		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{version}/files/{$}", artifacts)
 		deployPath := "/api/0/organizations/{organization}/releases/{version}/deploys"
 		for _, path := range []string{deployPath, deployPath + "/{$}"} {
 			mux.HandleFunc("GET "+path, shared.releaseDeploymentAPI)
