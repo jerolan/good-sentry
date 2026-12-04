@@ -9,6 +9,9 @@ mode_path = Path(sys.argv[1])
 
 class UptimeFixture(BaseHTTPRequestHandler):
     def do_HEAD(self):
+        if self.path == "/ping-to-get":
+            self.respond(503, b"")
+            return
         if self.path != "/ping":
             self.respond(404, b"")
             return
@@ -46,6 +49,9 @@ class UptimeFixture(BaseHTTPRequestHandler):
             self.respond(503, b"Disposable service unavailable")
 
     def do_GET(self):
+        if self.path == "/ping-to-get":
+            self.respond(200, b"GET conversion ready")
+            return
         if self.path in ("/method-switch", "/immediate-recheck"):
             self.respond(200, b"Ready from GET")
             return
