@@ -16,7 +16,9 @@ import (
 )
 
 const (
-	artifactChunkLimit    = 8 << 20
+	artifactArchiveLimit  = 8 << 20
+	artifactChunkLimit    = 4 << 20
+	artifactMaxChunks     = artifactArchiveLimit / artifactChunkLimit
 	artifactExpandedLimit = 32 << 20
 	artifactFileLimit     = 129
 	artifactManifestLimit = 1 << 20
@@ -105,7 +107,7 @@ func readArtifactBundle(data []byte, org, project, release string) ([]artifactPa
 			if pair.script.name != "" {
 				return nil, errArtifactBundle
 			}
-			file.data, err = readArtifactEntry(entries[name], artifactChunkLimit)
+			file.data, err = readArtifactEntry(entries[name], artifactArchiveLimit)
 			pair.script = file
 		case "source_map":
 			if pair.sourceMap.name != "" {

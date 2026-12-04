@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,20 +30,24 @@ func openPendingArtifacts(root *os.Root, create bool) (*os.Root, error) {
 	return root.OpenRoot(pendingArtifactDir)
 }
 
-func stageArtifactChunk(root *os.Root, name string, data []byte) error {
+func stageArtifactChunk(root *os.Root, owner, checksum string, data []byte) error {
 	dir, err := root.Open(".")
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	items, err := dir.ReadDir(2*maxPendingArtifacts + 1)
+	const entryLimit = 2 * maxPendingArtifacts * artifactMaxChunks
+	items, err := dir.ReadDir(entryLimit + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	if len(items) > 2*maxPendingArtifacts {
+	if len(items) > entryLimit {
 		return errors.New("artifact pending directory is over its entry limit")
 	}
-	count := 0
+
+	name := owner + checksum
+	owners := make(map[string]struct{})
+	var previous []os.FileInfo
 	for _, item := range items {
 		if item.Name() == name {
 			continue
@@ -57,34 +62,87 @@ func stageArtifactChunk(root *os.Root, name string, data []byte) error {
 			}
 			continue
 		}
-		count++
+		prefix := pendingArtifactOwner(info.Name())
+		owners[prefix] = struct{}{}
+		if prefix == owner {
+			previous = append(previous, info)
+		}
 	}
-	if count >= maxPendingArtifacts {
+	if _, present := owners[owner]; !present && len(owners) >= maxPendingArtifacts {
 		return errors.New("artifact pending directory is full")
+	}
+
+	// The CLI sends chunks in serial order. If this caller starts a new upload
+	// while an old one is pending, keep only its newest two chunk files.
+	slices.SortFunc(previous, func(a, b os.FileInfo) int {
+		if order := a.ModTime().Compare(b.ModTime()); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Name(), b.Name())
+	})
+	for _, stale := range previous[:max(0, len(previous)-artifactMaxChunks+1)] {
+		if err := root.Remove(stale.Name()); err != nil {
+			return err
+		}
 	}
 	return placeArtifactBlob(root, name, data, true)
 }
 
-func readPendingArtifact(root *os.Root, name string) ([]byte, error) {
+func pendingArtifactOwner(name string) string {
+	if split := strings.LastIndexByte(name, '-'); split >= 0 && validArtifactChecksum(name[split+1:]) {
+		return name[:split+1]
+	}
+	return name
+}
+
+func loadArtifactArchive(root *os.Root, owner string, checksums []string) ([]byte, []string, error) {
+	archive := make([]byte, artifactArchiveLimit)
+	var missing []string
+	var size int
+	for _, checksum := range checksums {
+		n, err := readPendingArtifact(root, owner+checksum, archive[size:])
+		if errors.Is(err, os.ErrNotExist) {
+			missing = append(missing, checksum)
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if artifactChecksum(archive[size:size+n]) != checksum {
+			return nil, nil, errArtifactBundle
+		}
+		size += n
+	}
+	return archive[:size], missing, nil
+}
+
+func readPendingArtifact(root *os.Root, name string, destination []byte) (int, error) {
 	file, err := root.Open(name)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > artifactChunkLimit {
-		return nil, errArtifactBundle
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > artifactChunkLimit ||
+		info.Size() > int64(len(destination)) {
+		return 0, errArtifactBundle
 	}
 	if time.Since(info.ModTime()) > pendingArtifactTTL {
 		if err := root.Remove(name); err != nil {
-			return nil, err
+			return 0, err
 		}
-		return nil, os.ErrNotExist
+		return 0, os.ErrNotExist
 	}
-	return io.ReadAll(io.LimitReader(file, artifactChunkLimit+1))
+	return io.ReadFull(file, destination[:int(info.Size())])
+}
+
+func removeArtifactChunks(root *os.Root, owner string, checksums []string) {
+	for _, checksum := range checksums {
+		_ = root.Remove(owner + checksum)
+	}
 }
 
 func placeArtifactBlob(root *os.Root, name string, data []byte, pending bool) error {

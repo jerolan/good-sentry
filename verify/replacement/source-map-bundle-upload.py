@@ -13,13 +13,15 @@ parser.add_argument("phase", choices=("upload", "readback"))
 parser.add_argument("work", type=Path)
 parser.add_argument("origin")
 parser.add_argument("cli")
+parser.add_argument("--release", default="source-map-candidate-upload")
+parser.add_argument("--asset", action="append", default=[])
 args = parser.parse_args()
 state = json.loads((args.work / "sdk.json").read_text())
 dsn = urlsplit(state["dsn"])
 origin = urlsplit(args.origin)
 assert dsn.scheme == origin.scheme == "http"
 assert dsn.hostname == origin.hostname == "127.0.0.1" and dsn.port == origin.port
-project, version = "synthetic-backend", "source-map-candidate-upload"
+project, version = "synthetic-backend", args.release
 path = f"/api/0/projects/{state['org']}/{project}/releases/{version}/files/"
 headers = {"Authorization": f"Bearer {state['token']}"}
 opener = build_opener(ProxyHandler({}))
@@ -40,6 +42,18 @@ def catalog(path):
 
 assert subprocess.check_output([args.cli, "--version"], text=True).strip() == "sentry-cli 2.58.2"
 proof = args.work / "candidate-artifact.json"
+expected_names = sorted(["app.min.js", *args.asset])
+
+def artifacts():
+    rows = sorted(catalog(path), key=lambda row: row["name"])
+    assert [row["name"] for row in rows] == expected_names
+    for row in rows:
+        name = row["name"]
+        assert row["headers"]["sourcemap"] == name + ".map"
+        debug_map = json.loads((args.work / "browser/dist" / (name + ".map")).read_text())
+        assert row["headers"]["debug-id"] == debug_map["debug_id"]
+    return rows
+
 if args.phase == "upload":
     assert catalog(path) == [], "candidate fixture already uploaded"
     for attempt in range(2):
@@ -50,18 +64,14 @@ if args.phase == "upload":
             timeout=30,
         )
         assert "Upload type: artifact bundle" in result, result
-        row, = catalog(path)
-        assert row["name"] == "app.min.js"
-        assert row["headers"]["sourcemap"] == "app.min.js.map"
-        debug_map = json.loads((args.work / "browser/dist/app.min.js.map").read_text())
-        assert row["headers"]["debug-id"] == debug_map["debug_id"]
+        rows = artifacts()
         if attempt == 0:
-            proof.write_text(json.dumps(row))
+            proof.write_text(json.dumps(rows))
         else:
-            assert row == json.loads(proof.read_text()), "retry changed the artifact"
+            assert rows == json.loads(proof.read_text()), "retry changed the artifacts"
 else:
-    row, = catalog(path)
-    assert row == json.loads(proof.read_text())
+    rows = artifacts()
+    assert rows == json.loads(proof.read_text())
 
 assert catalog(path.replace("/synthetic-backend/", "/control/")) == []
 try:
@@ -73,5 +83,6 @@ else:
 listing = subprocess.check_output(
     [args.cli, "releases", "files", version, "list"], text=True, env=cli_env, timeout=15,
 )
-assert "app.min.js" in listing and "app.min.js.map" in listing
-print(json.dumps({"phase": args.phase, "artifact": row}, sort_keys=True))
+for name in expected_names:
+    assert name in listing and name + ".map" in listing
+print(json.dumps({"phase": args.phase, "artifacts": rows}, sort_keys=True))
