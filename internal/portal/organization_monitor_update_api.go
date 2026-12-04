@@ -44,7 +44,7 @@ updated AS (
 		AND (
 			m.monitor_type = $18::text
 			OR (m.monitor_type IN ('GET', 'POST') AND $18::text IN ('GET', 'POST'))
-			OR (m.monitor_type = 'Ping' AND $18::text = 'GET')
+			OR (m.monitor_type IN ('Ping', 'GET') AND $18::text IN ('Ping', 'GET'))
 		)
 	RETURNING m.*
 ),
@@ -152,7 +152,8 @@ func rejectMonitorUpdate(w http.ResponseWriter, access scopedOrganizationResult,
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
 	case *kind == intendedKind,
 		monitorChecksHTTPResponse(*kind) && monitorChecksHTTPResponse(intendedKind),
-		*kind == "Ping" && intendedKind == "GET":
+		*kind == "Ping" && intendedKind == "GET",
+		*kind == "GET" && intendedKind == "Ping":
 		return false
 	default:
 		writeMonitorWriteRejection(w, access, []glitchTipValidationIssue{monitorCreateValueError("Choose the existing monitor type")})

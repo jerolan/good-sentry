@@ -9,7 +9,7 @@ mode_path = Path(sys.argv[1])
 
 class UptimeFixture(BaseHTTPRequestHandler):
     def do_HEAD(self):
-        if self.path == "/ping-to-get":
+        if self.path in ("/ping-to-get", "/get-to-ping"):
             self.respond(503, b"")
             return
         if self.path != "/ping":
@@ -49,6 +49,13 @@ class UptimeFixture(BaseHTTPRequestHandler):
             self.respond(503, b"Disposable service unavailable")
 
     def do_GET(self):
+        if self.path == "/get-to-ping":
+            if mode_path.with_name("get-to-ping").read_text().strip() == "head-only":
+                # A GET after conversion must time out, even if a client ignores its result.
+                time.sleep(3)
+                return
+            self.respond(200, b"Reference GET body")
+            return
         if self.path == "/ping-to-get":
             self.respond(200, b"GET conversion ready")
             return
