@@ -59,6 +59,7 @@ type projectIssueBulkStatusInput struct {
 	ids       []int64
 	status    issueStatus
 	prior     *issueStatus
+	merge     int64
 	errorCode int
 	errorText string
 }
@@ -87,13 +88,27 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 			}
 		}
 	}
-	var name string
-	if len(fields) != 1 || json.Unmarshal(fields["status"], &name) != nil {
-		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Provide an issue status."}
-	}
-	status, valid := parseBulkIssueStatus(name)
-	if !valid {
-		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue status."}
+	input := projectIssueBulkStatusInput{ids: ids}
+	if len(fields) == 1 && fields["merge"] != nil {
+		if len(ids) > projectStatusSelectionLimit {
+			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Select at most 50 issues to merge."}
+		}
+
+		if string(fields["merge"]) == "true" {
+			input.merge = 1
+		} else if json.Unmarshal(fields["merge"], &input.merge) != nil || input.merge <= 0 {
+			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Provide a merge flag or a positive merge value."}
+		}
+	} else {
+		var name string
+		if len(fields) != 1 || json.Unmarshal(fields["status"], &name) != nil {
+			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Provide an issue status."}
+		}
+		status, valid := parseBulkIssueStatus(name)
+		if !valid {
+			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue status."}
+		}
+		input.status = status
 	}
 	var prior *issueStatus
 	if selected := query["status"]; len(selected) > 0 {
@@ -106,7 +121,8 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 		unresolved := issueUnresolved
 		prior = &unresolved
 	}
-	return projectIssueBulkStatusInput{ids: ids, status: status, prior: prior}
+	input.prior = prior
+	return input
 }
 
 func parseProjectIssueIDs(values []string) ([]int64, bool) {
@@ -153,6 +169,11 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		}
 		// The capture writer holds the same row lock while it updates issue status.
 		// The mutation query checks actor and project visibility again after the lock.
+		if input.merge > 0 {
+			return tx.QueryRow(ctx, projectIssueMergeSQL,
+				append(arguments, projectID, input.ids, input.prior, projectIssueMergeEventLimit)...).
+				Scan(&authenticated, &allowed, &visible, &overLimit)
+		}
 		// Bound the writes for an implicit selection while holding that lock.
 		return tx.QueryRow(ctx, projectIssueBulkStatusChangeSQL,
 			append(arguments, projectID, input.ids, input.status, input.prior, projectStatusSelectionLimit)...).
@@ -170,9 +191,16 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case input.errorCode != 0:
 		writeGlitchTipAPIError(w, input.errorCode, input.errorText)
+	case overLimit && input.merge > 0:
+		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "A merge can move at most "+
+			strconv.Itoa(projectIssueMergeEventLimit)+" events at a time.")
 	case overLimit:
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity,
 			"Select at most "+strconv.Itoa(projectStatusSelectionLimit)+" matching issues, or provide issue IDs.")
+	case input.merge > 0:
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": nil, "status_details": nil, "merge": input.merge, "assigned_to": nil,
+		})
 	default:
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status": input.status.Code(), "status_details": nil, "merge": nil, "assigned_to": nil,
