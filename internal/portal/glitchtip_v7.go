@@ -13,9 +13,10 @@ import (
 )
 
 type glitchTipV7Store struct {
-	scrubPolicy   EventScrubPolicy
-	db            *pgxpool.Pool
-	operatorEmail string
+	scrubPolicy       EventScrubPolicy
+	db                *pgxpool.Pool
+	operatorEmail     string
+	browserSourceMaps *browserSourceMaps
 }
 
 const (
@@ -295,6 +296,10 @@ func glitchTipV7EventData(item event) (glitchTipV7Data, glitchTipV7IssueAttribut
 }
 
 func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
+	resolved := s.resolveBrowserSourceMaps(ctx, projectID, item)
+	if resolved == nil {
+		clearSourceMapPositions(item.Frames)
+	}
 	var issueID int64
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// Serialize GoodSentry writes in this project before checking for an SDK retry.
@@ -326,6 +331,7 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 				item.Details = nil
 				item = fallbackEventPolicy.eventCSP(item.withFilteredText())
 				item = fallbackEventPolicy.eventFrames(item)
+				resolved = fallbackEventPolicy.scrubFrames(resolved)
 			}
 		}
 		item = scrubPolicy.eventText(item)
@@ -333,6 +339,11 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		item = scrubPolicy.eventCSP(item)
 		tags := scrubPolicy.eventTags(item)
 		data, issueAttributes, hash := glitchTipV7EventData(item)
+		if resolved != nil {
+			exception := &data.Exception.Values[0]
+			exception.RawStacktrace = &sentryStackTrace{Frames: item.Frames}
+			exception.Stacktrace.Frames = scrubPolicy.scrubFrames(resolved)
+		}
 		level := glitchTipV7Level(item.Level)
 		if details := scrubPolicy.eventDetails(item.Details); details != nil {
 			data.eventDetails = *details

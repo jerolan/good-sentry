@@ -109,7 +109,7 @@ type portal struct {
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir string, activeHTTP *ActiveHTTPWorker) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir, sourceMapBlobDir string, activeHTTP *ActiveHTTPWorker) http.Handler {
 	p := &portal{
 		db:             db,
 		activeHTTP:     activeHTTP,
@@ -128,6 +128,9 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	if storage == StorageGlitchTipV7 {
 		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
 		p.eventStore = shared
+		if sourceMapBlobDir != "" {
+			shared.browserSourceMaps = &browserSourceMaps{blobDir: sourceMapBlobDir, slots: make(chan struct{}, 2)}
+		}
 		p.sharedAccounts = shared
 		if logArchiveDir != "" {
 			p.logArchive = &logArchive{root: logArchiveDir, slots: make(chan struct{}, 2)}

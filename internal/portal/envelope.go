@@ -257,13 +257,16 @@ func cutLine(data []byte) (line, remaining []byte, found bool) {
 	return bytes.Cut(data, []byte{'\n'})
 }
 
+type sentryStackTrace struct {
+	Frames []frame `json:"frames"`
+}
+
 type sentryException struct {
-	Type       string          `json:"type"`
-	Value      string          `json:"value"`
-	Mechanism  json.RawMessage `json:"mechanism,omitempty"`
-	Stacktrace struct {
-		Frames []frame `json:"frames"`
-	} `json:"stacktrace"`
+	Type          string            `json:"type"`
+	Value         string            `json:"value"`
+	Mechanism     json.RawMessage   `json:"mechanism,omitempty"`
+	Stacktrace    sentryStackTrace  `json:"stacktrace"`
+	RawStacktrace *sentryStackTrace `json:"raw_stacktrace,omitempty"`
 }
 
 type eventDetails struct {
@@ -381,6 +384,7 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		Fingerprint json.RawMessage `json:"fingerprint"`
 		Request     json.RawMessage `json:"request"`
 		Tags        json.RawMessage `json:"tags"`
+		DebugMeta   json.RawMessage `json:"debug_meta"`
 	}
 	if json.Unmarshal(content, &body) != nil || !validEventID(body.ID) {
 		return event{}, errInvalidEnvelope
@@ -440,6 +444,12 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		captured.Type = exception.Type
 		captured.Message = exception.Value
 		captured.Frames = exception.Stacktrace.Frames
+		if transport == envelopeTransport && platform == "javascript" {
+			captured.debugImages = browserDebugIDs(body.DebugMeta)
+		}
+		if len(captured.debugImages) == 0 {
+			clearSourceMapPositions(captured.Frames)
+		}
 		if legacySupported && !ordinaryLegacyPythonException(exception) {
 			captured.Grouping.UseReference = false
 		}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -93,14 +94,33 @@ type event struct {
 	ReleaseLink bool
 	Tags        map[string]string
 	Grouping    issueGroupingHints
+	debugImages map[string]uuid.UUID
 }
 
 type frame struct {
 	Function string `json:"function"`
 	Filename string `json:"filename"`
 	Line     int    `json:"lineno"`
+	Column   int    `json:"colno,omitempty"`
+	AbsPath  string `json:"abs_path,omitempty"`
 	Module   string `json:"module,omitempty"`
 	InApp    bool   `json:"in_app,omitempty"`
+}
+
+// The optional JavaScript coordinates do not affect normal SDK ingestion.
+func (f *frame) UnmarshalJSON(data []byte) error {
+	type frameFields frame
+	body := struct {
+		*frameFields
+		Column  json.RawMessage `json:"colno"`
+		AbsPath json.RawMessage `json:"abs_path"`
+	}{frameFields: (*frameFields)(f)}
+	if err := json.Unmarshal(data, &body); err != nil {
+		return err
+	}
+	_ = json.Unmarshal(body.Column, &f.Column)
+	_ = json.Unmarshal(body.AbsPath, &f.AbsPath)
+	return nil
 }
 
 func randomBytes(size int) []byte {
@@ -228,6 +248,7 @@ var errDuplicateEvent = errors.New("duplicate event")
 
 func (s *nativeStore) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
 	item = s.scrubPolicy.eventText(item)
+	clearSourceMapPositions(item.Frames)
 	item = s.scrubPolicy.eventFrames(item)
 	item = s.scrubPolicy.eventCSP(item)
 	// Persist an absent stack as an empty JSON array.
