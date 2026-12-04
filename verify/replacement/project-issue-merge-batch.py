@@ -11,7 +11,8 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 phase, origin, workspace, postgres = sys.argv[1:]
-assert phase in ("reference", "candidate", "handoff", "pending", "return")
+assert phase in ("reference", "candidate", "handoff", "pending", "return",
+                 "reverse-seed", "reverse-queue", "reverse-candidate", "reverse-return")
 assert re.fullmatch(r"goodsentry-ref-[a-z0-9]+-postgres-1", postgres)
 work = Path(workspace)
 state = json.loads((work / "sdk.json").read_text())
@@ -127,9 +128,47 @@ def recur(pair, count=1003):
     assert event["issue"] == pair["target"]["issue"]
     check_finished(pair, count)
     print(json.dumps({"phase": phase, "recurrence": event, "count": count}, sort_keys=True))
+    return event
 
 
-if phase == "reference":
+if phase == "reverse-seed":
+    source, target = [capture(f"reverse merge {word}") for word in ("source", "dest")]
+    assert source["issue"] < target["issue"]
+    pair = {"source": source, "target": target, "seeded": seed(source)}
+    proof.write_text(json.dumps(pair))
+    print(json.dumps(pair, sort_keys=True))
+elif phase == "reverse-queue":
+    pair = json.loads(proof.read_text())
+    merge(pair)
+    assert listings(pair) == {pair["source"]["issue"]: 1001, pair["target"]["issue"]: 1001}
+    raw = psql("""
+SELECT json_build_object('id', id, 'status', status, 'unique_key', unique_key,
+                         'data', convert_from(data, 'UTF8')::jsonb)
+FROM db_queuedtask
+WHERE queue = 'default' AND status = 'QUEUED' AND unique_key IS NULL
+  AND strpos(encode(data, 'escape'), '{"func":"apps.issue_events.tasks.update_issues_task",') = 1;
+""")
+    row = json.loads(raw)
+    assert row["unique_key"] is None and row["status"] == "QUEUED"
+    assert row["data"]["kwargs"]["update_params"]["merge"] == pair["target"]["issue"]
+    pair["task"] = row["id"]
+    proof.write_text(json.dumps(pair))
+    print(json.dumps(row, sort_keys=True))
+elif phase in ("reverse-candidate", "reverse-return"):
+    pair = json.loads(proof.read_text())
+    if phase == "reverse-candidate":
+        check_finished(pair)
+        remaining = psql("SELECT count(*) FROM db_queuedtask WHERE id = :'id'::uuid;", "-v", f"id={pair['task']}")
+        assert remaining == "0"
+        pair["candidate_event"] = recur(pair)
+        proof.write_text(json.dumps(pair))
+    else:
+        check_finished(pair, 1003)
+        candidate = pair["candidate_event"]
+        event = request(project + f"/events/{candidate['event']}/")[1]
+        assert event["id"] == candidate["server_id"] and int(event["groupID"]) == pair["target"]["issue"]
+        recur(pair, 1004)
+elif phase == "reference":
     pairs = {}
     for side in ("reference", "candidate", "handoff"):
         source, target = [capture(f"bounded merge {side} {word}") for word in ("source", "dest")]

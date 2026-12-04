@@ -109,7 +109,7 @@ func enqueueIssueMerge(ctx context.Context, tx pgx.Tx, key string, task issueMer
 	return err
 }
 
-// RunIssueMergeWorker consumes only GoodSentry's bounded merge continuations.
+// RunIssueMergeWorker consumes bounded merge continuations from either writer.
 // Other GlitchTip tasks remain available to the reference worker on reversal.
 func RunIssueMergeWorker(ctx context.Context, db *pgxpool.Pool) {
 	var queueAvailable bool
@@ -119,6 +119,7 @@ func RunIssueMergeWorker(ctx context.Context, db *pgxpool.Pool) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	var retryAfter time.Time
+	var referenceCursor string
 	for {
 		select {
 		case <-ctx.Done():
@@ -128,7 +129,7 @@ func RunIssueMergeWorker(ctx context.Context, db *pgxpool.Pool) {
 				continue
 			}
 			work, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err := runIssueMergeTask(work, db)
+			err := runIssueMergeTask(work, db, &referenceCursor)
 			cancel()
 			if err != nil && ctx.Err() == nil {
 				slog.ErrorContext(ctx, "continue queued issue merge", "error", err)
@@ -138,7 +139,7 @@ func RunIssueMergeWorker(ctx context.Context, db *pgxpool.Pool) {
 	}
 }
 
-func runIssueMergeTask(ctx context.Context, db *pgxpool.Pool) error {
+func runIssueMergeTask(ctx context.Context, db *pgxpool.Pool, referenceCursor *string) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var id, key string
 		var raw []byte
@@ -150,7 +151,7 @@ func runIssueMergeTask(ctx context.Context, db *pgxpool.Pool) error {
 			FOR UPDATE SKIP LOCKED LIMIT 1
 		`, issueMergeQueuePrefix+"%").Scan(&id, &key, &raw)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return runReferenceIssueMergeTask(ctx, tx, referenceCursor)
 		}
 		if err != nil {
 			return err
