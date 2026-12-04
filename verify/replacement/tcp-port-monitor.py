@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
@@ -10,7 +10,7 @@ from session_check import Browser
 
 side, phase, base, state_file, accounts_file = sys.argv[1:]
 assert side in ("reference", "candidate", "return")
-assert phase in ("initial", "down", "recovered", "read")
+assert phase in ("initial", "down", "recovered", "edit", "read")
 origin = urlsplit(base)
 assert origin.scheme == "http" and origin.hostname == "127.0.0.1" and origin.port
 saved = Path(state_file)
@@ -38,6 +38,9 @@ def verify(record):
     check_settings(client.document(path, headers=accounts["read"]), monitor)
     checks = client.document(path + "checks/?is_change=true&limit=100", headers=accounts["read"])
     assert [check for check in reversed(checks) if check in record["checks"]] == record["checks"]
+    if record.get("edits"):
+        recent = client.document(path + "checks/?limit=100", headers=accounts["read"])
+        assert [check for check in reversed(recent) if check in record["edits"]] == record["edits"]
 
 
 def observe(monitor, up, previous):
@@ -59,11 +62,42 @@ def observe(monitor, up, previous):
     raise AssertionError(f"Scheduled TCP check on the fixture did not reach isUp={up}.")
 
 
+def edit_monitor(record):
+    monitor = record["monitor"]
+    path = monitor_path(monitor)
+    fields = ("monitorType", "name", "url", "interval", "timeout", "confirmationThreshold",
+              "expectedStatus", "expectedBody")
+    edited = {**monitor, "name": monitor["name"] + " edited", "interval": 86400}
+    options = {field: edited[field] for field in fields}
+    options["url"] = "http://" + target
+    client.request(path, 403, method="PUT", headers=accounts["read"], payload=options)
+    verify(record)
+    edits = []
+    for operation in ("changed", "unchanged"):
+        before = client.document(path, headers=accounts["read"])["checks"][0]
+        requested = datetime.now(timezone.utc)
+        started = time.monotonic()
+        result = client.document(path, method="PUT", headers=accounts["write"], payload=options)
+        check_settings(result, edited)
+        if result["checks"] and datetime.fromisoformat(result["checks"][0]["startCheck"]) < requested:
+            before = result["checks"][0]
+        check = observe(edited, True, before)
+        assert datetime.fromisoformat(check["startCheck"]) >= requested
+        edits.append(check)
+        print(f"{side} TCP Port {operation} save on monitor {monitor['id']}: new check {check['startCheck']} "
+              f"within {time.monotonic() - started:.2f}s at interval 86400.")
+    record.update(monitor=edited, edits=edits)
+    verify(record)
+
+
 if side == "return":
     assert phase == "read"
     verify(state["reference"])
     verify(state["candidate"])
     print("Returning GlitchTip read both TCP Port configurations and their original scheduled checks.")
+elif phase == "edit":
+    edit_monitor(state[side])
+    saved.write_text(json.dumps(state))
 else:
     if phase == "initial":
         if side == "candidate":

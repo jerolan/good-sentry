@@ -24,7 +24,7 @@ existing opt-in, destination eligibility, resolved-address validation and
 exact local fixture authority. The check closes the connection without
 sending application data. The existing allowlists and production
 configuration are unchanged. This increment covers creation, reads and
-scheduled checks. TCP Port edits remain a separate flow.
+scheduled checks. [TCP Port edits](tcp-port-edit-evidence.md) have their own replay evidence.
 
 The focused [replacement replay](replacement.sh) used one PostgreSQL 18.7
 container, public origin and SDK DSN. Each app stopped before the other

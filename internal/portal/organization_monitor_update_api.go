@@ -78,9 +78,6 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 		return
 	}
 	input, issues := readMonitorCreateInput(readGlitchTipAPIFields(w, r, 64<<10))
-	if input.monitorType == tcpPortMonitorType && len(issues) == 0 {
-		issues = append(issues, monitorCreateValueError("Only Heartbeat, Ping, HTTP GET and HTTP POST monitors can be edited"))
-	}
 	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
 	arguments := []any{session.accountID, session.passwordVersion[:], token, organizationProjectWriteOnlyScope,
 		orgID, slug, int64(monitorID), organizationProjectWriteScopesByRole[:]}
@@ -96,7 +93,8 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 	if rejectMonitorUpdate(w, access, issues, kind, input.monitorType) {
 		return
 	}
-	if monitorUsesHTTP(input.monitorType) {
+	checksDestination := monitorUsesHTTP(input.monitorType) || input.monitorType == tcpPortMonitorType
+	if checksDestination {
 		if err := p.validateUptimeMonitorTarget(ctx, input.monitorType, input.url); err != nil {
 			writeMonitorWriteRejection(w, access, []glitchTipValidationIssue{monitorCreateValueError(err.Error())})
 			return
@@ -137,7 +135,7 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 		writeMonitorDatabaseError(w, r, err)
 		return
 	}
-	if p.activeHTTP != nil && monitorUsesHTTP(input.monitorType) {
+	if p.activeHTTP != nil && checksDestination {
 		p.activeHTTP.requestRecheck(int64(monitorID))
 	}
 	p.writeMonitorDocument(w, http.StatusOK, document, histories[int64(monitorID)], *organizationSlug, endpointID)

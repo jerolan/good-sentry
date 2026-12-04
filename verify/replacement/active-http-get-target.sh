@@ -52,4 +52,5 @@ verify_tcp_port_target() {
   python3 -B "$here/tcp-port-monitor.py" "$side" down "$url" "$state" "$accounts"
   start_active_http_target "$peer"
   python3 -B "$here/tcp-port-monitor.py" "$side" recovered "$url" "$state" "$accounts"
+  python3 -B "$here/tcp-port-monitor.py" "$side" edit "$url" "$state" "$accounts"
 }
