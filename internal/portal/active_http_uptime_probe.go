@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -19,6 +20,7 @@ const (
 	activeHTTPMaxRedirects  = 8
 	activeHTTPDefaultWindow = 20 * time.Second
 
+	probeUnknownReason = 0
 	probeTimeoutReason = 1
 	probeStatusReason  = 2
 	probeBodyReason    = 3
@@ -134,10 +136,30 @@ func publicUptimeIP(ip netip.Addr) bool {
 	return true
 }
 
-func (p *portal) validateUptimeMonitorTarget(ctx context.Context, target string) error {
+func normalizeTCPPortTarget(target string) (string, error) {
+	authority := strings.TrimPrefix(target, "http://")
+	uri, err := url.Parse("http://" + authority)
+	if err != nil || !validHTTPProbeURL(uri) || uri.Host != authority || uri.Port() == "" ||
+		strings.Contains(uri.Hostname(), ":") {
+		return "", errUptimeDestination
+	}
+	return uri.Host, nil
+}
+
+func (p *portal) validateUptimeMonitorTarget(ctx context.Context, kind, target string) error {
 	var probe activeHTTPProbe
 	if p.activeHTTP != nil {
 		probe = p.activeHTTP.probe
+	}
+	if kind == tcpPortMonitorType {
+		host, _, err := net.SplitHostPort(target)
+		if err != nil {
+			return errUptimeDestination
+		}
+		if target == probe.loopback {
+			return nil
+		}
+		return validateUptimeHost(ctx, host)
 	}
 	return probe.validateMonitorDestination(ctx, target)
 }
@@ -150,7 +172,11 @@ func (p activeHTTPProbe) validateMonitorDestination(ctx context.Context, target 
 	if uri.Scheme == "http" && activeHTTPAuthority(uri) == p.loopback {
 		return nil
 	}
-	if ip, err := netip.ParseAddr(uri.Hostname()); err == nil {
+	return validateUptimeHost(ctx, uri.Hostname())
+}
+
+func validateUptimeHost(ctx context.Context, host string) error {
+	if ip, err := netip.ParseAddr(host); err == nil {
 		if !publicUptimeIP(ip) {
 			return errors.New("URLs targeting private/internal IPs are not allowed")
 		}
@@ -159,7 +185,7 @@ func (p activeHTTPProbe) validateMonitorDestination(ctx context.Context, target 
 
 	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	addresses, err := net.DefaultResolver.LookupNetIP(lookup, "ip", uri.Hostname())
+	addresses, err := net.DefaultResolver.LookupNetIP(lookup, "ip", host)
 	if err != nil {
 		// A temporarily unresolvable site can still be configured. The
 		// worker validates the actual connect address on every request.
@@ -210,6 +236,10 @@ func (p activeHTTPProbe) fetch(ctx context.Context, monitor activeHTTPMonitor) a
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 
+	if monitor.kind == tcpPortMonitorType {
+		return p.checkTCPPort(ctx, monitor.target)
+	}
+
 	method := http.MethodGet
 	switch monitor.kind {
 	case "Ping":
@@ -253,6 +283,26 @@ func (p activeHTTPProbe) fetch(ctx context.Context, monitor activeHTTPMonitor) a
 	duration := int32(time.Since(start).Milliseconds())
 	outcome.duration = &duration
 	return outcome
+}
+
+func (p activeHTTPProbe) checkTCPPort(ctx context.Context, target string) activeHTTPOutcome {
+	authority, err := normalizeTCPPortTarget(target)
+	if err != nil {
+		return failedActiveHTTPProbe(err)
+	}
+	start := time.Now()
+	conn, err := p.dial(ctx, "tcp", authority)
+	if err != nil {
+		outcome := failedActiveHTTPProbe(err)
+		if *outcome.reason == probeNetworkReason && !errors.Is(err, errUptimeDestination) {
+			reason := int16(probeUnknownReason)
+			outcome.reason = &reason
+		}
+		return outcome
+	}
+	_ = conn.Close()
+	duration := int32(time.Since(start).Milliseconds())
+	return activeHTTPOutcome{up: true, duration: &duration}
 }
 
 func failedActiveHTTPProbe(err error) activeHTTPOutcome {

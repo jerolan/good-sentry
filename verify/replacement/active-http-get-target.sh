@@ -44,3 +44,12 @@ verify_active_http_statistics() {
   echo "Active HTTP hourly counts did not match the disposable organization history." >&2
   return 1
 }
+
+verify_tcp_port_target() {
+  local side="$1" peer="$2" state="$3" accounts="$4"
+  python3 -B "$here/tcp-port-monitor.py" "$side" initial "$url" "$state" "$accounts"
+  stop_active_http_target
+  python3 -B "$here/tcp-port-monitor.py" "$side" down "$url" "$state" "$accounts"
+  start_active_http_target "$peer"
+  python3 -B "$here/tcp-port-monitor.py" "$side" recovered "$url" "$state" "$accounts"
+}

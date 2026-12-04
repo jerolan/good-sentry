@@ -1,0 +1,90 @@
+from datetime import datetime
+import json
+from pathlib import Path
+import sys
+import time
+from urllib.parse import urlsplit
+
+from session_check import Browser
+
+
+side, phase, base, state_file, accounts_file = sys.argv[1:]
+assert side in ("reference", "candidate", "return")
+assert phase in ("initial", "down", "recovered", "read")
+origin = urlsplit(base)
+assert origin.scheme == "http" and origin.hostname == "127.0.0.1" and origin.port
+saved = Path(state_file)
+accounts = json.loads(Path(accounts_file).read_text())
+state = {} if side == "reference" and phase == "initial" else json.loads(saved.read_text())
+client = Browser(base)
+target = "127.0.0.1:18082"
+collection = f"/api/0/organizations/{accounts['org']['slug']}/monitors/"
+
+
+def monitor_path(monitor):
+    return collection + str(monitor["id"]) + "/"
+
+
+def check_settings(row, monitor):
+    for field in ("id", "created", "organizationID", "name", "monitorType", "url", "interval",
+                  "expectedStatus", "expectedBody", "timeout", "confirmationThreshold",
+                  "endpointID", "heartbeatEndpoint"):
+        assert row[field] == monitor[field], field
+
+
+def verify(record):
+    monitor = record["monitor"]
+    path = monitor_path(monitor)
+    check_settings(client.document(path, headers=accounts["read"]), monitor)
+    checks = client.document(path + "checks/?is_change=true&limit=100", headers=accounts["read"])
+    assert [check for check in reversed(checks) if check in record["checks"]] == record["checks"]
+
+
+def observe(monitor, up, previous):
+    expires = time.monotonic() + 20
+    while time.monotonic() < expires:
+        row = client.document(monitor_path(monitor), headers=accounts["read"])
+        check_settings(row, monitor)
+        if row["checks"] and row["isUp"] is up:
+            check = row["checks"][0]
+            newer = previous is None or datetime.fromisoformat(check["startCheck"]) > datetime.fromisoformat(previous["startCheck"])
+            if newer and check["isUp"] is up:
+                assert check["reason"] == (None if up else 0)
+                if up:
+                    assert isinstance(check["responseTime"], int)
+                else:
+                    assert check["responseTime"] is None
+                return check
+        time.sleep(0.18)
+    raise AssertionError(f"Scheduled TCP check on the fixture did not reach isUp={up}.")
+
+
+if side == "return":
+    assert phase == "read"
+    verify(state["reference"])
+    verify(state["candidate"])
+    print("Returning GlitchTip read both TCP Port configurations and their original scheduled checks.")
+else:
+    if phase == "initial":
+        if side == "candidate":
+            verify(state["reference"])
+        settings = {"monitorType": "TCP Port", "name": f"{side} TCP Port fixture",
+                    "url": target if side == "reference" else "http://" + target,
+                    "interval": 4, "timeout": 2, "confirmationThreshold": 1,
+                    "expectedStatus": None, "expectedBody": ""}
+        client.request(collection, 403, method="POST", payload=settings, headers=accounts["read"])
+        client.request(collection, 404, method="POST", payload=settings, headers=accounts["outside"])
+        monitor = client.document(collection, 201, method="POST", payload=settings, headers=accounts["write"])
+        assert monitor["endpointID"] is None and monitor["heartbeatEndpoint"] is None
+        assert monitor["organizationID"] == int(accounts["org"]["id"])
+        for field, value in {**settings, "url": target}.items():
+            assert monitor[field] == value, field
+        state[side] = {"monitor": monitor, "checks": []}
+    record = state[side]
+    previous = record["checks"][-1] if record["checks"] else None
+    check = observe(record["monitor"], phase != "down", previous)
+    record["checks"].append(check)
+    verify(record)
+    saved.write_text(json.dumps(state))
+    print(f"{side} TCP Port {phase}: monitor {record['monitor']['id']}, "
+          f"isUp={check['isUp']}, reason={check['reason']}, check={check['startCheck']}.")

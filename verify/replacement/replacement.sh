@@ -45,7 +45,7 @@ cleanup() {
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
   rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/heartbeat-detail.json" "$scratch/heartbeat-create.json" "$scratch/heartbeat-checkin.json" "$scratch/heartbeat-overdue.json" "$scratch/status-page-read.json" "$scratch/status-page-create.json" "$scratch/status-page-catalog.json" "$scratch/status-page-settings.json" "$scratch/monitor-checks-history.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
-  rm -f -- "$scratch/active-http-get.json" "$scratch/http-get-create.json" "$scratch/monitor-catalog.json" "$scratch/monitor-text-sorts.json" "$scratch/monitor-bigint.json" "$scratch/monitor-update.json" "$scratch/ping-monitor.json" "$scratch/monitor-removal.json" "$target_state/mode" "$target_state/next" "$target_state/ping" "$target_state/ping-next" "$scratch/post-monitor.json" "$target_state/post" "$target_state/post-next" "$scratch/monitor-method-switch.json" "$scratch/monitor-recheck.json" "$scratch/ping-to-get.json" "$scratch/get-to-ping.json" "$target_state/get-to-ping" "$scratch/ping-post.json" "$target_state/ping-post-reference" "$target_state/ping-post-candidate" "$scratch/status-page-live.json" "$target_state/status-page-live"
+  rm -f -- "$scratch/active-http-get.json" "$scratch/http-get-create.json" "$scratch/monitor-catalog.json" "$scratch/monitor-text-sorts.json" "$scratch/monitor-bigint.json" "$scratch/monitor-update.json" "$scratch/ping-monitor.json" "$scratch/monitor-removal.json" "$target_state/mode" "$target_state/next" "$target_state/ping" "$target_state/ping-next" "$scratch/post-monitor.json" "$target_state/post" "$target_state/post-next" "$scratch/monitor-method-switch.json" "$scratch/monitor-recheck.json" "$scratch/ping-to-get.json" "$scratch/get-to-ping.json" "$target_state/get-to-ping" "$scratch/ping-post.json" "$target_state/ping-post-reference" "$target_state/ping-post-candidate" "$scratch/status-page-live.json" "$target_state/status-page-live" "$scratch/tcp-port.json"
   rmdir -- "$target_state" "$scratch"
   exit "$status"
 }
@@ -211,6 +211,7 @@ archived_log="$(compose exec -T web ./manage.py shell -c "$archive_command" | se
 [[ "$archived_log" =~ ^[0-9a-f-]{36}$ ]]
 python3 -B "$here/archive-log-detail.py" reference "$url" "$scratch" "$archived_log"
 
+verify_tcp_port_target reference web "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 stop_active_http_target
 compose stop -t 30 web
 [[ -z "$(compose ps -q web)" ]]
@@ -259,6 +260,7 @@ SQLLOGWEEK
 )"
 [[ "$previous_week_attached" == t ]]
 echo "GoodSentry attached the previous weekly log statistics range before the return."
+verify_tcp_port_target candidate candidate "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 stop_active_http_target
 compose stop -t 30 candidate
 [[ -z "$(compose ps -q candidate)" ]]
@@ -293,5 +295,6 @@ python3 -B "$here/monitor-removal.py" return "$url" "$scratch/monitor-removal.js
 python3 -B "$here/status-page-live.py" return "$url" "$scratch/status-page-live.json" "$run" "$target_state/status-page-live" "$scratch/status-page-create.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" return "$url" "$scratch" "$archived_log"
+python3 -B "$here/tcp-port-monitor.py" return read "$url" "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]
 echo "Replacement passed with one unchanged PostgreSQL container, public URL and SDK DSN."

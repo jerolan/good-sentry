@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 )
 
+const tcpPortMonitorType = "TCP Port"
+
 const organizationMonitorCreatePath = "/api/0/organizations/{organization}/monitors/{$}"
 
 const organizationProjectWriteOnlyScope = 1 << 1
@@ -72,7 +74,7 @@ func (p *portal) organizationMonitorCreateAPI(w http.ResponseWriter, r *http.Req
 	arguments := []any{session.accountID, session.passwordVersion[:], token, organizationProjectWriteOnlyScope,
 		orgID, orgSlug, len(issues) == 0, organizationProjectWriteScopesByRole[:]}
 	var created scopedOrganizationResult
-	if monitorUsesHTTP(input.monitorType) && len(issues) == 0 {
+	if (monitorUsesHTTP(input.monitorType) || input.monitorType == tcpPortMonitorType) && len(issues) == 0 {
 		// Resolve the requested hostname only after authenticating the caller
 		// and checking organization access. The write repeats that check.
 		err := p.db.QueryRow(r.Context(), monitorCreateAccessSQL, arguments...).
@@ -84,7 +86,7 @@ func (p *portal) organizationMonitorCreateAPI(w http.ResponseWriter, r *http.Req
 		if writeMonitorWriteRejection(w, created, nil) {
 			return
 		}
-		if err := p.validateUptimeMonitorTarget(r.Context(), input.url); err != nil {
+		if err := p.validateUptimeMonitorTarget(r.Context(), input.monitorType, input.url); err != nil {
 			writeMonitorWriteRejection(w, created, []glitchTipValidationIssue{monitorCreateValueError(err.Error())})
 			return
 		}
@@ -201,8 +203,8 @@ func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInp
 	case kind == nil:
 		input.monitorType = "Ping"
 	case json.Unmarshal(kind, &input.monitorType) != nil ||
-		(input.monitorType != "Heartbeat" && !monitorUsesHTTP(input.monitorType)):
-		add(location, "value_error", "Only Heartbeat, Ping, HTTP GET and HTTP POST monitors are supported", nil)
+		(input.monitorType != "Heartbeat" && input.monitorType != tcpPortMonitorType && !monitorUsesHTTP(input.monitorType)):
+		add(location, "value_error", "Only Heartbeat, Ping, HTTP GET, HTTP POST and TCP Port monitors are supported", nil)
 	}
 	project, location := (monitorInputField{name: "project"}).read(fields)
 	if project != nil && string(project) != "null" {
@@ -253,6 +255,14 @@ func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInp
 				map[string]any{"le": number.maximum})
 		default:
 			*number.value = &value
+		}
+	}
+	if len(issues) == 0 && input.monitorType == tcpPortMonitorType {
+		target, err := normalizeTCPPortTarget(input.url)
+		if err != nil {
+			issues = append(issues, monitorCreateValueError("Invalid Port URL, expected hostname and port"))
+		} else {
+			input.url = target
 		}
 	}
 	if len(issues) == 0 && monitorUsesHTTP(input.monitorType) && input.url == "" {
