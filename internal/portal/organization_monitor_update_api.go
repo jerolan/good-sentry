@@ -38,10 +38,10 @@ updated AS (
 	UPDATE uptime_monitor m
 	SET project_id = selected.project_id, environment_id = selected.environment_id,
 		interval = $11, timeout = $12, expected_status = $13, confirmation_threshold = $14,
-		name = $15, url = $16, expected_body = $17
+		name = $15, url = $16, expected_body = $17, monitor_type = $18
 	FROM selected_fields selected
 	WHERE m.id = selected.id AND m.organization_id = selected.organization_id
-		AND m.monitor_type = $18::text
+		AND (m.monitor_type = $18::text OR (m.monitor_type IN ('GET', 'POST') AND $18::text IN ('GET', 'POST')))
 	RETURNING m.*
 ),
 updated_detail AS (
@@ -143,7 +143,7 @@ func rejectMonitorUpdate(w http.ResponseWriter, access scopedOrganizationResult,
 	switch {
 	case kind == nil:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
-	case *kind != intendedKind:
+	case *kind != intendedKind && !(monitorChecksHTTPResponse(*kind) && monitorChecksHTTPResponse(intendedKind)):
 		writeMonitorWriteRejection(w, access, []glitchTipValidationIssue{monitorCreateValueError("Choose the existing monitor type")})
 	default:
 		return false

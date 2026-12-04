@@ -25,6 +25,9 @@ class UptimeFixture(BaseHTTPRequestHandler):
         if self.headers.get("Content-Length", "0") != "0" or self.headers.get("Transfer-Encoding"):
             self.respond(400, b"Expected an empty request")
             return
+        if self.path == "/method-switch":
+            self.respond(202, b"Ready from empty POST")
+            return
         if self.path == "/post-redirect":
             self.send_response(307)
             self.send_header("Location", "/post-check")
@@ -43,6 +46,9 @@ class UptimeFixture(BaseHTTPRequestHandler):
             self.respond(503, b"Disposable service unavailable")
 
     def do_GET(self):
+        if self.path == "/method-switch":
+            self.respond(200, b"Ready from GET")
+            return
         if self.path == "/ping":
             # The HEAD-specific fixture would time out if sent a GET instead.
             time.sleep(3)

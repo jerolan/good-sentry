@@ -258,7 +258,7 @@ func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInp
 	if len(issues) == 0 && monitorUsesHTTP(input.monitorType) && input.url == "" {
 		issues = append(issues, monitorCreateValueError("URL is required for "+input.monitorType))
 	}
-	if len(issues) == 0 && (input.monitorType == "GET" || input.monitorType == "POST") {
+	if len(issues) == 0 && monitorChecksHTTPResponse(input.monitorType) {
 		if input.expectedStatus == nil {
 			issues = append(issues, monitorCreateValueError("Expected status is required for "+input.monitorType))
 		} else if *input.expectedStatus < 100 || *input.expectedStatus > 599 {
@@ -269,7 +269,11 @@ func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInp
 }
 
 func monitorUsesHTTP(kind string) bool {
-	return kind == "GET" || kind == "POST" || kind == "Ping"
+	return kind == "Ping" || monitorChecksHTTPResponse(kind)
+}
+
+func monitorChecksHTTPResponse(kind string) bool {
+	return kind == "GET" || kind == "POST"
 }
 
 func monitorInteger(raw json.RawMessage) (int64, bool) {
