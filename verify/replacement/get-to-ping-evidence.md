@@ -27,7 +27,9 @@ checks on four converted monitors, two per implementation. Returning
 GlitchTip read all four monitors and their checks. The focused replay used
 one PostgreSQL 18.7 container, one loopback origin, and the same SDK DSN,
 with one app active at a time. The Sentry Go 0.50.0 fixture (tree `936c46ee5209eb33c73a9a730a73882c95cdeeea`)
-sent `014ce072b3db4426b75593c43812cc8d` on GlitchTip and `86af244c41774cd28a5ef61bda86ea14` on GoodSentry.
+sent `0b200cd0a4374dd991d1cf6aaf2b86ae` on GlitchTip and `f66830e0d5f848a6a3f90f13775d753a` on GoodSentry.
 The authenticated API verified the event IDs, exception and named stack frame.
 The control project returned 404 and returning GlitchTip read both events.
 The [full replacement runner](replacement.sh) exercises this flow in CI.
+It reuses the scoped accounts from the preceding Ping-to-GET fixture to
+stay within GlitchTip's signup rate limit.

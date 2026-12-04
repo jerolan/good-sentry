@@ -5,10 +5,10 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from session_check import Browser, reference_signup
+from session_check import Browser
 
 
-phase, base, state_file, mode_file = sys.argv[1:]
+phase, base, state_file, mode_file, prior_state_file = sys.argv[1:]
 assert phase in ("reference", "candidate", "return")
 origin = urlsplit(base)
 assert origin.scheme == "http" and origin.hostname == "127.0.0.1" and origin.port
@@ -18,13 +18,6 @@ mode = Path(mode_file)
 client = Browser(base)
 variants = {"echoed": {"expectedStatus": 200, "expectedBody": "Reference GET body"},
             "cleared": {"expectedStatus": None, "expectedBody": ""}}
-
-
-def token(actor, scope):
-    response = actor.document("/api/0/api-tokens/", 201, method="POST", payload={
-        "scopes": [scope], "label": "GET to Ping fixture",
-    })
-    return {"Authorization": "Bearer " + response["token"]}
 
 
 def collection():
@@ -102,12 +95,8 @@ def convert(record, variant):
 
 if phase == "reference":
     mode.write_text("get\n")
-    owner, _ = reference_signup(base, "get-to-ping@example.test")
-    outsider, _ = reference_signup(base, "get-to-ping-other@example.test")
-    outsider.document("/api/0/organizations/", 201, method="POST", payload={"name": "Other GET To Ping"})
-    org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "GET To Ping Fixture"})
-    state.update(org=org, read=token(owner, "org:read"), write=token(owner, "project:write"),
-                 outside=token(outsider, "project:write"))
+    prior = json.loads(Path(prior_state_file).read_text())
+    state.update({key: prior[key] for key in ("org", "read", "write", "outside")})
     for side in ("reference", "candidate"):
         state[side] = {variant: create(f"{side} {variant} GET to Ping") for variant in variants}
     mode.write_text("head-only\n")
