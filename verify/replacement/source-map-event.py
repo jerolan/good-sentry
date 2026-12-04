@@ -1,4 +1,5 @@
 """Capture or read back a local Debug-ID browser event on the original DSN."""
+from argparse import ArgumentParser
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -8,15 +9,19 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 import json
 import re
-import sys
 import time
 
 from chromium import dump_dom
 
-work, origin, phase = sys.argv[1:]
-assert phase in ("reference", "candidate", "return")
+parser = ArgumentParser(description=__doc__)
+parser.add_argument("work", type=Path)
+parser.add_argument("origin")
+parser.add_argument("phase", choices=("reference", "candidate", "return"))
+parser.add_argument("--release", default="source-map-bundle")
+parser.add_argument("--message", default="local browser source map")
+args = parser.parse_args()
+work, origin, phase = args.work, args.origin, args.phase
 assert urlsplit(origin).scheme == "http"
-work = Path(work)
 state = json.loads((work / "sdk.json").read_text())
 dsn = urlsplit(state["dsn"])
 assert dsn.hostname == urlsplit(origin).hostname == "127.0.0.1"
@@ -27,14 +32,14 @@ if not sdk.exists():
         sdk.write_bytes(response.read(512_000))
 assert sha256(sdk.read_bytes()).hexdigest() == "a4a58750ed3cc8294182d70fd1681214bc98c84be0d91107318d57d0273240ee"
 init = """
-Sentry.init({dsn: %s, release: "source-map-bundle", autoSessionTracking: false, sendClientReports: false});
+Sentry.init({dsn: %s, release: %s, autoSessionTracking: false, sendClientReports: false});
 try {
   sourceMapFailure();
 } catch (error) {
   const id = Sentry.captureException(error);
   Sentry.flush(5000).then(() => { document.querySelector("#result").textContent = id; });
 }
-""" % json.dumps(state["dsn"])
+""" % (json.dumps(state["dsn"]), json.dumps(args.release))
 routes = {
     "/": (b'<!doctype html><pre id="result"></pre><script src="/sdk.js"></script><script src="/app.min.js"></script><script src="/init.js"></script>', "text/html"),
     "/sdk.js": (sdk.read_bytes(), "application/javascript"),
@@ -82,7 +87,7 @@ for event_id in ids:
                 raise
             time.sleep(1)
     exception, = [entry["data"]["values"][0] for entry in event["entries"] if entry["type"] == "exception"]
-    assert exception["value"] == "local browser source map", exception["value"]
+    assert exception["value"] == args.message, exception["value"]
     frames = [{k: frame.get(k) for k in ("filename", "function", "lineNo", "colNo", "absPath")} for frame in exception["stacktrace"]["frames"]]
     frame, = [frame for frame in frames if (frame["filename"] or "").endswith(("app.min.js", "src/original.ts")) or (frame["absPath"] or "").endswith(("app.min.js", "src/original.ts"))]
 

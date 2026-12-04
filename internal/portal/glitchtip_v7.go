@@ -17,6 +17,7 @@ type glitchTipV7Store struct {
 	db                *pgxpool.Pool
 	operatorEmail     string
 	browserSourceMaps *browserSourceMaps
+	artifactUploads   *artifactUploads
 }
 
 const (

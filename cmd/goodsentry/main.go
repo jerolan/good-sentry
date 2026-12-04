@@ -181,7 +181,12 @@ func run(ctx context.Context, args []string) error {
 		}
 		activeHTTP = worker
 	}
-	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir, os.Getenv("GOODSENTRY_SOURCE_MAP_BLOBS_DIR"), activeHTTP)
+	sourceMapDir := os.Getenv("GOODSENTRY_SOURCE_MAP_BLOBS_DIR")
+	sourceMapUploads := glitchTipEnvBool("GOODSENTRY_ENABLE_SOURCE_MAP_UPLOADS", false)
+	if sourceMapUploads && (sourceMapDir == "" || storage != portal.StorageGlitchTipV7) {
+		return errors.New("source-map uploads require glitchtip-v7 storage and GOODSENTRY_SOURCE_MAP_BLOBS_DIR")
+	}
+	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir, sourceMapDir, sourceMapUploads, activeHTTP)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,

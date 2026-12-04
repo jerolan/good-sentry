@@ -109,7 +109,7 @@ type portal struct {
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir, sourceMapBlobDir string, activeHTTP *ActiveHTTPWorker) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir, sourceMapBlobDir string, sourceMapUploads bool, activeHTTP *ActiveHTTPWorker) http.Handler {
 	p := &portal{
 		db:             db,
 		activeHTTP:     activeHTTP,
@@ -134,6 +134,17 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		p.sharedAccounts = shared
 		if logArchiveDir != "" {
 			p.logArchive = &logArchive{root: logArchiveDir, slots: make(chan struct{}, 2)}
+		}
+		if sourceMapUploads && sourceMapBlobDir != "" {
+			shared.artifactUploads = &artifactUploads{blobDir: sourceMapBlobDir, publicURL: publicURL, slot: make(chan struct{}, 1)}
+			chunks := "/api/0/organizations/{organization}/chunk-upload"
+			assemble := "/api/0/organizations/{organization}/artifactbundle/assemble"
+			mux.HandleFunc("GET "+chunks, shared.artifactUploadInfo)
+			mux.HandleFunc("GET "+chunks+"/{$}", shared.artifactUploadInfo)
+			mux.HandleFunc("POST "+chunks, shared.uploadArtifactChunk)
+			mux.HandleFunc("POST "+chunks+"/{$}", shared.uploadArtifactChunk)
+			mux.HandleFunc("POST "+assemble, shared.assembleArtifactBundle)
+			mux.HandleFunc("POST "+assemble+"/{$}", shared.assembleArtifactBundle)
 		}
 		mux.HandleFunc("POST /v1/logs", p.ingestOTLPLogs)
 		mux.HandleFunc("POST /v1/logs/{$}", p.ingestOTLPLogs)
