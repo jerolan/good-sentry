@@ -1,11 +1,10 @@
 package portal
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -71,11 +70,12 @@ func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Reques
 			Scan(&authenticated, &allowed, &visible, &projectID); err != nil || projectID == 0 {
 			return err
 		}
-		return mergeSelectedProjectIssues(ctx, tx, arguments, projectID, input).
-			Scan(&authenticated, &allowed, &visible, &overLimit)
+		return mergeSelectedProjectIssues(ctx, tx, arguments, projectID, input, &authenticated, &allowed, &visible, &overLimit)
 	})
 
 	switch {
+	case errors.Is(err, errIssueMergePending):
+		writeGlitchTipAPIError(w, http.StatusConflict, "A merge is already finishing in this project.")
 	case err != nil:
 		readError(w, r, "merge selected organization issues", err)
 	case !authenticated:
@@ -97,14 +97,8 @@ func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Reques
 
 const issueMergeScopeError = "Permission denied. This endpoint requires one of ['event:admin', 'event:write']; your token grants none of them."
 
-func mergeSelectedProjectIssues(ctx context.Context, tx pgx.Tx, arguments []any, projectID int64, input projectIssueBulkStatusInput) pgx.Row {
-	return tx.QueryRow(ctx, projectIssueMergeSQL,
-		append(arguments, projectID, input.ids, input.prior, projectIssueMergeEventLimit)...)
-}
-
 func writeIssueMergeEventLimit(w http.ResponseWriter) {
-	writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "A merge can move at most "+
-		strconv.Itoa(projectIssueMergeEventLimit)+" events at a time.")
+	writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "This issue merge exceeds the supported event limit.")
 }
 
 func writeIssueMergeResult(w http.ResponseWriter, merge int64) {

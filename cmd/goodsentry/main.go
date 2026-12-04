@@ -200,6 +200,7 @@ func run(ctx context.Context, args []string) error {
 		defer cancel()
 		ensureSharedPartitions(partitionCtx, db)
 		go maintainSharedPartitions(partitionCtx, db)
+		go portal.RunIssueMergeWorker(partitionCtx, db)
 		if glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) {
 			go monitorOverdueHeartbeats(partitionCtx, db)
 			if activeHTTP != nil {

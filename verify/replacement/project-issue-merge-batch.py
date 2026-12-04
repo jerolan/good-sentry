@@ -1,0 +1,163 @@
+"""Verify one merge just beyond the inline event limit on a disposable database."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import ProxyHandler, Request, build_opener
+
+phase, origin, workspace, postgres = sys.argv[1:]
+assert phase in ("reference", "candidate", "handoff", "pending", "return")
+assert re.fullmatch(r"goodsentry-ref-[a-z0-9]+-postgres-1", postgres)
+work = Path(workspace)
+state = json.loads((work / "sdk.json").read_text())
+dsn = urlsplit(state["dsn"])
+base = urlsplit(origin)
+assert base.scheme == dsn.scheme == "http"
+assert base.hostname == dsn.hostname == "127.0.0.1" and base.port == dsn.port
+project_id = int(dsn.path[1:])
+project = f"/api/0/projects/{state['org']}/synthetic-backend"
+organization = f"/api/0/organizations/{state['org']}"
+proof = work / "batch-pairs.json"
+opener = build_opener(ProxyHandler({}))
+
+
+def request(path, payload=None):
+    headers = {"Authorization": f"Bearer {state['token']}", "Content-Type": "application/json"}
+    data = json.dumps(payload).encode() if payload else None
+    req = Request(origin + path, data=data, method="PUT" if data else "GET", headers=headers)
+    with opener.open(req, timeout=6) as response:
+        return response.status, json.load(response)
+
+
+def capture(marker):
+    event_id = subprocess.check_output(
+        [work / "sdk"], text=True, timeout=15,
+        env={**os.environ, "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_TEXT_PROBE": marker},
+    ).strip()
+    for attempt in range(40):
+        try:
+            event = request(project + f"/events/{event_id}/")[1]
+            assert event["eventID"] == event_id and marker in event["title"]
+            return {"event": event_id, "issue": int(event["groupID"]), "server_id": event["id"], "marker": marker}
+        except HTTPError as error:
+            if error.code != 404 or attempt == 39:
+                raise
+            time.sleep(0.2)
+
+
+def psql(sql, *variables):
+    return subprocess.check_output(
+        ["docker", "exec", "-i", postgres, "psql", "-XAt", "-v", "ON_ERROR_STOP=1",
+         "-U", "postgres", "-d", "postgres", *variables],
+        input=sql, text=True, timeout=12,
+    ).strip()
+
+
+def seed(event):
+    # Cross the branch by one row without driving artificial ingestion traffic.
+    rows = psql("""
+WITH added AS (
+    INSERT INTO issue_events_issueevent
+    (id, event_id, timestamp, issue_id, organization_id, release_id, type, level, title, transaction, data, tags, hashes)
+    SELECT uuidv7(), gen_random_uuid(), e.timestamp, e.issue_id, e.organization_id, e.release_id, e.type,
+        e.level, e.title, e.transaction, e.data, e.tags, e.hashes
+    FROM issue_events_issueevent e CROSS JOIN generate_series(1, 1000)
+    WHERE e.event_id = :'event'::uuid
+    RETURNING issue_id, organization_id, event_id
+), counted AS (
+    SELECT issue_id, organization_id, count(*) AS total FROM added GROUP BY issue_id, organization_id
+), rollup AS (
+    UPDATE issue_events_issueindex i SET count = i.count + c.total FROM counted c
+    WHERE i.issue_id = c.issue_id AND i.organization_id = c.organization_id
+)
+SELECT event_id FROM added ORDER BY event_id;
+""", "-v", f"event={event['event']}").splitlines()
+    assert len(rows) == 1000
+    return [rows[0].replace("-", ""), rows[-1].replace("-", "")]
+
+
+def merge_path(pair):
+    return organization + "/issues/?" + urlencode([
+        ("id", pair["source"]["issue"]), ("id", pair["target"]["issue"]),
+    ])
+
+
+def listings(pair):
+    return dict((int(row["id"]), int(row["count"])) for row in request(merge_path(pair))[1])
+
+
+def merge(pair):
+    source, target = pair["source"]["issue"], pair["target"]["issue"]
+    assert listings(pair) == {source: 1001, target: 1}
+    assert request(merge_path(pair), {"merge": 1}) == (
+        200, {"status": None, "status_details": None, "merge": 1, "assigned_to": None},
+    )
+
+
+def check_finished(pair, count=1002):
+    target, source = pair["target"]["issue"], pair["source"]["issue"]
+    seen = []
+    for _ in range(100):
+        result = listings(pair)
+        if result not in seen:
+            seen.append(result)
+        if result == {target: count}:
+            break
+        assert result == {source: 1001, target: 1001}, seen
+        time.sleep(0.08)
+    assert result == {target: count}, seen
+    for sample in [pair["source"]["event"], pair["target"]["event"], *pair["seeded"]]:
+        event = request(project + f"/events/{sample}/")[1]
+        assert event["eventID"] == sample and int(event["groupID"]) == target
+        if sample == pair["source"]["event"]:
+            assert event["id"] == pair["source"]["server_id"]
+    hashes = request(organization + f"/issues/{target}/hashes/")[1]
+    assert len(hashes) == 2
+    print(json.dumps({"phase": phase, "states": seen, "source": source, "target": target,
+                      "hashes": sorted(row["id"] for row in hashes)}, sort_keys=True))
+
+
+def recur(pair, count=1003):
+    event = capture(pair["source"]["marker"])
+    assert event["issue"] == pair["target"]["issue"]
+    check_finished(pair, count)
+    print(json.dumps({"phase": phase, "recurrence": event, "count": count}, sort_keys=True))
+
+
+if phase == "reference":
+    pairs = {}
+    for side in ("reference", "candidate", "handoff"):
+        source, target = [capture(f"bounded merge {side} {word}") for word in ("source", "dest")]
+        assert source["issue"] < target["issue"]
+        pairs[side] = {"source": source, "target": target, "seeded": seed(source)}
+    proof.write_text(json.dumps(pairs))
+    merge(pairs[phase])
+    check_finished(pairs[phase])
+    recur(pairs[phase])
+else:
+    pairs = json.loads(proof.read_text())
+    if phase == "candidate":
+        merge(pairs[phase])
+        check_finished(pairs[phase])
+        recur(pairs[phase])
+    elif phase == "handoff":
+        merge(pairs[phase])
+        print(json.dumps({"phase": phase, "reply": 200, "source": pairs[phase]["source"]["issue"],
+                          "target": pairs[phase]["target"]["issue"]}))
+    elif phase == "pending":
+        row = psql("""
+SELECT id::text || ' ' || status
+FROM db_queuedtask WHERE queue = 'default' AND unique_key = :'key' AND status = 'QUEUED';
+""", "-v", f"key=goodsentry:issue-merge:{project_id}")
+        assert row.endswith(" QUEUED"), row
+        print(json.dumps({"phase": phase, "queued": row.split()[0], "source": pairs["handoff"]["source"]["issue"],
+                          "target": pairs["handoff"]["target"]["issue"]}))
+    else:
+        check_finished(pairs["candidate"], 1003)
+        check_finished(pairs["handoff"])
+        recur(pairs["handoff"])

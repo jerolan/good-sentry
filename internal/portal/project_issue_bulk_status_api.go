@@ -2,6 +2,7 @@ package portal
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -170,8 +171,7 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		// The capture writer holds the same row lock while it updates issue status.
 		// The mutation query checks actor and project visibility again after the lock.
 		if input.merge > 0 {
-			return mergeSelectedProjectIssues(ctx, tx, arguments, projectID, input).
-				Scan(&authenticated, &allowed, &visible, &overLimit)
+			return mergeSelectedProjectIssues(ctx, tx, arguments, projectID, input, &authenticated, &allowed, &visible, &overLimit)
 		}
 		// Bound the writes for an implicit selection while holding that lock.
 		return tx.QueryRow(ctx, projectIssueBulkStatusChangeSQL,
@@ -179,6 +179,8 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 			Scan(&authenticated, &allowed, &visible, &overLimit)
 	})
 	switch {
+	case errors.Is(err, errIssueMergePending):
+		writeGlitchTipAPIError(w, http.StatusConflict, "A merge is already finishing in this project.")
 	case err != nil:
 		readError(w, r, "update selected project issue statuses", err)
 	case !authenticated:
