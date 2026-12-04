@@ -122,3 +122,58 @@ func (p *portal) setIssueStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+strconv.FormatInt(issueID, 10), http.StatusSeeOther)
 }
+
+// changeAccountIssueStatus applies the same mutation as the issue update API.
+func (p *portal) changeAccountIssueStatus(w http.ResponseWriter, r *http.Request) {
+	session, allowed := p.organizationBrowserSession(w, r)
+	if !allowed {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := r.ParseForm(); err != nil || len(r.PostForm["status"]) != 1 {
+		http.Error(w, "Invalid issue status form", http.StatusBadRequest)
+		return
+	}
+	value := r.PostForm.Get("status")
+	nextRelease := value == "resolvedInNextRelease"
+	if nextRelease {
+		value = "resolved"
+	}
+	status, valid := parseIssueStatus(value)
+	if !valid {
+		http.Error(w, "Invalid issue status", http.StatusBadRequest)
+		return
+	}
+	projectID, issueID := positiveID(r.PathValue("project")), positiveID(r.PathValue("issue"))
+	arguments := []any{session.accountID, session.passwordVersion[:], "", glitchTipEventWriteScopes,
+		false, 0, "", issueID}
+
+	ctx := r.Context()
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		var authenticated, scoped, organizationVisible, issueVisible bool
+		var lockedProject int64
+		if err := tx.QueryRow(ctx, issueRecordStatusLockSQL, append(arguments, true)...).
+			Scan(&authenticated, &scoped, &organizationVisible, &issueVisible, &lockedProject); err != nil {
+			return err
+		}
+		if !issueVisible || lockedProject != projectID || projectID == 0 {
+			return pgx.ErrNoRows
+		}
+
+		var written, targetMissing bool
+		if err := tx.QueryRow(ctx, issueRecordStatusWriteSQL, append(arguments, projectID, status, "", nextRelease)...).
+			Scan(&authenticated, &scoped, &organizationVisible, &written, &targetMissing); err != nil {
+			return err
+		}
+		if !written {
+			return pgx.ErrNoRows
+		}
+		return nil
+	})
+	if err != nil {
+		readError(w, r, "update signed-in issue status", err)
+		return
+	}
+	path := "/projects/" + strconv.FormatInt(projectID, 10) + "/issues/" + strconv.FormatInt(issueID, 10)
+	http.Redirect(w, r, path+"#issue-status-heading", http.StatusSeeOther)
+}
