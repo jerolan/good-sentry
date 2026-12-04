@@ -13,7 +13,7 @@
 | `775573994f9a4734b41144aa7ab53d8e` | Recurrencia agrupada en `13` por GoodSentry |
 | `1490fee4730847839b69b81bedaf0466` | Recurrencia agrupada en `13` por GlitchTip, con recuento final de cinco |
 
-Se usó el mismo contenedor de PostgreSQL 18.7, URL y DSN del SDK Go 0.47.0. Se detuvo cada aplicación antes de arrancar la otra. No se copiaron registros entre servicios.
+Se usó el mismo contenedor de PostgreSQL 18.7, URL y DSN del SDK Go 0.50.0. La revisión de la fixture Go es `936c46ee5209eb33c73a9a730a73882c95cdeeea`. Se detuvo cada aplicación antes de arrancar la otra. No se copiaron registros entre servicios.
 
 ## Repetir
 
