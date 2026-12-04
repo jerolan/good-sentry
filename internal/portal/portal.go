@@ -331,6 +331,9 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+organizationIssueEventListPath, p.eventListAPI)
 		mux.HandleFunc("GET "+issueRecordDetailPath, p.issueRecordDetailAPI)
 		mux.HandleFunc("GET "+organizationIssueRecordDetailPath, p.issueRecordDetailAPI)
+		mux.Handle("POST "+issueDiscussionCommentPath, crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.addIssueComment), true)))
+		mux.Handle("POST "+issueDiscussionCommentPath+"/{comment}/edit", crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.editIssueComment), true)))
+		mux.Handle("POST "+issueDiscussionCommentPath+"/{comment}/delete", crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.deleteIssueComment), true)))
 		mux.HandleFunc("GET /api/0/issues/{issue}/user-reports/{$}", p.issueUserReportsAPI)
 		mux.HandleFunc("GET /api/0/organizations/{organization}/issues/{issue}/user-reports/{$}", p.issueUserReportsAPI)
 		mux.HandleFunc("GET "+organizationIssueShortPath, p.organizationIssueShortAPI)
@@ -798,6 +801,11 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	sharedAccount := currentAccountID(r.Context()) != 0
+	commentAction := "comments"
+	if sharedAccount {
+		commentAction = "discussion/comments"
+	}
 	selectedIssue.ShortID = displayShortID(selectedProject, selectedIssue.ShortNumber)
 	render(w, "issue", struct {
 		Project            project
@@ -806,11 +814,13 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		Reports            []userReport
 		CanBrowseReports   bool
 		CanTriage          bool
+		CanAddComment      bool
+		CommentAction      string
 		Assignment         issueAssignment
 		ResolutionReleases []projectRelease
 		Comments           []issueComment
 		Tags               []issueTagGroup
-	}{selectedProject, selectedIssue, events, reports, p.sharedAccounts != nil && currentAccountID(r.Context()) > 0, editable, assignment, resolutionReleases, comments, tags})
+	}{selectedProject, selectedIssue, events, reports, sharedAccount, editable, editable || (sharedAccount && len(comments) < 50), commentAction, assignment, resolutionReleases, comments, tags})
 }
 
 func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {

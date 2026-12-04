@@ -1743,7 +1743,12 @@
                 <h1>{{.Issue.Title}}</h1>
                 <p class="subtitle">{{.Issue.Count}} events · {{.Project.Name}}</p>
               </div>
-              {{if .CanBrowseReports}}<a href="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/user-reports">User reports</a>{{end}}
+              {{if .CanBrowseReports}}
+              <nav aria-label="Issue sections" class="form-row">
+                <a href="#issue-comments">Comments</a>
+                <a href="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/user-reports">User reports</a>
+              </nav>
+              {{end}}
             </div>
             <section class="card issue-status" aria-labelledby="issue-status-heading">
               <div>
@@ -1893,10 +1898,10 @@
             {{end}}
           </section>
           {{end}}
-          <section class="card detail-card" aria-labelledby="issue-comments-heading">
+          <section id="issue-comments" class="card detail-card" aria-labelledby="issue-comments-heading">
             <h2 id="issue-comments-heading">Comments</h2>
-            {{if .CanTriage}}
-            <form action="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/comments" method="post" class="create-form commit-form">
+            {{if .CanAddComment}}
+            <form action="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/{{.CommentAction}}" method="post" class="create-form commit-form">
               <label for="issue-comment-text">Comment</label>
               <textarea id="issue-comment-text" name="text" rows="3" required></textarea>
               <button type="submit">Add comment</button>
@@ -1909,15 +1914,25 @@
               {{if .CanManage}}
               <details>
                 <summary>Edit comment</summary>
-                <form action="/projects/{{$.Project.ID}}/issues/{{$.Issue.ID}}/comments/{{.ID}}/edit" method="post" class="create-form commit-form">
+                <form action="/projects/{{$.Project.ID}}/issues/{{$.Issue.ID}}/{{$.CommentAction}}/{{.ID}}/edit" method="post" class="create-form commit-form">
                   <label for="issue-comment-{{.ID}}">Comment</label>
                   <textarea id="issue-comment-{{.ID}}" name="text" rows="3" required>{{.Text}}</textarea>
                   <button type="submit">Save comment</button>
                 </form>
               </details>
-              <form action="/projects/{{$.Project.ID}}/issues/{{$.Issue.ID}}/comments/{{.ID}}/delete" method="post">
+              {{if not $.CanTriage}}
+              <details>
+                <summary>Delete comment</summary>
+                <form action="/projects/{{$.Project.ID}}/issues/{{$.Issue.ID}}/{{$.CommentAction}}/{{.ID}}/delete" method="post">
+                  <p>Delete this comment?</p>
+                  <button type="submit">Delete comment</button>
+                </form>
+              </details>
+              {{else}}
+              <form action="/projects/{{$.Project.ID}}/issues/{{$.Issue.ID}}/{{$.CommentAction}}/{{.ID}}/delete" method="post">
                 <button type="submit">Delete comment</button>
               </form>
+              {{end}}
               {{end}}
             </article>
             {{else}}
