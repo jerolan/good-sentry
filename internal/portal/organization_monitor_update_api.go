@@ -131,6 +131,9 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 		writeMonitorDatabaseError(w, r, err)
 		return
 	}
+	if p.activeHTTP != nil && monitorUsesHTTP(input.monitorType) {
+		p.activeHTTP.requestRecheck(int64(monitorID))
+	}
 	p.writeMonitorDocument(w, http.StatusOK, document, histories[int64(monitorID)], *organizationSlug, endpointID)
 }
 

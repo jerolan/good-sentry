@@ -46,7 +46,7 @@ class UptimeFixture(BaseHTTPRequestHandler):
             self.respond(503, b"Disposable service unavailable")
 
     def do_GET(self):
-        if self.path == "/method-switch":
+        if self.path in ("/method-switch", "/immediate-recheck"):
             self.respond(200, b"Ready from GET")
             return
         if self.path == "/ping":

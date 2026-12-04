@@ -37,6 +37,7 @@ LEFT JOIN LATERAL (
 	ORDER BY c.id DESC LIMIT 1
 ) last_check ON true
 WHERE ` + eligibleActiveHTTPMonitorSQL + `
+	AND NOT (m.id = ANY($4::bigint[]))
 	AND (last_check.id IS NULL OR uuid_extract_timestamp(last_check.id) <= $2::timestamptz - make_interval(secs => m.interval))
 ORDER BY last_check.id NULLS FIRST, m.id
 LIMIT $3
@@ -48,11 +49,11 @@ SELECT m.id, m.organization_id, m.monitor_type, m.url, m.expected_status, m.expe
 FROM uptime_monitor m
 JOIN organizations_ext_organization o ON o.id = m.organization_id
 WHERE m.id = $1 AND ` + eligibleActiveHTTPMonitorSQL + `
-	AND NOT EXISTS (
+	AND ($4::boolean OR NOT EXISTS (
 		SELECT 1 FROM uptime_monitorcheck c
 		WHERE c.organization_id = m.organization_id AND c.monitor_id = m.id AND c.id >= $2
 			AND uuid_extract_timestamp(c.id) > $3::timestamptz - make_interval(secs => m.interval)
-	)
+	))
 `
 
 const storeActiveHTTPMonitorSQL = `
@@ -115,7 +116,12 @@ type activeHTTPMonitor struct {
 type ActiveHTTPWorker struct {
 	db    *pgxpool.Pool
 	probe activeHTTPProbe
+
+	recheckMu sync.Mutex
+	rechecks  map[int64]struct{}
 }
+
+var errActiveHTTPMonitorBusy = errors.New("active HTTP monitor is locked")
 
 // NewActiveHTTPWorker runs existing Ping, GET and POST monitors on the shared GlitchTip schema.
 func NewActiveHTTPWorker(db *pgxpool.Pool, loopbackOrigin string) (*ActiveHTTPWorker, error) {
@@ -123,7 +129,7 @@ func NewActiveHTTPWorker(db *pgxpool.Pool, loopbackOrigin string) (*ActiveHTTPWo
 	if err != nil {
 		return nil, err
 	}
-	return &ActiveHTTPWorker{db: db, probe: probe}, nil
+	return &ActiveHTTPWorker{db: db, probe: probe, rechecks: make(map[int64]struct{})}, nil
 }
 
 func (worker *ActiveHTTPWorker) Run(ctx context.Context) {
@@ -139,35 +145,65 @@ func (worker *ActiveHTTPWorker) Run(ctx context.Context) {
 	}
 }
 
+// requestRecheck schedules a committed edit without waiting for the monitor's interval.
+func (worker *ActiveHTTPWorker) requestRecheck(id int64) {
+	worker.recheckMu.Lock()
+	defer worker.recheckMu.Unlock()
+	worker.rechecks[id] = struct{}{}
+}
+
+func (worker *ActiveHTTPWorker) takeRechecks() []int64 {
+	worker.recheckMu.Lock()
+	defer worker.recheckMu.Unlock()
+	batch := make([]int64, 0, activeHTTPRoundLimit)
+	for id := range worker.rechecks {
+		batch = append(batch, id)
+		delete(worker.rechecks, id)
+		if len(batch) == activeHTTPRoundLimit {
+			break
+		}
+	}
+	return batch
+}
+
 func (worker *ActiveHTTPWorker) runRound(ctx context.Context) {
-	now := time.Now().UTC()
-	query, cancel := context.WithTimeout(ctx, 5*time.Second)
-	rows, err := worker.db.Query(query, dueActiveHTTPMonitorsSQL,
-		organizationLogTimeBound(now.Add(-24*time.Hour)), now, activeHTTPRoundLimit)
-	if err != nil {
-		cancel()
-		logActiveHTTPFailure(ctx, err)
-		return
-	}
-	monitors, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	cancel()
-	if err != nil {
-		logActiveHTTPFailure(ctx, err)
-		return
-	}
+	rechecks := worker.takeRechecks()
+	due, err := worker.dueMonitors(ctx, rechecks)
+	logActiveHTTPFailure(ctx, err)
+	monitors := append(rechecks, due...)
 
 	var lanes sync.WaitGroup
 	for lane := range min(activeHTTPWorkerConcurrency, len(monitors)) {
 		lanes.Go(func() {
 			for index := lane; index < len(monitors) && ctx.Err() == nil; index += activeHTTPWorkerConcurrency {
-				logActiveHTTPFailure(ctx, worker.checkMonitor(ctx, monitors[index]))
+				id := monitors[index]
+				recheck := index < len(rechecks)
+				err := worker.checkMonitor(ctx, id, recheck)
+				if recheck && err != nil && ctx.Err() == nil {
+					worker.requestRecheck(id)
+				}
+				if !errors.Is(err, errActiveHTTPMonitorBusy) {
+					logActiveHTTPFailure(ctx, err)
+				}
 			}
 		})
 	}
 	lanes.Wait()
 }
 
-func (worker *ActiveHTTPWorker) checkMonitor(ctx context.Context, id int64) error {
+func (worker *ActiveHTTPWorker) dueMonitors(ctx context.Context, rechecks []int64) ([]int64, error) {
+	now := time.Now().UTC()
+	query, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	rows, err := worker.db.Query(query, dueActiveHTTPMonitorsSQL,
+		organizationLogTimeBound(now.Add(-24*time.Hour)), now, activeHTTPRoundLimit-len(rechecks), rechecks)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+func (worker *ActiveHTTPWorker) checkMonitor(ctx context.Context, id int64, recheck bool) error {
 	query, cancel := context.WithTimeout(ctx, 5*time.Second)
 	conn, err := worker.db.Acquire(query)
 	if err != nil {
@@ -183,16 +219,19 @@ func (worker *ActiveHTTPWorker) checkMonitor(ctx context.Context, id int64) erro
 	}
 	if !locked {
 		conn.Release()
+		if recheck {
+			return errActiveHTTPMonitorBusy
+		}
 		return nil
 	}
 	defer releaseActiveHTTPMonitor(ctx, conn, id)
 
-	// Recheck due time after obtaining the session lock. No transaction or
-	// monitor row lock remains open while reaching the configured target.
+	// Read the current settings under the session lock and recheck normal due time.
+	// No transaction or row lock remains open while reaching the configured target.
 	now := time.Now().UTC()
 	query, cancel = context.WithTimeout(ctx, 5*time.Second)
 	var monitor activeHTTPMonitor
-	err = conn.QueryRow(query, activeHTTPMonitorInputSQL, id, organizationLogTimeBound(now.Add(-24*time.Hour)), now).
+	err = conn.QueryRow(query, activeHTTPMonitorInputSQL, id, organizationLogTimeBound(now.Add(-24*time.Hour)), now, recheck).
 		Scan(&monitor.id, &monitor.organizationID, &monitor.kind, &monitor.target, &monitor.expectedStatus,
 			&monitor.expectedBody, &monitor.interval, &monitor.timeout, &monitor.threshold, &monitor.checkID)
 	cancel()
