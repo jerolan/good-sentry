@@ -8,7 +8,8 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The pinned public status page caches component states for 60 seconds.
+    timeout-minutes: 19
     steps:
       - uses: actions/checkout@v6
         with:

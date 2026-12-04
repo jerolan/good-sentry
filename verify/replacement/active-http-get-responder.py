@@ -76,6 +76,12 @@ class UptimeFixture(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 return
             return
+        if self.path == "/status-page-live":
+            if mode_path.with_name("status-page-live").read_text().strip() == "healthy":
+                self.respond(200, b"Published HTTP service ready")
+            else:
+                self.respond(503, b"Published HTTP service unavailable")
+            return
         if self.path == "/_fixture/ready":
             self.respond(200, b"ready")
             return

@@ -45,7 +45,7 @@ cleanup() {
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
   rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/heartbeat-detail.json" "$scratch/heartbeat-create.json" "$scratch/heartbeat-checkin.json" "$scratch/heartbeat-overdue.json" "$scratch/status-page-read.json" "$scratch/status-page-create.json" "$scratch/status-page-catalog.json" "$scratch/status-page-settings.json" "$scratch/monitor-checks-history.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
-  rm -f -- "$scratch/active-http-get.json" "$scratch/http-get-create.json" "$scratch/monitor-catalog.json" "$scratch/monitor-text-sorts.json" "$scratch/monitor-bigint.json" "$scratch/monitor-update.json" "$scratch/ping-monitor.json" "$scratch/monitor-removal.json" "$target_state/mode" "$target_state/next" "$target_state/ping" "$target_state/ping-next" "$scratch/post-monitor.json" "$target_state/post" "$target_state/post-next" "$scratch/monitor-method-switch.json" "$scratch/monitor-recheck.json" "$scratch/ping-to-get.json" "$scratch/get-to-ping.json" "$target_state/get-to-ping" "$scratch/ping-post.json" "$target_state/ping-post-reference" "$target_state/ping-post-candidate"
+  rm -f -- "$scratch/active-http-get.json" "$scratch/http-get-create.json" "$scratch/monitor-catalog.json" "$scratch/monitor-text-sorts.json" "$scratch/monitor-bigint.json" "$scratch/monitor-update.json" "$scratch/ping-monitor.json" "$scratch/monitor-removal.json" "$target_state/mode" "$target_state/next" "$target_state/ping" "$target_state/ping-next" "$scratch/post-monitor.json" "$target_state/post" "$target_state/post-next" "$scratch/monitor-method-switch.json" "$scratch/monitor-recheck.json" "$scratch/ping-to-get.json" "$scratch/get-to-ping.json" "$target_state/get-to-ping" "$scratch/ping-post.json" "$target_state/ping-post-reference" "$target_state/ping-post-candidate" "$scratch/status-page-live.json" "$target_state/status-page-live"
   rmdir -- "$target_state" "$scratch"
   exit "$status"
 }
@@ -203,6 +203,7 @@ python3 -B "$here/ping-to-get.py" reference "$url" "$scratch/ping-to-get.json"
 python3 -B "$here/get-to-ping.py" reference "$url" "$scratch/get-to-ping.json" "$target_state/get-to-ping" "$scratch/ping-to-get.json"
 python3 -B "$here/ping-post-conversion.py" reference "$url" "$scratch/ping-post.json" "$target_state" "$scratch/ping-to-get.json"
 python3 -B "$here/monitor-removal.py" reference "$url" "$scratch/monitor-removal.json" "$run" "$db_container"
+python3 -B "$here/status-page-live.py" reference "$url" "$scratch/status-page-live.json" "$run" "$target_state/status-page-live" "$scratch/status-page-create.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 
 archive_command="$(python3 -B "$here/archive-log-detail.py" prepare "$url" "$scratch" "")"
@@ -243,6 +244,7 @@ python3 -B "$here/ping-to-get.py" candidate "$url" "$scratch/ping-to-get.json"
 python3 -B "$here/get-to-ping.py" candidate "$url" "$scratch/get-to-ping.json" "$target_state/get-to-ping" "$scratch/ping-to-get.json"
 python3 -B "$here/ping-post-conversion.py" candidate "$url" "$scratch/ping-post.json" "$target_state" "$scratch/ping-to-get.json"
 python3 -B "$here/monitor-removal.py" candidate "$url" "$scratch/monitor-removal.json" "$run" "$db_container"
+python3 -B "$here/status-page-live.py" candidate "$url" "$scratch/status-page-live.json" "$run" "$target_state/status-page-live" "$scratch/status-page-create.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" candidate "$url" "$scratch" "$archived_log"
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
@@ -288,6 +290,7 @@ python3 -B "$here/ping-to-get.py" return "$url" "$scratch/ping-to-get.json"
 python3 -B "$here/get-to-ping.py" return "$url" "$scratch/get-to-ping.json" "$target_state/get-to-ping" "$scratch/ping-to-get.json"
 python3 -B "$here/ping-post-conversion.py" return "$url" "$scratch/ping-post.json" "$target_state" "$scratch/ping-to-get.json"
 python3 -B "$here/monitor-removal.py" return "$url" "$scratch/monitor-removal.json" "$run" "$db_container"
+python3 -B "$here/status-page-live.py" return "$url" "$scratch/status-page-live.json" "$run" "$target_state/status-page-live" "$scratch/status-page-create.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" return "$url" "$scratch" "$archived_log"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]
