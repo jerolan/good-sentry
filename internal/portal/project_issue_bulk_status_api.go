@@ -170,8 +170,7 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		// The capture writer holds the same row lock while it updates issue status.
 		// The mutation query checks actor and project visibility again after the lock.
 		if input.merge > 0 {
-			return tx.QueryRow(ctx, projectIssueMergeSQL,
-				append(arguments, projectID, input.ids, input.prior, projectIssueMergeEventLimit)...).
+			return mergeSelectedProjectIssues(ctx, tx, arguments, projectID, input).
 				Scan(&authenticated, &allowed, &visible, &overLimit)
 		}
 		// Bound the writes for an implicit selection while holding that lock.
@@ -185,22 +184,18 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 	case !authenticated:
 		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden,
-			"Permission denied. This endpoint requires one of ['event:admin', 'event:write']; your token grants none of them.")
+		writeGlitchTipAPIError(w, http.StatusForbidden, issueMergeScopeError)
 	case !visible:
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 	case input.errorCode != 0:
 		writeGlitchTipAPIError(w, input.errorCode, input.errorText)
 	case overLimit && input.merge > 0:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "A merge can move at most "+
-			strconv.Itoa(projectIssueMergeEventLimit)+" events at a time.")
+		writeIssueMergeEventLimit(w)
 	case overLimit:
 		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity,
 			"Select at most "+strconv.Itoa(projectStatusSelectionLimit)+" matching issues, or provide issue IDs.")
 	case input.merge > 0:
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": nil, "status_details": nil, "merge": input.merge, "assigned_to": nil,
-		})
+		writeIssueMergeResult(w, input.merge)
 	default:
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status": input.status.Code(), "status_details": nil, "merge": nil, "assigned_to": nil,

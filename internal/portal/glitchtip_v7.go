@@ -89,7 +89,7 @@ func (s *glitchTipV7Store) projectsForOrganization(ctx context.Context, slug *st
 func (s *glitchTipV7Store) project(ctx context.Context, projectID int64) (project, error) {
 	item := project{ID: projectID}
 	err := s.db.QueryRow(ctx, `
-		SELECT p.name, o.name, p.slug, COALESCE(p.platform, ''), COALESCE((
+		SELECT p.name, o.name, o.id, p.slug, COALESCE(p.platform, ''), COALESCE((
 			SELECT string_agg(t.slug, ', ' ORDER BY t.slug) FROM teams_team_projects pt
 			JOIN teams_team t ON t.id = pt.team_id WHERE pt.project_id = p.id
 		), '')
@@ -99,7 +99,7 @@ func (s *glitchTipV7Store) project(ctx context.Context, projectID int64) (projec
 			SELECT 1 FROM organizations_ext_organizationuser m
 			WHERE m.organization_id = o.id AND m.user_id = $2
 		))`, projectID, currentAccountID(ctx)).
-		Scan(&item.Name, &item.Organization, &item.Slug, &item.Platform, &item.TeamNames)
+		Scan(&item.Name, &item.Organization, &item.OrganizationID, &item.Slug, &item.Platform, &item.TeamNames)
 	return item, err
 }
 

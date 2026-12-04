@@ -345,6 +345,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.Handle("DELETE "+issueHashListPath, crossOrigin.Handler(http.HandlerFunc(p.issueHashRemoveAPI)))
 		mux.HandleFunc("GET "+projectIssueBulkStatusPath, p.projectIssueListAPI)
 		mux.HandleFunc("GET "+organizationIssueListPath, p.organizationIssueListAPI)
+		mux.Handle("PUT "+organizationIssueListPath, crossOrigin.Handler(http.HandlerFunc(p.organizationIssueMergeAPI)))
+		mux.HandleFunc("GET "+organizationIssueMergeScriptPath, serveOrganizationIssueMergeScript)
 		mux.HandleFunc("GET "+organizationLogDetailPath, p.organizationLogDetailAPI)
 		organizationPages.Handle("GET "+organizationLogsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationLogs), false))
 		organizationPages.Handle("GET "+organizationLogsPortalPath+"/{$}", p.authenticate(http.HandlerFunc(p.showOrganizationLogs), false))
@@ -711,6 +713,12 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var mergeIntegrity, mergeEndpoint string
+	if currentAccountID(r.Context()) > 0 && selectedProject.OrganizationID != 0 && len(issues) > 1 {
+		mergeIntegrity = setPortalScriptPolicy(w, organizationIssueMergeScript)
+		w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; connect-src 'self'")
+		mergeEndpoint = "/api/0/organizations/" + strconv.FormatInt(selectedProject.OrganizationID, 10) + "/issues/"
+	}
 	render(w, "project", struct {
 		Project          project
 		Keys             []projectKeyView
@@ -726,7 +734,10 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		SortOptions      []issueSort
 		Query            string
 		Tag              issueTagFilter
-	}{selectedProject, keyViews, canEditProject, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag})
+		MergeEndpoint    string
+		MergeIntegrity   string
+		MergeLimit       int
+	}{selectedProject, keyViews, canEditProject, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, mergeEndpoint, mergeIntegrity, projectStatusSelectionLimit})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

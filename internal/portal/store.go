@@ -51,6 +51,7 @@ type project struct {
 	OrganizationDropRate     int
 	IngestDropRate           int
 	Organization             string
+	OrganizationID           int64
 	TeamNames                string
 	Slug                     string
 	Platform                 string

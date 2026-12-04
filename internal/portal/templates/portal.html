@@ -1127,10 +1127,27 @@
               <p class="muted">Tag <strong>{{.Tag.Key}}: {{.Tag.Value}}</strong> · <a href="{{.Tag.ClearURL}}">Clear tag</a></p>
               {{end}}
               {{if .Issues}}
-                <div class="table-wrap">
+                <div{{if .MergeEndpoint}} data-issue-merge="{{.MergeEndpoint}}" data-selection-limit="{{.MergeLimit}}"{{end}}>
+                  {{if .MergeEndpoint}}
+                  <div class="form-row">
+                    <button type="button" data-open-merge disabled>Merge selected</button>
+                  </div>
+                  <dialog aria-labelledby="confirm-issue-merge">
+                    <h3 id="confirm-issue-merge">Merge selected issues?</h3>
+                    <p></p>
+                    <p role="alert" hidden></p>
+                    <form method="dialog" class="form-row">
+                      <button type="submit">Cancel</button>
+                      <button type="button" data-confirm-merge>Merge</button>
+                    </form>
+                  </dialog>
+                  <script defer src="/organization-issue-merge.js" integrity="{{.MergeIntegrity}}"></script>
+                  {{end}}
+                  <div class="table-wrap">
                   <table>
                     <thead>
                       <tr>
+                        {{if .MergeEndpoint}}<th scope="col">Select</th>{{end}}
                         <th scope="col">Issue</th>
                         <th scope="col">Events</th>
                         <th scope="col">Status</th>
@@ -1140,17 +1157,21 @@
                       {{$projectID := .Project.ID}}
                       {{range .Issues}}
                         <tr>
+                          {{if $.MergeEndpoint}}
+                          <td><input type="checkbox" name="id" value="{{.ID}}" aria-label="Select {{if .ShortID}}{{.ShortID}}{{else}}{{.Title}}{{end}}"></td>
+                          {{end}}
                           <td>
                             <a class="table-link" href="/projects/{{$projectID}}/issues/{{.ID}}">{{.Title}}</a>
                             {{if .ShortID}}<small class="event-id">{{.ShortID}}</small>{{end}}
                         </td>
-                        <td>{{.Count}}</td>
+                          <td>{{.Count}}</td>
                           <td>{{.Status.Label}}</td>
-                      </tr>
-                    {{end}}
-                  </tbody>
-                </table>
-              </div>
+                        </tr>
+                      {{end}}
+                    </tbody>
+                  </table>
+                  </div>
+                </div>
             {{else}}
               <div class="empty">
                 {{if or .Status .Query .Tag.Key}}
