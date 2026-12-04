@@ -1743,6 +1743,7 @@
                 <h1>{{.Issue.Title}}</h1>
                 <p class="subtitle">{{.Issue.Count}} events · {{.Project.Name}}</p>
               </div>
+              {{if .CanBrowseReports}}<a href="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}/user-reports">User reports</a>{{end}}
             </div>
             <section class="card issue-status" aria-labelledby="issue-status-heading">
               <div>
@@ -2931,4 +2932,58 @@
       </main>
     </body>
   </html>
+{{end}}
+
+{{define "issue-user-reports"}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>User reports · {{.Issue.Title}} · GoodSentry</title>
+    <link rel="stylesheet" href="/app.css">
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <a class="brand" href="/"><span class="brand-mark">G</span>GoodSentry</a>
+        <div class="sidebar-label">WORKSPACE</div>
+        <nav aria-label="Main navigation">
+          <a class="nav-link active" href="/">▦ <span>Projects</span></a>
+        </nav>
+      </aside>
+      <div class="workspace">
+        <header class="topbar">
+          <span><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> /
+            <a href="/projects/{{.Project.ID}}/issues/{{.Issue.ID}}">Issue</a> / User reports</span>
+        </header>
+        <main class="content">
+          <div class="page-heading">
+            <div>
+              <p class="eyebrow">{{.Issue.ShortID}}</p>
+              <h1>User reports</h1>
+              <p class="subtitle">{{.Issue.Title}}</p>
+            </div>
+          </div>
+          {{range .Reports}}
+          <article class="card detail-card user-report">
+            <h2>{{.Name}}</h2>
+            <p class="muted">{{.Email}} · <time datetime="{{.Created.Format "2006-01-02T15:04:05Z07:00"}}">{{.Created.Format "Jan 2, 2006 at 15:04 UTC"}}</time></p>
+            <p class="message">{{.Comments}}</p>
+            <a href="/projects/{{$.Project.ID}}/issues/{{$.Issue.ID}}/events/{{.EventID}}">View reported event</a>
+          </article>
+          {{else}}
+          <p>No user reports</p>
+          {{end}}
+          {{if or .Previous .Next}}
+          <nav class="form-row" aria-label="User report pages">
+            {{if .Previous}}<a href="{{.Previous}}">Previous page</a>{{end}}
+            {{if .Next}}<a href="{{.Next}}">Next page</a>{{end}}
+          </nav>
+          {{end}}
+        </main>
+      </div>
+    </div>
+  </body>
+</html>
 {{end}}

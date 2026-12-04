@@ -331,6 +331,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+organizationIssueEventListPath, p.eventListAPI)
 		mux.HandleFunc("GET "+issueRecordDetailPath, p.issueRecordDetailAPI)
 		mux.HandleFunc("GET "+organizationIssueRecordDetailPath, p.issueRecordDetailAPI)
+		mux.HandleFunc("GET /api/0/issues/{issue}/user-reports/{$}", p.issueUserReportsAPI)
+		mux.HandleFunc("GET /api/0/organizations/{organization}/issues/{issue}/user-reports/{$}", p.issueUserReportsAPI)
 		mux.HandleFunc("GET "+organizationIssueShortPath, p.organizationIssueShortAPI)
 		mux.Handle("PUT "+issueRecordDetailPath, crossOrigin.Handler(http.HandlerFunc(p.issueRecordUpdateAPI)))
 		mux.Handle("PUT "+organizationIssueRecordDetailPath, crossOrigin.Handler(http.HandlerFunc(p.issueRecordUpdateAPI)))
@@ -432,6 +434,9 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	operator.HandleFunc("GET /projects/{project}/releases", p.showReleases)
 	operator.HandleFunc("GET /projects/{project}/repositories", p.showRepositories)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
+	if p.sharedAccounts != nil {
+		operator.HandleFunc("GET /projects/{project}/issues/{issue}/user-reports", p.showIssueUserReports)
+	}
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)
 
 	mux.HandleFunc("GET /healthz", p.health)
@@ -799,12 +804,13 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		Issue              issue
 		Events             []event
 		Reports            []userReport
+		CanBrowseReports   bool
 		CanTriage          bool
 		Assignment         issueAssignment
 		ResolutionReleases []projectRelease
 		Comments           []issueComment
 		Tags               []issueTagGroup
-	}{selectedProject, selectedIssue, events, reports, editable, assignment, resolutionReleases, comments, tags})
+	}{selectedProject, selectedIssue, events, reports, p.sharedAccounts != nil && currentAccountID(r.Context()) > 0, editable, assignment, resolutionReleases, comments, tags})
 }
 
 func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {
