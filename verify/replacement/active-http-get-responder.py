@@ -9,6 +9,8 @@ mode_path = Path(sys.argv[1])
 
 class UptimeFixture(BaseHTTPRequestHandler):
     def do_HEAD(self):
+        if self.check_ping_post():
+            return
         if self.path in ("/ping-to-get", "/get-to-ping"):
             self.respond(503, b"")
             return
@@ -27,6 +29,8 @@ class UptimeFixture(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get("Content-Length", "0") != "0" or self.headers.get("Transfer-Encoding"):
             self.respond(400, b"Expected an empty request")
+            return
+        if self.check_ping_post():
             return
         if self.path == "/method-switch":
             self.respond(202, b"Ready from empty POST")
@@ -49,6 +53,8 @@ class UptimeFixture(BaseHTTPRequestHandler):
             self.respond(503, b"Disposable service unavailable")
 
     def do_GET(self):
+        if self.check_ping_post():
+            return
         if self.path == "/get-to-ping":
             if mode_path.with_name("get-to-ping").read_text().strip() == "head-only":
                 # A GET after conversion must time out, even if a client ignores its result.
@@ -97,6 +103,25 @@ class UptimeFixture(BaseHTTPRequestHandler):
                 return
         else:
             self.respond(503, b"Unrecognized fixture state")
+
+    def check_ping_post(self):
+        parts = self.path.split("/")
+        if len(parts) != 4 or parts[1] != "ping-post":
+            return False
+        _, _, side, direction = parts
+        if side not in ("reference", "candidate") or direction not in ("to-post", "echoed", "cleared"):
+            self.respond(404, b"")
+            return True
+        converted = mode_path.with_name("ping-post-" + side).read_text().strip() == "converted"
+        expected = "POST" if converted == (direction == "to-post") else "HEAD"
+        if self.command != expected:
+            # Give an obsolete or wrong-method probe time to hit its configured timeout.
+            time.sleep(3)
+        elif expected == "POST":
+            self.respond(202, b"Empty POST conversion ready")
+        else:
+            self.respond(503, b"")
+        return True
 
     def respond(self, status, body):
         self.send_response(status)
