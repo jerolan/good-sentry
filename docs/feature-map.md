@@ -381,6 +381,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Importador opcional | Importar desde el origen compatible documentado y comprobar organización, proyectos y objetos que el importador soporta. Es una herramienta independiente del reemplazo sobre la misma base. [importador] | Pendiente | Pendiente |
 | Página de error integrada | Mostrar el formulario embebido de un evento y enviar un reporte que aparezca en el issue del proyecto. [API embed] | Formulario y envío ejecutados en Chromium. [Corrida][prueba feedback] | Formulario, confirmación y reporte asociado verificados en Chromium y al alternar sobre la misma base. [Corrida][prueba feedback] |
 | Retención y consulta histórica | Configurar retención y archivo en almacenamiento compatible. Registrar datos de prueba y consultar datos retenidos o archivados. [Instalación] · [Archivo] | GlitchTip archivó registros sintéticos en Parquet local y devolvió su detalle y listado. [Corrida][prueba detalle de log archivado] · [Corrida][prueba listado de logs archivados] | Verificados detalle, listado y rangos del navegador con el mismo archivo local. Quedan pendientes escritura de archivos, reglas de retención y almacenamiento remoto. [Corrida][prueba detalle de log archivado] · [Corrida][prueba intervalos largos en navegador de logs] |
+| Escribir un Parquet de error compatible en una fixture local | Publicar una ocurrencia sintética en un archivo diario nuevo. [Archivo] | El formato local por fecha y organización se verificó con el escritor fijado. [Corrida][prueba error archivado] | El binario de fixture escribió un archivo acotado y GlitchTip abrió el mismo ID y stack al volver a la misma PostgreSQL, volumen, URL y DSN. Quedan pendientes los lotes y la retención. [Corrida][prueba escritura error archivado] · [#29] |
 | Administración de instancia | Arrancar y migrar con PostgreSQL, comprobar salud y versión, usar la administración Django cuando está habilitada y consultar métricas de instancia si se habilitaron. [Instalación] · [rutas HTTP] | Arranque, migraciones, salud y versión observados. [Corrida][prueba 7] | Pendiente |
 
 ## Límites del inventario
@@ -730,6 +731,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba orden issues organización]: ../verify/replacement/organization-issue-sort-evidence.md
 [prueba IDs issues organización]: ../verify/replacement/organization-issue-id-evidence.md
 [prueba detalle REST de logs]: ../verify/replacement/hot-log-detail-evidence.md
+[prueba escritura error archivado]: ../verify/replacement/error-archive-write-evidence.md
 [prueba error archivado]: ../verify/replacement/issue-archive-evidence.md
 [prueba detalle de log archivado]: ../verify/replacement/archive-log-detail-evidence.md
 [prueba listado de logs archivados]: ../verify/replacement/archive-log-list-evidence.md
