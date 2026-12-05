@@ -331,6 +331,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 		mux.HandleFunc("GET "+organizationIssueEventListPath, p.eventListAPI)
 		mux.HandleFunc("GET "+issueRecordDetailPath, p.issueRecordDetailAPI)
 		mux.HandleFunc("GET "+organizationIssueRecordDetailPath, p.issueRecordDetailAPI)
+		mux.Handle("POST /projects/{project}/issues/delete-selected", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.deleteSelectedProjectIssues), true)))
 		mux.Handle("POST /projects/{project}/issues/{issue}/triage/status", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.changeAccountIssueStatus), true)))
 		mux.Handle("POST "+issueDiscussionCommentPath, crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.addIssueComment), true)))
 		mux.Handle("POST "+issueDiscussionCommentPath+"/{comment}/edit", crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.editIssueComment), true)))

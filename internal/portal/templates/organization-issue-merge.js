@@ -4,7 +4,9 @@
   const statusButtons = [...list.querySelectorAll("[data-set-status]")];
   const statusError = list.querySelector("[data-bulk-status-error]");
   const mergeButton = list.querySelector("[data-open-merge]");
-  const dialog = list.querySelector("dialog");
+  const deleteButton = list.querySelector("[data-open-delete]");
+  const deleteDialog = list.querySelector("[data-delete-dialog]");
+  const mergeDialog = list.querySelector("[data-merge-dialog]");
   const limit = Number(list.dataset.selectionLimit);
   const selected = () => choices.filter(choice => choice.checked).map(choice => choice.value);
   let busy = false;
@@ -14,13 +16,14 @@
     for (const button of statusButtons) {
       button.disabled = busy || count < 1 || count > limit;
     }
+    deleteButton.disabled = busy || count < 1 || count > limit;
     if (mergeButton) mergeButton.disabled = busy || count < 2 || count > limit;
   };
   list.addEventListener("change", updateSelection);
   window.addEventListener("pageshow", updateSelection);
   updateSelection();
 
-  async function updateIssues(path, ids, changes, error, failureMessage) {
+  async function updateIssues(path, ids, changes, error, failureMessage, method = "PUT") {
     const endpoint = new URL(path, window.location.origin);
     for (const id of ids) endpoint.searchParams.append("id", id);
 
@@ -29,7 +32,7 @@
     error.hidden = true;
     try {
       const response = await fetch(endpoint, {
-        method: "PUT",
+        method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(changes),
       });
@@ -56,15 +59,36 @@
     });
   }
 
+  const deleteConfirm = deleteDialog.querySelector("[data-confirm-delete]");
+  const deleteSummary = deleteDialog.querySelector("[data-delete-summary]");
+  const deleteError = deleteDialog.querySelector("[role=alert]");
+  let confirmedSelection = [];
+
+  deleteButton.addEventListener("click", () => {
+    confirmedSelection = selected();
+    const noun = confirmedSelection.length === 1 ? "issue" : "issues";
+    deleteSummary.textContent = `Permanently delete ${confirmedSelection.length} selected ${noun} and all associated events?`;
+    deleteError.hidden = true;
+    deleteDialog.showModal();
+  });
+
+  deleteConfirm.addEventListener("click", async () => {
+    if (busy || confirmedSelection.length < 1 || confirmedSelection.length > limit) return;
+    deleteConfirm.disabled = true;
+    await updateIssues(list.dataset.deleteEndpoint, confirmedSelection, {}, deleteError,
+      "Could not delete the selected issues.", "POST");
+    if (!busy) deleteConfirm.disabled = false;
+  });
+
   if (mergeButton) {
-    const confirm = dialog.querySelector("[data-confirm-merge]");
-    const summary = dialog.querySelector("p");
-    const error = dialog.querySelector("[role=alert]");
+    const confirm = mergeDialog.querySelector("[data-confirm-merge]");
+    const summary = mergeDialog.querySelector("p");
+    const error = mergeDialog.querySelector("[role=alert]");
 
     mergeButton.addEventListener("click", () => {
       summary.textContent = `The ${selected().length} selected issues will appear as one issue.`;
       error.hidden = true;
-      dialog.showModal();
+      mergeDialog.showModal();
     });
 
     confirm.addEventListener("click", async () => {

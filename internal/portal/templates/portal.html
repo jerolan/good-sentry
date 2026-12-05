@@ -1127,19 +1127,29 @@
               <p class="muted">Tag <strong>{{.Tag.Key}}: {{.Tag.Value}}</strong> · <a href="{{.Tag.ClearURL}}">Clear tag</a></p>
               {{end}}
               {{if .Issues}}
-                <div{{if .BulkStatusEndpoint}} data-bulk-status-endpoint="{{.BulkStatusEndpoint}}" data-selection-limit="{{.SelectionLimit}}"{{end}}{{if .MergeEndpoint}} data-issue-merge="{{.MergeEndpoint}}"{{end}}>
+                <div{{if .BulkStatusEndpoint}} data-bulk-status-endpoint="{{.BulkStatusEndpoint}}" data-delete-endpoint="/projects/{{.Project.ID}}/issues/delete-selected" data-selection-limit="{{.SelectionLimit}}"{{end}}{{if .MergeEndpoint}} data-issue-merge="{{.MergeEndpoint}}"{{end}}>
                   {{if .BulkStatusEndpoint}}
                   <div class="form-row">
                     <button type="button" data-set-status="resolved" disabled>Mark resolved</button>
                     <button type="button" data-set-status="unresolved" disabled>Mark unresolved</button>
                     <button type="button" data-set-status="ignored" disabled>Mark ignored</button>
                     {{if .MergeEndpoint}}<button type="button" data-open-merge disabled>Merge selected</button>{{end}}
+                    <button type="button" data-open-delete disabled>Delete selected</button>
                   </div>
                   <p role="alert" data-bulk-status-error hidden></p>
+                  <dialog data-delete-dialog aria-labelledby="confirm-issue-deletion">
+                    <h3 id="confirm-issue-deletion">Delete selected issues?</h3>
+                    <p data-delete-summary></p>
+                    <p role="alert" hidden></p>
+                    <form method="dialog" class="form-row">
+                      <button type="submit" autofocus>Cancel</button>
+                      <button type="button" data-confirm-delete>Delete</button>
+                    </form>
+                  </dialog>
                   <script defer src="/organization-issue-merge.js" integrity="{{.IssueActionsIntegrity}}"></script>
                   {{end}}
                   {{if .MergeEndpoint}}
-                  <dialog aria-labelledby="confirm-issue-merge">
+                  <dialog data-merge-dialog aria-labelledby="confirm-issue-merge">
                     <h3 id="confirm-issue-merge">Merge selected issues?</h3>
                     <p></p>
                     <p role="alert" hidden></p>
