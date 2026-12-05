@@ -32,18 +32,30 @@ func run() error {
 	if len(input) > inputLimit {
 		return errors.New("fixture input exceeds the archive envelope limit")
 	}
+	input = bytes.TrimSpace(input)
 	decoder := json.NewDecoder(bytes.NewReader(input))
 	decoder.DisallowUnknownFields()
-	var event errorarchive.Event
-	if err := decoder.Decode(&event); err != nil {
-		return fmt.Errorf("read the single fixture occurrence: %w", err)
+	var events []errorarchive.Event
+	if len(input) != 0 && input[0] == '[' {
+		if err := decoder.Decode(&events); err != nil {
+			return fmt.Errorf("read the fixture batch: %w", err)
+		}
+	} else {
+		var event errorarchive.Event
+		if err := decoder.Decode(&event); err != nil {
+			return fmt.Errorf("read the fixture occurrence: %w", err)
+		}
+		events = []errorarchive.Event{event}
 	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) ||
-		!strings.Contains(event.Title, "goodsentry reference: synthetic backend exception") ||
-		event.EventID == nil {
-		return errors.New("expected one synthetic SDK error from the replacement fixture")
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return errors.New("expected one fixture object or array")
 	}
-	path, err := errorarchive.WriteEvent("/archive/goodsentry-archive", event)
+	for _, event := range events {
+		if event.EventID == nil || !strings.Contains(event.Title, "goodsentry reference: synthetic backend exception") {
+			return errors.New("expected synthetic SDK errors from the replacement fixture")
+		}
+	}
+	path, err := errorarchive.WriteEvents("/archive/goodsentry-archive", events)
 	if err != nil {
 		return err
 	}

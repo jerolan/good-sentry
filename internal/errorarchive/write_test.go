@@ -56,3 +56,32 @@ func TestWriteEventPreservesArchiveIdentity(t *testing.T) {
 		t.Fatal("existing archive changed")
 	}
 }
+
+func TestWriteEventsOrdersDailyBatchWithoutMutatingInput(t *testing.T) {
+	const older = "01a21293-b67d-7266-928b-84b80312c7ca"
+	const newer = "01a21293-b67e-7266-928b-84b80312c7ca"
+	event := Event{
+		ID: older, Timestamp: time.Date(2026, 11, 25, 12, 0, 0, 125000000, time.UTC),
+		IssueID: 2, OrganizationID: 1, Type: 1, Level: 3, Title: "Synthetic error",
+		Data: "{}", Tags: "{}", Hashes: "[]",
+	}
+	later := event
+	later.ID = newer
+	later.Timestamp = later.Timestamp.Add(time.Millisecond)
+	batch := []Event{event, later}
+	directory := t.TempDir()
+	path, err := WriteEvents(directory, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := parquet.ReadFile[Event](filepath.Join(directory, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].ID != newer || rows[1].ID != older {
+		t.Fatalf("archive should be ordered newest first: %+v", rows)
+	}
+	if batch[0].ID != older || batch[1].ID != newer {
+		t.Fatal("the input batch was reordered")
+	}
+}
