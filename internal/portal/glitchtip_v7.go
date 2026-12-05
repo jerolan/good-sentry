@@ -205,13 +205,17 @@ func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw, &item.Environment, &item.Release, &item.ReleaseLink, &rawTags); err != nil {
 		return event{}, err
 	}
+	return decodeGlitchTipV7Event(item, raw, rawTags), nil
+}
+
+func decodeGlitchTipV7Event(item event, raw, rawTags json.RawMessage) event {
 	item.Tags = readSDKTags(rawTags)
 
 	// Existing events may contain older representations of optional fields.
 	// A field that cannot be decoded should leave the rest of the event readable.
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
-		return item, nil
+		return item
 	}
 	item.Details = decodeEventDetails(fields["contexts"], fields["breadcrumbs"])
 	if item.Environment == "" {
@@ -221,14 +225,14 @@ func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 	if json.Unmarshal(fields["csp"], &report) == nil && report != nil {
 		item.CSP = report
 		item.Type = "csp"
-		return item, nil
+		return item
 	}
 	if exceptions, err := decodeSentryExceptions(fields["exception"]); err == nil && len(exceptions) > 0 {
 		exception := exceptions[len(exceptions)-1]
 		item.Type = exception.Type
 		item.Message = exception.Value
 		item.Frames = exception.Stacktrace.Frames
-		return item, nil
+		return item
 	}
 	message, _ := sentryMessageText(fields["message"])
 	if message == "" {
@@ -238,7 +242,7 @@ func scanGlitchTipV7Event(row pgx.Row) (event, error) {
 		item.Type = "message"
 		item.Message = message
 	}
-	return item, nil
+	return item
 }
 
 func (s *glitchTipV7Store) events(ctx context.Context, projectID, issueID int64) ([]event, error) {

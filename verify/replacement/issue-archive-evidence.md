@@ -1,0 +1,17 @@
+# #29 · Abrir una ocurrencia archivada desde el detalle de un issue
+
+**Documentado.** La [referencia fijada](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/issue_events/api/events.py) abre la última ocurrencia de PostgreSQL cuando existe. Si el issue se quedó sin ocurrencias activas, busca la más reciente del archivo alrededor de la fecha de última recepción. Una ocurrencia archivada se consulta por su UUIDv7 de servidor.
+
+**Referencia observada.** El 5 de diciembre de 2026 UTC, GlitchTip v7.0.0 (digest `sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01`) recibió el error sintético `096fe8a5afde4500aaeb186dc19e9941` del SDK Go 0.50.0. En la fixture se fechó el registro a diez días atrás. El archivador fijado escribió un Parquet y retiró la partición de PostgreSQL. Playwright 1.58.2 abrió `/recheck-sdk/issues/1` y comprobó la última ocurrencia archivada `01a21293b67d7266928b84b80312c7ca`, el mensaje y el frame `captureSyntheticException`. La consulta por UUIDv7 devolvió el mismo ID del SDK.
+
+**Candidato verificado.** GoodSentry (imagen local `sha256:2f2886ac534fd2065e5649a32ee2aabb11f80256a4ed3a148b3c5c8c9ec16f78`) abrió **Projects → proyecto → Issues → issue → Events → ocurrencia marcada Archived**. La página mostró el mismo ID del SDK, mensaje y stack después de recargar. Una vez que llegó la ocurrencia nueva `a542596ddf7342b6bb5f254e36e0e217`, el listado volvió a mostrar la ocurrencia activa y el enlace directo a la archivada siguió abriendo su detalle. Pasaron las pruebas Go acotadas de portal y comando.
+
+**Reversión.** GlitchTip abrió la nueva ocurrencia activa desde el issue y leyó la archivada por UUIDv7. Se conservaron el origen `http://127.0.0.1:59147`, la DSN de la [fixture Go](../reference/fixture/) (árbol `936c46ee5209eb33c73a9a730a73882c95cdeeea`), el contenedor PostgreSQL 18.7 `1d3f88a2eae81fa763a2becca8873ab18bb8ad8419a53c1c98631ab974326cdd` y el volumen. GoodSentry montó el archivo de solo lectura. El Parquet conservó SHA-256 `b7b88503be140078072eafab11460b7eb77a839ca84c9cc9c75e23143efc4733`. Se detuvo cada aplicación antes de arrancar la otra y se retiró la fixture local.
+
+La entrega usa el directorio local existente `GLITCHTIP_COLD_STORAGE_DIR` con la lectura de archivo habilitada. Quedan pendientes la escritura de archivos, la retención y el almacenamiento remoto. Este flujo cubre el navegador de GoodSentry.
+
+## Repetir
+
+Prepare una cuenta y un proyecto descartables `synthetic-backend` en el Compose fijado, con `GLITCHTIP_ENABLE_DUCKDB=true` y `GLITCHTIP_COLD_STORAGE_DIR=/code/uploads/goodsentry-archive` en la referencia. Ingrese una ocurrencia del SDK Go con la DSN local y compruebe su ID. Pase la salida de [la preparación de archivo](issue-archive-fixture.py), con ese ID como argumento, al shell de Django del contenedor de fixture. Guarde el JSON que aparece después de `ARCHIVE_PROOF` en `TRABAJO/archive-proof.json`. Guarde el slug `org`, la `dsn` y `login` con `email` y `password` en `TRABAJO/sdk.json`. Mantenga privados esos archivos.
+
+Ejecute [las aserciones Playwright](issue-archive-browser.mjs) con argumentos `FASE ORIGEN_LOCAL TRABAJO`. Use `reference` y `candidate` antes de emitir una segunda ocurrencia del mismo error. Registre el ID del SDK en `hotEvent` y el UUID de servidor sin guiones en `hotServer`. Use `mixed` en GoodSentry y `return` en GlitchTip. El script admite `PLAYWRIGHT_CORE_PATH` y `GOODSENTRY_TEST_CHROMIUM` para instalaciones existentes.

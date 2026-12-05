@@ -95,7 +95,7 @@ func (reader archiveReader) list(query archivedLogListQuery) ([]organizationLogD
 		if hits >= query.hitLimit && (!pageAllowed || len(rows) >= query.pageLimit) {
 			break
 		}
-		err := reader.day(filepath.Join(organizationPath, day), func(row archivedParquetLog) (bool, error) {
+		err := readArchiveDay(reader, filepath.Join(organizationPath, day), archivedLogSchema, func(row archivedParquetLog) (bool, error) {
 			if row.OrganizationID != query.organizationID || row.ID < fromID || row.ID >= countEndID ||
 				(len(query.projectIDs) > 0 && !slices.Contains(query.projectIDs, row.ProjectID)) ||
 				(len(query.levels) > 0 && !slices.Contains(query.levels, row.Level)) ||

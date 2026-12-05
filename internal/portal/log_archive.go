@@ -92,7 +92,7 @@ func (archive *logArchive) detail(ctx context.Context, organizationID int64, id 
 	canonicalID := id.String()
 	var result organizationLogRow
 	err := archive.read(ctx, func(reader archiveReader) error {
-		return reader.day(directory, func(stored archivedParquetLog) (bool, error) {
+		return readArchiveDay(reader, directory, archivedLogSchema, func(stored archivedParquetLog) (bool, error) {
 			if stored.OrganizationID != organizationID || stored.ID != canonicalID {
 				return false, nil
 			}
@@ -104,9 +104,9 @@ func (archive *logArchive) detail(ctx context.Context, organizationID int64, id 
 	return result, err
 }
 
-func (reader archiveReader) day(directory string, visit func(archivedParquetLog) (bool, error)) error {
+func readArchiveDay[T any](reader archiveReader, directory string, schema *parquet.Schema, visit func(T) (bool, error)) error {
 	// The completed daily file supersedes any earlier chunks for that day.
-	_, err := reader.file(directory+".parquet", visit)
+	_, err := readArchiveFile(reader, directory+".parquet", schema, visit)
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -127,7 +127,7 @@ func (reader archiveReader) day(directory string, visit func(archivedParquetLog)
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".parquet") {
 				continue
 			}
-			done, err := reader.file(filepath.Join(directory, entry.Name()), visit)
+			done, err := readArchiveFile(reader, filepath.Join(directory, entry.Name()), schema, visit)
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
@@ -144,7 +144,7 @@ func (reader archiveReader) day(directory string, visit func(archivedParquetLog)
 	}
 }
 
-func (reader archiveReader) file(path string, visit func(archivedParquetLog) (bool, error)) (bool, error) {
+func readArchiveFile[T any](reader archiveReader, path string, schema *parquet.Schema, visit func(T) (bool, error)) (bool, error) {
 	if err := reader.ctx.Err(); err != nil {
 		return false, err
 	}
@@ -164,17 +164,17 @@ func (reader archiveReader) file(path string, visit func(archivedParquetLog) (bo
 	if err != nil {
 		return false, err
 	}
-	for _, field := range archivedLogSchema.Fields() {
+	for _, field := range schema.Fields() {
 		if _, ok := file.Schema().Lookup(field.Name()); !ok {
 			return false, fmt.Errorf("archive column %q is missing", field.Name())
 		}
 	}
-	if _, err := parquet.Convert(archivedLogSchema, file.Schema()); err != nil {
+	if _, err := parquet.Convert(schema, file.Schema()); err != nil {
 		return false, err
 	}
-	rowsReader := parquet.NewGenericReader[archivedParquetLog](file, archivedLogSchema)
+	rowsReader := parquet.NewGenericReader[T](file, schema)
 	defer rowsReader.Close()
-	var rows [32]archivedParquetLog
+	var rows [32]T
 	for {
 		if err := reader.ctx.Err(); err != nil {
 			return false, err

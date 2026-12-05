@@ -772,6 +772,16 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list occurrences", err)
 		return
 	}
+	if len(events) == 0 && p.logArchive != nil {
+		archived, err := p.archivedOccurrence(r.Context(), selectedProject, issueID, "")
+		switch {
+		case err == nil:
+			events = append(events, archived)
+		case !errors.Is(err, pgx.ErrNoRows):
+			readError(w, r, "find latest archived occurrence", err)
+			return
+		}
+	}
 	reports, err := p.userReports(r.Context(), projectID, issueID)
 	if err != nil {
 		readError(w, r, "read feedback", err)
@@ -842,14 +852,17 @@ func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "read project", err)
 		return
 	}
-	selectedEvent, err := p.event(r.Context(), projectID, issueID, strings.ToLower(id))
-	if err != nil {
-		readError(w, r, "read occurrence", err)
-		return
-	}
 	selectedIssue, err := p.issue(r.Context(), projectID, issueID)
 	if err != nil {
 		readError(w, r, "read issue", err)
+		return
+	}
+	selectedEvent, err := p.event(r.Context(), projectID, issueID, strings.ToLower(id))
+	if errors.Is(err, pgx.ErrNoRows) && p.logArchive != nil {
+		selectedEvent, err = p.archivedOccurrence(r.Context(), selectedProject, issueID, id)
+	}
+	if err != nil {
+		readError(w, r, "read occurrence", err)
 		return
 	}
 	// The request details already show structural release and environment.

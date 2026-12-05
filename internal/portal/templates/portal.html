@@ -1857,7 +1857,7 @@
                       {{range .Events}}
                         <tr>
                           <td>
-                            <a class="table-link" href="/projects/{{$projectID}}/issues/{{$issueID}}/events/{{.ID}}">
+                            <a class="table-link" href="/projects/{{$projectID}}/issues/{{$issueID}}/events/{{if .ArchivedID}}{{.ArchivedID}}{{else}}{{.ID}}{{end}}">
                             {{if .Message}}
                               {{.Message}}
                             {{else}}
@@ -1865,6 +1865,7 @@
                             {{end}}
                           </a>
                           <small class="event-id">{{.ID}}</small>
+                          {{if .ArchivedID}}<small class="muted">Archived</small>{{end}}
                         </td>
                         <td>{{.ReceivedAt.Format "Jan 2, 2006 15:04 MST"}}</td>
                       </tr>
@@ -2007,6 +2008,7 @@
                 <p class="eyebrow">EVENT</p>
                 <h1>{{.Issue.Title}}</h1>
                 <p class="subtitle">Received {{.Event.ReceivedAt.Format "Jan 2, 2006 15:04 MST"}}</p>
+                {{if .Event.ArchivedID}}<p class="muted">Archived</p>{{end}}
               </div>
             </div>
             <section class="card detail-card" aria-labelledby="event-heading">

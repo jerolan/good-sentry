@@ -79,6 +79,7 @@ type issue struct {
 }
 
 type event struct {
+	ArchivedID  string
 	ID          string
 	Type        string
 	Message     string
