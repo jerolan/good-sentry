@@ -722,31 +722,36 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var mergeIntegrity, mergeEndpoint string
-	if currentAccountID(r.Context()) > 0 && selectedProject.OrganizationID != 0 && len(issues) > 1 {
-		mergeIntegrity = setPortalScriptPolicy(w, organizationIssueMergeScript)
+	var issueActionsIntegrity, bulkStatusEndpoint, mergeEndpoint string
+	if currentAccountID(r.Context()) > 0 && selectedProject.OrganizationID != 0 && len(issues) != 0 {
+		organization := strconv.FormatInt(selectedProject.OrganizationID, 10)
+		bulkStatusEndpoint = "/api/0/projects/" + organization + "/" + url.PathEscape(selectedProject.Slug) + "/issues/"
+		issueActionsIntegrity = setPortalScriptPolicy(w, organizationIssueMergeScript)
 		w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; connect-src 'self'")
-		mergeEndpoint = "/api/0/organizations/" + strconv.FormatInt(selectedProject.OrganizationID, 10) + "/issues/"
+		if len(issues) > 1 {
+			mergeEndpoint = "/api/0/organizations/" + organization + "/issues/"
+		}
 	}
 	render(w, "project", struct {
-		Project          project
-		Keys             []projectKeyView
-		CanEditProject   bool
-		Issues           []issue
-		ManageProjects   bool
-		Environments     []projectEnvironment
-		Environment      string
-		OtherEnvironment string
-		Status           string
-		StatusOptions    []issueStatus
-		Sort             string
-		SortOptions      []issueSort
-		Query            string
-		Tag              issueTagFilter
-		MergeEndpoint    string
-		MergeIntegrity   string
-		MergeLimit       int
-	}{selectedProject, keyViews, canEditProject, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, mergeEndpoint, mergeIntegrity, projectStatusSelectionLimit})
+		Project               project
+		Keys                  []projectKeyView
+		CanEditProject        bool
+		Issues                []issue
+		ManageProjects        bool
+		Environments          []projectEnvironment
+		Environment           string
+		OtherEnvironment      string
+		Status                string
+		StatusOptions         []issueStatus
+		Sort                  string
+		SortOptions           []issueSort
+		Query                 string
+		Tag                   issueTagFilter
+		BulkStatusEndpoint    string
+		MergeEndpoint         string
+		IssueActionsIntegrity string
+		SelectionLimit        int
+	}{selectedProject, keyViews, canEditProject, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

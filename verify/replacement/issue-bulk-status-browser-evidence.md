@@ -1,0 +1,15 @@
+# #15 · Cambiar el estado de los issues seleccionados desde el listado
+
+**Documentado.** La [API fijada de issues por proyecto](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/issue_events/api/issues.py#L509) aplica estados a IDs explícitos. La lista de GlitchTip ofrece **Mark resolved**, **Mark unresolved** y **Mark ignored** cuando hay una selección.
+
+**Referencia observada.** El 5 de diciembre de 2026 UTC, Playwright 1.58.2 abrió la lista de GlitchTip v7.0.0 (digest `sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01`) en `/recheck-sdk/issues?project=1&query=`. La consulta vacía hizo visibles los tres estados. Seleccionó solo los issues `2` y `3` y ejecutó las tres acciones. Cada solicitud llevó exactamente esos IDs. Ambas filas quedaron ignoradas y el issue `4` siguió abierto.
+
+**Candidato verificado.** GoodSentry (imagen local `sha256:800aa25f3fc9a3acab901dccb025a51d50c6800a5b12ef51daa85feeabd449d9`) mostró los tres botones desde **Projects → proyecto → Issues**. Chromium seleccionó las mismas filas y verificó el cambio por la API de proyecto y el estado resultante en la tabla. El issue `4` conservó su estado abierto. Se comprobó **Merge selected** con la misma selección por casillas. Cancelar conservó los issues `5` y `6`. Confirmar fusionó `5` en `6` y conservó ambas ocurrencias. Pasaron `go test ./internal/portal ./cmd/goodsentry` y la compilación acotada.
+
+**Reversión.** GlitchTip leyó los estados finales `resolved`, `resolved` y `unresolved` para los issues `2`, `3` y `4`. Leyó las dos ocurrencias fusionadas en el issue `6`. La captura nueva de GoodSentry `536de7648da34169819cbcd555b61e23` y la original `1fd13036d7c54c79987923eeccdb4092` conservaron su asociación al issue `4` y el frame `captureSyntheticException`. Se conservó la PostgreSQL 18.7 del contenedor `d9f923ac760c1ea3150e31f12f61d0205cfda6f6e9ba6f3c9caacec6a44a478f`, el origen `http://127.0.0.1:40991` y la DSN del [SDK Go 0.50.0](../reference/fixture/) (árbol `936c46ee5209eb33c73a9a730a73882c95cdeeea`). Se detuvo cada aplicación antes de iniciar la otra y se retiró la fixture al terminar.
+
+## Repetir
+
+Use una fixture aislada con una cuenta de su organización y un proyecto llamado `synthetic-backend`. Guarde el slug `org`, la `dsn` y un objeto `login` con `email` y `password` en `TRABAJO/sdk.json`. Emita un error del SDK por cada valor de `GOODSENTRY_FIXTURE_TEXT_PROBE`: `triage-alpha`, `triage-beta`, `triage-untouched`, `triage-merge-east` y `triage-merge-west`, en ese orden. En `TRABAJO/bulk-status-proof.json` use los marcadores como claves, con un objeto que contenga `event` e `issue` como texto para cada uno. Mantenga privados ambos archivos.
+
+Ejecute [las aserciones Playwright](issue-bulk-status-browser.mjs) con los argumentos `FASE ORIGEN_LOCAL TRABAJO` en las fases `reference`, `candidate` y `return`. La fase candidata también prueba cancelar y confirmar una fusión en los dos issues de la fixture reservados para esa acción. El script admite `PLAYWRIGHT_CORE_PATH` y `GOODSENTRY_TEST_CHROMIUM` para instalaciones existentes.
