@@ -75,7 +75,9 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 			ORDER BY newer.id LIMIT 1
 		),
 		` + projectEventReportFieldSQL + `
-	) FROM requested event)
+	) FROM requested event),
+	(SELECT organization_id FROM visible_issue),
+	(SELECT project_id FROM visible_issue)
 `
 
 func (p *portal) issueEventDetailAPI(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +100,8 @@ func (p *portal) serveIssueEvent(w http.ResponseWriter, r *http.Request, exportJ
 		glitchTipEventScopes, organization != "", orgID, orgSlug, positiveID(r.PathValue("issue"))}
 	idValid := true
 	var selected pgtype.UUID
-	if value := r.PathValue("event"); value != "" {
+	value := r.PathValue("event")
+	if value != "" {
 		query = issueEventDetailSQL
 		if exportJSON {
 			query = issueEventJSONSQL
@@ -108,14 +111,14 @@ func (p *portal) serveIssueEvent(w http.ResponseWriter, r *http.Request, exportJ
 	}
 	var archiveOrganization, archiveProject pgtype.Int8
 	result := []any{&authenticated, &scoped, &raw}
-	if exportJSON {
+	if value != "" {
 		result = append(result, &archiveOrganization, &archiveProject)
 	}
 	err := p.db.QueryRow(r.Context(), query, arguments...).Scan(result...)
-	if err == nil && exportJSON && authenticated && scoped && idValid && len(raw) == 0 &&
+	if err == nil && value != "" && authenticated && scoped && idValid && len(raw) == 0 &&
 		selected.Bytes[6]>>4 == 7 && archiveOrganization.Valid && archiveProject.Valid {
-		raw, err = p.archivedIssueEventJSON(r.Context(), archiveOrganization.Int64, archiveProject.Int64,
-			positiveID(r.PathValue("issue")), r.PathValue("event"))
+		raw, err = p.archivedIssueEventDocument(r.Context(), archiveOrganization.Int64, archiveProject.Int64,
+			positiveID(r.PathValue("issue")), value, exportJSON)
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = nil
 		}

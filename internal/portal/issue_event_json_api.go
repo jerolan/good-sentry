@@ -51,23 +51,40 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 	(SELECT project_id FROM visible_issue)
 `
 
-var archivedIssueEventJSONSQL = `
+const archivedIssueEventSourceSQL = `
 WITH requested AS (
 	SELECT $1::text::uuid AS id, $2::text::uuid AS event_id, $3::timestamptz AS timestamp,
 		$4::bigint AS project_id, $5::smallint AS level, $6::smallint AS type,
 		$7::text AS title, COALESCE($8::text, '') AS transaction, $9::jsonb AS hashes,
-		$10::jsonb AS tags, $11::jsonb AS data
+		$10::jsonb AS tags, $11::jsonb AS data, $12::bigint AS issue_id
 )
-SELECT ` + issueEventJSONDocumentSQL
+`
 
-func (p *portal) archivedIssueEventJSON(ctx context.Context, organizationID, projectID, issueID int64, requested string) (json.RawMessage, error) {
+var archivedIssueEventJSONSQL = archivedIssueEventSourceSQL + `SELECT ` + issueEventJSONDocumentSQL
+
+var archivedIssueEventDetailSQL = archivedIssueEventSourceSQL + `
+SELECT jsonb_build_object(` + projectEventDocumentFieldsSQL + `,
+	'previousEventID', NULL,
+	'nextEventID', NULL,
+	` + projectEventReportFieldSQL + `
+) || jsonb_build_object('dateCreated', rtrim(` + fmt.Sprintf(accountProfileDateSQL, "event.timestamp") + `, 'Z'))
+FROM requested event
+`
+
+func (p *portal) archivedIssueEventDocument(ctx context.Context, organizationID, projectID, issueID int64,
+	requested string, exportJSON bool,
+) (json.RawMessage, error) {
 	row, err := p.findArchivedIssueEvent(ctx, organizationID, issueID, requested)
 	if err != nil {
 		return nil, err
 	}
 	var body json.RawMessage
-	err = p.db.QueryRow(ctx, archivedIssueEventJSONSQL, row.ID, row.EventID, row.Timestamp, projectID,
-		row.Level, row.Type, row.Title, row.Transaction, row.Hashes, row.Tags, row.Data).Scan(&body)
+	query := archivedIssueEventDetailSQL
+	if exportJSON {
+		query = archivedIssueEventJSONSQL
+	}
+	err = p.db.QueryRow(ctx, query, row.ID, row.EventID, row.Timestamp, projectID,
+		row.Level, row.Type, row.Title, row.Transaction, row.Hashes, row.Tags, row.Data, row.IssueID).Scan(&body)
 	return body, err
 }
 

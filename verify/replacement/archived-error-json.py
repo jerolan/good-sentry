@@ -61,6 +61,26 @@ def fields(document, sdk_event, *, archived=False):
     assert "captureSyntheticException" in json.dumps(document["exception"])
 
 
+def archived_detail():
+    identifier = proof["serverEvent"]
+    scoped = browser.document(route + identifier + "/", headers=headers)
+    bare = browser.document(f"/api/0/issues/{proof['issue']}/events/{identifier}/", headers=headers)
+    assert scoped == bare
+    assert scoped["id"] == identifier and scoped["eventID"] == proof["sdkEvent"]
+    assert scoped["projectID"] == state["project"] and str(scoped["groupID"]) == proof["issue"]
+    assert scoped["type"] == "error" and scoped["sdk"]["name"] == "sentry.go"
+    assert scoped["previousEventID"] is None and scoped["nextEventID"] is None
+    assert "synthetic backend exception" in json.dumps(scoped["entries"])
+    assert "captureSyntheticException" in json.dumps(scoped["entries"])
+    snapshot = work / "archived-detail.json"
+    if phase == "reference":
+        snapshot.write_text(json.dumps(scoped))
+        print("Pinned GlitchTip returned the archived detail on both issue routes by server UUIDv7.")
+    else:
+        assert scoped == json.loads(snapshot.read_text())
+        print(f"{phase} read identical archived detail on both issue routes.")
+
+
 if phase == "baseline":
     export(proof["serverEvent"], 404)
     print("Exact GoodSentry baseline returned 404 for the archived JSON.")
@@ -68,6 +88,7 @@ if phase == "baseline":
 document = export(proof["serverEvent"])
 fields(document, proof["sdkEvent"], archived=True)
 export(proof["sdkEvent"], 404)
+archived_detail()
 if phase == "reference":
     (work / "archived.json").write_text(json.dumps(document))
     print("Pinned GlitchTip exported archived event JSON by server UUIDv7.")
