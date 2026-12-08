@@ -1,0 +1,95 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+from session_check import Browser, observe_reference_event, reference_signup
+
+
+phase, base, scratch, sdk_binary = sys.argv[1:]
+work = Path(scratch)
+origin = urlsplit(base)
+assert origin.scheme == "http" and origin.hostname == "127.0.0.1" and origin.port
+state_file = work / "state.json"
+browser = Browser(base)
+
+
+def capture(dsn):
+    return subprocess.check_output([sdk_binary], text=True, timeout=25,
+                                   env={**os.environ, "SENTRY_DSN": dsn}).strip()
+
+
+if phase == "prepare":
+    owner, _ = reference_signup(base, "issue-json-archive@example.com")
+    org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Archived JSON Fixture"})["slug"]
+    owner.document(f"/api/0/organizations/{org}/teams/", 201, method="POST",
+                   payload={"slug": "triage"})
+    project = owner.document(f"/api/0/teams/{org}/triage/projects/", 201, method="POST",
+                             payload={"name": "Synthetic Backend", "slug": "synthetic-backend", "platform": "go"})
+    token = owner.document("/api/0/api-tokens/", 201, method="POST",
+                           payload={"label": "Archived fixture reader", "scopes": ["event:read"]})["token"]
+    dsn = owner.document(f"/api/0/projects/{org}/synthetic-backend/keys/")[0]["dsn"]["public"]
+    assert urlsplit(dsn).hostname == origin.hostname and urlsplit(dsn).port == origin.port
+    sdk_event = capture(dsn)
+    observe_reference_event(owner, {"event_id": sdk_event, "org": org, "project": project})
+    state_file.write_text(json.dumps({"org": org, "project": int(project["id"]), "token": token,
+                                      "dsn": dsn, "sdk_event": sdk_event}))
+    print(sdk_event)
+    sys.exit()
+
+state = json.loads(state_file.read_text())
+proof = json.loads((work / "proof.json").read_text())
+headers = {"Authorization": "Bearer " + state["token"]}
+route = f"/api/0/organizations/{state['org']}/issues/{proof['issue']}/events/"
+
+
+def export(identifier, expected=200):
+    return browser.document(route + identifier + "/json/", expected, headers=headers)
+
+
+def fields(document, sdk_event, *, archived=False):
+    assert document["event_id"] == sdk_event
+    assert document["project"] == state["project"]
+    assert document["type"] == "error" and document["level"] == "error"
+    assert document["hashes"]
+    if archived:
+        assert document["sdk"]["name"] == "sentry.go"
+    assert "synthetic backend exception" in json.dumps(document["exception"])
+    assert "captureSyntheticException" in json.dumps(document["exception"])
+
+
+if phase == "baseline":
+    export(proof["serverEvent"], 404)
+    print("Exact GoodSentry baseline returned 404 for the archived JSON.")
+    sys.exit()
+document = export(proof["serverEvent"])
+fields(document, proof["sdkEvent"], archived=True)
+export(proof["sdkEvent"], 404)
+if phase == "reference":
+    (work / "archived.json").write_text(json.dumps(document))
+    print("Pinned GlitchTip exported archived event JSON by server UUIDv7.")
+    print(f"Fixture archived server UUID {proof['serverEvent']} and SDK ID {proof['sdkEvent']}.")
+else:
+    assert document == json.loads((work / "archived.json").read_text())
+    if phase == "candidate":
+        event = capture(state["dsn"])
+        state["new_event"] = event
+        state_file.write_text(json.dumps(state))
+    for attempt in range(15):
+        status, body = browser.request(route + state["new_event"] + "/json/", (200, 404), headers=headers)
+        if status == 200:
+            newest = json.loads(body)
+            fields(newest, state["new_event"])
+            if phase == "candidate":
+                (work / "new.json").write_text(json.dumps(newest))
+            else:
+                assert newest == json.loads((work / "new.json").read_text())
+                print(f"Returning GlitchTip read new SDK event {state['new_event']}.")
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("The new SDK event did not appear with its original DSN.")
+    print(f"{phase} preserved archived JSON and read the new occurrence.")

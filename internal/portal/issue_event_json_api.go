@@ -1,15 +1,15 @@
 package portal
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 )
 
 const issueEventJSONPath = "/api/0/organizations/{organization}/issues/{issue}/events/{event}/json/{$}"
 
-var issueEventJSONSQL = issueEventSelectionSQL + `
-SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	(
+var issueEventJSONDocumentSQL = `(
 		SELECT jsonb_object_agg(field.key, field.value)
 		FROM requested event
 		CROSS JOIN LATERAL jsonb_each(jsonb_build_object(
@@ -42,8 +42,34 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 			'sdk', COALESCE(event.data->'sdk', '{}'::jsonb)
 		)) field
 		WHERE field.value <> 'null'::jsonb
-	)
+	)`
+
+var issueEventJSONSQL = issueEventSelectionSQL + `
+SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
+	` + issueEventJSONDocumentSQL + `,
+	(SELECT organization_id FROM visible_issue),
+	(SELECT project_id FROM visible_issue)
 `
+
+var archivedIssueEventJSONSQL = `
+WITH requested AS (
+	SELECT $1::text::uuid AS id, $2::text::uuid AS event_id, $3::timestamptz AS timestamp,
+		$4::bigint AS project_id, $5::smallint AS level, $6::smallint AS type,
+		$7::text AS title, COALESCE($8::text, '') AS transaction, $9::jsonb AS hashes,
+		$10::jsonb AS tags, $11::jsonb AS data
+)
+SELECT ` + issueEventJSONDocumentSQL
+
+func (p *portal) archivedIssueEventJSON(ctx context.Context, organizationID, projectID, issueID int64, requested string) (json.RawMessage, error) {
+	row, err := p.findArchivedIssueEvent(ctx, organizationID, issueID, requested)
+	if err != nil {
+		return nil, err
+	}
+	var body json.RawMessage
+	err = p.db.QueryRow(ctx, archivedIssueEventJSONSQL, row.ID, row.EventID, row.Timestamp, projectID,
+		row.Level, row.Type, row.Title, row.Transaction, row.Hashes, row.Tags, row.Data).Scan(&body)
+	return body, err
+}
 
 func (p *portal) issueEventJSONAPI(w http.ResponseWriter, r *http.Request) {
 	p.serveIssueEvent(w, r, true)

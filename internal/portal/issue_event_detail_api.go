@@ -2,8 +2,10 @@ package portal
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -95,16 +97,29 @@ func (p *portal) serveIssueEvent(w http.ResponseWriter, r *http.Request, exportJ
 	arguments := []any{session.accountID, session.passwordVersion[:], token,
 		glitchTipEventScopes, organization != "", orgID, orgSlug, positiveID(r.PathValue("issue"))}
 	idValid := true
+	var selected pgtype.UUID
 	if value := r.PathValue("event"); value != "" {
 		query = issueEventDetailSQL
 		if exportJSON {
 			query = issueEventJSONSQL
 		}
-		var selected pgtype.UUID
 		idValid = selected.Scan(value) == nil && selected.Valid
 		arguments = append(arguments, selected, selected.Bytes[6]>>4 == 7)
 	}
-	err := p.db.QueryRow(r.Context(), query, arguments...).Scan(&authenticated, &scoped, &raw)
+	var archiveOrganization, archiveProject pgtype.Int8
+	result := []any{&authenticated, &scoped, &raw}
+	if exportJSON {
+		result = append(result, &archiveOrganization, &archiveProject)
+	}
+	err := p.db.QueryRow(r.Context(), query, arguments...).Scan(result...)
+	if err == nil && exportJSON && authenticated && scoped && idValid && len(raw) == 0 &&
+		selected.Bytes[6]>>4 == 7 && archiveOrganization.Valid && archiveProject.Valid {
+		raw, err = p.archivedIssueEventJSON(r.Context(), archiveOrganization.Int64, archiveProject.Int64,
+			positiveID(r.PathValue("issue")), r.PathValue("event"))
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = nil
+		}
+	}
 	switch {
 	case err != nil:
 		readError(w, r, "read latest issue event", err)

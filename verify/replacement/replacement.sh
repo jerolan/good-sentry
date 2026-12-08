@@ -8,6 +8,8 @@ reference="$root/verify/reference/reference.sh"
 
 scratch="$(mktemp -d /tmp/goodsentry-replacement.XXXXXXXXXXXX)"
 run=""
+archive_json="$scratch/archived-error-json"
+mkdir "$archive_json"
 responder="$here/active-http-get-responder.py"
 target_state="$scratch/active-http-mode"
 mkdir -p "$target_state"
@@ -46,6 +48,8 @@ cleanup() {
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
   rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/heartbeat-detail.json" "$scratch/heartbeat-create.json" "$scratch/heartbeat-checkin.json" "$scratch/heartbeat-overdue.json" "$scratch/status-page-read.json" "$scratch/status-page-create.json" "$scratch/status-page-catalog.json" "$scratch/status-page-settings.json" "$scratch/monitor-checks-history.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
   rm -f -- "$scratch/active-http-get.json" "$scratch/http-get-create.json" "$scratch/monitor-catalog.json" "$scratch/monitor-text-sorts.json" "$scratch/monitor-bigint.json" "$scratch/monitor-update.json" "$scratch/ping-monitor.json" "$scratch/monitor-removal.json" "$target_state/mode" "$target_state/next" "$target_state/ping" "$target_state/ping-next" "$scratch/post-monitor.json" "$target_state/post" "$target_state/post-next" "$scratch/monitor-method-switch.json" "$scratch/monitor-recheck.json" "$scratch/ping-to-get.json" "$scratch/get-to-ping.json" "$target_state/get-to-ping" "$scratch/ping-post.json" "$target_state/ping-post-reference" "$target_state/ping-post-candidate" "$scratch/status-page-live.json" "$target_state/status-page-live" "$scratch/tcp-port.json"
+  rm -f -- "$archive_json/state.json" "$archive_json/proof.json" "$archive_json/archived.json" "$archive_json/new.json"
+  rmdir -- "$archive_json"
   rmdir -- "$target_state" "$scratch"
   exit "$status"
 }
@@ -210,6 +214,11 @@ archive_command="$(python3 -B "$here/archive-log-detail.py" prepare "$url" "$scr
 archived_log="$(compose exec -T web ./manage.py shell -c "$archive_command" | sed -n 's/^ARCHIVE_LOG_FIXTURE_ID //p')"
 [[ "$archived_log" =~ ^[0-9a-f-]{36}$ ]]
 python3 -B "$here/archive-log-detail.py" reference "$url" "$scratch" "$archived_log"
+archived_event_id="$(python3 -B "$here/archived-error-json.py" prepare "$url" "$archive_json" "$scratch/fixture")"
+[[ "$archived_event_id" =~ ^[0-9a-f]{32}$ ]]
+python3 -B "$here/issue-archive-fixture.py" "$archived_event_id" |
+  compose exec -T web ./manage.py shell | sed -n 's/^ARCHIVE_PROOF //p' >"$archive_json/proof.json"
+python3 -B "$here/archived-error-json.py" reference "$url" "$archive_json" "$scratch/fixture"
 
 verify_tcp_port_target reference web "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 stop_active_http_target
@@ -248,6 +257,7 @@ python3 -B "$here/monitor-removal.py" candidate "$url" "$scratch/monitor-removal
 python3 -B "$here/status-page-live.py" candidate "$url" "$scratch/status-page-live.json" "$run" "$target_state/status-page-live" "$scratch/status-page-create.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" candidate "$url" "$scratch" "$archived_log"
+python3 -B "$here/archived-error-json.py" candidate "$url" "$archive_json" "$scratch/fixture"
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
 SELECT EXISTS (
     SELECT 1
@@ -295,6 +305,7 @@ python3 -B "$here/monitor-removal.py" return "$url" "$scratch/monitor-removal.js
 python3 -B "$here/status-page-live.py" return "$url" "$scratch/status-page-live.json" "$run" "$target_state/status-page-live" "$scratch/status-page-create.json"
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" return "$url" "$scratch" "$archived_log"
+python3 -B "$here/archived-error-json.py" return "$url" "$archive_json" "$scratch/fixture"
 python3 -B "$here/tcp-port-monitor.py" return read "$url" "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]
 echo "Replacement passed with one unchanged PostgreSQL container, public URL and SDK DSN."
