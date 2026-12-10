@@ -81,6 +81,30 @@ def archived_detail():
         print(f"{phase} read identical archived detail on both issue routes.")
 
 
+def check_hot_contexts(raw):
+    sdk_event = raw["event_id"]
+    issue_detail = browser.document(route + sdk_event + "/", headers=headers)
+    project_detail = browser.document(
+        f"/api/0/projects/{state['org']}/synthetic-backend/events/{sdk_event}/", headers=headers,
+    )
+    expected = issue_detail["contexts"]
+    assert issue_detail["eventID"] == project_detail["eventID"] == sdk_event
+    assert expected == project_detail["contexts"]
+    for name in ("device", "os", "runtime", "trace"):
+        assert expected[name]["type"] == name
+    assert expected["trace"]["trace_id"] == raw["contexts"]["trace"]["trace_id"]
+    assert expected["trace"]["span_id"] == raw["contexts"]["trace"]["span_id"]
+    for name, field in (("device", "num_cpu"), ("runtime", "go_maxprocs")):
+        assert field in raw["contexts"][name] and field not in expected[name]
+    snapshot = work / "hot-contexts.json"
+    if phase == "candidate":
+        snapshot.write_text(json.dumps(expected))
+        print("GoodSentry normalized the Go SDK detail contexts and kept the raw event.")
+    else:
+        assert expected == json.loads(snapshot.read_text())
+        print("Returning GlitchTip exposed the same Go SDK detail contexts and raw event.")
+
+
 if phase == "baseline":
     export(proof["serverEvent"], 404)
     print("Exact GoodSentry baseline returned 404 for the archived JSON.")
@@ -104,6 +128,7 @@ else:
         if status == 200:
             newest = json.loads(body)
             fields(newest, state["new_event"])
+            check_hot_contexts(newest)
             if phase == "candidate":
                 (work / "new.json").write_text(json.dumps(newest))
             else:

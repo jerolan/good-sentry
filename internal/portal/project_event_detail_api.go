@@ -174,6 +174,7 @@ func (r projectEventRow) document() map[string]any {
 
 func (r projectEventRow) detailDocument() map[string]any {
 	document := r.document()
+	document["contexts"] = normalizedSDKDetailContexts(r.Payload["contexts"])
 	document["userReport"] = r.UserReport
 	document["previousEventID"] = r.PreviousEventID
 	document["nextEventID"] = r.NextEventID
