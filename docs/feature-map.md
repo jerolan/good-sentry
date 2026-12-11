@@ -377,6 +377,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Flujo | Comportamiento y fuente | Referencia | GoodSentry |
 | --- | --- | --- | --- |
 | Reglas de alerta | Configurar frecuencia, umbral, proyecto y entorno, ejecutar una prueba y comprobar que el disparo coincide con la regla. [Errores] · [notas] · [alertas API] | Pendiente | Pendiente |
+| Catálogo REST de reglas de alerta por proyecto | Consultar reglas por el slug o ID de organización, ver frecuencia, cantidad, entornos, disponibilidad y destinatarios. [alertas API] | GlitchTip enumeró las reglas del proyecto con sesión o token autorizado, aplicó el ámbito y paginó por fecha. [Corrida][prueba catálogo de reglas de alerta] | Ambos servicios leyeron las mismas reglas y continuaron los cursores de la otra aplicación sobre la misma PostgreSQL y URL. La fixture usó destinatarios de correo y no ejecutó avisos. [Corrida][prueba catálogo de reglas de alerta] · [#322](https://github.com/jerolan/good-sentry/issues/322) |
 | Webhook genérico | Configurar un receptor y comprobar que procesa el aviso. Verificar que un fallo de entrega conserva el evento. [Errores] · [alertas API] | Pendiente | Recibo y fallo verificados en base propia. Formato de la referencia pendiente. [Corrida][prueba 7] · [#8] histórico. |
 | Correo | Recibir avisos de errores o disponibilidad según reglas y preferencias. [Errores] · [Uptime] · [cuentas] | Pendiente | Pendiente |
 | Slack y Rocket.Chat | Configurar los destinatarios admitidos y comprobar aviso y enlace al issue en cada receptor. [Errores] · [notas] · [alertas API] | Pendiente | Pendiente |
@@ -744,6 +745,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba detalle REST archivado]: ../verify/replacement/archived-error-detail-evidence.md
 [prueba última ocurrencia archivada]: ../verify/replacement/latest-archived-event-evidence.md
 [prueba detalle archivado por proyecto]: ../verify/replacement/project-archived-event-evidence.md
+[prueba catálogo de reglas de alerta]: ../verify/replacement/alert-rule-catalog-evidence.md
 [prueba contextos Go en detalle]: ../verify/replacement/hot-error-contexts-evidence.md
 [prueba detalle de log archivado]: ../verify/replacement/archive-log-detail-evidence.md
 [prueba listado de logs archivados]: ../verify/replacement/archive-log-list-evidence.md

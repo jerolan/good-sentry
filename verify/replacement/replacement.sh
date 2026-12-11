@@ -10,6 +10,8 @@ scratch="$(mktemp -d /tmp/goodsentry-replacement.XXXXXXXXXXXX)"
 run=""
 archive_json="$scratch/archived-error-json"
 mkdir "$archive_json"
+alert_catalog="$scratch/alert-catalog"
+mkdir "$alert_catalog"
 responder="$here/active-http-get-responder.py"
 target_state="$scratch/active-http-mode"
 mkdir -p "$target_state"
@@ -50,6 +52,8 @@ cleanup() {
   rm -f -- "$scratch/active-http-get.json" "$scratch/http-get-create.json" "$scratch/monitor-catalog.json" "$scratch/monitor-text-sorts.json" "$scratch/monitor-bigint.json" "$scratch/monitor-update.json" "$scratch/ping-monitor.json" "$scratch/monitor-removal.json" "$target_state/mode" "$target_state/next" "$target_state/ping" "$target_state/ping-next" "$scratch/post-monitor.json" "$target_state/post" "$target_state/post-next" "$scratch/monitor-method-switch.json" "$scratch/monitor-recheck.json" "$scratch/ping-to-get.json" "$scratch/get-to-ping.json" "$target_state/get-to-ping" "$scratch/ping-post.json" "$target_state/ping-post-reference" "$target_state/ping-post-candidate" "$scratch/status-page-live.json" "$target_state/status-page-live" "$scratch/tcp-port.json"
   rm -f -- "$archive_json/state.json" "$archive_json/proof.json" "$archive_json/archived.json" "$archive_json/new.json" "$archive_json/archived-detail.json" "$archive_json/hot-contexts.json"
   rmdir -- "$archive_json"
+  rm -f -- "$alert_catalog/catalog.json"
+  rmdir -- "$alert_catalog"
   rmdir -- "$target_state" "$scratch"
   exit "$status"
 }
@@ -219,6 +223,7 @@ read -r archived_event_id older_archived_event_id < <(python3 -B "$here/archived
 python3 -B "$here/issue-archive-fixture.py" "$archived_event_id" "$older_archived_event_id" |
   compose exec -T web ./manage.py shell | sed -n 's/^ARCHIVE_PROOF //p' >"$archive_json/proof.json"
 python3 -B "$here/archived-error-json.py" reference "$url" "$archive_json" "$scratch/fixture"
+python3 -B "$here/alert-rule-catalog.py" reference "$url" "$alert_catalog"
 
 verify_tcp_port_target reference web "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 stop_active_http_target
@@ -258,6 +263,7 @@ python3 -B "$here/status-page-live.py" candidate "$url" "$scratch/status-page-li
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" candidate "$url" "$scratch" "$archived_log"
 python3 -B "$here/archived-error-json.py" candidate "$url" "$archive_json" "$scratch/fixture"
+python3 -B "$here/alert-rule-catalog.py" candidate "$url" "$alert_catalog"
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
 SELECT EXISTS (
     SELECT 1
@@ -306,6 +312,7 @@ python3 -B "$here/status-page-live.py" return "$url" "$scratch/status-page-live.
 verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" return "$url" "$scratch" "$archived_log"
 python3 -B "$here/archived-error-json.py" return "$url" "$archive_json" "$scratch/fixture"
+python3 -B "$here/alert-rule-catalog.py" return "$url" "$alert_catalog"
 python3 -B "$here/tcp-port-monitor.py" return read "$url" "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]
 echo "Replacement passed with one unchanged PostgreSQL container, public URL and SDK DSN."
