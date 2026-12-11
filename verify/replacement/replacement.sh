@@ -12,6 +12,8 @@ archive_json="$scratch/archived-error-json"
 mkdir "$archive_json"
 alert_catalog="$scratch/alert-catalog"
 mkdir "$alert_catalog"
+alert_create="$scratch/alert-create"
+mkdir "$alert_create"
 responder="$here/active-http-get-responder.py"
 target_state="$scratch/active-http-mode"
 mkdir -p "$target_state"
@@ -54,6 +56,8 @@ cleanup() {
   rmdir -- "$archive_json"
   rm -f -- "$alert_catalog/catalog.json"
   rmdir -- "$alert_catalog"
+  rm -f -- "$alert_create/catalog.json"
+  rmdir -- "$alert_create"
   rmdir -- "$target_state" "$scratch"
   exit "$status"
 }
@@ -224,6 +228,7 @@ python3 -B "$here/issue-archive-fixture.py" "$archived_event_id" "$older_archive
   compose exec -T web ./manage.py shell | sed -n 's/^ARCHIVE_PROOF //p' >"$archive_json/proof.json"
 python3 -B "$here/archived-error-json.py" reference "$url" "$archive_json" "$scratch/fixture"
 python3 -B "$here/alert-rule-catalog.py" reference "$url" "$alert_catalog"
+python3 -B "$here/alert-rule-create.py" reference "$url" "$alert_create"
 
 verify_tcp_port_target reference web "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 stop_active_http_target
@@ -264,6 +269,7 @@ verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" candidate "$url" "$scratch" "$archived_log"
 python3 -B "$here/archived-error-json.py" candidate "$url" "$archive_json" "$scratch/fixture"
 python3 -B "$here/alert-rule-catalog.py" candidate "$url" "$alert_catalog"
+python3 -B "$here/alert-rule-create.py" candidate "$url" "$alert_create"
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
 SELECT EXISTS (
     SELECT 1
@@ -313,6 +319,7 @@ verify_active_http_statistics "$scratch/active-http-get.json"
 python3 -B "$here/archive-log-detail.py" return "$url" "$scratch" "$archived_log"
 python3 -B "$here/archived-error-json.py" return "$url" "$archive_json" "$scratch/fixture"
 python3 -B "$here/alert-rule-catalog.py" return "$url" "$alert_catalog"
+python3 -B "$here/alert-rule-create.py" return "$url" "$alert_create"
 python3 -B "$here/tcp-port-monitor.py" return read "$url" "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]
 echo "Replacement passed with one unchanged PostgreSQL container, public URL and SDK DSN."

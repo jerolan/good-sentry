@@ -9,6 +9,12 @@ import (
 
 const projectAlertCatalogPath = "/api/0/projects/{organization}/{project}/alerts/{$}"
 
+const projectAlertRuleFieldsSQL = `'id', a.id, 'name', a.name, 'timespanMinutes', a.timespan_minutes,
+	'quantity', a.quantity, 'uptime', a.uptime, 'environments', a.environments`
+
+const projectAlertRecipientFieldsSQL = `'id', recipient.id, 'recipientType', recipient.recipient_type,
+	'url', recipient.url, 'config', recipient.config, 'tagsToAdd', recipient.tags_to_add`
+
 func (p *portal) projectAlertCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	setGlitchTipAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
@@ -45,12 +51,10 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	COALESCE((
 		SELECT jsonb_agg(jsonb_build_object(
 			'id', a.id, 'position', a.created, 'document', jsonb_build_object(
-				'id', a.id, 'name', a.name, 'timespanMinutes', a.timespan_minutes,
-				'quantity', a.quantity, 'uptime', a.uptime, 'environments', a.environments,
+				`+projectAlertRuleFieldsSQL+`,
 				'alertRecipients', COALESCE((
 					SELECT jsonb_agg(jsonb_build_object(
-						'id', recipient.id, 'recipientType', recipient.recipient_type,
-						'url', recipient.url, 'config', recipient.config, 'tagsToAdd', recipient.tags_to_add
+						`+projectAlertRecipientFieldsSQL+`
 					) ORDER BY recipient.id)
 					FROM alerts_alertrecipient recipient WHERE recipient.alert_id = a.id
 				), '[]'::jsonb)
