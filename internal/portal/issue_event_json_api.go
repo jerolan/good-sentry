@@ -57,6 +57,12 @@ WITH requested AS (
 		$4::bigint AS project_id, $5::smallint AS level, $6::smallint AS type,
 		$7::text AS title, COALESCE($8::text, '') AS transaction, $9::jsonb AS hashes,
 		$10::jsonb AS tags, $11::jsonb AS data, $12::bigint AS issue_id
+	WHERE EXISTS (
+		SELECT 1 FROM issue_events_issue issue
+		JOIN projects_project project ON project.id = issue.project_id
+		WHERE issue.id = $12 AND project.id = $4 AND project.organization_id = $13
+			AND NOT issue.is_deleted AND NOT project.is_deleted
+	)
 )
 `
 
@@ -84,7 +90,7 @@ func (p *portal) archivedIssueEventDocument(ctx context.Context, organizationID,
 		query = archivedIssueEventJSONSQL
 	}
 	err = p.db.QueryRow(ctx, query, row.ID, row.EventID, row.Timestamp, projectID,
-		row.Level, row.Type, row.Title, row.Transaction, row.Hashes, row.Tags, row.Data, row.IssueID).Scan(&body)
+		row.Level, row.Type, row.Title, row.Transaction, row.Hashes, row.Tags, row.Data, row.IssueID, organizationID).Scan(&body)
 	return body, err
 }
 

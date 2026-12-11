@@ -65,7 +65,7 @@ func (p *portal) archivedOccurrence(ctx context.Context, project project, issueI
 }
 
 func (p *portal) findArchivedIssueEvent(ctx context.Context, organizationID, issueID int64, requested string) (archivedIssueEvent, error) {
-	if p.logArchive == nil || organizationID <= 0 {
+	if p.logArchive == nil || organizationID <= 0 || (requested == "" && issueID <= 0) {
 		return archivedIssueEvent{}, pgx.ErrNoRows
 	}
 
@@ -97,7 +97,7 @@ func (p *portal) findArchivedIssueEvent(ctx context.Context, organizationID, iss
 		for !day.AddDate(0, 0, 1).Before(start) {
 			err := readArchiveDay(reader, filepath.Join(prefix, day.Format("20060102")), archivedIssueSchema,
 				func(row archivedIssueEvent) (bool, error) {
-					if row.OrganizationID != organizationID || row.IssueID != issueID ||
+					if row.OrganizationID != organizationID || (issueID > 0 && row.IssueID != issueID) ||
 						(requested != "" && row.ID != requested) || row.ID <= selected.ID {
 						return false, nil
 					}

@@ -2,11 +2,13 @@ package portal
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -80,7 +82,9 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 			ORDER BY other.id LIMIT 1
 		),
 		` + projectEventReportFieldSQL + `
-	) FROM selected_event event)
+	) FROM selected_event event),
+	(SELECT organization_id FROM visible_project),
+	(SELECT id FROM visible_project)
 `
 
 type projectEventRow struct {
@@ -111,9 +115,20 @@ func (p *portal) projectEventDetailAPI(w http.ResponseWriter, r *http.Request) {
 	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
 	var authenticated, scoped bool
 	var raw json.RawMessage
+	var archiveOrganization, archiveProject pgtype.Int8
 	err := p.db.QueryRow(r.Context(), projectEventDetailSQL, session.accountID, session.passwordVersion[:], token,
 		glitchTipEventScopes, orgID, orgSlug, r.PathValue("project"), selected, selected.Bytes[6]>>4 == 7,
-	).Scan(&authenticated, &scoped, &raw)
+	).Scan(&authenticated, &scoped, &raw, &archiveOrganization, &archiveProject)
+	if err == nil && authenticated && scoped && idValid && len(raw) == 0 && selected.Bytes[6]>>4 == 7 &&
+		archiveOrganization.Valid && archiveProject.Valid {
+		// The UUID locates the row in the organization's archive. Projection checks
+		// that its current issue belongs to the requested project before returning it.
+		raw, err = p.archivedIssueEventDocument(r.Context(), archiveOrganization.Int64, archiveProject.Int64,
+			0, r.PathValue("event"), false)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = nil
+		}
+	}
 	switch {
 	case err != nil:
 		readError(w, r, "read project event detail", err)

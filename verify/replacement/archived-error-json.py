@@ -24,7 +24,9 @@ def capture(dsn):
 
 if phase == "prepare":
     owner, _ = reference_signup(base, "issue-json-archive@example.com")
-    org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Archived JSON Fixture"})["slug"]
+    organization = owner.document("/api/0/organizations/", 201, method="POST",
+                                  payload={"name": "Archived JSON Fixture"})
+    org = organization["slug"]
     owner.document(f"/api/0/organizations/{org}/teams/", 201, method="POST",
                    payload={"slug": "triage"})
     project = owner.document(f"/api/0/teams/{org}/triage/projects/", 201, method="POST",
@@ -37,7 +39,7 @@ if phase == "prepare":
     observe_reference_event(owner, {"event_id": older_event, "org": org, "project": project})
     sdk_event = capture(dsn)
     observe_reference_event(owner, {"event_id": sdk_event, "org": org, "project": project})
-    state_file.write_text(json.dumps({"org": org, "project": int(project["id"]), "token": token,
+    state_file.write_text(json.dumps({"org": org, "org_id": str(organization["id"]), "project": int(project["id"]), "token": token,
                                       "dsn": dsn, "sdk_event": sdk_event}))
     print(sdk_event, older_event)
     sys.exit()
@@ -75,6 +77,11 @@ def archived_detail():
     scoped = browser.document(route + identifier + "/", headers=headers)
     bare = browser.document(f"/api/0/issues/{proof['issue']}/events/{identifier}/", headers=headers)
     assert scoped == bare
+    for organization in (state["org"], state["org_id"]):
+        project = browser.document(f"/api/0/projects/{organization}/synthetic-backend/events/{identifier}/",
+                                   headers=headers)
+        assert project == scoped
+    print(f"{phase} read the same archived project detail by slug and organization ID.")
     assert scoped["id"] == identifier and scoped["eventID"] == proof["sdkEvent"]
     assert scoped["projectID"] == state["project"] and str(scoped["groupID"]) == proof["issue"]
     assert scoped["type"] == "error" and scoped["sdk"]["name"] == "sentry.go"
