@@ -33,11 +33,13 @@ if phase == "prepare":
                            payload={"label": "Archived fixture reader", "scopes": ["event:read"]})["token"]
     dsn = owner.document(f"/api/0/projects/{org}/synthetic-backend/keys/")[0]["dsn"]["public"]
     assert urlsplit(dsn).hostname == origin.hostname and urlsplit(dsn).port == origin.port
+    older_event = capture(dsn)
+    observe_reference_event(owner, {"event_id": older_event, "org": org, "project": project})
     sdk_event = capture(dsn)
     observe_reference_event(owner, {"event_id": sdk_event, "org": org, "project": project})
     state_file.write_text(json.dumps({"org": org, "project": int(project["id"]), "token": token,
                                       "dsn": dsn, "sdk_event": sdk_event}))
-    print(sdk_event)
+    print(sdk_event, older_event)
     sys.exit()
 
 state = json.loads(state_file.read_text())
@@ -61,6 +63,13 @@ def fields(document, sdk_event, *, archived=False):
     assert "captureSyntheticException" in json.dumps(document["exception"])
 
 
+def latest_detail():
+    scoped = browser.document(route + "latest/", headers=headers)
+    direct = browser.document(f"/api/0/issues/{proof['issue']}/events/latest/", headers=headers)
+    assert scoped == direct
+    return scoped
+
+
 def archived_detail():
     identifier = proof["serverEvent"]
     scoped = browser.document(route + identifier + "/", headers=headers)
@@ -72,6 +81,11 @@ def archived_detail():
     assert scoped["previousEventID"] is None and scoped["nextEventID"] is None
     assert "synthetic backend exception" in json.dumps(scoped["entries"])
     assert "captureSyntheticException" in json.dumps(scoped["entries"])
+    if phase != "return":
+        older = browser.document(route + proof["olderServerEvent"] + "/", headers=headers)
+        assert older["eventID"] == proof["olderSDKEvent"]
+        assert latest_detail() == scoped
+        print(f"{phase} selected the newer archived event on both latest routes.")
     snapshot = work / "archived-detail.json"
     if phase == "reference":
         snapshot.write_text(json.dumps(scoped))
@@ -89,6 +103,8 @@ def check_hot_contexts(raw):
     )
     expected = issue_detail["contexts"]
     assert issue_detail["eventID"] == project_detail["eventID"] == sdk_event
+    assert latest_detail() == issue_detail
+    print(f"{phase} selected the active event on both latest routes.")
     assert expected == project_detail["contexts"]
     for name in ("device", "os", "runtime", "trace"):
         assert expected[name]["type"] == name

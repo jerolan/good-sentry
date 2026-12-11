@@ -214,9 +214,9 @@ archive_command="$(python3 -B "$here/archive-log-detail.py" prepare "$url" "$scr
 archived_log="$(compose exec -T web ./manage.py shell -c "$archive_command" | sed -n 's/^ARCHIVE_LOG_FIXTURE_ID //p')"
 [[ "$archived_log" =~ ^[0-9a-f-]{36}$ ]]
 python3 -B "$here/archive-log-detail.py" reference "$url" "$scratch" "$archived_log"
-archived_event_id="$(python3 -B "$here/archived-error-json.py" prepare "$url" "$archive_json" "$scratch/fixture")"
-[[ "$archived_event_id" =~ ^[0-9a-f]{32}$ ]]
-python3 -B "$here/issue-archive-fixture.py" "$archived_event_id" |
+read -r archived_event_id older_archived_event_id < <(python3 -B "$here/archived-error-json.py" prepare "$url" "$archive_json" "$scratch/fixture")
+[[ "$archived_event_id" =~ ^[0-9a-f]{32}$ && "$older_archived_event_id" =~ ^[0-9a-f]{32}$ ]]
+python3 -B "$here/issue-archive-fixture.py" "$archived_event_id" "$older_archived_event_id" |
   compose exec -T web ./manage.py shell | sed -n 's/^ARCHIVE_PROOF //p' >"$archive_json/proof.json"
 python3 -B "$here/archived-error-json.py" reference "$url" "$archive_json" "$scratch/fixture"
 

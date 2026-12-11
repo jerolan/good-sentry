@@ -51,7 +51,9 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 		` + issueEventPriorFieldSQL + `,
 		'nextEventID', NULL,
 		` + projectEventReportFieldSQL + `
-	) FROM recent event)
+	) FROM recent event),
+	(SELECT organization_id FROM visible_issue),
+	(SELECT project_id FROM visible_issue)
 `
 
 var issueEventSelectionSQL = issueEventAccessSQL + `, requested AS (
@@ -110,13 +112,11 @@ func (p *portal) serveIssueEvent(w http.ResponseWriter, r *http.Request, exportJ
 		arguments = append(arguments, selected, selected.Bytes[6]>>4 == 7)
 	}
 	var archiveOrganization, archiveProject pgtype.Int8
-	result := []any{&authenticated, &scoped, &raw}
-	if value != "" {
-		result = append(result, &archiveOrganization, &archiveProject)
-	}
-	err := p.db.QueryRow(r.Context(), query, arguments...).Scan(result...)
-	if err == nil && value != "" && authenticated && scoped && idValid && len(raw) == 0 &&
-		selected.Bytes[6]>>4 == 7 && archiveOrganization.Valid && archiveProject.Valid {
+	err := p.db.QueryRow(r.Context(), query, arguments...).
+		Scan(&authenticated, &scoped, &raw, &archiveOrganization, &archiveProject)
+	canReadArchive := value == "" || selected.Bytes[6]>>4 == 7
+	if err == nil && authenticated && scoped && idValid && len(raw) == 0 &&
+		canReadArchive && archiveOrganization.Valid && archiveProject.Valid {
 		raw, err = p.archivedIssueEventDocument(r.Context(), archiveOrganization.Int64, archiveProject.Int64,
 			positiveID(r.PathValue("issue")), value, exportJSON)
 		if errors.Is(err, pgx.ErrNoRows) {
