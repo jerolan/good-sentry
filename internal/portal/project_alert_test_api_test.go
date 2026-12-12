@@ -1,0 +1,118 @@
+package portal
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strconv"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type replacementAlertTestRule struct {
+	ID         int64 `json:"id"`
+	Recipients []struct {
+		ID int64 `json:"id"`
+	} `json:"alertRecipients"`
+}
+
+type replacementAlertReceiver struct {
+	transport http.RoundTripper
+}
+
+func (receiver replacementAlertReceiver) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Scheme != "http" || request.URL.Host != "alert-receiver:8090" ||
+		(request.URL.Path != "/accepted" && request.URL.Path != "/unavailable") {
+		return nil, errors.New("unexpected integration fixture destination")
+	}
+	return receiver.transport.RoundTrip(request)
+}
+
+func TestProjectAlertWebhookReplacementFixture(t *testing.T) {
+	if os.Getenv("GOODSENTRY_LOCAL_ALERT_FIXTURE") != "enabled" {
+		t.Skip("requires the disposable PostgreSQL and receiver from the replacement runner")
+	}
+
+	publicURL, err := url.Parse(os.Getenv("PUBLIC_URL"))
+	if err != nil || publicURL.Scheme != "http" || publicURL.Hostname() != "127.0.0.1" || publicURL.Port() == "" {
+		t.Fatal("the alert test fixture requires a loopback public URL")
+	}
+	database := os.Getenv("DATABASE_URL")
+	dsn, err := url.Parse(database)
+	if err != nil || dsn.Hostname() != "postgres" || dsn.Path != "/postgres" {
+		t.Fatal("the alert test fixture requires the disposable Compose database")
+	}
+	db, err := pgxpool.New(t.Context(), database)
+	if err != nil {
+		t.Fatal("the alert test fixture could not connect to its disposable database")
+	}
+	defer db.Close()
+
+	var fixture struct {
+		Organization string                   `json:"org"`
+		Writer       map[string]string        `json:"writer"`
+		Reader       map[string]string        `json:"reader"`
+		Outsider     map[string]string        `json:"outside"`
+		Success      replacementAlertTestRule `json:"ok"`
+		Unavailable  replacementAlertTestRule `json:"fail"`
+		Email        replacementAlertTestRule `json:"email"`
+	}
+	if err := json.NewDecoder(os.Stdin).Decode(&fixture); err != nil || len(fixture.Success.Recipients) != 1 ||
+		len(fixture.Unavailable.Recipients) != 1 || len(fixture.Email.Recipients) != 1 {
+		t.Fatal("could not read the synthetic project alert fixture")
+	}
+
+	client := newProjectAlertWebhookClient()
+	transport := &http.Transport{}
+	defer transport.CloseIdleConnections()
+	client.Transport = replacementAlertReceiver{transport: transport}
+	app := &portal{db: db, publicURL: *publicURL, sessions: newSessionRegistry(), alertWebhookClient: client}
+	mux := http.NewServeMux()
+	mux.Handle("POST "+projectAlertTestPath, http.NewCrossOriginProtection().Handler(http.HandlerFunc(app.testProjectAlertAPI)))
+	pathFor := func(rule replacementAlertTestRule, recipient *int64) string {
+		path := fmt.Sprintf("/api/0/projects/%s/disposable-alert-receiver/alerts/%d/test/",
+			fixture.Organization, rule.ID)
+		if recipient != nil {
+			path += "?recipient_id=" + strconv.FormatInt(*recipient, 10)
+		}
+		return path
+	}
+	request := func(headers map[string]string, path string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, publicURL.String()+path, nil)
+		req.RemoteAddr = "127.0.0.1:6000"
+		for key, value := range headers {
+			req.Header.Set(key, value)
+		}
+		reply := httptest.NewRecorder()
+		mux.ServeHTTP(reply, req)
+		if reply.Code != status {
+			t.Fatalf("alert test returned HTTP %d, expected %d", reply.Code, status)
+		}
+		return reply
+	}
+	assertResult := func(reply *httptest.ResponseRecorder, kind, status string) {
+		t.Helper()
+		var results []projectAlertTestResult
+		if err := json.NewDecoder(reply.Body).Decode(&results); err != nil || len(results) != 1 ||
+			results[0].RecipientType != kind || results[0].Status != status || results[0].Message != nil {
+			t.Fatalf("unexpected alert test result for %s", kind)
+		}
+	}
+
+	path := pathFor(fixture.Success, &fixture.Success.Recipients[0].ID)
+	request(fixture.Reader, path, http.StatusForbidden)
+	request(fixture.Outsider, path, http.StatusNotFound)
+	absent := request(fixture.Writer, pathFor(fixture.Success, &fixture.Unavailable.Recipients[0].ID), http.StatusOK)
+	if absent.Body.String() != "[]\n" {
+		t.Fatal("a recipient from a different rule should yield an empty test result")
+	}
+	assertResult(request(fixture.Writer, path, http.StatusOK), "webhook", "sent")
+	assertResult(request(fixture.Writer, pathFor(fixture.Unavailable, nil), http.StatusOK), "webhook", "sent")
+	assertResult(request(fixture.Writer, pathFor(fixture.Email, nil), http.StatusOK), "email", "skipped")
+}

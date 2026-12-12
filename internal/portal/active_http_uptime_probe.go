@@ -200,14 +200,18 @@ func validatePublicTargetHost(ctx context.Context, host string) error {
 }
 
 func (p activeHTTPProbe) dial(ctx context.Context, network, address string) (net.Conn, error) {
+	if address == p.loopback {
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}
+	return dialPublicHTTPDestination(ctx, network, address)
+}
+
+func dialPublicHTTPDestination(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, errUptimeDestination
 	}
 	dialer := &net.Dialer{}
-	if address == p.loopback {
-		return dialer.DialContext(ctx, network, address)
-	}
 
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {

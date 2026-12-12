@@ -76,41 +76,43 @@ type AccountConfig struct {
 
 type portal struct {
 	eventStore
-	projectManager   projectManager
-	projectEditor    projectEditor
-	db               *pgxpool.Pool
-	sessions         *sessionRegistry
-	sharedAccounts   *postgresStore
-	activeHTTP       *ActiveHTTPWorker
-	loginTransport   LoginTransport
-	emailConfirmKey  *[sha256.Size]byte
-	djangoTokenKey   *[sha256.Size]byte
-	recoveryAttempts passwordRecoveryLimiter
-	inviteAttempts   organizationInviteLimiter
-	verifyInviter    bool
-	accountEmailSMTP *AccountEmailSMTP
-	allowSignup      bool
-	allowOrgCreate   bool
-	ingestLimits     IngestLimits
-	otlpLogs         OTLPLogConfig
-	logArchive       *logArchive
-	publicURL        url.URL
-	operator         [32]byte
-	password         [32]byte
+	projectManager     projectManager
+	projectEditor      projectEditor
+	db                 *pgxpool.Pool
+	sessions           *sessionRegistry
+	sharedAccounts     *postgresStore
+	activeHTTP         *ActiveHTTPWorker
+	alertWebhookClient *http.Client
+	loginTransport     LoginTransport
+	emailConfirmKey    *[sha256.Size]byte
+	djangoTokenKey     *[sha256.Size]byte
+	recoveryAttempts   passwordRecoveryLimiter
+	inviteAttempts     organizationInviteLimiter
+	verifyInviter      bool
+	accountEmailSMTP   *AccountEmailSMTP
+	allowSignup        bool
+	allowOrgCreate     bool
+	ingestLimits       IngestLimits
+	otlpLogs           OTLPLogConfig
+	logArchive         *logArchive
+	publicURL          url.URL
+	operator           [32]byte
+	password           [32]byte
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
 func New(db *pgxpool.Pool, publicURL url.URL, user, password string, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir, sourceMapBlobDir string, sourceMapUploads bool, activeHTTP *ActiveHTTPWorker) http.Handler {
 	p := &portal{
-		db:             db,
-		activeHTTP:     activeHTTP,
-		sessions:       newSessionRegistry(),
-		loginTransport: loginTransport,
-		ingestLimits:   ingestLimits,
-		otlpLogs:       otlpLogs,
-		publicURL:      publicURL,
-		operator:       sha256.Sum256([]byte(user)),
-		password:       sha256.Sum256([]byte(password)),
+		db:                 db,
+		activeHTTP:         activeHTTP,
+		alertWebhookClient: newProjectAlertWebhookClient(),
+		sessions:           newSessionRegistry(),
+		loginTransport:     loginTransport,
+		ingestLimits:       ingestLimits,
+		otlpLogs:           otlpLogs,
+		publicURL:          publicURL,
+		operator:           sha256.Sum256([]byte(user)),
+		password:           sha256.Sum256([]byte(password)),
 	}
 	operator := http.NewServeMux()
 	mux := http.NewServeMux()
@@ -318,6 +320,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, operatorEma
 	mux.HandleFunc("GET "+projectEventDetailPath, p.projectEventDetailAPI)
 	mux.HandleFunc("GET "+projectAlertCatalogPath, p.projectAlertCatalogAPI)
 	mux.Handle("POST "+projectAlertCatalogPath, crossOrigin.Handler(http.HandlerFunc(p.createProjectAlertAPI)))
+	mux.Handle("POST "+projectAlertTestPath, crossOrigin.Handler(http.HandlerFunc(p.testProjectAlertAPI)))
 	mux.Handle("PUT "+projectAlertDetailPath, crossOrigin.Handler(http.HandlerFunc(p.editProjectAlertAPI)))
 	mux.Handle("DELETE "+projectAlertDetailPath, crossOrigin.Handler(http.HandlerFunc(p.deleteProjectAlertAPI)))
 	mux.HandleFunc("GET "+projectEventListPath, p.eventListAPI)

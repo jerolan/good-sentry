@@ -1,0 +1,9 @@
+services:
+  web:
+    environment:
+      GLITCHTIP_ALLOW_PRIVATE_IPS: "true"
+  alert-receiver:
+    image: glitchtip/glitchtip:7.0.0@sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01
+    entrypoint: ["python3", "/fixture.py"]
+    volumes:
+      - "${ALERT_RECEIVER_FIXTURE:?Use the local test runner}:/fixture.py:ro"

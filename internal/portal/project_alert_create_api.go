@@ -25,13 +25,13 @@ selected_project AS (
 )
 `
 
-const projectAlertCreateAccessFieldsSQL = `EXISTS (SELECT 1 FROM credential),
+const projectAlertWriteAccessFieldsSQL = `EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	COALESCE((SELECT viewer_role FROM organization_scope), -1),
 	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed)`
 
 const projectAlertCreateAccessSQL = projectAlertCreateTargetSQL + `
-SELECT ` + projectAlertCreateAccessFieldsSQL + `, EXISTS (SELECT 1 FROM selected_project)
+SELECT ` + projectAlertWriteAccessFieldsSQL + `, EXISTS (SELECT 1 FROM selected_project)
 `
 
 const projectAlertCreateSQL = projectAlertCreateTargetSQL + `,
@@ -47,7 +47,7 @@ created_recipient AS (
 	FROM created_rule WHERE $16 <> ''
 	RETURNING *
 )
-SELECT ` + projectAlertCreateAccessFieldsSQL + `,
+SELECT ` + projectAlertWriteAccessFieldsSQL + `,
 	(SELECT jsonb_build_object(
 		` + projectAlertRuleFieldsSQL + `,
 		'alertRecipients', COALESCE((
@@ -92,7 +92,7 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 			readError(w, r, "check project access for alert creation", err)
 			return
 		}
-		if writeProjectAlertCreateRejection(w, access, true, found) {
+		if writeScopedProjectAlertRejection(w, access, true, found) {
 			return
 		}
 		if validatePublicTargetHost(ctx, input.recipient.destination.Hostname()) != nil {
@@ -105,13 +105,13 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "create project alert", err)
 		return
 	}
-	if !writeProjectAlertCreateRejection(w, result, valid, len(result.document) != 0) {
+	if !writeScopedProjectAlertRejection(w, result, valid, len(result.document) != 0) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(result.document)
 	}
 }
 
-func writeProjectAlertCreateRejection(w http.ResponseWriter, result scopedOrganizationResult, valid, found bool) bool {
+func writeScopedProjectAlertRejection(w http.ResponseWriter, result scopedOrganizationResult, valid, found bool) bool {
 	switch {
 	case !result.authenticated:
 		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
