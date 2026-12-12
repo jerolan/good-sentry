@@ -167,6 +167,13 @@ h2 {
   color:#9a2030;
   margin-top:0;
 }
+.alert-delete-confirmation {
+  max-width:min(92vw, 30rem);
+  margin:auto;
+}
+.alert-delete-confirmation:popover-open {
+  box-shadow:0 10px 32px #15283d33;
+}
 .alert-create-form fieldset {
   display:grid;
   gap:.5rem;

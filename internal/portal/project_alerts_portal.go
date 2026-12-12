@@ -76,7 +76,7 @@ func (p *portal) showProjectAlerts(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list project alerts", err)
 		return
 	}
-	canWrite, err := p.browserCanWriteProjectAlert(ctx, selected.OrganizationID)
+	canWrite, err := p.browserProjectAlertPermission(ctx, selected.OrganizationID, glitchTipProjectWriteScopes, projectAlertWriteScopesByRole[:])
 	if err != nil {
 		readError(w, r, "check alert creation access", err)
 		return

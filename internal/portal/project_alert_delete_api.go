@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
@@ -27,15 +28,39 @@ func (p *portal) deleteProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
 		return
 	}
-	ctx := r.Context()
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	access, removed, err := p.queryProjectAlertDelete(r.Context(), session, token,
+		r.PathValue("organization"), r.PathValue("project"), 0, alertID)
+	switch {
+	case err != nil:
+		readError(w, r, "delete project alert", err)
+	case !access.authenticated:
+		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+	case !access.scoped:
+		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+			projectAlertAdminScopeNames+"; your token grants none of them.")
+	case access.viewerRole < 0:
+		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+	case !access.roleAllowed:
+		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(access.viewerRole,
+			projectAlertAdminScopesByRole[:], glitchTipProjectAdminScope, projectAlertAdminScopeNames))
+	case !removed:
+		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (p *portal) queryProjectAlertDelete(ctx context.Context, session browserSession, token, organization,
+	projectSlug string, projectID, alertID int64,
+) (scopedOrganizationResult, bool, error) {
+	orgID, slug := glitchTipAPIOrganization(organization)
 	var access scopedOrganizationResult
 	var removed bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		var rule *int64
 		err := tx.QueryRow(ctx, projectAlertWriteTargetSQL, session.accountID, session.passwordVersion[:],
 			token, glitchTipProjectAdminScope, orgID, slug, true, projectAlertAdminScopesByRole[:],
-			r.PathValue("project"), alertID, int64(0),
+			projectSlug, alertID, projectID,
 		).Scan(&access.authenticated, &access.scoped, &access.viewerRole, &access.roleAllowed, &rule)
 		if err != nil || rule == nil {
 			return err
@@ -57,22 +82,5 @@ func (p *portal) deleteProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 		removed = err == nil
 		return err
 	})
-	switch {
-	case err != nil:
-		readError(w, r, "delete project alert", err)
-	case !access.authenticated:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
-	case !access.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
-			projectAlertAdminScopeNames+"; your token grants none of them.")
-	case access.viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
-	case !access.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(access.viewerRole,
-			projectAlertAdminScopesByRole[:], glitchTipProjectAdminScope, projectAlertAdminScopeNames))
-	case !removed:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
-	default:
-		w.WriteHeader(http.StatusNoContent)
-	}
+	return access, removed, err
 }

@@ -450,6 +450,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 			mux.Handle("POST "+path, crossOrigin.Handler(
 				p.authenticate(http.HandlerFunc(p.projectAlertFormPortal), true)))
 		}
+		mux.Handle("POST "+projectAlertDeletePortalPath, crossOrigin.Handler(
+			p.authenticate(http.HandlerFunc(p.projectAlertDeletePortal), true)))
 		operator.HandleFunc("GET /projects/{project}/issues/{issue}/user-reports", p.showIssueUserReports)
 	}
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)

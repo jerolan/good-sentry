@@ -46,18 +46,20 @@ type projectAlertFormPage struct {
 	Uptime       bool
 	Email        bool
 	Environments []alertEnvironmentChoice
+	CanDelete    bool
+	DeleteName   string
 	Error        string
 }
 
-func (p *portal) browserCanWriteProjectAlert(ctx context.Context, orgID int64) (bool, error) {
+func (p *portal) browserProjectAlertPermission(ctx context.Context, orgID, scopes int64, roleScopes []int64) (bool, error) {
 	session, _ := currentBrowserSession(ctx)
 	if session.accountID <= 0 {
 		return false, nil
 	}
-	var canCreate bool
+	var permitted bool
 	err := p.db.QueryRow(ctx, projectAlertCanWriteSQL, session.accountID, session.passwordVersion[:], "",
-		glitchTipProjectWriteScopes, orgID, "", true, projectAlertWriteScopesByRole[:]).Scan(&canCreate)
-	return canCreate, err
+		scopes, orgID, "", true, roleScopes).Scan(&permitted)
+	return permitted, err
 }
 
 func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +69,7 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 		readError(w, r, "read project for alert creation", err)
 		return
 	}
-	canWrite, err := p.browserCanWriteProjectAlert(ctx, selected.OrganizationID)
+	canWrite, err := p.browserProjectAlertPermission(ctx, selected.OrganizationID, glitchTipProjectWriteScopes, projectAlertWriteScopesByRole[:])
 	if err != nil {
 		readError(w, r, "check alert form access", err)
 		return
@@ -98,6 +100,14 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 			return
 		case unsupported:
 			http.Error(w, "This rule uses destinations outside the standard email form.", http.StatusUnprocessableEntity)
+			return
+		}
+	}
+	if page.alertID != 0 {
+		page.CanDelete, err = p.browserProjectAlertPermission(ctx, selected.OrganizationID,
+			glitchTipProjectAdminScope, projectAlertAdminScopesByRole[:])
+		if err != nil {
+			readError(w, r, "check alert deletion access", err)
 			return
 		}
 	}
@@ -192,6 +202,14 @@ func (p *portal) loadProjectAlertFormRule(ctx context.Context, session browserSe
 		glitchTipProjectWriteScopes, page.Project.OrganizationID, "", true, projectAlertWriteScopesByRole[:],
 		page.Project.ID, page.alertID,
 	).Scan(&page.Name, &quantity, &minutes, &page.Uptime, &environments, &page.Email, &unsupported)
+	rule := projectAlertSetting{Name: page.Name, Uptime: page.Uptime}
+	if quantity != nil {
+		rule.Quantity = *quantity
+	}
+	if minutes != nil {
+		rule.Minutes = *minutes
+	}
+	page.DeleteName = rule.Label()
 	if quantity != nil && *quantity != 0 {
 		page.Quantity = strconv.Itoa(int(*quantity))
 	}
@@ -222,6 +240,11 @@ func (page projectAlertFormPage) Action() string {
 		return root + strconv.FormatInt(page.alertID, 10) + "/edit"
 	}
 	return root + "new"
+}
+
+func (page projectAlertFormPage) DeleteAction() string {
+	return "/projects/" + strconv.FormatInt(page.Project.ID, 10) + "/alerts/" +
+		strconv.FormatInt(page.alertID, 10) + "/delete"
 }
 
 func (page projectAlertFormPage) input() (projectAlertInput, string) {

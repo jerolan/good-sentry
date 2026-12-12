@@ -3129,6 +3129,20 @@
             </div>
           </form>
         </section>
+        {{if .CanDelete}}
+          <button type="button" class="project-delete-button" popovertarget="alert-deletion-confirmation">Delete alert</button>
+          <section id="alert-deletion-confirmation" class="card detail-card alert-delete-confirmation" role="dialog"
+                   aria-labelledby="alert-deletion-title" aria-describedby="alert-deletion-description" popover>
+            <h2 id="alert-deletion-title">Delete {{.DeleteName}}?</h2>
+            <p id="alert-deletion-description">Deleting this rule stops its notifications and removes its delivery history.</p>
+            <form method="post" action="{{.DeleteAction}}" class="form-row project-settings-actions">
+              <input type="hidden" name="confirm" value="yes">
+              <button type="button" id="cancel-alert-deletion" popovertarget="alert-deletion-confirmation"
+                      popovertargetaction="hide" autofocus>Cancel</button>
+              <button type="submit" class="project-delete-button">Delete alert</button>
+            </form>
+          </section>
+        {{end}}
       </main>
     </body>
   </html>
