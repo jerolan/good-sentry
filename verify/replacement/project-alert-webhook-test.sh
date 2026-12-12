@@ -6,6 +6,7 @@ cd "$here/../.."
 [[ $# -le 1 ]] || { echo "Usage: $0 [PRIVATE_SUBNET]" >&2; exit 2; }
 scratch="$(mktemp -d /tmp/goodsentry-webhook-test.XXXXXXXX)"
 run=""
+export GOODSENTRY_WEBHOOK_SDK="$scratch/sdk-fixture"
 export ALERT_RECEIVER_FIXTURE="$PWD/verify/fixtures/project_alert_webhook_receiver.py"
 export PYTHONPATH="$PWD/verify/replacement"
 export REFERENCE_ENABLE_SIGNUP=True
@@ -28,13 +29,14 @@ cleanup() {
     bash "$reference" stop "$run" >/dev/null 2>&1 || status=1
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/start.log" "$scratch/catalog.json" "$scratch/reference-receipts.jsonl" "$scratch/final-receipts.jsonl" "$scratch/fixture-tests"
+  rm -f -- "$scratch/start.log" "$scratch/catalog.json" "$scratch/reference-receipts.jsonl" "$scratch/final-receipts.jsonl" "$scratch/fixture-tests" "$GOODSENTRY_WEBHOOK_SDK"
   rmdir -- "$scratch"
   exit "$status"
 }
 trap cleanup EXIT
 docker build -t "$CANDIDATE_IMAGE" .
 docker image inspect "$CANDIDATE_IMAGE" --format "Candidate webhook-test image {{.Id}}"
+(cd verify/reference/fixture && GOWORK=off go build -mod=readonly -trimpath -o "$GOODSENTRY_WEBHOOK_SDK" .)
 GOWORK=off CGO_ENABLED=0 go test -c -mod=readonly -o "$scratch/fixture-tests" ./internal/portal
 chmod 755 "$scratch/fixture-tests"
 status=0
@@ -57,20 +59,8 @@ compose up -d --no-deps alert-receiver web
 wait_for _health/ 200
 check reference
 receipts >"$scratch/reference-receipts.jsonl"
-python3 - "$scratch/reference-receipts.jsonl" <<'PY'
-import json
-from pathlib import Path
-import sys
-rows = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
-assert [row["path"] for row in rows] == ["/accepted", "/unavailable"]
-for row in rows:
-    data = row["payload"]
-    assert set(data) == {"attachments", "text"}
-    attachment, = data["attachments"]
-    assert set(attachment) == {"text", "title", "title_link"}
-    assert attachment["title"] == data["text"] and attachment["title_link"] == ""
-    assert "disposable-alert-receiver" in attachment["text"]
-PY
+check_receipts() { python3 -B "$here/project-alert-webhook-receipts.py" "$1" "$base" "$scratch" "$2"; }
+check_receipts reference "$scratch/reference-receipts.jsonl"
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
 compose up -d --no-deps candidate
@@ -86,24 +76,11 @@ compose run --rm -T --no-deps --entrypoint /fixture-tests \
   -e GOODSENTRY_LOCAL_ALERT_FIXTURE=enabled candidate \
   -test.run '^TestProjectAlertWebhookReplacementFixture$' -test.v <"$scratch/catalog.json"
 receipts >"$scratch/final-receipts.jsonl"
-python3 - "$scratch/final-receipts.jsonl" <<'PYRECEIPTS'
-import json
-from pathlib import Path
-import sys
-rows = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
-assert [row["path"] for row in rows] == ["/accepted", "/unavailable", "/accepted", "/unavailable"]
-for row in rows[2:]:
-    data = row["payload"]
-    assert set(data) == {"text", "attachments"}
-    assert data["text"] == "GoodSentry Test Notification"
-    attachment, = data["attachments"]
-    assert set(attachment) == {"title", "title_link", "text"}
-    assert attachment["title"] == data["text"] and attachment["title_link"] == ""
-    assert "disposable-alert-receiver" in attachment["text"]
-print("The local receiver recorded exactly one HTTP 204 and one HTTP 503 test with compatible payload fields.")
-PYRECEIPTS
+check_receipts candidate "$scratch/final-receipts.jsonl"
 compose up -d --no-deps web
 wait_for _health/ 200
 check return
+receipts >"$scratch/final-receipts.jsonl"
+check_receipts return "$scratch/final-receipts.jsonl"
 test "$db" = "$(compose ps -q postgres)"
 printf 'The manual test proof used one unchanged PostgreSQL container, public URL and SDK DSN.\n'

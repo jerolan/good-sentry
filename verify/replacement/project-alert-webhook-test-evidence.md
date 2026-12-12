@@ -27,5 +27,5 @@ también el [reemplazo completo](replacement.sh).
 
 Los ensayos se ejecutaron fuera de producción y conservaron
 una PostgreSQL 18.7, URL y DSN con un escritor por vez. El formato
-con issues existentes, otros destinos, equivalencia ante errores de
+con issues existentes se verificó [por separado](project-alert-webhook-issue-test-evidence.md). Otros destinos, equivalencia ante errores de
 conexión y avisos automáticos siguen pendientes en [#24](https://github.com/jerolan/good-sentry/issues/24).

@@ -61,9 +61,14 @@ func TestProjectAlertWebhookReplacementFixture(t *testing.T) {
 		Success      replacementAlertTestRule `json:"ok"`
 		Unavailable  replacementAlertTestRule `json:"fail"`
 		Email        replacementAlertTestRule `json:"email"`
+		WithIssue    struct {
+			Slug string                   `json:"slug"`
+			Rule replacementAlertTestRule `json:"rule"`
+		} `json:"withIssue"`
 	}
 	if err := json.NewDecoder(os.Stdin).Decode(&fixture); err != nil || len(fixture.Success.Recipients) != 1 ||
-		len(fixture.Unavailable.Recipients) != 1 || len(fixture.Email.Recipients) != 1 {
+		len(fixture.Unavailable.Recipients) != 1 || len(fixture.Email.Recipients) != 1 ||
+		fixture.WithIssue.Slug == "" || len(fixture.WithIssue.Rule.Recipients) != 1 {
 		t.Fatal("could not read the synthetic project alert fixture")
 	}
 
@@ -74,9 +79,9 @@ func TestProjectAlertWebhookReplacementFixture(t *testing.T) {
 	app := &portal{db: db, publicURL: *publicURL, sessions: newSessionRegistry(), alertWebhookClient: client}
 	mux := http.NewServeMux()
 	mux.Handle("POST "+projectAlertTestPath, http.NewCrossOriginProtection().Handler(http.HandlerFunc(app.testProjectAlertAPI)))
-	pathFor := func(rule replacementAlertTestRule, recipient *int64) string {
-		path := fmt.Sprintf("/api/0/projects/%s/disposable-alert-receiver/alerts/%d/test/",
-			fixture.Organization, rule.ID)
+	pathFor := func(project string, rule replacementAlertTestRule, recipient *int64) string {
+		path := fmt.Sprintf("/api/0/projects/%s/%s/alerts/%d/test/",
+			fixture.Organization, project, rule.ID)
 		if recipient != nil {
 			path += "?recipient_id=" + strconv.FormatInt(*recipient, 10)
 		}
@@ -105,14 +110,19 @@ func TestProjectAlertWebhookReplacementFixture(t *testing.T) {
 		}
 	}
 
-	path := pathFor(fixture.Success, &fixture.Success.Recipients[0].ID)
+	path := pathFor("disposable-alert-receiver", fixture.Success, &fixture.Success.Recipients[0].ID)
 	request(fixture.Reader, path, http.StatusForbidden)
 	request(fixture.Outsider, path, http.StatusNotFound)
-	absent := request(fixture.Writer, pathFor(fixture.Success, &fixture.Unavailable.Recipients[0].ID), http.StatusOK)
+	absent := request(fixture.Writer, pathFor("disposable-alert-receiver", fixture.Success, &fixture.Unavailable.Recipients[0].ID), http.StatusOK)
 	if absent.Body.String() != "[]\n" {
 		t.Fatal("a recipient from a different rule should yield an empty test result")
 	}
 	assertResult(request(fixture.Writer, path, http.StatusOK), "webhook", "sent")
-	assertResult(request(fixture.Writer, pathFor(fixture.Unavailable, nil), http.StatusOK), "webhook", "sent")
-	assertResult(request(fixture.Writer, pathFor(fixture.Email, nil), http.StatusOK), "email", "skipped")
+	assertResult(request(fixture.Writer, pathFor("disposable-alert-receiver", fixture.Unavailable, nil), http.StatusOK), "webhook", "sent")
+	assertResult(request(fixture.Writer, pathFor("disposable-alert-receiver", fixture.Email, nil), http.StatusOK), "email", "skipped")
+	issuePath := pathFor(fixture.WithIssue.Slug, fixture.WithIssue.Rule, &fixture.WithIssue.Rule.Recipients[0].ID)
+	request(fixture.Reader, issuePath, http.StatusForbidden)
+	request(fixture.Outsider, issuePath, http.StatusNotFound)
+	request(fixture.Writer, pathFor(fixture.WithIssue.Slug, fixture.Success, nil), http.StatusNotFound)
+	assertResult(request(fixture.Writer, issuePath, http.StatusOK), "webhook", "sent")
 }

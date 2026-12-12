@@ -1,0 +1,63 @@
+"""Check captured local webhook requests against public SDK and issue results."""
+import json
+from pathlib import Path
+import sys
+
+phase, origin, scratch, receipts = sys.argv[1:]
+catalog = json.loads((Path(scratch) / "catalog.json").read_text())
+rows = [json.loads(line) for line in Path(receipts).read_text().splitlines()]
+selected = catalog["withIssue"]
+
+
+def generic(row, app):
+    attachment, = row["payload"]["attachments"]
+    assert set(row["payload"]) == {"attachments", "text"}
+    assert row["payload"]["text"] == f"{app} Test Notification"
+    assert set(attachment) == {"text", "title", "title_link"}
+    assert attachment["title"] == row["payload"]["text"] and attachment["title_link"] == ""
+    assert "disposable-alert-receiver" in attachment["text"]
+
+
+def with_issue(row, app, issue, fixture):
+    data = row["payload"]
+    assert set(data) == {"attachments", "text"}
+    assert data["text"] == f"{app} Alert"
+    attachment, = data["attachments"]
+    expected = {
+        "title": issue["title"],
+        "title_link": f"{origin}/{catalog['org']}/issues/{issue['id']}",
+        "color": "#e52b50",
+        "fields": [
+            {"title": "Project", "value": selected["name"], "short": True},
+            {"title": "Environment", "value": fixture, "short": True},
+            {"title": "Server Name", "value": "synthetic-backend", "short": True},
+            {"title": "Release", "value": f"alert-receiver@{fixture}", "short": False},
+            {"title": "Fixture_tag", "value": fixture, "short": False},
+        ],
+        "mrkdown_in": ["text"],
+    }
+    if issue["culprit"]:
+        expected["text"] = issue["culprit"]
+    assert attachment == expected, attachment
+
+
+requests = ["/accepted", "/unavailable", "/accepted"]
+if phase in ("candidate", "return"):
+    requests += ["/accepted", "/unavailable", "/accepted"]
+if phase == "return":
+    requests.append("/accepted")
+assert [row["path"] for row in rows] == requests
+generic(rows[0], "GlitchTip")
+generic(rows[1], "GlitchTip")
+with_issue(rows[2], "GlitchTip", selected["original"], "reference")
+if phase in ("candidate", "return"):
+    generic(rows[3], "GoodSentry")
+    generic(rows[4], "GoodSentry")
+    with_issue(rows[5], "GoodSentry", selected["replacement"], "replacement")
+    if phase == "candidate":
+        print("The local receiver recorded exactly one HTTP 204 and one HTTP 503 test with compatible payload fields.")
+if phase == "return":
+    with_issue(rows[6], "GlitchTip", selected["replacement"], "replacement")
+print(f"Local receiver verified {phase} manual webhooks, with the latest issue in the selected project and requested fields.")
+observed = selected["original" if phase == "reference" else "replacement"]
+print(f"Scoped manual webhook SDK occurrence in {phase}: {observed['event']}, issue {observed['id']}.")

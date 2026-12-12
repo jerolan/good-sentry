@@ -61,6 +61,7 @@ def history():
 
 def observe(expected, afterward=None):
     end = time.monotonic() + 22
+    successful_state = None
     while time.monotonic() < end:
         row = detail()
         check_settings(row, expected)
@@ -70,10 +71,15 @@ def observe(expected, afterward=None):
             instant = datetime.fromisoformat(latest["startCheck"])
             if afterward is None or instant > datetime.fromisoformat(afterward["startCheck"]):
                 if latest["isUp"] is True and latest["reason"] is None:
-                    assert row["isUp"] is True and isinstance(latest["responseTime"], int)
-                    return latest
+                    if row["isUp"] is True and isinstance(latest["responseTime"], int):
+                        if successful_state is not None:
+                            print(f"{phase} monitor status converged after {successful_state}.")
+                        return latest
+                    # History may be visible before the monitor's summary reflects it.
+                    successful_state = (row["isUp"], type(latest["responseTime"]).__name__)
         time.sleep(0.18)
-    raise AssertionError("The disposable monitor did not check the saved HTTP method.")
+    raise AssertionError(f"The disposable monitor did not check the saved HTTP method. "
+                         f"Successful check summary state: {successful_state}.")
 
 
 def update(options):
