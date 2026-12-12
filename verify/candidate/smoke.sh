@@ -78,7 +78,10 @@ reject_schema() {
     printf 'Unexpected readiness for the %s database.\n' "$2" >&2
     exit 1
   fi
-  rg -Fq 'required PostgreSQL schema is unavailable' <<<"$invalid"
+  if [[ "$invalid" != *"required PostgreSQL schema is unavailable"* ]]; then
+    printf 'Expected the %s database to fail schema validation.\n' "$2" >&2
+    exit 1
+  fi
   printf 'Ordinary startup refused the %s database.\n' "$2"
 }
 

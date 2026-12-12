@@ -60,7 +60,7 @@ compose stop -t 30 web
 test -z "$(compose ps -q web)"
 compose up -d --no-deps candidate
 wait_for healthz 204
-if docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$(compose ps -q candidate)" | cut -d= -f1 | rg -Fxq GOODSENTRY_STORAGE; then
+if docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$(compose ps -q candidate)" | cut -d= -f1 | grep -Fxq GOODSENTRY_STORAGE; then
   printf 'Unexpected storage-selection variable on the candidate container.\n' >&2
   exit 1
 fi
