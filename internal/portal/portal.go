@@ -443,6 +443,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	operator.HandleFunc("GET /projects/{project}/repositories", p.showRepositories)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
 	if p.sharedAccounts != nil {
+		operator.HandleFunc("GET /projects/{project}/alerts", p.showProjectAlerts)
 		operator.HandleFunc("GET /projects/{project}/issues/{issue}/user-reports", p.showIssueUserReports)
 	}
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)
@@ -755,7 +756,8 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		MergeEndpoint         string
 		IssueActionsIntegrity string
 		SelectionLimit        int
-	}{selectedProject, keyViews, canEditProject, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit})
+		ShowAlerts            bool
+	}{selectedProject, keyViews, canEditProject, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, p.sharedAccounts != nil})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

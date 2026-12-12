@@ -14,6 +14,7 @@ import (
 )
 
 const catalogMaxHits = 1000
+const catalogMaxPageSize = 100
 
 type catalogValue interface {
 	string | time.Time | int64 | float64
@@ -67,7 +68,7 @@ func readCatalogQuery[T catalogValue](query url.Values, parsePosition, parseKeys
 			return limit, catalogCursor[T]{}, false
 		}
 		if n != 0 {
-			limit = max(0, min(n, 100))
+			limit = max(0, min(n, catalogMaxPageSize))
 		}
 	}
 	if !query.Has("cursor") {

@@ -1029,6 +1029,7 @@
                 <a href="/projects/{{.Project.ID}}/teams">Teams</a>
               {{end}}
               <a href="/projects/{{.Project.ID}}/environments">Environments</a>
+              {{if .ShowAlerts}}<a href="/projects/{{.Project.ID}}/alerts">Alerts</a>{{end}}
               <a href="/projects/{{.Project.ID}}/releases">Releases</a>
               <a href="/projects/{{.Project.ID}}/repositories">Repositories</a>
             </nav>
@@ -3020,4 +3021,53 @@
     </div>
   </body>
 </html>
+{{end}}
+
+{{define "projectAlerts"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Alerts · {{.Project.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a></p>
+            <h1 id="project-alerts-heading">Alerts</h1>
+          </div>
+        </div>
+        <section class="card" aria-labelledby="project-alerts-heading">
+          {{if .Rules}}
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th scope="col">Rule</th><th scope="col">Triggers</th><th scope="col">Environments</th><th scope="col">Recipients</th></tr>
+                </thead>
+                <tbody>
+                  {{range .Rules}}
+                    <tr>
+                      <th scope="row">{{.Label}}</th>
+                      <td>
+                        {{if .EventThreshold}}<div>{{.Quantity}} {{if eq .Quantity 1}}event{{else}}events{{end}} in {{.Minutes}} {{if eq .Minutes 1}}minute{{else}}minutes{{end}}</div>{{end}}
+                        {{if .Uptime}}<div>Uptime monitor down</div>{{end}}
+                        {{if not (or .Uptime .EventThreshold)}}No trigger configured{{end}}
+                      </td>
+                      <td>{{range .Environments}}<div>{{.}}</div>{{else}}All environments{{end}}</td>
+                      <td>{{range .Recipients}}<div>{{if eq . "email"}}Email · {{with $.Project.TeamNames}}{{.}}{{else}}No project teams{{end}}{{else}}{{.}}{{end}}</div>{{else}}None configured{{end}}</td>
+                    </tr>
+                  {{end}}
+                </tbody>
+              </table>
+            </div>
+          {{else}}
+            <p>No alerts</p>
+          {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
 {{end}}
