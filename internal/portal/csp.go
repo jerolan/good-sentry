@@ -64,13 +64,10 @@ func (p *portal) captureCSP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
-	issueID, err := p.saveEvent(r.Context(), projectID, item)
+	_, err = p.saveEvent(r.Context(), projectID, item)
 	if err != nil {
 		readError(w, r, "save CSP report", err)
 		return
-	}
-	if issueID != 0 && project.WebhookURL != "" {
-		sendWebhook(project.WebhookURL, projectID, issueID, item.ID)
 	}
 	w.WriteHeader(http.StatusCreated)
 }

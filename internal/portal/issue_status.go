@@ -53,17 +53,6 @@ func (s issueStatus) Label() string {
 	}
 }
 
-func (s *nativeStore) hasProjectOperatorMembership(context.Context, int64) (bool, error) {
-	return true, nil
-}
-
-func (s *nativeStore) setIssueStatus(ctx context.Context, projectID, issueID int64, status issueStatus) error {
-	var id int64
-	return s.db.QueryRow(ctx, `
-		UPDATE issues SET status = $3 WHERE project_id = $1 AND id = $2 RETURNING id`,
-		projectID, issueID, status).Scan(&id)
-}
-
 // These actions require a live organization membership for the configured operator.
 const glitchTipProjectMembers = `
 	FROM projects_project p

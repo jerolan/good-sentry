@@ -75,13 +75,6 @@ func (p *portal) projectSettings(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(selected.ID, 10), http.StatusSeeOther)
 }
 
-func (s *nativeStore) editProjectMetadata(ctx context.Context, projectID int64, name, platform string) error {
-	var updatedID int64
-	return s.db.QueryRow(ctx, `
-		UPDATE projects SET name = $2, platform = $3 WHERE id = $1 RETURNING id`,
-		projectID, name, platform).Scan(&updatedID)
-}
-
 func (s *glitchTipV7Store) editProjectMetadata(ctx context.Context, projectID int64, name, platform string) error {
 	var updatedID int64
 	return s.db.QueryRow(ctx, `

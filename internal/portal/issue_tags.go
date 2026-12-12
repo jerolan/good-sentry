@@ -31,10 +31,6 @@ func issueTagPercent(count, total int64) int {
 	return int(math.Round(100 * float64(count) / float64(total)))
 }
 
-func (s *nativeStore) issueTags(ctx context.Context, projectID, issueID int64) ([]issueTagGroup, error) {
-	return readIssueTags(ctx, s.db, nativeIssueTags, projectID, issueID)
-}
-
 func (s *glitchTipV7Store) issueTags(ctx context.Context, projectID, issueID int64) ([]issueTagGroup, error) {
 	return readIssueTags(ctx, s.db, glitchTipIssueTags, projectID, issueID)
 }
@@ -90,18 +86,6 @@ const issueTagPortalCounts = issueTagCounts + `
 )
 SELECT key, value, count, total FROM ranked WHERE position <= 10 ORDER BY key, position
 `
-
-const nativeIssueTags = `
-WITH tag_values AS (
-	SELECT tags.key, tags.value, 1 AS count
-	FROM events e
-	LEFT JOIN releases r ON r.id = e.release_id
-	CROSS JOIN LATERAL jsonb_each_text(e.tags || jsonb_strip_nulls(
-		jsonb_build_object('environment', NULLIF(e.environment, ''), 'release', r.version)
-	)) AS tags(key, value)
-	WHERE e.project_id = $1 AND e.issue_id = $2 AND tags.value <> ''
-)
-` + issueTagPortalCounts
 
 const glitchTipIssueTags = `
 WITH visible_issue AS (

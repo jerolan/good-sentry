@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-
-	"github.com/jackc/pgx/v5"
 )
 
 type projectTeamLink struct {
@@ -117,46 +115,6 @@ func (p *portal) loadProjectTeamLinks(w http.ResponseWriter, r *http.Request) (p
 		}
 	}
 	return view, true
-}
-
-func (s *nativeStore) projectTeamLinks(ctx context.Context, projectID int64) ([]projectTeamLink, bool, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT t.id, t.slug, EXISTS (
-			SELECT 1 FROM project_teams tp WHERE tp.project_id = p.id AND tp.team_id = t.id
-		)
-		FROM projects p JOIN teams t ON t.organization_id = p.organization_id
-		WHERE p.id = $1 ORDER BY t.slug, t.id`, projectID)
-	if err != nil {
-		return nil, false, err
-	}
-	links, err := pgx.CollectRows(rows, pgx.RowToStructByPos[projectTeamLink])
-	return links, true, err
-}
-
-const nativePortalTeamTargetSQL = `
-	WITH target AS (
-		SELECT p.id AS project_id, t.id AS team_id FROM projects p
-		JOIN teams t ON t.organization_id = p.organization_id AND t.id = $2
-		WHERE p.id = $1
-	)`
-
-func (s *nativeStore) linkProjectTeam(ctx context.Context, projectID, teamID int64) error {
-	var found int64
-	return s.db.QueryRow(ctx, nativePortalTeamTargetSQL+`,
-		linked AS (
-			INSERT INTO project_teams (project_id, team_id)
-			SELECT project_id, team_id FROM target
-			ON CONFLICT (project_id, team_id) DO NOTHING
-		)
-		SELECT project_id FROM target`, projectID, teamID).Scan(&found)
-}
-
-func (s *nativeStore) unlinkProjectTeam(ctx context.Context, projectID, teamID int64) error {
-	var found int64
-	return s.db.QueryRow(ctx, nativePortalTeamTargetSQL+`
-		DELETE FROM project_teams tp USING target
-		WHERE tp.project_id = target.project_id AND tp.team_id = target.team_id
-		RETURNING tp.team_id`, projectID, teamID).Scan(&found)
 }
 
 const glitchTipPortalTeamLinkScope = glitchTipProjectEditScope + " AND m.role IN (2, 3)"

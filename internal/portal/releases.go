@@ -18,7 +18,6 @@ type projectRelease struct {
 	CreatedAt      time.Time
 	Ref            string
 	ReleasedAt     *time.Time
-	RepositoryID   int64
 	RepositoryName string
 }
 
@@ -28,24 +27,9 @@ type releaseRegistration struct {
 	ReleasedAt *time.Time
 }
 
-func (s *nativeStore) projectReleases(ctx context.Context, projectID int64, version string) ([]projectRelease, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT r.version, r.created_at, r.ref, r.released_at, COALESCE(src.id, 0), COALESCE(src.name, '')
-		FROM release_projects rp
-		JOIN projects p ON p.id = rp.project_id
-		JOIN releases r ON r.id = rp.release_id AND r.organization_id = p.organization_id
-		LEFT JOIN repositories src ON src.id = r.repository_id AND src.organization_id = r.organization_id
-		WHERE p.id = $1 AND ($2 = '' OR r.version = $2)
-		ORDER BY r.created_at DESC, r.id DESC`, projectID, version)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectRelease])
-}
-
 func (s *glitchTipV7Store) projectReleases(ctx context.Context, projectID int64, version string) ([]projectRelease, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT r.version, r.created, COALESCE(r.ref, ''), r.released, COALESCE(src.id, 0), COALESCE(src.name, '')
+		SELECT r.version, r.created, COALESCE(r.ref, ''), r.released, COALESCE(src.name, '')
 		FROM releases_release_projects rp
 		JOIN projects_project p ON p.id = rp.project_id
 		JOIN releases_release r ON r.id = rp.release_id AND r.organization_id = p.organization_id
@@ -56,31 +40,6 @@ func (s *glitchTipV7Store) projectReleases(ctx context.Context, projectID int64,
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectRelease])
-}
-
-func registerNativeRelease(ctx context.Context, tx pgx.Tx, projectID int64, release releaseRegistration) (int64, error) {
-	if release.Version == "" {
-		return 0, nil
-	}
-	var orgID int64
-	if err := tx.QueryRow(ctx, "SELECT organization_id FROM projects WHERE id = $1", projectID).Scan(&orgID); err != nil {
-		return 0, err
-	}
-	_, err := tx.Exec(ctx, `
-		INSERT INTO releases (organization_id, version, ref, released_at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (organization_id, version) DO NOTHING`, orgID, release.Version, release.Ref, release.ReleasedAt)
-	if err != nil {
-		return 0, err
-	}
-	var id int64
-	err = tx.QueryRow(ctx, "SELECT id FROM releases WHERE organization_id = $1 AND version = $2", orgID, release.Version).Scan(&id)
-	if err != nil {
-		return 0, err
-	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO release_projects (project_id, release_id) VALUES ($1, $2)
-		ON CONFLICT (project_id, release_id) DO NOTHING`, projectID, id)
-	return id, err
 }
 
 func registerGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID, projectID int64, release releaseRegistration, observed time.Time) (int64, error) {
@@ -169,32 +128,14 @@ func (p *portal) showReleases(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	canAssignRepository := version != "" && p.managedProjects != nil
-	var repositories []repository
-	if canAssignRepository {
-		repositories, err = p.repositories(r.Context(), projectID)
-		if err != nil {
-			readError(w, r, "list organization repositories", err)
-			return
-		}
-	}
 	render(w, "releases", struct {
-		Project             project
-		Items               []projectRelease
-		Version             string
-		CanRegister         bool
-		Deploys             []releaseDeployment
-		Commits             releaseCommitList
-		CanAssignRepository bool
-		Repositories        []repository
-	}{selected, items, version, canRegister, deploys, commits, canAssignRepository, repositories})
-}
-
-func (s *nativeStore) createRelease(ctx context.Context, projectID int64, release releaseRegistration) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		_, err := registerNativeRelease(ctx, tx, projectID, release)
-		return err
-	})
+		Project     project
+		Items       []projectRelease
+		Version     string
+		CanRegister bool
+		Deploys     []releaseDeployment
+		Commits     releaseCommitList
+	}{selected, items, version, canRegister, deploys, commits})
 }
 
 func (s *glitchTipV7Store) createRelease(ctx context.Context, projectID int64, release releaseRegistration) error {
@@ -227,15 +168,6 @@ func (p *portal) createRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, releaseDetailPath(projectID, version), http.StatusSeeOther)
-}
-
-func (s *nativeStore) editRelease(ctx context.Context, projectID int64, version, ref string, date *time.Time) error {
-	var id int64
-	return s.db.QueryRow(ctx, `
-		UPDATE releases r SET ref = $3, released_at = $4
-		FROM release_projects rp JOIN projects p ON p.id = rp.project_id
-		WHERE rp.release_id = r.id AND p.id = $1 AND p.organization_id = r.organization_id AND r.version = $2
-		RETURNING r.id`, projectID, version, ref, date).Scan(&id)
 }
 
 func (s *glitchTipV7Store) editRelease(ctx context.Context, projectID int64, version, ref string, date *time.Time) error {

@@ -27,19 +27,6 @@ func (d releaseDeployment) Link() string {
 	return ""
 }
 
-func (s *nativeStore) releaseDeployments(ctx context.Context, projectID int64, version string) ([]releaseDeployment, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT d.id, d.environment, d.url, d.started_at, d.finished_at FROM release_deploys d
-		JOIN releases r ON r.id = d.release_id
-		JOIN release_projects rp ON rp.release_id = r.id
-		JOIN projects p ON p.id = rp.project_id AND p.organization_id = r.organization_id
-		WHERE p.id = $1 AND r.version = $2 ORDER BY d.created_at DESC, d.id DESC`, projectID, version)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[releaseDeployment])
-}
-
 func (s *glitchTipV7Store) releaseDeployments(ctx context.Context, projectID int64, version string) ([]releaseDeployment, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT d.id, d.environment, d.url, d.date_started, d.date_finished FROM releases_deploy d
@@ -51,17 +38,6 @@ func (s *glitchTipV7Store) releaseDeployments(ctx context.Context, projectID int
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[releaseDeployment])
-}
-
-func (s *nativeStore) createDeployment(ctx context.Context, projectID int64, version string, deploy releaseDeployment) error {
-	var id int64
-	return s.db.QueryRow(ctx, `
-		INSERT INTO release_deploys (release_id, environment, url, started_at, finished_at)
-		SELECT r.id, $3, $4, $5, $6 FROM releases r
-		JOIN release_projects rp ON rp.release_id = r.id
-		JOIN projects p ON p.id = rp.project_id AND p.organization_id = r.organization_id
-		WHERE p.id = $1 AND r.version = $2 RETURNING id`,
-		projectID, version, deploy.Environment, deploy.URL, deploy.StartedAt, deploy.FinishedAt).Scan(&id)
 }
 
 func (s *glitchTipV7Store) createDeployment(ctx context.Context, projectID int64, version string, deploy releaseDeployment) error {

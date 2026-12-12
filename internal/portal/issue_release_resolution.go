@@ -9,20 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *nativeStore) resolveIssueInRelease(ctx context.Context, projectID, issueID int64, version string) error {
-	var updated int64
-	return s.db.QueryRow(ctx, `
-		UPDATE issues i SET status = $4, resolved_in_release_id = COALESCE(chosen.id, i.resolved_in_release_id)
-		FROM projects p LEFT JOIN LATERAL (
-			SELECT r.id FROM releases r JOIN release_projects rp ON rp.release_id = r.id
-			WHERE rp.project_id = p.id AND r.organization_id = p.organization_id
-				AND ($3 = '' OR r.version = $3)
-			ORDER BY r.created_at DESC, r.id DESC LIMIT 1
-		) chosen ON true
-		WHERE p.id = $1 AND i.project_id = p.id AND i.id = $2 AND ($3 = '' OR chosen.id IS NOT NULL)
-		RETURNING i.id`, projectID, issueID, version, issueResolved).Scan(&updated)
-}
-
 func (s *glitchTipV7Store) resolveIssueInRelease(ctx context.Context, projectID, issueID int64, version string) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var updated int64

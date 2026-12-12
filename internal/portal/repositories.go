@@ -30,17 +30,6 @@ func (r repository) Link() string {
 	return ""
 }
 
-func (s *nativeStore) repositories(ctx context.Context, projectID int64) ([]repository, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT r.id, r.name, r.url, r.status, r.provider FROM repositories r
-		JOIN projects p ON p.organization_id = r.organization_id
-		WHERE p.id = $1 ORDER BY r.id DESC`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[repository])
-}
-
 func (s *glitchTipV7Store) repositories(ctx context.Context, projectID int64) ([]repository, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT r.id, r.name, r.url, r.status, r.provider FROM sourcecode_repository r
@@ -52,10 +41,6 @@ func (s *glitchTipV7Store) repositories(ctx context.Context, projectID int64) ([
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[repository])
 }
 
-func (s *nativeStore) canRegisterRepository(context.Context, int64) (bool, error) {
-	return true, nil
-}
-
 const glitchTipRepositoryWriterScope = glitchTipProjectMemberScope + " AND m.role IN (2, 3)"
 
 func (s *glitchTipV7Store) canRegisterRepository(ctx context.Context, projectID int64) (bool, error) {
@@ -65,32 +50,12 @@ func (s *glitchTipV7Store) canRegisterRepository(ctx context.Context, projectID 
 	return allowed, err
 }
 
-func (s *nativeStore) createRepository(ctx context.Context, projectID int64, repo repository) error {
-	var id int64
-	return s.db.QueryRow(ctx, `
-		INSERT INTO repositories (organization_id, name, url, provider)
-		SELECT p.organization_id, $2, $3, $4 FROM projects p WHERE p.id = $1 RETURNING id`,
-		projectID, repo.Name, repo.URL, repo.Provider).Scan(&id)
-}
-
 func (s *glitchTipV7Store) createRepository(ctx context.Context, projectID int64, repo repository) error {
 	var id int64
 	return s.db.QueryRow(ctx, `
 		INSERT INTO sourcecode_repository (organization_id, name, url, provider, status, created)
 		SELECT p.organization_id, $3, $4, $5, 'active', CURRENT_TIMESTAMP `+glitchTipRepositoryWriterScope+`
 		RETURNING id`, projectID, s.operatorEmail, repo.Name, repo.URL, repo.Provider).Scan(&id)
-}
-
-func (s *nativeStore) setReleaseRepository(ctx context.Context, projectID int64, version string, repoID int64) error {
-	var id int64
-	return s.db.QueryRow(ctx, `
-		UPDATE releases r SET repository_id = NULLIF($3::bigint, 0)
-		FROM release_projects rp JOIN projects p ON p.id = rp.project_id
-		WHERE rp.release_id = r.id AND p.id = $1 AND p.organization_id = r.organization_id AND r.version = $2
-			AND ($3 = 0 OR EXISTS (
-				SELECT 1 FROM repositories src WHERE src.id = $3 AND src.organization_id = r.organization_id
-			))
-		RETURNING r.id`, projectID, version, repoID).Scan(&id)
 }
 
 func (p *portal) showRepositories(w http.ResponseWriter, r *http.Request) {
@@ -151,26 +116,4 @@ func (p *portal) createRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10)+"/repositories", http.StatusSeeOther)
-}
-
-func (p *portal) setReleaseRepository(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid repository association form", http.StatusBadRequest)
-		return
-	}
-	version := r.PostForm.Get("version")
-	value := r.PostForm.Get("repository_id")
-	repoID := positiveID(value)
-	if strings.TrimSpace(version) == "" || !validReleaseMetadata(version) ||
-		len(r.PostForm["repository_id"]) != 1 || (value != "" && repoID == 0) {
-		http.Error(w, "Select a repository for an existing release", http.StatusBadRequest)
-		return
-	}
-	projectID := positiveID(r.PathValue("project"))
-	if err := p.managedProjects.setReleaseRepository(r.Context(), projectID, version, repoID); err != nil {
-		readError(w, r, "associate repository with release", err)
-		return
-	}
-	http.Redirect(w, r, releaseDetailPath(projectID, version), http.StatusSeeOther)
 }

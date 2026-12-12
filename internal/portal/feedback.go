@@ -79,29 +79,6 @@ func truncateText(value string, limit int) string {
 	return string(runes[:limit])
 }
 
-func (s *nativeStore) userReports(ctx context.Context, projectID, issueID int64) ([]userReport, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT event_id, name, email, comments, created_at FROM user_reports
-		WHERE project_id = $1 AND issue_id = $2
-		ORDER BY created_at DESC, event_id`, projectID, issueID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[userReport])
-}
-
-func (s *nativeStore) saveUserReport(ctx context.Context, projectID int64, report userReport) error {
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO user_reports (project_id, event_id, issue_id, name, email, comments)
-		VALUES ($1, $2, (
-			SELECT issue_id FROM events WHERE project_id = $1 AND id = $2
-			AND received_at >= CURRENT_TIMESTAMP - INTERVAL '7 days'
-		), $3, $4, $5)
-		ON CONFLICT (project_id, event_id) DO NOTHING`,
-		projectID, report.EventID, report.Name, report.Email, report.Comments)
-	return err
-}
-
 func (s *glitchTipV7Store) userReports(ctx context.Context, projectID, issueID int64) ([]userReport, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT replace(event_id::text, '-', ''), name, email, comments, created

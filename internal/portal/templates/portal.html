@@ -1064,19 +1064,6 @@
               </form>
               {{end}}
             </section>
-            {{if .ManageProjects}}
-            <section class="card" aria-labelledby="webhook-heading">
-              <h2 id="webhook-heading">Webhook</h2>
-              <p class="muted">Send a notification for each new event. Leave blank to disable.</p>
-              <form action="/projects/{{.Project.ID}}/webhook" method="post" class="create-form">
-                <label for="webhook-url">Webhook URL</label>
-                <div class="form-row">
-                  <input id="webhook-url" name="url" type="url" maxlength="2048" value="{{.Project.WebhookURL}}" placeholder="https://example.com/webhook">
-                  <button type="submit">Save webhook</button>
-                </div>
-              </form>
-            </section>
-            {{end}}
             <section class="card" aria-labelledby="issues-heading">
               <div class="card-heading">
                 <div>
@@ -1618,20 +1605,6 @@
                   <label for="edit-release-date">Release date (ISO 8601)</label>
                   <input id="edit-release-date" name="date_released" type="text" value="{{with .ReleasedAt}}{{.UTC.Format "2006-01-02T15:04:05.999999999Z07:00"}}{{end}}" placeholder="2026-11-30T07:15:00Z">
                   <button type="submit">Save metadata</button>
-                </form>
-                {{end}}
-                {{if $.CanAssignRepository}}
-                {{$selected := .RepositoryID}}
-                <form action="/projects/{{$.Project.ID}}/releases/repository" method="post" class="create-form project-create-form">
-                  <input type="hidden" name="version" value="{{.Version}}">
-                  <label for="release-repository">Repository</label>
-                  <select id="release-repository" name="repository_id">
-                    <option value="">None</option>
-                    {{range $.Repositories}}
-                    <option value="{{.ID}}"{{if eq .ID $selected}} selected{{end}}>{{.Name}}</option>
-                    {{end}}
-                  </select>
-                  <button type="submit">Save repository</button>
                 </form>
                 {{end}}
                 {{end}}

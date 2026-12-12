@@ -30,17 +30,6 @@ const glitchTipCanManageComment = "(c.user_id = a.user_id OR ($5::bigint = 0 AND
 
 const issueDiscussionCommentPath = "/projects/{project}/issues/{issue}/discussion/comments"
 
-func (s *nativeStore) issueComments(ctx context.Context, projectID, issueID int64, editable bool) ([]issueComment, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT c.id, c.author, c.body, c.created_at, $3::boolean
-		FROM issue_comments c JOIN issues i ON i.id = c.issue_id
-		WHERE i.project_id = $1 AND i.id = $2 ORDER BY c.created_at DESC, c.id DESC`, projectID, issueID, editable)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[issueComment])
-}
-
 func (s *glitchTipV7Store) issueComments(ctx context.Context, projectID, issueID int64, editable bool) ([]issueComment, error) {
 	rows, err := s.db.Query(ctx, `
 		WITH actor AS (`+glitchTipCommentActor+` AND ($4::boolean OR $5 <> 0))
@@ -55,14 +44,6 @@ func (s *glitchTipV7Store) issueComments(ctx context.Context, projectID, issueID
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[issueComment])
-}
-
-func (s *nativeStore) addIssueComment(ctx context.Context, projectID, issueID int64, body string) error {
-	var id int64
-	return s.db.QueryRow(ctx, `
-		INSERT INTO issue_comments (issue_id, author, body)
-		SELECT i.id, 'Operator', $3 FROM issues i WHERE i.project_id = $1 AND i.id = $2
-		RETURNING id`, projectID, issueID, body).Scan(&id)
 }
 
 func (s *glitchTipV7Store) addIssueComment(ctx context.Context, projectID, issueID int64, body string) error {
@@ -99,20 +80,6 @@ func (p *portal) addIssueComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectToIssueComments(w, r, projectID, issueID)
-}
-
-func (s *nativeStore) changeIssueComment(ctx context.Context, projectID, issueID, commentID int64, body *string) error {
-	var id int64
-	if body == nil {
-		return s.db.QueryRow(ctx, `
-			DELETE FROM issue_comments c USING issues i
-			WHERE c.issue_id = i.id AND i.project_id = $1 AND i.id = $2 AND c.id = $3
-			RETURNING c.id`, projectID, issueID, commentID).Scan(&id)
-	}
-	return s.db.QueryRow(ctx, `
-		UPDATE issue_comments c SET body = $4 FROM issues i
-		WHERE c.issue_id = i.id AND i.project_id = $1 AND i.id = $2 AND c.id = $3
-		RETURNING c.id`, projectID, issueID, commentID, *body).Scan(&id)
 }
 
 func (s *glitchTipV7Store) changeIssueComment(ctx context.Context, projectID, issueID, commentID int64, body *string) error {

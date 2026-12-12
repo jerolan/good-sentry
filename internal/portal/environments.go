@@ -23,25 +23,6 @@ type projectEnvironment struct {
 	Hidden bool
 }
 
-func (s *nativeStore) projectEnvironments(ctx context.Context, projectID int64, visibility environmentVisibility) ([]projectEnvironment, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT id, name, is_hidden FROM project_environments
-		WHERE project_id = $1 AND ($2 OR is_hidden = $3)
-		ORDER BY name, id`, projectID, visibility == environmentsAll, visibility == environmentsHidden)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectEnvironment])
-}
-
-func (s *nativeStore) setEnvironmentHidden(ctx context.Context, projectID, environmentID int64, hidden bool) error {
-	var id int64
-	return s.db.QueryRow(ctx, `
-		UPDATE project_environments SET is_hidden = $3
-		WHERE project_id = $1 AND id = $2 RETURNING id`,
-		projectID, environmentID, hidden).Scan(&id)
-}
-
 func (s *glitchTipV7Store) projectEnvironments(ctx context.Context, projectID int64, visibility environmentVisibility) ([]projectEnvironment, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT ep.id, e.name, ep.is_hidden FROM environments_environmentproject ep

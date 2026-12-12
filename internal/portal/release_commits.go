@@ -39,30 +39,12 @@ func scanReleaseCommits(row pgx.Row) (releaseCommitList, error) {
 	return result, err
 }
 
-func (s *nativeStore) releaseCommits(ctx context.Context, projectID int64, version string) (releaseCommitList, error) {
-	return scanReleaseCommits(s.db.QueryRow(ctx, `
-		SELECT r.commit_count, r.commits FROM releases r
-		JOIN release_projects rp ON rp.release_id = r.id
-		JOIN projects p ON p.id = rp.project_id AND p.organization_id = r.organization_id
-		WHERE p.id = $1 AND r.version = $2`, projectID, version))
-}
-
 func (s *glitchTipV7Store) releaseCommits(ctx context.Context, projectID int64, version string) (releaseCommitList, error) {
 	return scanReleaseCommits(s.db.QueryRow(ctx, `
 		SELECT r.commit_count, COALESCE(r.data->'commits', '[]'::jsonb) FROM releases_release r
 		JOIN releases_release_projects rp ON rp.release_id = r.id
 		JOIN projects_project p ON p.id = rp.project_id AND p.organization_id = r.organization_id
 		WHERE p.id = $1 AND r.version = $2`, projectID, version))
-}
-
-func (s *nativeStore) setReleaseCommits(ctx context.Context, projectID int64, version string, list releaseCommitList) error {
-	var id int64
-	return s.db.QueryRow(ctx, `
-		UPDATE releases r SET commits = $3, commit_count = $4
-		FROM release_projects rp JOIN projects p ON p.id = rp.project_id
-		WHERE r.id = rp.release_id AND r.organization_id = p.organization_id
-			AND p.id = $1 AND r.version = $2 RETURNING r.id`,
-		projectID, version, list.Items, list.Count).Scan(&id)
 }
 
 func (s *glitchTipV7Store) setReleaseCommits(ctx context.Context, projectID int64, version string, list releaseCommitList) error {

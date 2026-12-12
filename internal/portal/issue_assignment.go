@@ -36,20 +36,6 @@ func (a issueAssignment) Label() string {
 	return "Unassigned"
 }
 
-func (s *nativeStore) issueAssignment(ctx context.Context, projectID, issueID int64, editable bool) (issueAssignment, error) {
-	var item issueAssignment
-	err := s.db.QueryRow(ctx, `
-		SELECT COALESCE(t.id, 0), COALESCE(t.slug, ''), COALESCE((
-			SELECT jsonb_agg(jsonb_build_object('id', choice.id, 'slug', choice.slug) ORDER BY choice.slug)
-			FROM teams choice WHERE $3 AND choice.organization_id = p.organization_id
-		), '[]'::jsonb)
-		FROM issues i JOIN projects p ON p.id = i.project_id
-		LEFT JOIN teams t ON t.id = i.assigned_team_id AND t.organization_id = p.organization_id
-		WHERE p.id = $1 AND i.id = $2`, projectID, issueID, editable).
-		Scan(&item.TeamID, &item.TeamSlug, &item.Teams)
-	return item, err
-}
-
 func (s *glitchTipV7Store) issueAssignment(ctx context.Context, projectID, issueID int64, editable bool) (issueAssignment, error) {
 	var item issueAssignment
 	err := s.db.QueryRow(ctx, `
@@ -73,18 +59,6 @@ func (s *glitchTipV7Store) issueAssignment(ctx context.Context, projectID, issue
 		WHERE p.id = $1 AND i.id = $2 AND NOT i.is_deleted AND NOT p.is_deleted`, projectID, issueID, editable).
 		Scan(&item.TeamID, &item.TeamSlug, &item.PersonID, &item.Person, &item.Teams, &item.People)
 	return item, err
-}
-
-func (s *nativeStore) setIssueTeam(ctx context.Context, projectID, issueID, teamID int64) error {
-	var id int64
-	return s.db.QueryRow(ctx, `
-		UPDATE issues i SET assigned_team_id = NULLIF($3::bigint, 0)
-		FROM projects p
-		WHERE p.id = $1 AND i.project_id = p.id AND i.id = $2
-			AND ($3 = 0 OR EXISTS (
-				SELECT 1 FROM teams t WHERE t.id = $3 AND t.organization_id = p.organization_id
-			))
-		RETURNING i.id`, projectID, issueID, teamID).Scan(&id)
 }
 
 func (s *glitchTipV7Store) setIssueTeam(ctx context.Context, projectID, issueID, teamID int64) error {

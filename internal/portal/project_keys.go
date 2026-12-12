@@ -24,57 +24,6 @@ type projectKeyView struct {
 	SecurityURL string
 }
 
-func (s *nativeStore) projectKeys(ctx context.Context, projectID int64) ([]projectKey, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT id, public_key, name, true FROM project_keys
-		WHERE project_id = $1 AND revoked_at IS NULL ORDER BY id`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectKey])
-}
-
-func (s *nativeStore) canEditProject(context.Context, int64) (bool, error) {
-	return true, nil
-}
-
-func (s *nativeStore) addProjectKey(ctx context.Context, projectID int64, name string) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var lockedID int64
-		if err := tx.QueryRow(ctx, "SELECT id FROM projects WHERE id = $1 FOR UPDATE", projectID).Scan(&lockedID); err != nil {
-			return err
-		}
-		key := randomEventID()
-		if _, err := tx.Exec(ctx, "INSERT INTO project_keys (project_id, public_key, name) VALUES ($1, $2, $3)", projectID, key, name); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "UPDATE projects SET ingest_key = $2 WHERE id = $1 AND ingest_key IS NULL", projectID, key)
-		return err
-	})
-}
-
-func (s *nativeStore) revokeProjectKey(ctx context.Context, projectID, keyID int64) error {
-	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		// Serialize changes to the fallback DSN used by the preceding release.
-		var lockedID int64
-		if err := tx.QueryRow(ctx, "SELECT id FROM projects WHERE id = $1 FOR UPDATE", projectID).Scan(&lockedID); err != nil {
-			return err
-		}
-		var key string
-		if err := tx.QueryRow(ctx, `
-			UPDATE project_keys SET revoked_at = now()
-			WHERE project_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING public_key`,
-			projectID, keyID).Scan(&key); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `
-			UPDATE projects SET ingest_key = (
-				SELECT public_key FROM project_keys WHERE project_id = $1 AND revoked_at IS NULL ORDER BY id LIMIT 1
-			) WHERE id = $1 AND ingest_key = $2`, projectID, key)
-		return err
-	})
-}
-
 func (s *glitchTipV7Store) projectKeys(ctx context.Context, projectID int64) ([]projectKey, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT id, replace(public_key::text, '-', ''), name, is_active

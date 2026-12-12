@@ -41,18 +41,10 @@ func displayShortID(selected project, number int64) string {
 	}
 	slug := selected.Slug
 	if slug == "" {
-		// Older native projects have no slug. This prefix is reserved by the project form.
+		// Use the reserved prefix when a project has an empty slug.
 		slug = "_project-" + strconv.FormatInt(selected.ID, 10)
 	}
 	return strings.ToUpper(slug + "-" + strconv.FormatInt(number, 32))
-}
-
-func (s *nativeStore) issueOrganizations(ctx context.Context) ([]issueOrganization, error) {
-	rows, err := s.db.Query(ctx, "SELECT slug, name FROM organizations ORDER BY name, slug")
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[issueOrganization])
 }
 
 func (s *glitchTipV7Store) issueOrganizations(ctx context.Context) ([]issueOrganization, error) {
@@ -66,18 +58,6 @@ func (s *glitchTipV7Store) issueOrganizations(ctx context.Context) ([]issueOrgan
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[issueOrganization])
-}
-
-func (s *nativeStore) lookupIssue(ctx context.Context, organization, slug string, number int64) (issueLocation, error) {
-	var location issueLocation
-	err := s.db.QueryRow(ctx, `
-		SELECT p.id, i.id FROM issues i
-		JOIN projects p ON p.id = i.project_id
-		JOIN organizations o ON o.id = p.organization_id
-		WHERE o.slug = $1 AND i.id = $3 AND (
-			p.slug = $2 OR (p.slug = '' AND '_project-' || p.id::text = $2)
-		)`, organization, slug, number).Scan(&location.ProjectID, &location.IssueID)
-	return location, err
 }
 
 func (s *glitchTipV7Store) lookupIssue(ctx context.Context, organization, slug string, number int64) (issueLocation, error) {

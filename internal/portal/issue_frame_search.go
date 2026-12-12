@@ -19,21 +19,3 @@ func eventFrameSearchText(title string, frames []frame) string {
 	}
 	return strings.Join(parts, " ")
 }
-
-const nativeIssueFrameSearch = `
-EXISTS (
-	SELECT 1 FROM events occurrence
-	CROSS JOIN LATERAL (
-		SELECT string_agg(name, ' ') AS names
-		FROM (
-			SELECT left(regexp_replace(fields->>'filename', '^.*/', ''), 100) AS name
-			FROM jsonb_array_elements(occurrence.frames) WITH ORDINALITY AS stack(fields, position)
-			WHERE regexp_replace(fields->>'filename', '^.*/', '') <> ''
-			ORDER BY position DESC LIMIT 3
-		) filenames
-	) terms
-	WHERE occurrence.project_id = i.project_id AND occurrence.issue_id = i.id
-		AND terms.names IS NOT NULL
-		AND to_tsvector('english', i.title || ' ' || terms.names) @@ plainto_tsquery('english', $4)
-)
-`

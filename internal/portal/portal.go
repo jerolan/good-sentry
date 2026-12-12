@@ -76,7 +76,6 @@ type AccountConfig struct {
 
 type portal struct {
 	eventStore
-	managedProjects  *nativeStore
 	projectManager   projectManager
 	projectEditor    projectEditor
 	db               *pgxpool.Pool
@@ -619,25 +618,6 @@ func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }
 
-func (p *portal) updateWebhook(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid webhook form", http.StatusBadRequest)
-		return
-	}
-	value := strings.TrimSpace(r.PostForm.Get("url"))
-	if !validWebhookURL(value) {
-		http.Error(w, "Invalid webhook URL", http.StatusBadRequest)
-		return
-	}
-	projectID := positiveID(r.PathValue("project"))
-	if err := p.managedProjects.setWebhook(r.Context(), projectID, value); err != nil {
-		readError(w, r, "update webhook", err)
-		return
-	}
-	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10), http.StatusSeeOther)
-}
-
 func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 	projectID := positiveID(r.PathValue("project"))
 	selectedProject, err := p.project(r.Context(), projectID)
@@ -731,7 +711,6 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		Keys                  []projectKeyView
 		CanEditProject        bool
 		Issues                []issue
-		ManageProjects        bool
 		Environments          []projectEnvironment
 		Environment           string
 		OtherEnvironment      string
@@ -745,7 +724,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		MergeEndpoint         string
 		IssueActionsIntegrity string
 		SelectionLimit        int
-	}{selectedProject, keyViews, canEditProject, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit})
+	}{selectedProject, keyViews, canEditProject, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
@@ -973,9 +952,6 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 			if err != nil {
 				readError(w, r, "save occurrence", err)
 				return
-			}
-			if issueID != 0 && selectedProject.WebhookURL != "" {
-				sendWebhook(selectedProject.WebhookURL, projectID, issueID, occurrence.ID)
 			}
 		}
 		for _, report := range captured.Reports {

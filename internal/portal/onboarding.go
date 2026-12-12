@@ -48,36 +48,6 @@ func newProjectSlug(name string) string {
 	return prefix + "-" + hex.EncodeToString(randomBytes(4))
 }
 
-func (s *nativeStore) projectTeams(ctx context.Context) ([]projectTeam, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT t.id, o.name, t.slug FROM teams t JOIN organizations o ON o.id = t.organization_id
-		ORDER BY o.name, t.slug, t.id`)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectTeam])
-}
-
-func (s *nativeStore) createProject(ctx context.Context, input projectInput) (int64, error) {
-	if input.TeamID == 0 {
-		input.TeamID = 1 // Existing callers create projects in the default team.
-	}
-	key := hex.EncodeToString(randomBytes(16))
-	var projectID int64
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `
-			INSERT INTO projects (name, ingest_key, organization_id, slug, platform)
-			SELECT $1, $2, organization_id, $4, $5 FROM teams WHERE id = $3
-			RETURNING id`, input.Name, key, input.TeamID, input.Slug, input.Platform).Scan(&projectID)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, "INSERT INTO project_teams (project_id, team_id) VALUES ($1, $2)", projectID, input.TeamID)
-		return err
-	})
-	return projectID, err
-}
-
 // The configured account authorizes writes in shared mode. The existing Basic
 // operator password remains the credential for this portal.
 const glitchTipProjectTeamScope = `
