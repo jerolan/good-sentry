@@ -250,7 +250,9 @@ func (page projectAlertFormPage) DeleteAction() string {
 func (page projectAlertFormPage) input() (projectAlertInput, string) {
 	input := projectAlertInput{
 		name: page.Name, uptime: page.Uptime, environments: []string{},
-		email: projectAlertEmailInput{enabled: page.Email, tags: []string{}},
+	}
+	if page.Email {
+		input.recipient = projectAlertRecipientInput{kind: "email", tags: []string{}}
 	}
 	switch {
 	case !validAPIText(input.name, 255):

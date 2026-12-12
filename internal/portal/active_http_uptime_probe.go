@@ -159,7 +159,7 @@ func (p *portal) validateUptimeMonitorTarget(ctx context.Context, kind, target s
 		if target == probe.loopback {
 			return nil
 		}
-		return validateUptimeHost(ctx, host)
+		return validatePublicTargetHost(ctx, host)
 	}
 	return probe.validateMonitorDestination(ctx, target)
 }
@@ -172,10 +172,10 @@ func (p activeHTTPProbe) validateMonitorDestination(ctx context.Context, target 
 	if uri.Scheme == "http" && activeHTTPAuthority(uri) == p.loopback {
 		return nil
 	}
-	return validateUptimeHost(ctx, uri.Hostname())
+	return validatePublicTargetHost(ctx, uri.Hostname())
 }
 
-func validateUptimeHost(ctx context.Context, host string) error {
+func validatePublicTargetHost(ctx context.Context, host string) error {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		if !publicUptimeIP(ip) {
 			return errors.New("URLs targeting private/internal IPs are not allowed")

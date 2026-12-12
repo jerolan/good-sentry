@@ -79,6 +79,7 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := readAPIFields(w, r, 64<<10)
 	input, valid := readProjectAlertInput(fields)
+	valid = valid && input.recipient.destination == nil
 	changes := projectAlertChanges{
 		input: input, name: fields["name"] != nil,
 		timespan: projectAlertField(fields, "timespanMinutes", "timespan_minutes") != nil,
@@ -149,7 +150,7 @@ func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSessi
 		return tx.QueryRow(ctx, projectAlertEditSQL, *target, name,
 			changes.timespan, changes.input.timespan,
 			changes.quantity, changes.input.quantity, uptime, environments,
-			changes.input.email.enabled, changes.input.email.tags, changes.input.email.tagsProvided,
+			changes.input.recipient.kind == "email", changes.input.recipient.tags, changes.input.recipient.tagsProvided,
 		).Scan(&result.document)
 	})
 	return result, hasOtherRecipients, err

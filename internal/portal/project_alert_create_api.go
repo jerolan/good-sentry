@@ -4,37 +4,50 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
+
+	"golang.org/x/net/idna"
 )
 
 const projectAlertWriteScopeNames = "['project:admin', 'project:write']"
 
 var projectAlertWriteScopesByRole = [...]int64{0, projectWriteScopes, projectWriteScopes, projectWriteScopes}
 
-const projectAlertCreateSQL = organizationScopedViewerSQL + `,
+const projectAlertCreateTargetSQL = organizationScopedViewerSQL + `,
 selected_project AS (
 	SELECT p.id FROM projects_project p
 	JOIN organization_scope o ON o.id = p.organization_id
-	WHERE o.viewer_allowed AND p.slug = $9 AND NOT p.is_deleted
-		AND ($17::bigint = 0 OR p.id = $17)
-),
+	WHERE $7::boolean AND o.viewer_allowed AND p.slug = $9 AND NOT p.is_deleted
+		AND ($10::bigint = 0 OR p.id = $10)
+)
+`
+
+const projectAlertCreateAccessFieldsSQL = `EXISTS (SELECT 1 FROM credential),
+	EXISTS (SELECT 1 FROM credential WHERE allowed),
+	COALESCE((SELECT viewer_role FROM organization_scope), -1),
+	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed)`
+
+const projectAlertCreateAccessSQL = projectAlertCreateTargetSQL + `
+SELECT ` + projectAlertCreateAccessFieldsSQL + `, EXISTS (SELECT 1 FROM selected_project)
+`
+
+const projectAlertCreateSQL = projectAlertCreateTargetSQL + `,
 created_rule AS (
 	INSERT INTO alerts_projectalert (project_id, created, name, timespan_minutes, quantity, uptime, environments)
-	SELECT id, statement_timestamp(), $10, $11, $12, $13, $14::varchar[]
-	FROM selected_project WHERE $7::boolean
+	SELECT id, statement_timestamp(), $11, $12, $13, $14, $15::varchar[]
+	FROM selected_project
 	RETURNING *
 ),
 created_recipient AS (
 	INSERT INTO alerts_alertrecipient (alert_id, recipient_type, url, config, tags_to_add)
-	SELECT id, 'email', '', '{}'::jsonb, $16::varchar[]
-	FROM created_rule WHERE $15::boolean
+	SELECT id, $16::text, $17, '{}'::jsonb, $18::varchar[]
+	FROM created_rule WHERE $16 <> ''
 	RETURNING *
 )
-SELECT EXISTS (SELECT 1 FROM credential),
-	EXISTS (SELECT 1 FROM credential WHERE allowed),
-	COALESCE((SELECT viewer_role FROM organization_scope), -1),
-	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
+SELECT ` + projectAlertCreateAccessFieldsSQL + `,
 	(SELECT jsonb_build_object(
 		` + projectAlertRuleFieldsSQL + `,
 		'alertRecipients', COALESCE((
@@ -50,7 +63,7 @@ type projectAlertInput struct {
 	timespan, quantity *int16
 	uptime             bool
 	environments       []string
-	email              projectAlertEmailInput
+	recipient          projectAlertRecipientInput
 }
 
 func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
@@ -65,15 +78,45 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input, valid := readProjectAlertInput(readAPIFields(w, r, 64<<10))
-	result, err := p.queryProjectAlertCreate(r.Context(), session, token, r.PathValue("organization"),
-		r.PathValue("project"), 0, input, valid)
-	switch {
-	case err != nil:
+	ctx := r.Context()
+	organization, slug := r.PathValue("organization"), r.PathValue("project")
+	if valid && input.recipient.destination != nil {
+		// Authorize the project before resolving a request-supplied hostname.
+		// The subsequent write repeats the same checks.
+		var access scopedOrganizationResult
+		var found bool
+		args := projectAlertCreateArgs(session, token, organization, slug, 0, true)
+		err := p.db.QueryRow(ctx, projectAlertCreateAccessSQL, args...).
+			Scan(&access.authenticated, &access.scoped, &access.viewerRole, &access.roleAllowed, &found)
+		if err != nil {
+			readError(w, r, "check project access for alert creation", err)
+			return
+		}
+		if writeProjectAlertCreateRejection(w, access, true, found) {
+			return
+		}
+		if validatePublicTargetHost(ctx, input.recipient.destination.Hostname()) != nil {
+			writeAPIError(w, http.StatusUnprocessableEntity, "Expected a public webhook destination.")
+			return
+		}
+	}
+	result, err := p.queryProjectAlertCreate(ctx, session, token, organization, slug, 0, input, valid)
+	if err != nil {
 		readError(w, r, "create project alert", err)
+		return
+	}
+	if !writeProjectAlertCreateRejection(w, result, valid, len(result.document) != 0) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write(result.document)
+	}
+}
+
+func writeProjectAlertCreateRejection(w http.ResponseWriter, result scopedOrganizationResult, valid, found bool) bool {
+	switch {
 	case !result.authenticated:
 		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 	case !valid:
-		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid alert rule with a standard email recipient or no recipients.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid alert rule with one standard email or generic webhook recipient, or no recipients.")
 	case !result.scoped:
 		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			projectAlertWriteScopeNames+"; your token grants none of them.")
@@ -82,24 +125,33 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	case !result.roleAllowed:
 		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(result.viewerRole,
 			projectAlertWriteScopesByRole[:], projectWriteScopes, projectAlertWriteScopeNames))
-	case len(result.document) == 0:
+	case !found:
 		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write(result.document)
+		return false
 	}
+	return true
+}
+
+func projectAlertCreateArgs(session browserSession, token, organization, slug string, projectID int64, valid bool) []any {
+	orgID, orgSlug := parseOrganizationSelector(organization)
+	return []any{session.accountID, session.passwordVersion[:], token, projectWriteScopes,
+		orgID, orgSlug, valid, projectAlertWriteScopesByRole[:], slug, projectID}
 }
 
 func (p *portal) queryProjectAlertCreate(ctx context.Context, session browserSession, token, organization,
 	projectSlug string, projectID int64, input projectAlertInput, valid bool,
 ) (scopedOrganizationResult, error) {
-	orgID, slug := parseOrganizationSelector(organization)
+	var destination string
+	if input.recipient.destination != nil {
+		destination = input.recipient.destination.String()
+	}
+	args := projectAlertCreateArgs(session, token, organization, projectSlug, projectID, valid)
+	args = append(args, input.name, input.timespan, input.quantity, input.uptime, input.environments,
+		input.recipient.kind, destination, input.recipient.tags)
 	var result scopedOrganizationResult
-	err := p.db.QueryRow(ctx, projectAlertCreateSQL, session.accountID, session.passwordVersion[:],
-		token, projectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
-		projectSlug, input.name, input.timespan, input.quantity, input.uptime,
-		input.environments, input.email.enabled, input.email.tags, projectID,
-	).Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &result.document)
+	err := p.db.QueryRow(ctx, projectAlertCreateSQL, args...).
+		Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &result.document)
 	return result, err
 }
 
@@ -139,7 +191,7 @@ func readProjectAlertInput(fields map[string]json.RawMessage) (projectAlertInput
 		}
 	}
 	if raw := projectAlertField(fields, "alertRecipients", "alert_recipients"); raw != nil {
-		input.email, valid = readProjectAlertEmail(raw)
+		input.recipient, valid = readProjectAlertRecipient(raw)
 		if !valid {
 			return input, false
 		}
@@ -185,34 +237,48 @@ func readProjectAlertEnvironments(raw json.RawMessage) ([]string, bool) {
 	return cleaned, true
 }
 
-type projectAlertEmailInput struct {
-	enabled      bool
+type projectAlertRecipientInput struct {
+	kind         string
+	destination  *url.URL
 	tags         []string
 	tagsProvided bool
 }
 
-func readProjectAlertEmail(raw json.RawMessage) (projectAlertEmailInput, bool) {
+func readProjectAlertRecipient(raw json.RawMessage) (projectAlertRecipientInput, bool) {
 	var recipients []map[string]json.RawMessage
 	if json.Unmarshal(raw, &recipients) != nil || recipients == nil || len(recipients) > 1 {
-		return projectAlertEmailInput{}, false
+		return projectAlertRecipientInput{}, false
 	}
 	if len(recipients) == 0 {
-		return projectAlertEmailInput{}, true
+		return projectAlertRecipientInput{}, true
 	}
-	email := recipients[0]
-	var kind, url string
-	if json.Unmarshal(projectAlertField(email, "recipientType", "recipient_type"), &kind) != nil || kind != "email" {
-		return projectAlertEmailInput{}, false
+	recipient := recipients[0]
+	input := projectAlertRecipientInput{tags: []string{}}
+	if json.Unmarshal(projectAlertField(recipient, "recipientType", "recipient_type"), &input.kind) != nil {
+		return projectAlertRecipientInput{}, false
 	}
-	if value := email["url"]; value != nil && (string(value) == "null" || json.Unmarshal(value, &url) != nil || url != "") {
-		return projectAlertEmailInput{}, false
+	var target string
+	if value := recipient["url"]; value != nil && (string(value) == "null" || json.Unmarshal(value, &target) != nil) {
+		return projectAlertRecipientInput{}, false
 	}
-	input := projectAlertEmailInput{enabled: true, tags: []string{}}
-	if value := projectAlertField(email, "tagsToAdd", "tags_to_add"); value != nil {
+	switch input.kind {
+	case "email":
+		if target != "" {
+			return projectAlertRecipientInput{}, false
+		}
+	case "webhook":
+		input.destination = normalizeProjectAlertWebhookURL(target)
+		if input.destination == nil {
+			return projectAlertRecipientInput{}, false
+		}
+	default:
+		return projectAlertRecipientInput{}, false
+	}
+	if value := projectAlertField(recipient, "tagsToAdd", "tags_to_add"); value != nil {
 		input.tagsProvided = true
 		var list []*string
 		if json.Unmarshal(value, &list) != nil {
-			return projectAlertEmailInput{}, false
+			return projectAlertRecipientInput{}, false
 		}
 		if list == nil {
 			input.tags = nil
@@ -220,10 +286,43 @@ func readProjectAlertEmail(raw json.RawMessage) (projectAlertEmailInput, bool) {
 		}
 		for _, tag := range list {
 			if tag == nil || !validAPIText(*tag, 255) {
-				return projectAlertEmailInput{}, false
+				return projectAlertRecipientInput{}, false
 			}
 			input.tags = append(input.tags, *tag)
 		}
 	}
 	return input, true
+}
+
+func normalizeProjectAlertWebhookURL(raw string) *url.URL {
+	destination, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || !validHTTPProbeURL(destination) || strings.Contains(raw, "#") {
+		return nil
+	}
+	host := destination.Hostname()
+	if strings.Contains(host, ":") {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || ip.Zone() != "" {
+			return nil
+		}
+		host = "[" + ip.String() + "]"
+	} else {
+		host, err = idna.Lookup.ToASCII(host)
+		if err != nil || host == "" {
+			return nil
+		}
+	}
+	port := strings.TrimLeft(destination.Port(), "0")
+	destination.Host = strings.ToLower(host)
+	if port != "" && !(destination.Scheme == "https" && port == "443") &&
+		!(destination.Scheme == "http" && port == "80") {
+		destination.Host += ":" + port
+	}
+	if destination.Path == "" {
+		destination.Path = "/"
+	}
+	if !validAPIText(destination.String(), 2000) {
+		return nil
+	}
+	return destination
 }

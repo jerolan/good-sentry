@@ -12,6 +12,7 @@ assert origin.scheme == "http" and origin.hostname == "127.0.0.1" and origin.por
 state_path = Path(scratch) / "catalog.json"
 browser = Browser(base)
 project = "ordinary-alert-project"
+webhook_project = "webhook-alert-project"
 full_payload = {
     "name": "Deployment errors",
     "timespanMinutes": 10,
@@ -26,16 +27,17 @@ full_fields = {
 }
 
 
-def route(org, suffix="alerts"):
-    return f"/api/0/projects/{org}/{project}/{suffix}/"
+def route(org, suffix="alerts", slug=project):
+    return f"/api/0/projects/{org}/{slug}/{suffix}/"
 
 
 def organization(actor, name):
     doc = actor.document("/api/0/organizations/", 201, method="POST", payload={"name": name})
     slug = doc["slug"]
     actor.document(f"/api/0/organizations/{slug}/teams/", 201, method="POST", payload={"slug": "triage"})
-    actor.document(f"/api/0/teams/{slug}/triage/projects/", 201, method="POST",
-                   payload={"name": project, "slug": project, "platform": "go"})
+    for project_slug in (project, webhook_project):
+        actor.document(f"/api/0/teams/{slug}/triage/projects/", 201, method="POST",
+                       payload={"name": project_slug, "slug": project_slug, "platform": "go"})
     return doc
 
 
@@ -49,8 +51,8 @@ def create(actor, path, payload, headers=None):
     return actor.document(path, 201, method="POST", headers=headers, payload=payload)
 
 
-def dsn(org, headers):
-    return browser.document(route(org, "keys"), headers=headers)[0]["dsn"]["public"]
+def dsn(org, headers, slug=project):
+    return browser.document(route(org, "keys", slug), headers=headers)[0]["dsn"]["public"]
 
 
 def check_rule(document, fields, email=False):
@@ -156,3 +158,52 @@ elif phase == "return":
     assert browser.document(path, headers=state["reader"]) == state["candidate"] + state["reference"]
     assert browser.document(outside_path, headers=state["outside"]) == []
     print("Returning GlitchTip read the rules and recipients created by GoodSentry with the original URL and DSN.")
+
+
+# Exercise saved generic destinations without generating notifications.
+if phase in ("reference", "candidate", "return"):
+    webhook_path = route(org["slug"], slug=webhook_project)
+    outside_webhook_path = route(state["other"]["slug"], slug=webhook_project)
+    webhook_dsn = dsn(org["slug"], state["reader"], webhook_project)
+    if phase == "reference":
+        state["webhook_dsn"] = webhook_dsn
+    assert webhook_dsn == state["webhook_dsn"]
+    assert browser.document(outside_webhook_path, headers=state["outside"]) == []
+
+    if phase == "return":
+        assert browser.document(webhook_path, headers=state["reader"]) == (
+            state["candidate_webhooks"] + state["reference_webhooks"]
+        )
+        print("Returning GlitchTip read webhook rule and recipient IDs, URLs, tags and config with the original DSN.")
+    else:
+        previous = [] if phase == "reference" else state["reference_webhooks"]
+        assert browser.document(webhook_path, headers=state["reader"]) == previous
+        target = {"recipientType": "webhook", "url": "HTTPS://Alerts.Example:443", "tagsToAdd": ["environment"]}
+        payload = {"name": f"{phase} webhook", "timespanMinutes": 10, "quantity": 3, "alertRecipients": [target]}
+        browser.request(webhook_path, 403, method="POST", headers=state["reader"], payload=payload)
+        browser.request(webhook_path, 404, method="POST", headers=state["outside"], payload=payload)
+        malformed = {**target, "url": "a destination without a URL scheme"}
+        browser.request(webhook_path, 422, method="POST", headers=state["writer"],
+                        payload={**payload, "alertRecipients": [malformed]})
+        assert browser.document(webhook_path, headers=state["reader"]) == previous
+
+        normalized = create(browser, route(org["id"], slug=webhook_project), payload, state["writer"])
+        fallback = create(browser, webhook_path, {
+            **payload, "name": f"{phase} webhook with default tags",
+            "alertRecipients": [{"recipientType": "webhook", "url": "http://Alerts.Example:80/ordinary-alert-fixture"}],
+        }, state["writer"])
+        for row, name, url, tags in (
+            (normalized, payload["name"], "https://alerts.example/", ["environment"]),
+            (fallback, f"{phase} webhook with default tags", "http://alerts.example/ordinary-alert-fixture", []),
+        ):
+            assert row["name"] == name and row["timespanMinutes"] == 10 and row["quantity"] == 3
+            assert row["id"] > 0
+            recipient, = row["alertRecipients"]
+            assert recipient["id"] > 0
+            assert {key: value for key, value in recipient.items() if key != "id"} == {
+                "recipientType": "webhook", "url": url, "config": {}, "tagsToAdd": tags,
+            }
+        state[f"{phase}_webhooks"] = [fallback, normalized]
+        assert browser.document(webhook_path, headers=state["reader"]) == state[f"{phase}_webhooks"] + previous
+        state_path.write_text(json.dumps(state))
+        print(f"{phase} saved generic webhook URLs and tags through the scoped project API.")
