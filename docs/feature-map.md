@@ -381,6 +381,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 | Creación REST de reglas con correo estándar | Configurar nombre, umbrales, disponibilidad y entornos con correo o sin destinatarios. [alertas API] | La referencia creó reglas por sesión o token, normalizó entornos y aplicó permisos y ámbito de proyecto. [Corrida][prueba creación de reglas de alerta] | GoodSentry abrió las reglas existentes y creó otras que GlitchTip leyó con la misma PostgreSQL, URL y DSN. [Corrida][prueba creación de reglas de alerta] · [#323](https://github.com/jerolan/good-sentry/issues/323) |
 | Edición REST de reglas con correo estándar | Actualizar una regla por ID conservando los campos omitidos y reconciliando el correo estándar. [alertas API] | GlitchTip conservó el ID del correo editado y retiró destinatarios al omitir la lista. [Corrida][prueba edición de reglas de alerta] | GoodSentry aplicó esos cambios y GlitchTip volvió a leer los mismos IDs y ajustes. La edición dejó intacta la regla con webhook. [Corrida][prueba edición de reglas de alerta] · [#324](https://github.com/jerolan/good-sentry/issues/324) |
 | Lista de alertas en el navegador | Abrir Alerts para el proyecto y leer sus reglas, condiciones, entornos y destinatarios por teclado. [alertas UI] | Chromium mostró la lista a propietarios y miembros, el estado vacío y las 100 reglas más recientes. [Corrida][prueba lista web de alertas] | GoodSentry muestra los mismos datos de la PostgreSQL existente, con la misma URL y DSN de reemplazo y aislamiento entre organizaciones. [Corrida][prueba lista web de alertas] · [#325](https://github.com/jerolan/good-sentry/issues/325) |
+| Alta de alertas con correo estándar en el navegador | Crear reglas de frecuencia o disponibilidad con correo de equipo y seleccionar entornos desde Alerts. [formulario de alertas UI] | Chromium comprobó valores iniciales, validación, cancelación, entorno y dos reglas guardadas. [Corrida][prueba alta web de alertas] | GoodSentry creó las reglas equivalentes y GlitchTip volvió a leerlas, con la misma PostgreSQL, URL y DSN. [Corrida][prueba alta web de alertas] · [#326](https://github.com/jerolan/good-sentry/issues/326) |
 | Webhook genérico | Configurar un receptor y comprobar que procesa el aviso. Verificar que un fallo de entrega conserva el evento. [Errores] · [alertas API] | Pendiente | Recibo y fallo verificados en base propia. Formato de la referencia pendiente. [Corrida][prueba 7] · [#8] histórico. |
 | Correo | Recibir avisos de errores o disponibilidad según reglas y preferencias. [Errores] · [Uptime] · [cuentas] | Pendiente | Pendiente |
 | Slack y Rocket.Chat | Configurar los destinatarios admitidos y comprobar aviso y enlace al issue en cada receptor. [Errores] · [notas] · [alertas API] | Pendiente | Pendiente |
@@ -752,6 +753,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [prueba creación de reglas de alerta]: ../verify/replacement/alert-rule-create-evidence.md
 [prueba edición de reglas de alerta]: ../verify/replacement/alert-rule-edit-evidence.md
 [prueba lista web de alertas]: ../verify/replacement/project-alerts-browser-evidence.md
+[prueba alta web de alertas]: ../verify/replacement/project-alert-create-browser-evidence.md
 [prueba contextos Go en detalle]: ../verify/replacement/hot-error-contexts-evidence.md
 [prueba detalle de log archivado]: ../verify/replacement/archive-log-detail-evidence.md
 [prueba listado de logs archivados]: ../verify/replacement/archive-log-list-evidence.md
@@ -860,6 +862,7 @@ El 30 de noviembre de 2026, el [endpoint de releases] devolvió v7.0.0 como vers
 [rendimiento API]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/performance/api.py
 [logs API]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/logs/api.py
 [disponibilidad API]: https://gitlab.com/glitchtip/glitchtip-backend/-/tree/v7.0.0/apps/uptime
+[formulario de alertas UI]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/projects/project-detail/project-alerts/alert-edit/alert-edit.component.html
 [alertas UI]: https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/settings/projects/project-detail/project-alerts/project-alerts.component.html
 [alertas API]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/alerts/api.py
 [wizard]: https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/wizard/api.py

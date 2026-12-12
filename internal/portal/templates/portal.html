@@ -3040,6 +3040,7 @@
             <h1 id="project-alerts-heading">Alerts</h1>
           </div>
         </div>
+        {{if .CanCreate}}<p><a href="/projects/{{.Project.ID}}/alerts/new">New alert</a></p>{{end}}
         <section class="card" aria-labelledby="project-alerts-heading">
           {{if .Rules}}
             <div class="table-wrap">
@@ -3066,6 +3067,65 @@
           {{else}}
             <p>No alerts</p>
           {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+
+{{define "projectAlertCreate"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>New alert · {{.Project.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/projects/{{.Project.ID}}/alerts">Alerts</a> · {{.Project.Name}}</p>
+            <h1>New alert</h1>
+          </div>
+        </div>
+        <section class="card detail-card alert-create-card">
+          {{if .Error}}<p class="alert-create-error" role="alert">{{.Error}}</p>{{end}}
+          <form action="/projects/{{.Project.ID}}/alerts/new" method="post" class="signin-form project-settings-form alert-create-form">
+            <label for="new-alert-name">Name</label>
+            <input id="new-alert-name" name="name" type="text" maxlength="255" value="{{.Name}}">
+            <fieldset>
+              <legend>Triggers</legend>
+              <label><input type="checkbox" name="events"{{if .Events}} checked{{end}}> Event frequency</label>
+              <div class="alert-threshold-inputs">
+                <div>
+                  <label for="new-alert-quantity">Number of events</label>
+                  <input id="new-alert-quantity" name="quantity" inputmode="numeric" value="{{.Quantity}}">
+                </div>
+                <div>
+                  <label for="new-alert-minutes">Number of minutes</label>
+                  <input id="new-alert-minutes" name="minutes" inputmode="numeric" value="{{.Minutes}}">
+                </div>
+              </div>
+              <label><input type="checkbox" name="uptime"{{if .Uptime}} checked{{end}}> Uptime monitor down</label>
+            </fieldset>
+            {{if .Environments}}
+              <label for="new-alert-environments">Environments</label>
+              <select multiple id="new-alert-environments" name="environment" aria-describedby="all-alert-environments">
+                {{range .Environments}}<option value="{{.Name}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
+              </select>
+              <small id="all-alert-environments">Leave empty to match all environments.</small>
+            {{end}}
+            <fieldset>
+              <legend>Recipients</legend>
+              <label><input type="checkbox" name="email"{{if .Email}} checked{{end}}> Email project team members</label>
+            </fieldset>
+            <div class="form-row project-settings-actions">
+              <button type="submit">Create alert</button>
+              <a href="/projects/{{.Project.ID}}/alerts">Cancel</a>
+            </div>
+          </form>
         </section>
       </main>
     </body>

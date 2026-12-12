@@ -160,6 +160,34 @@ h2 {
 .project-settings-actions {
   align-items:baseline;
 }
+.alert-create-card {
+  max-width:638px;
+}
+.alert-create-error {
+  color:#9a2030;
+  margin-top:0;
+}
+.alert-create-form fieldset {
+  display:grid;
+  gap:.5rem;
+  border:1px solid #dfe5ec;
+  border-radius:5px;
+  min-width:0;
+  margin:0;
+  padding:.65rem .85rem;
+}
+.alert-create-form legend {
+  font-weight:700;
+  padding:0 .25rem;
+}
+.alert-threshold-inputs {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:.7rem;
+}
+.alert-threshold-inputs input {
+  width:100%;
+}
 .project-delete-link {
   color:#9a2030;
   font-weight:700;

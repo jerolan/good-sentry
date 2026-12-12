@@ -71,8 +71,14 @@ func (p *portal) showProjectAlerts(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list project alerts", err)
 		return
 	}
+	canCreate, err := p.browserCanCreateProjectAlert(ctx, selected.OrganizationID)
+	if err != nil {
+		readError(w, r, "check alert creation access", err)
+		return
+	}
 	render(w, "projectAlerts", struct {
-		Project project
-		Rules   []projectAlertSetting
-	}{selected, rules})
+		Project   project
+		Rules     []projectAlertSetting
+		CanCreate bool
+	}{selected, rules, canCreate})
 }

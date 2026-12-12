@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -16,6 +17,7 @@ selected_project AS (
 	SELECT p.id FROM projects_project p
 	JOIN organization_scope o ON o.id = p.organization_id
 	WHERE o.viewer_allowed AND p.slug = $9 AND NOT p.is_deleted
+		AND ($17::bigint = 0 OR p.id = $17)
 ),
 created_rule AS (
 	INSERT INTO alerts_projectalert (project_id, created, name, timespan_minutes, quantity, uptime, environments)
@@ -63,13 +65,8 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input, valid := readProjectAlertInput(readGlitchTipAPIFields(w, r, 64<<10))
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
-	var result scopedOrganizationResult
-	err := p.db.QueryRow(r.Context(), projectAlertCreateSQL, session.accountID, session.passwordVersion[:],
-		token, glitchTipProjectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
-		r.PathValue("project"), input.name, input.timespan, input.quantity, input.uptime,
-		input.environments, input.email.enabled, input.email.tags,
-	).Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &result.document)
+	result, err := p.queryProjectAlertCreate(r.Context(), session, token, r.PathValue("organization"),
+		r.PathValue("project"), 0, input, valid)
 	switch {
 	case err != nil:
 		readError(w, r, "create project alert", err)
@@ -91,6 +88,19 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(result.document)
 	}
+}
+
+func (p *portal) queryProjectAlertCreate(ctx context.Context, session browserSession, token, organization,
+	projectSlug string, projectID int64, input projectAlertInput, valid bool,
+) (scopedOrganizationResult, error) {
+	orgID, slug := glitchTipAPIOrganization(organization)
+	var result scopedOrganizationResult
+	err := p.db.QueryRow(ctx, projectAlertCreateSQL, session.accountID, session.passwordVersion[:],
+		token, glitchTipProjectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
+		projectSlug, input.name, input.timespan, input.quantity, input.uptime,
+		input.environments, input.email.enabled, input.email.tags, projectID,
+	).Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &result.document)
+	return result, err
 }
 
 func readProjectAlertInput(fields map[string]json.RawMessage) (projectAlertInput, bool) {
