@@ -5,7 +5,8 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from session_check import Browser, reference_signup
+from session_check import Browser
+from uptime_actor import reference_uptime_actor
 
 assert len(sys.argv) == 5
 phase, base, saved, mode_file = sys.argv[1:]
@@ -105,8 +106,8 @@ def check_timeout_and_recovery(monitor, settings):
 
 if phase == "reference":
     report_mode("available")
-    owner, _ = reference_signup(base, "ping-monitor@example.test")
-    outsider, _ = reference_signup(base, "ping-monitor-other@example.test")
+    owner = reference_uptime_actor(base, "ping-monitor@example.test", "owner")
+    outsider = reference_uptime_actor(base, "ping-monitor-other@example.test", "outsider")
     org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "HTTP Ping Fixture"})
     state.update({"org": org, "read": token(owner, "org:read"), "write": token(owner, "project:write"),
                   "outside": token(outsider, "project:write")})

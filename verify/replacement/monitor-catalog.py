@@ -7,7 +7,8 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request
 
-from session_check import Browser, reference_signup
+from session_check import Browser
+from uptime_actor import reference_uptime_actor
 
 assert len(sys.argv) in (4, 5)
 phase, base, saved = sys.argv[1:4]
@@ -151,8 +152,8 @@ def walk(expected, sort=None):
 
 
 if phase == "reference":
-    owner, _ = reference_signup(base, "monitor-catalog@example.test")
-    outside, _ = reference_signup(base, "monitor-catalog-outside@example.test")
+    owner = reference_uptime_actor(base, "monitor-catalog@example.test", "owner")
+    outside = reference_uptime_actor(base, "monitor-catalog-outside@example.test", "outsider")
     org = owner.document("/api/0/organizations/", 201, method="POST",
                          payload={"name": "Monitor Catalog Fixture"})
     state.update({"org": org, "read": token(owner, "org:read"), "write": token(owner, "project:write"),

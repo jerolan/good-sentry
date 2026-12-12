@@ -4,7 +4,8 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from session_check import Browser, reference_signup
+from session_check import Browser
+from uptime_actor import reference_uptime_actor
 
 assert len(sys.argv) == 4
 phase, base, saved = sys.argv[1:]
@@ -134,8 +135,8 @@ def edit_heartbeat(target, name):
 
 
 if phase == "reference":
-    owner, _ = reference_signup(base, "monitor-updates@example.test")
-    outsider, _ = reference_signup(base, "monitor-updates-other@example.test")
+    owner = reference_uptime_actor(base, "monitor-updates@example.test", "owner")
+    outsider = reference_uptime_actor(base, "monitor-updates-other@example.test", "outsider")
     org, own = actor_org(owner, "Monitor Updates Fixture")
     foreign, foreign_project = actor_org(outsider, "Monitor Updates Other Fixture")
     foreign_monitor = outsider.document(route(foreign), 201, method="POST",

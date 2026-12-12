@@ -5,7 +5,8 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from session_check import Browser, reference_signup
+from session_check import Browser
+from uptime_actor import reference_uptime_actor
 
 
 phase, base, state_file = sys.argv[1:]
@@ -103,8 +104,8 @@ def convert(record):
 
 
 if phase == "reference":
-    owner, _ = reference_signup(base, "ping-to-get@example.test")
-    outsider, _ = reference_signup(base, "ping-to-get-other@example.test")
+    owner = reference_uptime_actor(base, "ping-to-get@example.test", "owner")
+    outsider = reference_uptime_actor(base, "ping-to-get-other@example.test", "outsider")
     outsider.document("/api/0/organizations/", 201, method="POST", payload={"name": "Other Ping To Get"})
     org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Ping To Get Fixture"})
     state.update(org=org, read=token(owner, "org:read"), write=token(owner, "project:write"),

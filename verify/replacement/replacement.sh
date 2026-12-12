@@ -16,6 +16,8 @@ alert_create="$scratch/alert-create"
 mkdir "$alert_create"
 alert_edit="$scratch/alert-edit"
 mkdir "$alert_edit"
+export REPLACEMENT_UPTIME_ACTOR_DIR="$scratch/uptime-actors"
+mkdir "$REPLACEMENT_UPTIME_ACTOR_DIR"
 responder="$here/active-http-get-responder.py"
 target_state="$scratch/active-http-mode"
 mkdir -p "$target_state"
@@ -42,6 +44,9 @@ compose() {
 cleanup() {
   status=$?
   trap - EXIT
+  rm -f -- "$REPLACEMENT_UPTIME_ACTOR_DIR/origin" "$REPLACEMENT_UPTIME_ACTOR_DIR/owner.cookies" \
+    "$REPLACEMENT_UPTIME_ACTOR_DIR/outsider.cookies" || status=1
+  rmdir -- "$REPLACEMENT_UPTIME_ACTOR_DIR" || status=1
   stop_active_http_target || status=1
   if [[ -n "$run" ]]; then
     if (( status != 0 )); then

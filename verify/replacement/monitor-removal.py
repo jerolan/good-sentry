@@ -7,7 +7,8 @@ import time
 from urllib.parse import urlsplit
 
 from reference_admin import AdminForm
-from session_check import ACCOUNT_API, SESSION_API, Browser, reference_signup
+from session_check import ACCOUNT_API, SESSION_API, Browser
+from uptime_actor import reference_uptime_actor
 
 assert len(sys.argv) == 6
 phase, base, saved, reference_run, database = sys.argv[1:]
@@ -143,8 +144,8 @@ def deny(monitor):
 
 if phase == "reference":
     check_cascade_contract()
-    owner, _ = reference_signup(base, "monitor-removal@example.test")
-    other, _ = reference_signup(base, "monitor-removal-other@example.test")
+    owner = reference_uptime_actor(base, "monitor-removal@example.test", "owner")
+    other = reference_uptime_actor(base, "monitor-removal-other@example.test", "outsider")
     org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Monitor Removal Fixture"})
     foreign_org = other.document("/api/0/organizations/", 201, method="POST",
                                  payload={"name": "Monitor Removal Other Fixture"})

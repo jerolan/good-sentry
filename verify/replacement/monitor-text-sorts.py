@@ -7,7 +7,8 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request
 
-from session_check import Browser, reference_signup
+from session_check import Browser
+from uptime_actor import reference_uptime_actor
 
 assert len(sys.argv) == 4
 phase, base, saved = sys.argv[1:]
@@ -144,7 +145,7 @@ def current_monitors():
 
 
 if phase == "reference":
-    owner, _ = reference_signup(base, "monitor-text-orders@example.test")
+    owner = reference_uptime_actor(base, "monitor-text-orders@example.test", "owner")
     org = owner.document("/api/0/organizations/", 201, method="POST",
                          payload={"name": "Monitor Text Orders Fixture"})
     team = owner.document(f"/api/0/organizations/{org['slug']}/teams/", 201, method="POST", payload={"slug": "uptime"})

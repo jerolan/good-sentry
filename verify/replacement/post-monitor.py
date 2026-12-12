@@ -5,7 +5,8 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from session_check import Browser, reference_signup
+from session_check import Browser
+from uptime_actor import reference_uptime_actor
 
 
 phase, base, state_file, mode_file = sys.argv[1:]
@@ -119,8 +120,8 @@ def verify_previous(entry):
 
 if phase == "reference":
     mode("healthy")
-    owner, _ = reference_signup(base, "http-post@example.test")
-    stranger, _ = reference_signup(base, "http-post-other@example.test")
+    owner = reference_uptime_actor(base, "http-post@example.test", "owner")
+    stranger = reference_uptime_actor(base, "http-post-other@example.test", "outsider")
     organization = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "HTTP POST Fixture"})
     state.update(org=organization, read=token(owner, "org:read"), write=token(owner, "project:write"),
                  outside=token(stranger, "project:write"))

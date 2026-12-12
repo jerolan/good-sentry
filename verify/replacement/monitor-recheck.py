@@ -5,7 +5,8 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from session_check import Browser, reference_signup
+from session_check import Browser
+from uptime_actor import reference_uptime_actor
 
 
 phase, base, state_file = sys.argv[1:]
@@ -79,8 +80,8 @@ def save_and_observe(expected, up, after):
 
 
 if phase == "reference":
-    owner, _ = reference_signup(base, "immediate-recheck@example.test")
-    outsider, _ = reference_signup(base, "immediate-recheck-other@example.test")
+    owner = reference_uptime_actor(base, "immediate-recheck@example.test", "owner")
+    outsider = reference_uptime_actor(base, "immediate-recheck-other@example.test", "outsider")
     outsider.document("/api/0/organizations/", 201, method="POST", payload={"name": "Other Recheck Organization"})
     state.update(organization=owner.document("/api/0/organizations/", 201, method="POST",
                                              payload={"name": "Immediate Recheck Fixture"}),

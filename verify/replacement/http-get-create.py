@@ -5,6 +5,7 @@ import time
 from urllib.parse import urlsplit
 
 from session_check import ACCOUNT_API, SESSION_API, Browser, reference_signup
+from uptime_actor import save_uptime_actors
 
 assert len(sys.argv) == 4
 phase, base, saved = sys.argv[1:]
@@ -98,6 +99,7 @@ def login(credentials, candidate):
 if phase == "reference":
     owner, credentials = reference_signup(base, "get-create@example.test")
     outsider, _ = reference_signup(base, "get-create-other@example.test")
+    save_uptime_actors(base, owner, outsider)
     org, project = seed_project(owner, "HTTP GET Creation Fixture")
     _, foreign = seed_project(outsider, "HTTP GET Other Fixture")
     state.update({

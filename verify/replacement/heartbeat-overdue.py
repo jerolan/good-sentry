@@ -1,9 +1,11 @@
 import json
 from datetime import datetime
 from pathlib import Path
+import re
 import sys
 import time
 from urllib.parse import urlsplit
+from urllib.request import Request
 
 from session_check import Browser, reference_signup
 
@@ -80,11 +82,29 @@ def find_overdue(check_time, initial_change):
     raise AssertionError("The two scheduled overdue checks were not observed.")
 
 
-def retain(history, document):
-    current = document["checks"]
-    # A restored reference's active scheduler may append additional checks.
-    retained = [check for check in current if check in history]
-    assert retained == history
+def retain(history, monitor=None):
+    target = monitor or state["monitor"]
+    path = org_path(state["org"]) + f"monitors/{target['id']}/checks/"
+    url = base + path + "?limit=100"
+    seen = set()
+    retained = []
+    for _ in range(10):
+        assert url not in seen, "History pagination repeated a cursor."
+        seen.add(url)
+        request = Request(url, headers=state["reader"])
+        with client.opener.open(request, timeout=5) as response:
+            assert response.status == 200
+            checks = json.load(response)
+            next_link = re.search(r'<([^>]+)>; rel="next"; results="true"', response.headers.get("Link", ""))
+        retained.extend(check for check in checks if check in history)
+        if retained == history:
+            return
+        if not next_link:
+            break
+        url = next_link.group(1)
+        following = urlsplit(url)
+        assert (following.scheme, following.netloc, following.path) == (origin.scheme, origin.netloc, path)
+    assert retained == history, f"Expected {len(history)} retained checks, found {len(retained)}."
 
 
 def create_never_checked(name):
@@ -142,12 +162,12 @@ elif phase == "baseline":
     sys.exit(3)
 elif phase == "candidate":
     document = monitor_detail()
-    retain(state["reference"], document)
+    retain(state["reference"])
     assert document["isUp"] is False
     stamp = checkin()
     recovered = initial_up(stamp)
-    retain(state["reference"], recovered)
-    retain(state["reference_cold"]["checks"], monitor_detail(state["reference_cold"]["monitor"]))
+    retain(state["reference"])
+    retain(state["reference_cold"]["checks"], state["reference_cold"]["monitor"])
     cold = create_never_checked("Candidate monitor without a check-in")
     result = find_overdue(stamp, recovered["lastChange"])
     state["candidate"] = result["checks"]
@@ -157,12 +177,12 @@ elif phase == "candidate":
     print("GoodSentry recorded a missed check for a monitor that had never checked in.")
 else:
     before = monitor_detail()
-    retain(state["candidate"], before)
+    retain(state["candidate"])
     assert before["isUp"] is False
     cold = state["candidate_cold"]
     retained_cold = monitor_detail(cold["monitor"])
     assert retained_cold["isUp"] is False
-    retain(cold["checks"], retained_cold)
-    after = initial_up(checkin())
-    retain(state["candidate"], after)
+    retain(cold["checks"], cold["monitor"])
+    initial_up(checkin())
+    retain(state["candidate"])
     print("Returning GlitchTip read all overdue and recovery records and accepted a new recovery on the same URL.")

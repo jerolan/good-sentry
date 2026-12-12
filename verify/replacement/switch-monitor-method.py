@@ -5,7 +5,8 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from session_check import Browser, reference_signup
+from session_check import Browser
+from uptime_actor import reference_uptime_actor
 
 
 phase, base, state_file = sys.argv[1:]
@@ -82,8 +83,8 @@ def update(options):
 
 
 if phase == "reference":
-    owner, _ = reference_signup(base, "monitor-method@example.test")
-    outsider, _ = reference_signup(base, "monitor-method-other@example.test")
+    owner = reference_uptime_actor(base, "monitor-method@example.test", "owner")
+    outsider = reference_uptime_actor(base, "monitor-method-other@example.test", "outsider")
     org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Monitor Method Fixture"})
     outsider.document("/api/0/organizations/", 201, method="POST", payload={"name": "Other Monitor Organization"})
     state.update(org=org, read=token(owner, "org:read"), write=token(owner, "project:write"),

@@ -10,7 +10,8 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request
 
 from reference_admin import AdminForm
-from session_check import ACCOUNT_API, SESSION_API, Browser, reference_signup
+from session_check import ACCOUNT_API, SESSION_API, Browser
+from uptime_actor import reference_uptime_actor
 
 assert len(sys.argv) == 6
 phase, base, saved, reference_run, database = sys.argv[1:]
@@ -220,7 +221,7 @@ def verify_catalog(monitors):
 
 
 if phase == "reference":
-    owner, _ = reference_signup(base, "monitor-bigint@example.test")
+    owner = reference_uptime_actor(base, "monitor-bigint@example.test", "owner")
     org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Large Monitor ID Fixture"})
     state.update({"org": org, "read": token(owner, "org:read"), "write": token(owner, "project:write")})
     staff = login_staff(False)
