@@ -114,6 +114,11 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, operatorEma
 		operator:           sha256.Sum256([]byte(user)),
 		password:           sha256.Sum256([]byte(password)),
 	}
+	return p.routes(operatorEmail, scrubPolicy, accounts, logArchiveDir, sourceMapBlobDir, sourceMapUploads)
+}
+
+func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, accounts AccountConfig, logArchiveDir, sourceMapBlobDir string, sourceMapUploads bool) http.Handler {
+	db, publicURL := p.db, p.publicURL
 	operator := http.NewServeMux()
 	mux := http.NewServeMux()
 	organizationPages := http.NewServeMux()
@@ -432,6 +437,8 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, operatorEma
 	operator.HandleFunc("GET /projects/{project}/repositories", p.showRepositories)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
 	operator.HandleFunc("GET /projects/{project}/alerts", p.showProjectAlerts)
+	operator.HandleFunc("GET "+projectAlertWebhookPortalPath, p.projectAlertWebhookPortal)
+	mux.HandleFunc("GET /project-alert-webhook.js", serveProjectAlertWebhookScript)
 	for _, path := range []string{projectAlertCreatePortalPath, projectAlertEditPortalPath} {
 		operator.HandleFunc("GET "+path, p.projectAlertFormPortal)
 		mux.Handle("POST "+path, crossOrigin.Handler(

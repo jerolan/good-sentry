@@ -37,6 +37,10 @@ type projectAlertSetting struct {
 	Recipients        []string
 }
 
+func (rule projectAlertSetting) CanTestWebhook() bool {
+	return len(rule.Recipients) == 1 && rule.Recipients[0] == "webhook"
+}
+
 func (rule projectAlertSetting) EventThreshold() bool {
 	return rule.Quantity > 0 && rule.Minutes > 0
 }

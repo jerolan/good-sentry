@@ -3025,7 +3025,9 @@
                   {{range .Rules}}
                     <tr>
                       <th scope="row">
-                        {{if and $.CanWrite .Editable}}<a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/edit">{{.Label}}</a>{{else}}{{.Label}}{{end}}
+                        {{if and $.CanWrite .Editable}}<a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/edit">{{.Label}}</a>
+                        {{else if and $.CanWrite .CanTestWebhook}}<a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/webhook">{{.Label}}</a>
+                        {{else}}{{.Label}}{{end}}
                       </th>
                       <td>
                         {{if .EventThreshold}}<div>{{.Quantity}} {{if eq .Quantity 1}}event{{else}}events{{end}} in {{.Minutes}} {{if eq .Minutes 1}}minute{{else}}minutes{{end}}</div>{{end}}
@@ -3042,6 +3044,36 @@
           {{else}}
             <p>No alerts</p>
           {{end}}
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
+
+{{define "projectAlertWebhook"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Test webhook · {{.Project.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+      <script src="/project-alert-webhook.js" integrity="{{.Integrity}}" defer></script>
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/projects/{{.Project.ID}}/alerts">Alerts</a></p>
+            <h1>Test webhook</h1>
+          </div>
+        </div>
+        <section class="card" aria-labelledby="saved-webhook-name">
+          <h2 id="saved-webhook-name">{{.Name}}</h2>
+          <form id="project-alert-webhook-test" action="{{.TestURL}}" method="post">
+            <button type="submit">Send test</button>
+          </form>
+          <p id="project-alert-webhook-status" role="status" aria-atomic="true"></p>
         </section>
       </main>
     </body>
