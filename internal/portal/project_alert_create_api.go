@@ -43,13 +43,12 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	) FROM created_rule a)
 `
 
-type projectAlertCreateInput struct {
+type projectAlertInput struct {
 	name               string
 	timespan, quantity *int16
 	uptime             bool
 	environments       []string
-	email              bool
-	tags               []string
+	email              projectAlertEmailInput
 }
 
 func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
@@ -63,13 +62,13 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
 		return
 	}
-	input, valid := readProjectAlertCreate(readGlitchTipAPIFields(w, r, 64<<10))
+	input, valid := readProjectAlertInput(readGlitchTipAPIFields(w, r, 64<<10))
 	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
 	var result scopedOrganizationResult
 	err := p.db.QueryRow(r.Context(), projectAlertCreateSQL, session.accountID, session.passwordVersion[:],
 		token, glitchTipProjectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
 		r.PathValue("project"), input.name, input.timespan, input.quantity, input.uptime,
-		input.environments, input.email, input.tags,
+		input.environments, input.email.enabled, input.email.tags,
 	).Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &result.document)
 	switch {
 	case err != nil:
@@ -94,8 +93,8 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func readProjectAlertCreate(fields map[string]json.RawMessage) (projectAlertCreateInput, bool) {
-	input := projectAlertCreateInput{environments: []string{}, tags: []string{}}
+func readProjectAlertInput(fields map[string]json.RawMessage) (projectAlertInput, bool) {
+	input := projectAlertInput{environments: []string{}}
 	if fields == nil {
 		return input, false
 	}
@@ -130,7 +129,7 @@ func readProjectAlertCreate(fields map[string]json.RawMessage) (projectAlertCrea
 		}
 	}
 	if raw := projectAlertField(fields, "alertRecipients", "alert_recipients"); raw != nil {
-		input.email, input.tags, valid = readProjectAlertEmail(raw)
+		input.email, valid = readProjectAlertEmail(raw)
 		if !valid {
 			return input, false
 		}
@@ -176,37 +175,45 @@ func readProjectAlertEnvironments(raw json.RawMessage) ([]string, bool) {
 	return cleaned, true
 }
 
-func readProjectAlertEmail(raw json.RawMessage) (bool, []string, bool) {
+type projectAlertEmailInput struct {
+	enabled      bool
+	tags         []string
+	tagsProvided bool
+}
+
+func readProjectAlertEmail(raw json.RawMessage) (projectAlertEmailInput, bool) {
 	var recipients []map[string]json.RawMessage
 	if json.Unmarshal(raw, &recipients) != nil || recipients == nil || len(recipients) > 1 {
-		return false, nil, false
+		return projectAlertEmailInput{}, false
 	}
 	if len(recipients) == 0 {
-		return false, nil, true
+		return projectAlertEmailInput{}, true
 	}
 	email := recipients[0]
 	var kind, url string
 	if json.Unmarshal(projectAlertField(email, "recipientType", "recipient_type"), &kind) != nil || kind != "email" {
-		return false, nil, false
+		return projectAlertEmailInput{}, false
 	}
 	if value := email["url"]; value != nil && (string(value) == "null" || json.Unmarshal(value, &url) != nil || url != "") {
-		return false, nil, false
+		return projectAlertEmailInput{}, false
 	}
-	tags := []string{}
+	input := projectAlertEmailInput{enabled: true, tags: []string{}}
 	if value := projectAlertField(email, "tagsToAdd", "tags_to_add"); value != nil {
+		input.tagsProvided = true
 		var list []*string
 		if json.Unmarshal(value, &list) != nil {
-			return false, nil, false
+			return projectAlertEmailInput{}, false
 		}
 		if list == nil {
-			return true, nil, true
+			input.tags = nil
+			return input, true
 		}
 		for _, tag := range list {
 			if tag == nil || !validGlitchTipAPIText(*tag, 255) {
-				return false, nil, false
+				return projectAlertEmailInput{}, false
 			}
-			tags = append(tags, *tag)
+			input.tags = append(input.tags, *tag)
 		}
 	}
-	return true, tags, true
+	return input, true
 }
