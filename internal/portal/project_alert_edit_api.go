@@ -8,9 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const projectAlertEditPath = "/api/0/projects/{organization}/{project}/alerts/{alert}/{$}"
+const projectAlertDetailPath = "/api/0/projects/{organization}/{project}/alerts/{alert}/{$}"
 
-const projectAlertEditTargetSQL = organizationScopedViewerSQL + `
+const projectAlertWriteTargetSQL = organizationScopedViewerSQL + `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	COALESCE((SELECT viewer_role FROM organization_scope), -1),
@@ -122,7 +122,7 @@ func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSessi
 	var hasOtherRecipients bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		var target *int64
-		err := tx.QueryRow(ctx, projectAlertEditTargetSQL, session.accountID, session.passwordVersion[:],
+		err := tx.QueryRow(ctx, projectAlertWriteTargetSQL, session.accountID, session.passwordVersion[:],
 			token, glitchTipProjectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
 			projectSlug, alertID, projectID,
 		).Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &target)

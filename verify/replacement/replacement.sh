@@ -16,6 +16,8 @@ alert_create="$scratch/alert-create"
 mkdir "$alert_create"
 alert_edit="$scratch/alert-edit"
 mkdir "$alert_edit"
+alert_delete="$scratch/alert-delete"
+mkdir "$alert_delete"
 export REPLACEMENT_UPTIME_ACTOR_DIR="$scratch/uptime-actors"
 mkdir "$REPLACEMENT_UPTIME_ACTOR_DIR"
 responder="$here/active-http-get-responder.py"
@@ -40,6 +42,12 @@ compose() {
   if [[ -f "$run/network.yaml" ]]; then files+=(-f "$run/network.yaml"); fi
   env -u REFERENCE_PORT -u REFERENCE_SECRET_KEY -u REFERENCE_DATABASE_PASSWORD \
     docker compose --env-file "$run/compose.env" --project-name "${project,,}" "${files[@]}" "$@"
+}
+verify_project_alert_delete_history() {
+  local actual
+  actual="$(python3 -B "$here/project-alert-delete-history.py" query     "$alert_delete/catalog.json" "$alert_delete/notifications.tsv" |
+    compose exec -T postgres psql -XqAt -U postgres -d postgres -v ON_ERROR_STOP=1 | paste -sd,)"
+  [[ "$actual" == "$1" ]]
 }
 cleanup() {
   status=$?
@@ -67,6 +75,8 @@ cleanup() {
   rmdir -- "$alert_create"
   rm -f -- "$alert_edit/catalog.json"
   rmdir -- "$alert_edit"
+  rm -f -- "$alert_delete/catalog.json" "$alert_delete/notifications.tsv"
+  rmdir -- "$alert_delete"
   rmdir -- "$target_state" "$scratch"
   exit "$status"
 }
@@ -239,6 +249,12 @@ python3 -B "$here/archived-error-json.py" reference "$url" "$archive_json" "$scr
 python3 -B "$here/alert-rule-catalog.py" reference "$url" "$alert_catalog"
 python3 -B "$here/alert-rule-create.py" reference "$url" "$alert_create"
 python3 -B "$here/alert-rule-edit.py" reference "$url" "$alert_edit"
+python3 -B "$here/project-alert-delete.py" seed "$url" "$alert_delete" "$scratch/fixture"
+python3 -B "$here/project-alert-delete-history.py" seed "$alert_delete/catalog.json" "$alert_delete/notifications.tsv" |
+  compose exec -T web ./manage.py shell | sed -n 's/^ALERT_FIXTURE_NOTIFICATION //p' >"$alert_delete/notifications.tsv"
+verify_project_alert_delete_history '1|1|1|1|1,1|1|1|1|1,1|1|1|1|1,1|1|1|1|1'
+python3 -B "$here/project-alert-delete.py" reference "$url" "$alert_delete"
+verify_project_alert_delete_history '0|0|0|0|0,1|1|1|1|1,1|1|1|1|1,1|1|1|1|1'
 
 verify_tcp_port_target reference web "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 stop_active_http_target
@@ -281,6 +297,8 @@ python3 -B "$here/archived-error-json.py" candidate "$url" "$archive_json" "$scr
 python3 -B "$here/alert-rule-catalog.py" candidate "$url" "$alert_catalog"
 python3 -B "$here/alert-rule-create.py" candidate "$url" "$alert_create"
 python3 -B "$here/alert-rule-edit.py" candidate "$url" "$alert_edit"
+python3 -B "$here/project-alert-delete.py" candidate "$url" "$alert_delete"
+verify_project_alert_delete_history '0|0|0|0|0,0|0|0|0|0,0|0|0|0|0,1|1|1|1|1'
 previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
 SELECT EXISTS (
     SELECT 1
@@ -332,6 +350,9 @@ python3 -B "$here/archived-error-json.py" return "$url" "$archive_json" "$scratc
 python3 -B "$here/alert-rule-catalog.py" return "$url" "$alert_catalog"
 python3 -B "$here/alert-rule-create.py" return "$url" "$alert_create"
 python3 -B "$here/alert-rule-edit.py" return "$url" "$alert_edit"
+python3 -B "$here/project-alert-delete.py" return "$url" "$alert_delete"
+verify_project_alert_delete_history '0|0|0|0|0,0|0|0|0|0,0|0|0|0|0,1|1|1|1|1'
+echo "Returning GlitchTip verified alert deletion cascades and retained the unrelated history."
 python3 -B "$here/tcp-port-monitor.py" return read "$url" "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 [[ "$db_container" == "$(compose ps -q postgres)" ]]
 echo "Replacement passed with one unchanged PostgreSQL container, public URL and SDK DSN."
