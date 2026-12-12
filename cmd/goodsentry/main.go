@@ -1,4 +1,4 @@
-// Command goodsentry runs the GoodSentry portal or migrates its PostgreSQL database.
+// Command goodsentry runs the GoodSentry portal or verifies the existing PostgreSQL schema.
 package main
 
 import (
@@ -39,11 +39,6 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("usage: goodsentry [serve|migrate]")
 	}
 
-	storage := portal.StorageMode(os.Getenv("GOODSENTRY_STORAGE"))
-	if storage != portal.StorageNative && storage != portal.StorageGlitchTipV7 {
-		return errors.New("GOODSENTRY_STORAGE must be empty or glitchtip-v7")
-	}
-
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("DATABASE_URL is required")
@@ -54,25 +49,13 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer db.Close()
 
-	checkSchema := portal.CheckSchema
-	if storage == portal.StorageGlitchTipV7 {
-		checkSchema = portal.CheckGlitchTipV7Schema
-	}
-
 	if command == "migrate" {
-		migrationCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		checkCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		if storage == portal.StorageGlitchTipV7 {
-			if err := checkSchema(migrationCtx, db); err != nil {
-				return errors.New("GlitchTip v7.0.0 schema is unavailable; migrate it with GlitchTip")
-			}
-			log.Print("GlitchTip v7.0.0 schema verified")
-			return nil
+		if err := portal.CheckExistingSchema(checkCtx, db); err != nil {
+			return errors.New("required PostgreSQL schema is unavailable")
 		}
-		if err := portal.Migrate(migrationCtx, db); err != nil {
-			return errors.New("PostgreSQL migration failed")
-		}
-		log.Print("PostgreSQL migrations applied")
+		log.Print("PostgreSQL schema verified")
 		return nil
 	}
 
@@ -96,10 +79,10 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	startupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	err = checkSchema(startupCtx, db)
+	err = portal.CheckExistingSchema(startupCtx, db)
 	cancel()
 	if err != nil {
-		return errors.New("PostgreSQL schema is unavailable; check DATABASE_URL and run goodsentry migrate")
+		return errors.New("required PostgreSQL schema is unavailable; check DATABASE_URL and database schema")
 	}
 
 	loginTransport := portal.LoginTransport{
@@ -129,45 +112,43 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	var accounts portal.AccountConfig
-	if storage == portal.StorageGlitchTipV7 {
-		if enabled := strings.TrimSpace(os.Getenv("GOODSENTRY_ENABLE_USER_REGISTRATION")); enabled != "" {
-			accounts.RegistrationEnabled, err = strconv.ParseBool(enabled)
-			if err != nil {
-				return errors.New("GOODSENTRY_ENABLE_USER_REGISTRATION must be true or false")
-			}
-		}
-		if enabled := strings.TrimSpace(os.Getenv("ENABLE_ORGANIZATION_CREATION")); enabled != "" {
-			accounts.OrganizationCreationEnabled, err = strconv.ParseBool(enabled)
-			if err != nil {
-				return errors.New("ENABLE_ORGANIZATION_CREATION must be true or false")
-			}
-		}
-		if enabled := strings.TrimSpace(os.Getenv("EMAIL_INVITE_REQUIRE_VERIFICATION")); enabled != "" {
-			accounts.InviteRequiresVerified, err = strconv.ParseBool(enabled)
-			if err != nil {
-				return errors.New("EMAIL_INVITE_REQUIRE_VERIFICATION must be true or false")
-			}
-		}
-		accounts.Email.SigningSecret = os.Getenv("GOODSENTRY_GLITCHTIP_SECRET_KEY")
-		accounts.Email.SMTP, err = portal.ParseAccountEmailSMTP(portal.AccountEmailSMTPSettings{
-			URL: os.Getenv("EMAIL_URL"), Backend: os.Getenv("EMAIL_BACKEND"), Sender: os.Getenv("DEFAULT_FROM_EMAIL"),
-			Enabled: os.Getenv("EMAIL_ENABLED"), Host: os.Getenv("EMAIL_HOST"), Port: os.Getenv("EMAIL_PORT"),
-			Username: os.Getenv("EMAIL_HOST_USER"), Password: os.Getenv("EMAIL_HOST_PASSWORD"),
-			UseTLS: os.Getenv("EMAIL_USE_TLS"), UseSSL: os.Getenv("EMAIL_USE_SSL"), Timeout: os.Getenv("EMAIL_TIMEOUT"),
-		})
+	if enabled := strings.TrimSpace(os.Getenv("GOODSENTRY_ENABLE_USER_REGISTRATION")); enabled != "" {
+		accounts.RegistrationEnabled, err = strconv.ParseBool(enabled)
 		if err != nil {
-			return err
+			return errors.New("GOODSENTRY_ENABLE_USER_REGISTRATION must be true or false")
 		}
-		if accounts.Email.SMTP != nil && accounts.Email.SigningSecret == "" {
-			return errors.New("SMTP email confirmation requires GOODSENTRY_GLITCHTIP_SECRET_KEY")
+	}
+	if enabled := strings.TrimSpace(os.Getenv("ENABLE_ORGANIZATION_CREATION")); enabled != "" {
+		accounts.OrganizationCreationEnabled, err = strconv.ParseBool(enabled)
+		if err != nil {
+			return errors.New("ENABLE_ORGANIZATION_CREATION must be true or false")
 		}
+	}
+	if enabled := strings.TrimSpace(os.Getenv("EMAIL_INVITE_REQUIRE_VERIFICATION")); enabled != "" {
+		accounts.InviteRequiresVerified, err = strconv.ParseBool(enabled)
+		if err != nil {
+			return errors.New("EMAIL_INVITE_REQUIRE_VERIFICATION must be true or false")
+		}
+	}
+	accounts.Email.SigningSecret = os.Getenv("GOODSENTRY_GLITCHTIP_SECRET_KEY")
+	accounts.Email.SMTP, err = portal.ParseAccountEmailSMTP(portal.AccountEmailSMTPSettings{
+		URL: os.Getenv("EMAIL_URL"), Backend: os.Getenv("EMAIL_BACKEND"), Sender: os.Getenv("DEFAULT_FROM_EMAIL"),
+		Enabled: os.Getenv("EMAIL_ENABLED"), Host: os.Getenv("EMAIL_HOST"), Port: os.Getenv("EMAIL_PORT"),
+		Username: os.Getenv("EMAIL_HOST_USER"), Password: os.Getenv("EMAIL_HOST_PASSWORD"),
+		UseTLS: os.Getenv("EMAIL_USE_TLS"), UseSSL: os.Getenv("EMAIL_USE_SSL"), Timeout: os.Getenv("EMAIL_TIMEOUT"),
+	})
+	if err != nil {
+		return err
+	}
+	if accounts.Email.SMTP != nil && accounts.Email.SigningSecret == "" {
+		return errors.New("SMTP email confirmation requires GOODSENTRY_GLITCHTIP_SECRET_KEY")
 	}
 	var logArchiveDir string
 	if strings.EqualFold(os.Getenv("GLITCHTIP_ENABLE_DUCKDB"), "true") {
 		logArchiveDir = os.Getenv("GLITCHTIP_COLD_STORAGE_DIR")
 	}
 	var activeHTTP *portal.ActiveHTTPWorker
-	if storage == portal.StorageGlitchTipV7 && glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) && glitchTipEnvBool("GOODSENTRY_ENABLE_HTTP_UPTIME", false) {
+	if glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) && glitchTipEnvBool("GOODSENTRY_ENABLE_HTTP_UPTIME", false) {
 		loopback := os.Getenv("GOODSENTRY_HTTP_UPTIME_LOOPBACK_ORIGIN")
 		if loopback != "" {
 			address, err := netip.ParseAddr(publicURL.Hostname())
@@ -183,10 +164,10 @@ func run(ctx context.Context, args []string) error {
 	}
 	sourceMapDir := os.Getenv("GOODSENTRY_SOURCE_MAP_BLOBS_DIR")
 	sourceMapUploads := glitchTipEnvBool("GOODSENTRY_ENABLE_SOURCE_MAP_UPLOADS", false)
-	if sourceMapUploads && (sourceMapDir == "" || storage != portal.StorageGlitchTipV7) {
-		return errors.New("source-map uploads require glitchtip-v7 storage and GOODSENTRY_SOURCE_MAP_BLOBS_DIR")
+	if sourceMapUploads && sourceMapDir == "" {
+		return errors.New("source-map uploads require GOODSENTRY_SOURCE_MAP_BLOBS_DIR")
 	}
-	handler := portal.New(db, *publicURL, user, password, storage, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir, sourceMapDir, sourceMapUploads, activeHTTP)
+	handler := portal.New(db, *publicURL, user, password, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir, sourceMapDir, sourceMapUploads, activeHTTP)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,
@@ -195,17 +176,15 @@ func run(ctx context.Context, args []string) error {
 		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
-	if storage == portal.StorageGlitchTipV7 {
-		partitionCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		ensureSharedPartitions(partitionCtx, db)
-		go maintainSharedPartitions(partitionCtx, db)
-		go portal.RunIssueMergeWorker(partitionCtx, db)
-		if glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) {
-			go monitorOverdueHeartbeats(partitionCtx, db)
-			if activeHTTP != nil {
-				go activeHTTP.Run(partitionCtx)
-			}
+	partitionCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ensureSharedPartitions(partitionCtx, db)
+	go maintainSharedPartitions(partitionCtx, db)
+	go portal.RunIssueMergeWorker(partitionCtx, db)
+	if glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) {
+		go monitorOverdueHeartbeats(partitionCtx, db)
+		if activeHTTP != nil {
+			go activeHTTP.Run(partitionCtx)
 		}
 	}
 	done := make(chan error, 1)

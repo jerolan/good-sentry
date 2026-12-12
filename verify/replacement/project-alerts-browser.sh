@@ -34,6 +34,7 @@ cleanup() {
 trap cleanup EXIT
 
 docker build -t "$CANDIDATE_IMAGE" .
+docker image inspect "$CANDIDATE_IMAGE" --format "Candidate image {{.Id}}"
 status=0
 bash "$reference" start "$@" >"$scratch/start.log" 2>&1 || status=$?
 run="$(sed -n 's/^Run directory: //p' "$scratch/start.log" | head -n 1)"
@@ -57,9 +58,13 @@ wait_for() {
 check reference
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
-compose run --rm --no-deps candidate migrate
 compose up -d --no-deps candidate
 wait_for healthz 204
+if docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$(compose ps -q candidate)" | cut -d= -f1 | rg -Fxq GOODSENTRY_STORAGE; then
+  printf 'Unexpected storage-selection variable on the candidate container.\n' >&2
+  exit 1
+fi
+printf 'Candidate reached readiness by its normal entrypoint on the existing schema.\n'
 check candidate
 compose stop -t 30 candidate
 test -z "$(compose ps -q candidate)"

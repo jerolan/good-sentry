@@ -8,7 +8,7 @@
 
 ## Operación y repetición local
 
-Use `GOODSENTRY_STORAGE=glitchtip-v7` con la base compartida y monte para lectura el directorio `uploads/file_blobs` que ya contiene los artefactos de GlitchTip. Configure `GOODSENTRY_SOURCE_MAP_BLOBS_DIR` con la ruta montada para ese directorio. La ruta queda desactivada si no se configura. GoodSentry busca el Debug ID en la organización del proyecto, limita el trabajo por evento y usa el frame generado si el mapa no está disponible. Las ubicaciones de archivos se muestran a partir del mapa local.
+En la base existente, monte para lectura el directorio `uploads/file_blobs` que ya contiene los artefactos de GlitchTip. Configure `GOODSENTRY_SOURCE_MAP_BLOBS_DIR` con la ruta montada para ese directorio. La ruta queda desactivada si no se configura. GoodSentry busca el Debug ID en la organización del proyecto, limita el trabajo por evento y usa el frame generado si el mapa no está disponible. Las ubicaciones de archivos se muestran a partir del mapa local.
 
 1. Use la organización y el estado privado de la [prueba de catálogo](source-map-artifact-list-evidence.md). Dentro del directorio de trabajo, cree `browser/src/original.ts` con lo siguiente.
 

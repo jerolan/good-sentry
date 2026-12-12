@@ -19,7 +19,7 @@ Una prueba separada construyó la imagen del #6 desde `git archive c7baa72`, eje
 
 ## Reproducción
 
-Desde el repositorio, ejecutar `bash verify/candidate/smoke.sh` o pasar como argumento el ejecutable del fixture construido para la comparación del #6. Si Docker tiene agotadas sus subredes, seleccionar una libre y pasarla en `SMOKE_SUBNET`. El script construye la imagen, aplica las migraciones y comprueba las ocurrencias y los recibos del receptor. La entrega del producto tiene un límite de tres segundos por intento y un destino vacío la desactiva.
+En la [revisión histórica del #6](https://github.com/jerolan/good-sentry/tree/4943d120d708c92706e0e60b17013c9acfe9be84), ejecutar `bash verify/candidate/smoke.sh` o pasar como argumento el ejecutable del fixture construido para la comparación del #6. Si Docker tiene agotadas sus subredes, seleccionar una libre y pasarla en `SMOKE_SUBNET`. El script construye la imagen, aplica las migraciones y comprueba las ocurrencias y los recibos del receptor. La entrega del producto tiene un límite de tres segundos por intento y un destino vacío la desactiva.
 
 [Issue #8]: https://github.com/jerolan/good-sentry/issues/8
 [fixture y SDK del #6]: ../candidate/evidence.md

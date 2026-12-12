@@ -1,85 +1,113 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-export GLITCHTIP_PII_SCRUB_DEFAULT='{"enabled":true,"scrub_emails":true,"safe_keys":["safe_token"]}'
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd -- "$here/../.." && pwd)"
+cd "$root"
+reference="$root/verify/reference/reference.sh"
 fixture="${1:-}"
 [[ $# -le 1 ]] || { echo "Usage: $0 [FIXTURE_BINARY]" >&2; exit 2; }
-run="$(mktemp -d /tmp/goodsentry-smoke.XXXXXXXXXXXX)"
-project="goodsentry-smoke-${run##*.}"
-project="${project,,}"
-image="$project:local"
-files=(-f "$here/compose.yaml")
-python3 - "$image" > "$run/env" <<'PY'
-import secrets, socket, sys
-with socket.socket() as sock, socket.socket() as receiver_sock:
-    sock.bind(("127.0.0.1", 0))
-    receiver_sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    receiver_port = receiver_sock.getsockname()[1]
-print("SMOKE_PORT=" + str(port))
-print("RECEIVER_PORT=" + str(receiver_port))
-print("SMOKE_PASSWORD=" + secrets.token_hex(24))
-print("SMOKE_IMAGE=" + sys.argv[1])
-PY
-compose() { env -u SMOKE_PORT -u SMOKE_PASSWORD -u SMOKE_IMAGE -u RECEIVER_PORT docker compose --env-file "$run/env" -p "$project" "${files[@]}" "$@"; }
+run=""
+scratch="$(mktemp -d /tmp/goodsentry-smoke.XXXXXXXXXXXX)"
+export CANDIDATE_IMAGE="goodsentry-smoke:${scratch##*.}"
+export REFERENCE_ENABLE_SIGNUP=True
+export REPLACEMENT_ACCOUNT_EMAIL_URL=
+export REPLACEMENT_SMTP_FIXTURE="$root/verify/replacement/smtp_fixture.py"
+export PYTHONPATH="$root/verify/replacement"
+compose() {
+  local project="goodsentry-ref-${run##*.}"
+  local files=(-f verify/reference/compose.yaml -f verify/replacement/compose.yaml)
+  if [[ -f "$run/network.yaml" ]]; then files+=(-f "$run/network.yaml"); fi
+  env -u REFERENCE_PORT -u REFERENCE_SECRET_KEY -u REFERENCE_DATABASE_PASSWORD     docker compose --env-file "$run/compose.env" --project-name "${project,,}" "${files[@]}" "$@"
+}
 cleanup() {
   status=$?
   trap - EXIT
-  if (( status != 0 )); then compose logs --no-color >&2 || true; fi
-  compose down --volumes --remove-orphans || true
-  docker image rm "$image" >/dev/null 2>&1 || true
-  rm -rf -- "$run"
+  if [[ -n "$run" ]]; then
+    if (( status != 0 )); then compose logs --no-color candidate >&2 || true; fi
+    compose rm --stop --force candidate >/dev/null 2>&1 || true
+    bash "$reference" stop "$run" >/dev/null 2>&1 || status=1
+  fi
+  docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
+  rm -f -- "$scratch/start.log" "$scratch/fixture" "$scratch/state.json"
+  rmdir -- "$scratch"
   exit "$status"
 }
 trap cleanup EXIT
-if [[ -n "${SMOKE_SUBNET:-}" ]]; then
-  subnet="$(python3 - "$SMOKE_SUBNET" <<'PY'
-import ipaddress, sys
-net = ipaddress.IPv4Network(sys.argv[1])
-if not any(net.subnet_of(ipaddress.IPv4Network(block)) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
-    sys.exit("SMOKE_SUBNET must be an unused RFC 1918 IPv4 subnet")
-print(net)
-PY
-)"
-  printf 'networks:\n  default:\n    ipam:\n      config:\n        - subnet: "%s"\n' "$subnet" > "$run/network.yaml"
-  files+=(-f "$run/network.yaml")
-fi
+
 if [[ -z "$fixture" ]]; then
-  fixture="$run/fixture"
-  (cd "$root/verify/reference/fixture" && GOWORK=off go build -mod=readonly -trimpath -o "$fixture" .)
+  fixture="$scratch/fixture"
+  (cd verify/reference/fixture && GOWORK=off go build -mod=readonly -trimpath -o "$fixture" .)
 fi
 [[ -x "$fixture" ]] || { echo "Fixture must be an executable binary" >&2; exit 1; }
 fixture="$(realpath "$fixture")"
-export GOODSENTRY_COMPRESSION_FIXTURE="$run/compress"
-(cd "$root" && GOWORK=off go build -mod=readonly -trimpath -o "$GOODSENTRY_COMPRESSION_FIXTURE" ./verify/fixtures/compress)
-CGO_ENABLED=0 go build -trimpath -o "$run/receiver" "$root/verify/webhook/receiver.go"
-chmod 755 "$run/receiver"
-printf "services:\n  receiver:\n    image: %s\n    entrypoint: [/receiver]\n    volumes: [\"%s:/receiver:ro\"]\n    ports: [\"127.0.0.1:%s:8090\"]\n" "$image" "$run/receiver" "$(sed -n 's/^RECEIVER_PORT=//p' "$run/env")" > "$run/receiver.yaml"
-files+=(-f "$run/receiver.yaml")
-docker build -t "$image" "$root"
-image_id="$(docker image inspect --format '{{.Id}}' "$image")"
-echo "Candidate image: $image_id"
-check_image() {
-  actual="$(docker inspect --format '{{.Image}}' "$(compose ps -q app)")"
-  [[ "$actual" == "$image_id" ]] || { echo "Application image differs from candidate" >&2; exit 1; }
-  echo "Application container image: $actual"
+docker build -t "$CANDIDATE_IMAGE" "$root"
+image_id="$(docker image inspect --format '{{.Id}}' "$CANDIDATE_IMAGE")"
+printf 'Candidate image %s\n' "$image_id"
+
+subnet=()
+if [[ -n "${SMOKE_SUBNET:-}" ]]; then subnet+=("$SMOKE_SUBNET"); fi
+if bash "$reference" start "${subnet[@]}" >"$scratch/start.log" 2>&1; then
+  run="$(sed -n 's/^Run directory: //p' "$scratch/start.log" | head -n 1)"
+else
+  run="$(sed -n 's/^Run directory: //p' "$scratch/start.log" | head -n 1)"
+  tail -n 10 "$scratch/start.log" >&2
+  exit 1
+fi
+base="$(bash "$reference" info "$run")"
+db="$(compose ps -q postgres)"
+test -n "$db"
+check() { python3 -B "$here/existing-schema.py" "$1" "$base" "$scratch" "$fixture"; }
+wait_for() {
+  for attempt in {1..60}; do
+    if [[ "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' "$base/$1")" == "$2" ]]; then return 0; fi
+    sleep 1
+  done
+  return 1
 }
-compose up -d --wait --wait-timeout 90 postgres
-compose run --rm --no-deps app migrate
-compose run --rm --no-deps app migrate
-compose exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q <<'SQL'
-INSERT INTO teams (organization_id, slug)
-SELECT id, 'portal-attach' FROM organizations WHERE slug = 'workspace';
-INSERT INTO organizations (name, slug) VALUES ('Other Workspace', 'other-workspace');
-INSERT INTO teams (organization_id, slug)
-SELECT id, 'portal-foreign' FROM organizations WHERE slug = 'other-workspace';
+check reference
+compose stop -t 30 web
+test -z "$(compose ps -q web)"
+
+database_password="$(sed -n 's/^REFERENCE_DATABASE_PASSWORD=//p' "$run/compose.env")"
+test -n "$database_password"
+reject_schema() {
+  local invalid
+  if invalid="$(compose run --rm --no-deps \
+    -e "DATABASE_URL=postgres://postgres:$database_password@postgres:5432/$1" candidate serve 2>&1)"; then
+    printf 'Unexpected readiness for the %s database.\n' "$2" >&2
+    exit 1
+  fi
+  rg -Fq 'required PostgreSQL schema is unavailable' <<<"$invalid"
+  printf 'Ordinary startup refused the %s database.\n' "$2"
+}
+
+# template1 is empty in this disposable PostgreSQL container.
+reject_schema template1 empty
+# Shadow only the alert table for one candidate connection. The verified
+# project tables and records stay visible to the normal connection.
+compose exec -T postgres psql -Xq -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+CREATE SCHEMA startup_probe;
+CREATE TABLE startup_probe.alerts_projectalert (id bigint PRIMARY KEY);
 SQL
-compose up -d --no-deps app receiver
-check_image
-python3 -B "$here/check.py" create "$run/env" "$fixture" "$run/state.json"
-compose restart app
-check_image
-python3 -B "$here/check.py" verify "$run/env" "$fixture" "$run/state.json"
-echo "Candidate public functional smoke passed."
+reject_schema 'postgres?search_path=startup_probe%2Cpublic' incomplete
+compose exec -T postgres psql -Xq -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+DROP TABLE startup_probe.alerts_projectalert;
+DROP SCHEMA startup_probe;
+SQL
+
+compose up -d --no-deps candidate
+wait_for healthz 204
+test "$(docker inspect --format '{{.Image}}' "$(compose ps -q candidate)")" = "$image_id"
+check candidate
+compose restart candidate
+wait_for healthz 204
+test "$(docker inspect --format '{{.Image}}' "$(compose ps -q candidate)")" = "$image_id"
+check restart
+compose stop -t 30 candidate
+test -z "$(compose ps -q candidate)"
+compose up -d --no-deps web
+wait_for _health/ 200
+check return
+test "$db" = "$(compose ps -q postgres)"
+printf 'Candidate public functional smoke passed on one existing PostgreSQL with the original URL and SDK DSNs.\n'

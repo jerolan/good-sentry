@@ -43,14 +43,6 @@ var views = template.Must(template.New("portal").Funcs(template.FuncMap{
 	},
 }).ParseFS(templateFiles, "templates/portal.html", "templates/signin-totp.html", "templates/signin-security-key.html"))
 
-// StorageMode identifies the schema that holds projects and events.
-type StorageMode string
-
-const (
-	StorageNative      StorageMode = ""
-	StorageGlitchTipV7 StorageMode = "glitchtip-v7"
-)
-
 type projectEditor interface {
 	canEditProject(context.Context, int64) (bool, error)
 	editProjectMetadata(context.Context, int64, string, string) error
@@ -74,7 +66,7 @@ type projectEditor interface {
 	changeIssueComment(context.Context, int64, int64, int64, *string) error
 }
 
-// AccountConfig controls account features for GlitchTip-backed storage.
+// AccountConfig controls account registration, organization creation and verified invitations.
 type AccountConfig struct {
 	Email                       AccountEmailConfig
 	RegistrationEnabled         bool
@@ -109,7 +101,7 @@ type portal struct {
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage StorageMode, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir, sourceMapBlobDir string, sourceMapUploads bool, activeHTTP *ActiveHTTPWorker) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir, sourceMapBlobDir string, sourceMapUploads bool, activeHTTP *ActiveHTTPWorker) http.Handler {
 	p := &portal{
 		db:             db,
 		activeHTTP:     activeHTTP,
@@ -125,290 +117,281 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	mux := http.NewServeMux()
 	organizationPages := http.NewServeMux()
 	crossOrigin := http.NewCrossOriginProtection()
-	if storage == StorageGlitchTipV7 {
-		shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
-		p.eventStore = shared
-		if sourceMapBlobDir != "" {
-			shared.browserSourceMaps = &browserSourceMaps{blobDir: sourceMapBlobDir, slots: make(chan struct{}, 2)}
-		}
-		p.sharedAccounts = shared
-		if logArchiveDir != "" {
-			p.logArchive = &logArchive{root: logArchiveDir, slots: make(chan struct{}, 2)}
-		}
-		if sourceMapUploads && sourceMapBlobDir != "" {
-			shared.artifactUploads = &artifactUploads{blobDir: sourceMapBlobDir, publicURL: publicURL, slot: make(chan struct{}, 1)}
-			chunks := "/api/0/organizations/{organization}/chunk-upload"
-			assemble := "/api/0/organizations/{organization}/artifactbundle/assemble"
-			mux.HandleFunc("GET "+chunks, shared.artifactUploadInfo)
-			mux.HandleFunc("GET "+chunks+"/{$}", shared.artifactUploadInfo)
-			mux.HandleFunc("POST "+chunks, shared.uploadArtifactChunk)
-			mux.HandleFunc("POST "+chunks+"/{$}", shared.uploadArtifactChunk)
-			mux.HandleFunc("POST "+assemble, shared.assembleArtifactBundle)
-			mux.HandleFunc("POST "+assemble+"/{$}", shared.assembleArtifactBundle)
-		}
-		mux.HandleFunc("POST /v1/logs", p.ingestOTLPLogs)
-		mux.HandleFunc("POST /v1/logs/{$}", p.ingestOTLPLogs)
-		mux.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)
-		mux.Handle("POST "+totpSignInPath, crossOrigin.Handler(http.HandlerFunc(p.submitTOTPSignIn)))
-		mux.HandleFunc("GET "+accountWebAuthnSignInPath, p.beginSecurityKeyChallenge)
-		mux.Handle("POST "+accountWebAuthnSignInPath, crossOrigin.Handler(http.HandlerFunc(p.completeSecurityKeyChallenge)))
-		mux.HandleFunc("GET "+accountPasskeySignInPath, p.beginAccountPasskeySignIn)
-		mux.Handle("POST "+accountPasskeySignInPath, crossOrigin.Handler(http.HandlerFunc(p.completeAccountPasskeySignIn)))
-		mux.HandleFunc("GET /account-webauthn-signin.js", serveSecurityKeySignInScript)
-		mux.HandleFunc("GET /account-security-key-setup.js", serveAccountSecurityKeySetupScript)
-		mux.HandleFunc("GET /account-security-key-removal.js", serveAccountSecurityKeyRemovalScript)
-		mux.HandleFunc("GET "+accountAuthenticatorsPath, p.accountAuthenticators)
-		mux.HandleFunc("GET "+accountWebAuthnRegistrationPath, p.beginSecurityKeyRegistration)
-		mux.Handle("POST "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.completeSecurityKeyRegistration)))
-		mux.Handle("DELETE "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.removeAccountSecurityKeys)))
-		mux.Handle("PUT "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.renameAccountSecurityKey)))
-		mux.HandleFunc("GET "+accountRecoveryCodesPath, p.accountRecoveryCodes)
-		mux.Handle("POST "+accountRecoveryCodesPath, crossOrigin.Handler(http.HandlerFunc(p.rotateAccountRecoveryCodes)))
-		mux.HandleFunc("GET "+accountRecoverySetupPath, p.accountRecoverySetup)
-		mux.Handle("POST "+accountRecoverySetupPath, crossOrigin.Handler(http.HandlerFunc(p.accountRecoverySetup)))
-		mux.HandleFunc("GET "+accountTOTPEnrollmentPath, p.inspectTOTPEnrollment)
-		mux.HandleFunc("GET "+accountMFAProfilePath+"/setup-preview", p.inspectTOTPSetup)
-		mux.Handle("POST "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.activateAccountTOTP)))
-		mux.Handle("DELETE "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.removeAccountTOTP)))
-		p.allowSignup = accounts.RegistrationEnabled
-		p.allowOrgCreate = accounts.OrganizationCreationEnabled
-		mux.Handle("POST "+accountSignupPath, crossOrigin.Handler(http.HandlerFunc(p.signupAccount)))
-		mux.HandleFunc("GET "+accountSignupPortalPath, p.showAccountSignup)
-		mux.Handle("POST "+accountSignupPortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitAccountSignup)))
-		if accounts.Email.SigningSecret != "" {
-			key := sha256.Sum256([]byte("accountsigner" + accounts.Email.SigningSecret))
-			p.emailConfirmKey = &key
-			accountKey := sha256.Sum256([]byte(djangoAccountTokenKeySalt + accounts.Email.SigningSecret))
-			p.djangoTokenKey = &accountKey
-		}
-		p.accountEmailSMTP = accounts.Email.SMTP
-		p.verifyInviter = accounts.InviteRequiresVerified
-		mux.HandleFunc("GET "+emailVerificationPath, p.inspectEmailVerification)
-		mux.Handle("POST "+emailVerificationPath, crossOrigin.Handler(http.HandlerFunc(p.verifyEmail)))
-		mux.Handle("POST "+accountPasswordChangePath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountPasswordAPI)))
-		mux.Handle("POST "+accountPasswordResetRequestPath, crossOrigin.Handler(http.HandlerFunc(p.requestPasswordReset)))
-		mux.HandleFunc("GET "+accountPasswordRecoveryPortalPath, p.showPasswordRecoveryRequest)
-		mux.Handle("POST "+accountPasswordRecoveryPortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitPasswordRecoveryRequest)))
-		mux.HandleFunc("GET "+accountPasswordResetPath, p.inspectPasswordReset)
-		mux.Handle("POST "+accountPasswordResetPath, crossOrigin.Handler(http.HandlerFunc(p.resetAccountPassword)))
-		mux.HandleFunc("GET "+accountPasswordResetPortalPath+"/{key}", p.showPasswordReset)
-		mux.Handle("POST "+accountPasswordResetPortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitPasswordReset)))
-		mux.HandleFunc("GET "+accountProfileEmailConfirmationPath+"/{key}/{$}", p.showAccountEmailConfirmation)
-		mux.HandleFunc("GET "+accountProfileEmailConfirmationPath, p.showAccountEmailConfirmation)
-		mux.Handle("POST "+accountProfileEmailConfirmationPath, crossOrigin.Handler(http.HandlerFunc(p.confirmAccountProfileEmail)))
-		mux.HandleFunc("GET /account-email-confirmation.js", serveAccountEmailConfirmationScript)
-		operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
-		mux.HandleFunc("GET /api/0/users/{user}/{$}", p.accountProfileAPI)
-		mux.HandleFunc("GET "+accountNotificationDefaultPath, p.accountNotificationDefaultAPI)
-		mux.HandleFunc("GET "+accountProjectAlertPreferencesPath, p.accountProjectAlertPreferencesAPI)
-		mux.Handle("PUT "+accountProjectAlertPreferencesPath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountProjectAlertPreferenceAPI)))
-		mux.Handle("PUT "+accountNotificationDefaultPath, crossOrigin.Handler(http.HandlerFunc(p.accountNotificationDefaultAPI)))
-		mux.HandleFunc("GET /api/0/users/{user}/emails/{$}", p.accountEmailAddressesAPI)
-		mux.Handle("POST /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.addAccountEmailAPI)))
-		mux.Handle("PUT /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.setPrimaryAccountEmailAPI)))
-		mux.Handle("POST /api/0/users/{user}/emails/confirm/{$}", crossOrigin.Handler(http.HandlerFunc(p.resendAccountEmailConfirmationAPI)))
-		mux.Handle("DELETE /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.removeAccountEmailAPI)))
-		operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
-		operator.HandleFunc("GET "+accountMFAProfilePath, p.accountMFAProfile)
-		mux.HandleFunc("GET /account-recovery-actions.js", serveAccountRecoveryActionsScript)
-		mux.HandleFunc("GET /account-totp-setup.js", serveAccountTOTPSetupScript)
-		operator.HandleFunc("GET "+accountNotificationsPortalPath, p.accountNotificationsPage)
-		mux.Handle("POST "+accountNotificationsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountNotificationsPage), true)))
-		mux.Handle("POST "+accountProjectAlertsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.changeAccountProjectAlertPreferencePortal), true)))
-		mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))
-		mux.Handle("POST "+accountProfileTimeZonePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTimeZone), true)))
-		mux.Handle("POST "+accountProfileThemePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTheme), true)))
-		mux.Handle("POST "+accountProfilePasswordPath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountProfilePassword)))
-		mux.Handle("POST "+accountProfileEmailAddPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.addAccountProfileEmail), true)))
-		mux.Handle("POST "+accountProfileEmailResendPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.resendAccountProfileEmail), true)))
-		mux.Handle("POST "+accountProfileEmailPrimaryPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.setPrimaryAccountProfileEmail), true)))
-		mux.Handle("POST "+accountProfileEmailRemovePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.removeAccountProfileEmail), true)))
-		mux.HandleFunc("GET /account-profile-time-zone.js", serveAccountProfileTimeZoneScript)
-		mux.Handle("PUT /api/0/users/{user}/{$}", crossOrigin.Handler(http.HandlerFunc(p.updateAccountProfileAPI)))
-		operator.HandleFunc("GET "+accountTokenPortalPath, p.accountTokensPage)
-		operator.HandleFunc("GET "+accountTokenPortalPath+"/{token}", p.accountTokenValuePage)
-		operator.HandleFunc("GET "+accountTokenPortalFormPath, p.accountTokenCreateForm)
-		operator.HandleFunc("GET "+accountTokenPortalRevokePath, p.accountTokenRevokePage)
-		mux.Handle("POST "+accountTokenPortalRevokePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountTokenRevokePage), true)))
-		mux.Handle("POST "+accountTokenPortalFormPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountTokenCreateForm), true)))
-		mux.HandleFunc("GET /account-token-actions.js", serveAccountTokenActionsScript)
-		mux.Handle("POST /api/0/api-tokens/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.createAccountToken), true)))
-		mux.Handle("DELETE /api/0/api-tokens/{token}/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.revokeAccountToken), true)))
-		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
-		mux.HandleFunc("PUT /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
-		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/{$}", p.deleteProjectAPI)
-		mux.HandleFunc("POST /api/0/projects/{organization}/{project}/teams/{team}/{$}", p.projectTeamAPI)
-		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/teams/{team}/{$}", p.projectTeamAPI)
-		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/teams/{$}", p.projectTeamCatalogAPI)
-		mux.HandleFunc("GET "+organizationTeamDetailPath, p.organizationTeamDetailAPI)
-		mux.Handle("PUT "+organizationTeamDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationTeamRenameAPI)))
-		mux.Handle("DELETE "+organizationTeamDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationTeamDeleteAPI)))
-		teamMembership := crossOrigin.Handler(http.HandlerFunc(p.organizationTeamMembershipAPI))
-		mux.Handle("POST "+organizationTeamMembershipPath, teamMembership)
-		mux.Handle("DELETE "+organizationTeamMembershipPath, teamMembership)
-		mux.HandleFunc("GET /api/0/teams/{organization}/{team}/projects/{$}", p.projectCatalogAPI)
-		mux.HandleFunc("POST /api/0/teams/{organization}/{team}/projects/{$}", p.createTeamProjectAPI)
-		mux.HandleFunc("GET /api/0/organizations/{organization}/projects/{$}", p.projectCatalogAPI)
-		mux.HandleFunc("GET /api/0/organizations/{$}", p.organizationCatalogAPI)
-		mux.HandleFunc("GET "+organizationDetailPath, p.organizationDetailAPI)
-		mux.HandleFunc("GET "+organizationMonitorDetailPath, p.organizationMonitorDetailAPI)
-		mux.Handle("PUT "+organizationMonitorDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationMonitorUpdateAPI)))
-		mux.Handle("DELETE "+organizationMonitorDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationMonitorRemovalAPI)))
-		mux.HandleFunc("GET "+organizationMonitorChecksPath, p.organizationMonitorChecksAPI)
-		mux.Handle("POST "+organizationMonitorCreatePath, crossOrigin.Handler(http.HandlerFunc(p.organizationMonitorCreateAPI)))
-		mux.HandleFunc("GET "+organizationMonitorCreatePath, p.organizationMonitorCatalogAPI)
-		mux.HandleFunc("POST "+organizationHeartbeatCheckinPath, p.organizationHeartbeatCheckinAPI)
-		mux.HandleFunc("GET "+publicStatusPagePath, p.showPublicStatusPage)
-		mux.Handle("POST "+statusPageCreatePath, crossOrigin.Handler(http.HandlerFunc(p.createStatusPageAPI)))
-		mux.HandleFunc("GET "+statusPageCreatePath, p.statusPageCatalogAPI)
-		mux.Handle("GET "+statusPageAdminIndexPath, p.authenticate(http.HandlerFunc(p.showStatusPageAdminList), false))
-		mux.Handle("GET "+statusPageAdminListPath+"{$}", p.authenticate(http.HandlerFunc(p.showStatusPageAdminList), false))
-		mux.Handle("GET "+statusPageAdminEditPath, p.authenticate(http.HandlerFunc(p.showStatusPageAdminEditor), false))
-		mux.Handle("POST "+statusPageAdminEditPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.saveStatusPageAdminEditor), true)))
-		mux.Handle("PUT "+organizationDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationDetailAPI)))
-		mux.HandleFunc("GET /api/0/organizations/{organization}/members/{$}", p.organizationMemberCatalogAPI)
-		mux.HandleFunc("GET /api/0/organizations/{organization}/teams/{$}", p.organizationTeamCatalogAPI)
-		organizationPages.Handle("GET "+organizationTeamsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeams), false))
-		organizationPages.Handle("GET "+organizationTeamCreatePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamCreatePortal), false))
-		organizationPages.Handle("GET "+organizationTeamMembersPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamMembers), false))
-		mux.Handle("POST "+organizationTeamMembersPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.addOrganizationTeamMemberFromRoster), true)))
-		organizationPages.Handle("GET "+organizationTeamRemoveMemberPortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamRemoveMemberPortal), false))
-		mux.Handle("POST "+organizationTeamRemoveMemberPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamRemoveMemberPortal), true)))
-		organizationPages.Handle("GET "+organizationTeamProjectsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamProjects), false))
-		mux.Handle("POST "+organizationTeamProjectsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationTeamProjects), true)))
-		organizationPages.Handle("GET "+organizationTeamProjectRemovePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamProjectRemovePortal), false))
-		mux.Handle("POST "+organizationTeamProjectRemovePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamProjectRemovePortal), true)))
-		organizationPages.Handle("GET "+organizationTeamSettingsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamSettings), false))
-		mux.Handle("POST "+organizationTeamSettingsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationTeamSettings), true)))
-		organizationPages.Handle("GET "+organizationTeamDeletePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamDeletePortal), false))
-		mux.Handle("POST "+organizationTeamDeletePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamDeletePortal), true)))
-		mux.HandleFunc("GET "+organizationTeamSlugEditorPath, serveOrganizationTeamSlugEditorScript)
-		mux.Handle("POST "+organizationTeamCreatePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamCreatePortal), true)))
-		mux.Handle("POST "+organizationTeamJoinPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.joinOrganizationTeamFromDirectory), true)))
-		organizationPages.Handle("GET "+organizationTeamLeavePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamLeavePortal), false))
-		mux.Handle("POST "+organizationTeamLeavePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamLeavePortal), true)))
-		organizationPages.Handle("GET "+organizationTeamRosterLeavePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamRosterLeavePortal), false))
-		mux.Handle("POST "+organizationTeamRosterLeavePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamRosterLeavePortal), true)))
-		mux.Handle("POST /api/0/organizations/{organization}/teams/{$}", crossOrigin.Handler(http.HandlerFunc(p.organizationTeamCreateAPI)))
-		mux.Handle("GET "+organizationSettingsPortalPath, p.authenticate(http.HandlerFunc(p.organizationSettings), false))
-		mux.Handle("POST "+organizationSettingsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationSettings), true)))
-		operator.HandleFunc("GET /{organization}/settings/members", p.showOrganizationMembers)
-		operator.HandleFunc("GET "+organizationMemberPortalPath, p.showOrganizationMember)
-		operator.HandleFunc("GET "+organizationTransferOwnerPortalPath, p.organizationTransferOwnerPortal)
-		mux.Handle("POST "+organizationTransferOwnerPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTransferOwnerPortal), true)))
-		operator.HandleFunc("GET "+organizationMemberRemovePortalPath, p.organizationMemberRemovePortal)
-		operator.HandleFunc("GET "+organizationMemberLeavePortalPath, p.organizationMemberLeavePortal)
-		operator.HandleFunc("GET "+organizationInviteRevokePortalPath, p.organizationInviteRevokePortal)
-		mux.Handle("POST "+organizationInviteRevokePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationInviteRevokePortal), true)))
-		mux.Handle("POST "+organizationMemberLeavePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationMemberLeavePortal), true)))
-		mux.Handle("POST "+organizationMemberRemovePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationMemberRemovePortal), true)))
-		mux.Handle("POST "+organizationMemberPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationMember), true)))
-		operator.HandleFunc("GET "+organizationInviteFormPath, p.organizationInviteFormPage)
-		mux.Handle("POST "+organizationInviteFormPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationInviteFormPage), true)))
-		mux.Handle("POST /api/0/organizations/{organization}/members/{$}", crossOrigin.Handler(http.HandlerFunc(p.issueOrganizationInvite)))
-		mux.HandleFunc("GET /api/0/teams/{organization}/{team}/members/{$}", p.organizationMemberCatalogAPI)
-		mux.HandleFunc("GET /api/0/organizations/{organization}/members/{member}/{$}", p.organizationMemberDetailAPI)
-		mux.Handle("PUT /api/0/organizations/{organization}/members/{member}/{$}", crossOrigin.Handler(http.HandlerFunc(p.changeOrganizationMemberRoleAPI)))
-		mux.Handle("POST "+organizationTransferOwnerAPIPath, crossOrigin.Handler(http.HandlerFunc(p.transferOrganizationOwnerAPI)))
-		mux.Handle("DELETE /api/0/organizations/{organization}/members/{member}/{$}", crossOrigin.Handler(http.HandlerFunc(p.removeOrganizationMemberAPI)))
-		mux.HandleFunc("GET "+organizationInvitePath, p.inspectOrganizationInvite)
-		mux.Handle("POST "+organizationInvitePath, crossOrigin.Handler(http.HandlerFunc(p.acceptOrganizationInvite)))
-		mux.HandleFunc("GET "+organizationInvitePortalPath, p.showOrganizationInvite)
-		mux.HandleFunc("GET "+organizationInvitePortalPath+"/{member}/{token}", p.showOrganizationInvite)
-		mux.HandleFunc("GET "+organizationInvitePortalPath+"/{member}/{token}/{$}", p.showOrganizationInvite)
-		mux.Handle("POST "+organizationInvitePortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitOrganizationInvite)))
-		mux.Handle("POST /api/0/organizations/{$}", crossOrigin.Handler(http.HandlerFunc(p.createOrganizationAPI)))
-		mux.HandleFunc("GET "+organizationCreatePortalPath, p.showOrganizationCreate)
-		mux.Handle("POST "+organizationCreatePortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitOrganizationCreate)))
-		mux.HandleFunc("GET /api/0/projects/{$}", p.projectCatalogAPI)
-		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
-		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
-		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{$}", p.projectKeyCatalogAPI)
-		mux.HandleFunc("POST /api/0/projects/{organization}/{project}/keys/{$}", p.projectKeyAPI)
-		mux.HandleFunc("GET "+projectEventDetailPath, p.projectEventDetailAPI)
-		mux.HandleFunc("GET "+projectAlertCatalogPath, p.projectAlertCatalogAPI)
-		mux.Handle("POST "+projectAlertCatalogPath, crossOrigin.Handler(http.HandlerFunc(p.createProjectAlertAPI)))
-		mux.Handle("PUT "+projectAlertDetailPath, crossOrigin.Handler(http.HandlerFunc(p.editProjectAlertAPI)))
-		mux.Handle("DELETE "+projectAlertDetailPath, crossOrigin.Handler(http.HandlerFunc(p.deleteProjectAlertAPI)))
-		mux.HandleFunc("GET "+projectEventListPath, p.eventListAPI)
-		mux.HandleFunc("GET "+issueEventListPath, p.eventListAPI)
-		mux.HandleFunc("GET "+organizationIssueEventListPath, p.eventListAPI)
-		mux.HandleFunc("GET "+issueRecordDetailPath, p.issueRecordDetailAPI)
-		mux.HandleFunc("GET "+organizationIssueRecordDetailPath, p.issueRecordDetailAPI)
-		mux.Handle("POST /projects/{project}/issues/delete-selected", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.deleteSelectedProjectIssues), true)))
-		mux.Handle("POST /projects/{project}/issues/{issue}/triage/status", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.changeAccountIssueStatus), true)))
-		mux.Handle("POST "+issueDiscussionCommentPath, crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.addIssueComment), true)))
-		mux.Handle("POST "+issueDiscussionCommentPath+"/{comment}/edit", crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.editIssueComment), true)))
-		mux.Handle("POST "+issueDiscussionCommentPath+"/{comment}/delete", crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.deleteIssueComment), true)))
-		mux.HandleFunc("GET /api/0/issues/{issue}/user-reports/{$}", p.issueUserReportsAPI)
-		mux.HandleFunc("GET /api/0/organizations/{organization}/issues/{issue}/user-reports/{$}", p.issueUserReportsAPI)
-		mux.HandleFunc("GET "+organizationIssueShortPath, p.organizationIssueShortAPI)
-		mux.Handle("PUT "+issueRecordDetailPath, crossOrigin.Handler(http.HandlerFunc(p.issueRecordUpdateAPI)))
-		mux.Handle("PUT "+organizationIssueRecordDetailPath, crossOrigin.Handler(http.HandlerFunc(p.issueRecordUpdateAPI)))
-		mux.HandleFunc("GET "+issueCommitListPath, p.issueCommitListAPI)
-		mux.HandleFunc("GET "+organizationIssueCommitListPath, p.issueCommitListAPI)
-		mux.HandleFunc("GET "+issueLatestEventPath, p.issueEventDetailAPI)
-		mux.HandleFunc("GET "+organizationIssueLatestEventPath, p.issueEventDetailAPI)
-		mux.HandleFunc("GET "+issueEventDetailPath, p.issueEventDetailAPI)
-		mux.HandleFunc("GET "+organizationIssueEventDetailPath, p.issueEventDetailAPI)
-		mux.HandleFunc("GET "+issueEventJSONPath, p.issueEventJSONAPI)
-		mux.HandleFunc("GET "+issueHashListPath, p.issueHashListAPI)
-		mux.Handle("DELETE "+issueHashListPath, crossOrigin.Handler(http.HandlerFunc(p.issueHashRemoveAPI)))
-		mux.HandleFunc("GET "+projectIssueBulkStatusPath, p.projectIssueListAPI)
-		mux.HandleFunc("GET "+organizationIssueListPath, p.organizationIssueListAPI)
-		mux.Handle("PUT "+organizationIssueListPath, crossOrigin.Handler(http.HandlerFunc(p.organizationIssueMergeAPI)))
-		mux.HandleFunc("GET "+organizationIssueMergeScriptPath, serveOrganizationIssueMergeScript)
-		mux.HandleFunc("GET "+organizationLogDetailPath, p.organizationLogDetailAPI)
-		organizationPages.Handle("GET "+organizationLogsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationLogs), false))
-		organizationPages.Handle("GET "+organizationLogsPortalPath+"/{$}", p.authenticate(http.HandlerFunc(p.showOrganizationLogs), false))
-		mux.HandleFunc("GET "+organizationLogsScriptPath, serveOrganizationLogsScript)
-		mux.HandleFunc("GET "+organizationLogListPath, p.organizationLogListAPI)
-		mux.HandleFunc("GET "+organizationLogStatsPath, p.organizationLogStatsAPI)
-		mux.HandleFunc("GET "+organizationLogResourcesPath, p.organizationLogResourcesAPI)
-		mux.Handle("PUT "+projectIssueBulkStatusPath, crossOrigin.Handler(http.HandlerFunc(p.projectIssueBulkStatusAPI)))
-		mux.HandleFunc("GET /api/0/organizations/{organization}/issues/{issue}/tags/{$}", shared.issueTagsAPI)
-		mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{version}/{$}", shared.releaseAPI)
-		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.releaseAPI)
-		mux.HandleFunc("PUT /api/0/organizations/{organization}/releases/{version}/{$}", shared.releaseAPI)
-		mux.HandleFunc("PUT /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.releaseAPI)
-		mux.HandleFunc("DELETE /api/0/organizations/{organization}/releases/{version}/{$}", shared.deleteReleaseAPI)
-		mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.deleteReleaseAPI)
-		mux.HandleFunc("POST /api/0/organizations/{organization}/releases/{$}", shared.registerReleaseAPI)
-		mux.HandleFunc("POST /api/0/projects/{organization}/{project}/releases/{$}", shared.registerReleaseAPI)
-		catalog := func(w http.ResponseWriter, r *http.Request) {
-			shared.releaseCatalogAPI(w, r, p.publicURL)
-		}
-		mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{$}", catalog)
-		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{$}", catalog)
-		artifacts := func(w http.ResponseWriter, r *http.Request) {
-			shared.releaseArtifactCatalogAPI(w, r, p.publicURL)
-		}
-		mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{version}/files/{$}", artifacts)
-		mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{version}/files/{$}", artifacts)
-		deployPath := "/api/0/organizations/{organization}/releases/{version}/deploys"
-		for _, path := range []string{deployPath, deployPath + "/{$}"} {
-			mux.HandleFunc("GET "+path, shared.releaseDeploymentAPI)
-			mux.HandleFunc("POST "+path, shared.releaseDeploymentAPI)
-		}
-		commitPath := "/api/0/organizations/{organization}/releases/{version}/commits"
-		for _, path := range []string{commitPath, commitPath + "/{$}"} {
-			mux.HandleFunc("GET "+path, shared.releaseCommitAPI)
-			mux.HandleFunc("POST "+path, shared.releaseCommitAPI)
-		}
-		if shared.operatorEmail != "" {
-			p.projectManager = shared
-			p.projectEditor = shared
-			operator.HandleFunc("GET /projects/{project}/delete", p.projectDeletePage)
-			operator.HandleFunc("POST /projects/{project}/delete", p.projectDeletePage)
-			operator.HandleFunc("POST /projects/{project}/issues/{issue}/assignment/person", shared.assignIssuePerson)
-		}
-	} else {
-		p.managedProjects = &nativeStore{db: db, scrubPolicy: scrubPolicy}
-		p.eventStore = p.managedProjects
-		p.projectManager = p.managedProjects
-		p.projectEditor = p.managedProjects
-		operator.HandleFunc("POST /projects/{project}/webhook", p.updateWebhook)
-		operator.HandleFunc("POST /projects/{project}/releases/repository", p.setReleaseRepository)
+	shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
+	p.eventStore = shared
+	if sourceMapBlobDir != "" {
+		shared.browserSourceMaps = &browserSourceMaps{blobDir: sourceMapBlobDir, slots: make(chan struct{}, 2)}
+	}
+	p.sharedAccounts = shared
+	if logArchiveDir != "" {
+		p.logArchive = &logArchive{root: logArchiveDir, slots: make(chan struct{}, 2)}
+	}
+	if sourceMapUploads && sourceMapBlobDir != "" {
+		shared.artifactUploads = &artifactUploads{blobDir: sourceMapBlobDir, publicURL: publicURL, slot: make(chan struct{}, 1)}
+		chunks := "/api/0/organizations/{organization}/chunk-upload"
+		assemble := "/api/0/organizations/{organization}/artifactbundle/assemble"
+		mux.HandleFunc("GET "+chunks, shared.artifactUploadInfo)
+		mux.HandleFunc("GET "+chunks+"/{$}", shared.artifactUploadInfo)
+		mux.HandleFunc("POST "+chunks, shared.uploadArtifactChunk)
+		mux.HandleFunc("POST "+chunks+"/{$}", shared.uploadArtifactChunk)
+		mux.HandleFunc("POST "+assemble, shared.assembleArtifactBundle)
+		mux.HandleFunc("POST "+assemble+"/{$}", shared.assembleArtifactBundle)
+	}
+	mux.HandleFunc("POST /v1/logs", p.ingestOTLPLogs)
+	mux.HandleFunc("POST /v1/logs/{$}", p.ingestOTLPLogs)
+	mux.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)
+	mux.Handle("POST "+totpSignInPath, crossOrigin.Handler(http.HandlerFunc(p.submitTOTPSignIn)))
+	mux.HandleFunc("GET "+accountWebAuthnSignInPath, p.beginSecurityKeyChallenge)
+	mux.Handle("POST "+accountWebAuthnSignInPath, crossOrigin.Handler(http.HandlerFunc(p.completeSecurityKeyChallenge)))
+	mux.HandleFunc("GET "+accountPasskeySignInPath, p.beginAccountPasskeySignIn)
+	mux.Handle("POST "+accountPasskeySignInPath, crossOrigin.Handler(http.HandlerFunc(p.completeAccountPasskeySignIn)))
+	mux.HandleFunc("GET /account-webauthn-signin.js", serveSecurityKeySignInScript)
+	mux.HandleFunc("GET /account-security-key-setup.js", serveAccountSecurityKeySetupScript)
+	mux.HandleFunc("GET /account-security-key-removal.js", serveAccountSecurityKeyRemovalScript)
+	mux.HandleFunc("GET "+accountAuthenticatorsPath, p.accountAuthenticators)
+	mux.HandleFunc("GET "+accountWebAuthnRegistrationPath, p.beginSecurityKeyRegistration)
+	mux.Handle("POST "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.completeSecurityKeyRegistration)))
+	mux.Handle("DELETE "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.removeAccountSecurityKeys)))
+	mux.Handle("PUT "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.renameAccountSecurityKey)))
+	mux.HandleFunc("GET "+accountRecoveryCodesPath, p.accountRecoveryCodes)
+	mux.Handle("POST "+accountRecoveryCodesPath, crossOrigin.Handler(http.HandlerFunc(p.rotateAccountRecoveryCodes)))
+	mux.HandleFunc("GET "+accountRecoverySetupPath, p.accountRecoverySetup)
+	mux.Handle("POST "+accountRecoverySetupPath, crossOrigin.Handler(http.HandlerFunc(p.accountRecoverySetup)))
+	mux.HandleFunc("GET "+accountTOTPEnrollmentPath, p.inspectTOTPEnrollment)
+	mux.HandleFunc("GET "+accountMFAProfilePath+"/setup-preview", p.inspectTOTPSetup)
+	mux.Handle("POST "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.activateAccountTOTP)))
+	mux.Handle("DELETE "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.removeAccountTOTP)))
+	p.allowSignup = accounts.RegistrationEnabled
+	p.allowOrgCreate = accounts.OrganizationCreationEnabled
+	mux.Handle("POST "+accountSignupPath, crossOrigin.Handler(http.HandlerFunc(p.signupAccount)))
+	mux.HandleFunc("GET "+accountSignupPortalPath, p.showAccountSignup)
+	mux.Handle("POST "+accountSignupPortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitAccountSignup)))
+	if accounts.Email.SigningSecret != "" {
+		key := sha256.Sum256([]byte("accountsigner" + accounts.Email.SigningSecret))
+		p.emailConfirmKey = &key
+		accountKey := sha256.Sum256([]byte(djangoAccountTokenKeySalt + accounts.Email.SigningSecret))
+		p.djangoTokenKey = &accountKey
+	}
+	p.accountEmailSMTP = accounts.Email.SMTP
+	p.verifyInviter = accounts.InviteRequiresVerified
+	mux.HandleFunc("GET "+emailVerificationPath, p.inspectEmailVerification)
+	mux.Handle("POST "+emailVerificationPath, crossOrigin.Handler(http.HandlerFunc(p.verifyEmail)))
+	mux.Handle("POST "+accountPasswordChangePath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountPasswordAPI)))
+	mux.Handle("POST "+accountPasswordResetRequestPath, crossOrigin.Handler(http.HandlerFunc(p.requestPasswordReset)))
+	mux.HandleFunc("GET "+accountPasswordRecoveryPortalPath, p.showPasswordRecoveryRequest)
+	mux.Handle("POST "+accountPasswordRecoveryPortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitPasswordRecoveryRequest)))
+	mux.HandleFunc("GET "+accountPasswordResetPath, p.inspectPasswordReset)
+	mux.Handle("POST "+accountPasswordResetPath, crossOrigin.Handler(http.HandlerFunc(p.resetAccountPassword)))
+	mux.HandleFunc("GET "+accountPasswordResetPortalPath+"/{key}", p.showPasswordReset)
+	mux.Handle("POST "+accountPasswordResetPortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitPasswordReset)))
+	mux.HandleFunc("GET "+accountProfileEmailConfirmationPath+"/{key}/{$}", p.showAccountEmailConfirmation)
+	mux.HandleFunc("GET "+accountProfileEmailConfirmationPath, p.showAccountEmailConfirmation)
+	mux.Handle("POST "+accountProfileEmailConfirmationPath, crossOrigin.Handler(http.HandlerFunc(p.confirmAccountProfileEmail)))
+	mux.HandleFunc("GET /account-email-confirmation.js", serveAccountEmailConfirmationScript)
+	operator.HandleFunc("GET /api/0/api-tokens/{$}", p.accountTokenCatalog)
+	mux.HandleFunc("GET /api/0/users/{user}/{$}", p.accountProfileAPI)
+	mux.HandleFunc("GET "+accountNotificationDefaultPath, p.accountNotificationDefaultAPI)
+	mux.HandleFunc("GET "+accountProjectAlertPreferencesPath, p.accountProjectAlertPreferencesAPI)
+	mux.Handle("PUT "+accountProjectAlertPreferencesPath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountProjectAlertPreferenceAPI)))
+	mux.Handle("PUT "+accountNotificationDefaultPath, crossOrigin.Handler(http.HandlerFunc(p.accountNotificationDefaultAPI)))
+	mux.HandleFunc("GET /api/0/users/{user}/emails/{$}", p.accountEmailAddressesAPI)
+	mux.Handle("POST /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.addAccountEmailAPI)))
+	mux.Handle("PUT /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.setPrimaryAccountEmailAPI)))
+	mux.Handle("POST /api/0/users/{user}/emails/confirm/{$}", crossOrigin.Handler(http.HandlerFunc(p.resendAccountEmailConfirmationAPI)))
+	mux.Handle("DELETE /api/0/users/{user}/emails/{$}", crossOrigin.Handler(http.HandlerFunc(p.removeAccountEmailAPI)))
+	operator.HandleFunc("GET "+accountProfilePortalPath, p.accountProfilePage)
+	operator.HandleFunc("GET "+accountMFAProfilePath, p.accountMFAProfile)
+	mux.HandleFunc("GET /account-recovery-actions.js", serveAccountRecoveryActionsScript)
+	mux.HandleFunc("GET /account-totp-setup.js", serveAccountTOTPSetupScript)
+	operator.HandleFunc("GET "+accountNotificationsPortalPath, p.accountNotificationsPage)
+	mux.Handle("POST "+accountNotificationsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountNotificationsPage), true)))
+	mux.Handle("POST "+accountProjectAlertsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.changeAccountProjectAlertPreferencePortal), true)))
+	mux.Handle("POST "+accountProfilePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountProfilePage), true)))
+	mux.Handle("POST "+accountProfileTimeZonePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTimeZone), true)))
+	mux.Handle("POST "+accountProfileThemePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.updateAccountProfileTheme), true)))
+	mux.Handle("POST "+accountProfilePasswordPath, crossOrigin.Handler(http.HandlerFunc(p.changeAccountProfilePassword)))
+	mux.Handle("POST "+accountProfileEmailAddPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.addAccountProfileEmail), true)))
+	mux.Handle("POST "+accountProfileEmailResendPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.resendAccountProfileEmail), true)))
+	mux.Handle("POST "+accountProfileEmailPrimaryPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.setPrimaryAccountProfileEmail), true)))
+	mux.Handle("POST "+accountProfileEmailRemovePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.removeAccountProfileEmail), true)))
+	mux.HandleFunc("GET /account-profile-time-zone.js", serveAccountProfileTimeZoneScript)
+	mux.Handle("PUT /api/0/users/{user}/{$}", crossOrigin.Handler(http.HandlerFunc(p.updateAccountProfileAPI)))
+	operator.HandleFunc("GET "+accountTokenPortalPath, p.accountTokensPage)
+	operator.HandleFunc("GET "+accountTokenPortalPath+"/{token}", p.accountTokenValuePage)
+	operator.HandleFunc("GET "+accountTokenPortalFormPath, p.accountTokenCreateForm)
+	operator.HandleFunc("GET "+accountTokenPortalRevokePath, p.accountTokenRevokePage)
+	mux.Handle("POST "+accountTokenPortalRevokePath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountTokenRevokePage), true)))
+	mux.Handle("POST "+accountTokenPortalFormPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.accountTokenCreateForm), true)))
+	mux.HandleFunc("GET /account-token-actions.js", serveAccountTokenActionsScript)
+	mux.Handle("POST /api/0/api-tokens/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.createAccountToken), true)))
+	mux.Handle("DELETE /api/0/api-tokens/{token}/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.revokeAccountToken), true)))
+	mux.HandleFunc("GET /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
+	mux.HandleFunc("PUT /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
+	mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/{$}", p.deleteProjectAPI)
+	mux.HandleFunc("POST /api/0/projects/{organization}/{project}/teams/{team}/{$}", p.projectTeamAPI)
+	mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/teams/{team}/{$}", p.projectTeamAPI)
+	mux.HandleFunc("GET /api/0/projects/{organization}/{project}/teams/{$}", p.projectTeamCatalogAPI)
+	mux.HandleFunc("GET "+organizationTeamDetailPath, p.organizationTeamDetailAPI)
+	mux.Handle("PUT "+organizationTeamDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationTeamRenameAPI)))
+	mux.Handle("DELETE "+organizationTeamDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationTeamDeleteAPI)))
+	teamMembership := crossOrigin.Handler(http.HandlerFunc(p.organizationTeamMembershipAPI))
+	mux.Handle("POST "+organizationTeamMembershipPath, teamMembership)
+	mux.Handle("DELETE "+organizationTeamMembershipPath, teamMembership)
+	mux.HandleFunc("GET /api/0/teams/{organization}/{team}/projects/{$}", p.projectCatalogAPI)
+	mux.HandleFunc("POST /api/0/teams/{organization}/{team}/projects/{$}", p.createTeamProjectAPI)
+	mux.HandleFunc("GET /api/0/organizations/{organization}/projects/{$}", p.projectCatalogAPI)
+	mux.HandleFunc("GET /api/0/organizations/{$}", p.organizationCatalogAPI)
+	mux.HandleFunc("GET "+organizationDetailPath, p.organizationDetailAPI)
+	mux.HandleFunc("GET "+organizationMonitorDetailPath, p.organizationMonitorDetailAPI)
+	mux.Handle("PUT "+organizationMonitorDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationMonitorUpdateAPI)))
+	mux.Handle("DELETE "+organizationMonitorDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationMonitorRemovalAPI)))
+	mux.HandleFunc("GET "+organizationMonitorChecksPath, p.organizationMonitorChecksAPI)
+	mux.Handle("POST "+organizationMonitorCreatePath, crossOrigin.Handler(http.HandlerFunc(p.organizationMonitorCreateAPI)))
+	mux.HandleFunc("GET "+organizationMonitorCreatePath, p.organizationMonitorCatalogAPI)
+	mux.HandleFunc("POST "+organizationHeartbeatCheckinPath, p.organizationHeartbeatCheckinAPI)
+	mux.HandleFunc("GET "+publicStatusPagePath, p.showPublicStatusPage)
+	mux.Handle("POST "+statusPageCreatePath, crossOrigin.Handler(http.HandlerFunc(p.createStatusPageAPI)))
+	mux.HandleFunc("GET "+statusPageCreatePath, p.statusPageCatalogAPI)
+	mux.Handle("GET "+statusPageAdminIndexPath, p.authenticate(http.HandlerFunc(p.showStatusPageAdminList), false))
+	mux.Handle("GET "+statusPageAdminListPath+"{$}", p.authenticate(http.HandlerFunc(p.showStatusPageAdminList), false))
+	mux.Handle("GET "+statusPageAdminEditPath, p.authenticate(http.HandlerFunc(p.showStatusPageAdminEditor), false))
+	mux.Handle("POST "+statusPageAdminEditPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.saveStatusPageAdminEditor), true)))
+	mux.Handle("PUT "+organizationDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationDetailAPI)))
+	mux.HandleFunc("GET /api/0/organizations/{organization}/members/{$}", p.organizationMemberCatalogAPI)
+	mux.HandleFunc("GET /api/0/organizations/{organization}/teams/{$}", p.organizationTeamCatalogAPI)
+	organizationPages.Handle("GET "+organizationTeamsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeams), false))
+	organizationPages.Handle("GET "+organizationTeamCreatePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamCreatePortal), false))
+	organizationPages.Handle("GET "+organizationTeamMembersPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamMembers), false))
+	mux.Handle("POST "+organizationTeamMembersPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.addOrganizationTeamMemberFromRoster), true)))
+	organizationPages.Handle("GET "+organizationTeamRemoveMemberPortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamRemoveMemberPortal), false))
+	mux.Handle("POST "+organizationTeamRemoveMemberPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamRemoveMemberPortal), true)))
+	organizationPages.Handle("GET "+organizationTeamProjectsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamProjects), false))
+	mux.Handle("POST "+organizationTeamProjectsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationTeamProjects), true)))
+	organizationPages.Handle("GET "+organizationTeamProjectRemovePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamProjectRemovePortal), false))
+	mux.Handle("POST "+organizationTeamProjectRemovePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamProjectRemovePortal), true)))
+	organizationPages.Handle("GET "+organizationTeamSettingsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamSettings), false))
+	mux.Handle("POST "+organizationTeamSettingsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationTeamSettings), true)))
+	organizationPages.Handle("GET "+organizationTeamDeletePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamDeletePortal), false))
+	mux.Handle("POST "+organizationTeamDeletePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamDeletePortal), true)))
+	mux.HandleFunc("GET "+organizationTeamSlugEditorPath, serveOrganizationTeamSlugEditorScript)
+	mux.Handle("POST "+organizationTeamCreatePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamCreatePortal), true)))
+	mux.Handle("POST "+organizationTeamJoinPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.joinOrganizationTeamFromDirectory), true)))
+	organizationPages.Handle("GET "+organizationTeamLeavePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamLeavePortal), false))
+	mux.Handle("POST "+organizationTeamLeavePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamLeavePortal), true)))
+	organizationPages.Handle("GET "+organizationTeamRosterLeavePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamRosterLeavePortal), false))
+	mux.Handle("POST "+organizationTeamRosterLeavePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTeamRosterLeavePortal), true)))
+	mux.Handle("POST /api/0/organizations/{organization}/teams/{$}", crossOrigin.Handler(http.HandlerFunc(p.organizationTeamCreateAPI)))
+	mux.Handle("GET "+organizationSettingsPortalPath, p.authenticate(http.HandlerFunc(p.organizationSettings), false))
+	mux.Handle("POST "+organizationSettingsPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationSettings), true)))
+	operator.HandleFunc("GET /{organization}/settings/members", p.showOrganizationMembers)
+	operator.HandleFunc("GET "+organizationMemberPortalPath, p.showOrganizationMember)
+	operator.HandleFunc("GET "+organizationTransferOwnerPortalPath, p.organizationTransferOwnerPortal)
+	mux.Handle("POST "+organizationTransferOwnerPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationTransferOwnerPortal), true)))
+	operator.HandleFunc("GET "+organizationMemberRemovePortalPath, p.organizationMemberRemovePortal)
+	operator.HandleFunc("GET "+organizationMemberLeavePortalPath, p.organizationMemberLeavePortal)
+	operator.HandleFunc("GET "+organizationInviteRevokePortalPath, p.organizationInviteRevokePortal)
+	mux.Handle("POST "+organizationInviteRevokePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationInviteRevokePortal), true)))
+	mux.Handle("POST "+organizationMemberLeavePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationMemberLeavePortal), true)))
+	mux.Handle("POST "+organizationMemberRemovePortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationMemberRemovePortal), true)))
+	mux.Handle("POST "+organizationMemberPortalPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.showOrganizationMember), true)))
+	operator.HandleFunc("GET "+organizationInviteFormPath, p.organizationInviteFormPage)
+	mux.Handle("POST "+organizationInviteFormPath, crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.organizationInviteFormPage), true)))
+	mux.Handle("POST /api/0/organizations/{organization}/members/{$}", crossOrigin.Handler(http.HandlerFunc(p.issueOrganizationInvite)))
+	mux.HandleFunc("GET /api/0/teams/{organization}/{team}/members/{$}", p.organizationMemberCatalogAPI)
+	mux.HandleFunc("GET /api/0/organizations/{organization}/members/{member}/{$}", p.organizationMemberDetailAPI)
+	mux.Handle("PUT /api/0/organizations/{organization}/members/{member}/{$}", crossOrigin.Handler(http.HandlerFunc(p.changeOrganizationMemberRoleAPI)))
+	mux.Handle("POST "+organizationTransferOwnerAPIPath, crossOrigin.Handler(http.HandlerFunc(p.transferOrganizationOwnerAPI)))
+	mux.Handle("DELETE /api/0/organizations/{organization}/members/{member}/{$}", crossOrigin.Handler(http.HandlerFunc(p.removeOrganizationMemberAPI)))
+	mux.HandleFunc("GET "+organizationInvitePath, p.inspectOrganizationInvite)
+	mux.Handle("POST "+organizationInvitePath, crossOrigin.Handler(http.HandlerFunc(p.acceptOrganizationInvite)))
+	mux.HandleFunc("GET "+organizationInvitePortalPath, p.showOrganizationInvite)
+	mux.HandleFunc("GET "+organizationInvitePortalPath+"/{member}/{token}", p.showOrganizationInvite)
+	mux.HandleFunc("GET "+organizationInvitePortalPath+"/{member}/{token}/{$}", p.showOrganizationInvite)
+	mux.Handle("POST "+organizationInvitePortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitOrganizationInvite)))
+	mux.Handle("POST /api/0/organizations/{$}", crossOrigin.Handler(http.HandlerFunc(p.createOrganizationAPI)))
+	mux.HandleFunc("GET "+organizationCreatePortalPath, p.showOrganizationCreate)
+	mux.Handle("POST "+organizationCreatePortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitOrganizationCreate)))
+	mux.HandleFunc("GET /api/0/projects/{$}", p.projectCatalogAPI)
+	mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
+	mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/keys/{key}/{$}", p.projectKeyAPI)
+	mux.HandleFunc("GET /api/0/projects/{organization}/{project}/keys/{$}", p.projectKeyCatalogAPI)
+	mux.HandleFunc("POST /api/0/projects/{organization}/{project}/keys/{$}", p.projectKeyAPI)
+	mux.HandleFunc("GET "+projectEventDetailPath, p.projectEventDetailAPI)
+	mux.HandleFunc("GET "+projectAlertCatalogPath, p.projectAlertCatalogAPI)
+	mux.Handle("POST "+projectAlertCatalogPath, crossOrigin.Handler(http.HandlerFunc(p.createProjectAlertAPI)))
+	mux.Handle("PUT "+projectAlertDetailPath, crossOrigin.Handler(http.HandlerFunc(p.editProjectAlertAPI)))
+	mux.Handle("DELETE "+projectAlertDetailPath, crossOrigin.Handler(http.HandlerFunc(p.deleteProjectAlertAPI)))
+	mux.HandleFunc("GET "+projectEventListPath, p.eventListAPI)
+	mux.HandleFunc("GET "+issueEventListPath, p.eventListAPI)
+	mux.HandleFunc("GET "+organizationIssueEventListPath, p.eventListAPI)
+	mux.HandleFunc("GET "+issueRecordDetailPath, p.issueRecordDetailAPI)
+	mux.HandleFunc("GET "+organizationIssueRecordDetailPath, p.issueRecordDetailAPI)
+	mux.Handle("POST /projects/{project}/issues/delete-selected", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.deleteSelectedProjectIssues), true)))
+	mux.Handle("POST /projects/{project}/issues/{issue}/triage/status", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.changeAccountIssueStatus), true)))
+	mux.Handle("POST "+issueDiscussionCommentPath, crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.addIssueComment), true)))
+	mux.Handle("POST "+issueDiscussionCommentPath+"/{comment}/edit", crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.editIssueComment), true)))
+	mux.Handle("POST "+issueDiscussionCommentPath+"/{comment}/delete", crossOrigin.Handler(p.authenticate(p.accountIssueCommentAction(p.deleteIssueComment), true)))
+	mux.HandleFunc("GET /api/0/issues/{issue}/user-reports/{$}", p.issueUserReportsAPI)
+	mux.HandleFunc("GET /api/0/organizations/{organization}/issues/{issue}/user-reports/{$}", p.issueUserReportsAPI)
+	mux.HandleFunc("GET "+organizationIssueShortPath, p.organizationIssueShortAPI)
+	mux.Handle("PUT "+issueRecordDetailPath, crossOrigin.Handler(http.HandlerFunc(p.issueRecordUpdateAPI)))
+	mux.Handle("PUT "+organizationIssueRecordDetailPath, crossOrigin.Handler(http.HandlerFunc(p.issueRecordUpdateAPI)))
+	mux.HandleFunc("GET "+issueCommitListPath, p.issueCommitListAPI)
+	mux.HandleFunc("GET "+organizationIssueCommitListPath, p.issueCommitListAPI)
+	mux.HandleFunc("GET "+issueLatestEventPath, p.issueEventDetailAPI)
+	mux.HandleFunc("GET "+organizationIssueLatestEventPath, p.issueEventDetailAPI)
+	mux.HandleFunc("GET "+issueEventDetailPath, p.issueEventDetailAPI)
+	mux.HandleFunc("GET "+organizationIssueEventDetailPath, p.issueEventDetailAPI)
+	mux.HandleFunc("GET "+issueEventJSONPath, p.issueEventJSONAPI)
+	mux.HandleFunc("GET "+issueHashListPath, p.issueHashListAPI)
+	mux.Handle("DELETE "+issueHashListPath, crossOrigin.Handler(http.HandlerFunc(p.issueHashRemoveAPI)))
+	mux.HandleFunc("GET "+projectIssueBulkStatusPath, p.projectIssueListAPI)
+	mux.HandleFunc("GET "+organizationIssueListPath, p.organizationIssueListAPI)
+	mux.Handle("PUT "+organizationIssueListPath, crossOrigin.Handler(http.HandlerFunc(p.organizationIssueMergeAPI)))
+	mux.HandleFunc("GET "+organizationIssueMergeScriptPath, serveOrganizationIssueMergeScript)
+	mux.HandleFunc("GET "+organizationLogDetailPath, p.organizationLogDetailAPI)
+	organizationPages.Handle("GET "+organizationLogsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationLogs), false))
+	organizationPages.Handle("GET "+organizationLogsPortalPath+"/{$}", p.authenticate(http.HandlerFunc(p.showOrganizationLogs), false))
+	mux.HandleFunc("GET "+organizationLogsScriptPath, serveOrganizationLogsScript)
+	mux.HandleFunc("GET "+organizationLogListPath, p.organizationLogListAPI)
+	mux.HandleFunc("GET "+organizationLogStatsPath, p.organizationLogStatsAPI)
+	mux.HandleFunc("GET "+organizationLogResourcesPath, p.organizationLogResourcesAPI)
+	mux.Handle("PUT "+projectIssueBulkStatusPath, crossOrigin.Handler(http.HandlerFunc(p.projectIssueBulkStatusAPI)))
+	mux.HandleFunc("GET /api/0/organizations/{organization}/issues/{issue}/tags/{$}", shared.issueTagsAPI)
+	mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{version}/{$}", shared.releaseAPI)
+	mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.releaseAPI)
+	mux.HandleFunc("PUT /api/0/organizations/{organization}/releases/{version}/{$}", shared.releaseAPI)
+	mux.HandleFunc("PUT /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.releaseAPI)
+	mux.HandleFunc("DELETE /api/0/organizations/{organization}/releases/{version}/{$}", shared.deleteReleaseAPI)
+	mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/releases/{version}/{$}", shared.deleteReleaseAPI)
+	mux.HandleFunc("POST /api/0/organizations/{organization}/releases/{$}", shared.registerReleaseAPI)
+	mux.HandleFunc("POST /api/0/projects/{organization}/{project}/releases/{$}", shared.registerReleaseAPI)
+	catalog := func(w http.ResponseWriter, r *http.Request) {
+		shared.releaseCatalogAPI(w, r, p.publicURL)
+	}
+	mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{$}", catalog)
+	mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{$}", catalog)
+	artifacts := func(w http.ResponseWriter, r *http.Request) {
+		shared.releaseArtifactCatalogAPI(w, r, p.publicURL)
+	}
+	mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{version}/files/{$}", artifacts)
+	mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{version}/files/{$}", artifacts)
+	deployPath := "/api/0/organizations/{organization}/releases/{version}/deploys"
+	for _, path := range []string{deployPath, deployPath + "/{$}"} {
+		mux.HandleFunc("GET "+path, shared.releaseDeploymentAPI)
+		mux.HandleFunc("POST "+path, shared.releaseDeploymentAPI)
+	}
+	commitPath := "/api/0/organizations/{organization}/releases/{version}/commits"
+	for _, path := range []string{commitPath, commitPath + "/{$}"} {
+		mux.HandleFunc("GET "+path, shared.releaseCommitAPI)
+		mux.HandleFunc("POST "+path, shared.releaseCommitAPI)
+	}
+	if shared.operatorEmail != "" {
+		p.projectManager = shared
+		p.projectEditor = shared
+		operator.HandleFunc("GET /projects/{project}/delete", p.projectDeletePage)
+		operator.HandleFunc("POST /projects/{project}/delete", p.projectDeletePage)
+		operator.HandleFunc("POST /projects/{project}/issues/{issue}/assignment/person", shared.assignIssuePerson)
 	}
 	if p.projectManager != nil {
 		operator.HandleFunc("POST /projects", p.addProject)
@@ -443,17 +426,15 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	operator.HandleFunc("GET /projects/{project}/releases", p.showReleases)
 	operator.HandleFunc("GET /projects/{project}/repositories", p.showRepositories)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
-	if p.sharedAccounts != nil {
-		operator.HandleFunc("GET /projects/{project}/alerts", p.showProjectAlerts)
-		for _, path := range []string{projectAlertCreatePortalPath, projectAlertEditPortalPath} {
-			operator.HandleFunc("GET "+path, p.projectAlertFormPortal)
-			mux.Handle("POST "+path, crossOrigin.Handler(
-				p.authenticate(http.HandlerFunc(p.projectAlertFormPortal), true)))
-		}
-		mux.Handle("POST "+projectAlertDeletePortalPath, crossOrigin.Handler(
-			p.authenticate(http.HandlerFunc(p.projectAlertDeletePortal), true)))
-		operator.HandleFunc("GET /projects/{project}/issues/{issue}/user-reports", p.showIssueUserReports)
+	operator.HandleFunc("GET /projects/{project}/alerts", p.showProjectAlerts)
+	for _, path := range []string{projectAlertCreatePortalPath, projectAlertEditPortalPath} {
+		operator.HandleFunc("GET "+path, p.projectAlertFormPortal)
+		mux.Handle("POST "+path, crossOrigin.Handler(
+			p.authenticate(http.HandlerFunc(p.projectAlertFormPortal), true)))
 	}
+	mux.Handle("POST "+projectAlertDeletePortalPath, crossOrigin.Handler(
+		p.authenticate(http.HandlerFunc(p.projectAlertDeletePortal), true)))
+	operator.HandleFunc("GET /projects/{project}/issues/{issue}/user-reports", p.showIssueUserReports)
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)
 
 	mux.HandleFunc("GET /healthz", p.health)
@@ -764,8 +745,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		MergeEndpoint         string
 		IssueActionsIntegrity string
 		SelectionLimit        int
-		ShowAlerts            bool
-	}{selectedProject, keyViews, canEditProject, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, p.sharedAccounts != nil})
+	}{selectedProject, keyViews, canEditProject, issues, p.managedProjects != nil, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

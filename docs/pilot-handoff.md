@@ -1,6 +1,6 @@
 # Piloto de GoodSentry en Railway
 
-Este checklist cubre el [#7]. Completarlo requiere autorización para el piloto y la evidencia de compatibilidad del [#6]. El piloto usa dos backends personales y un portal con dos proyectos.
+Este checklist documenta el piloto histórico del [#7]. Para el reemplazo en sitio, rige la [spec #9](https://github.com/jerolan/good-sentry/issues/9). Completarlo requiere autorización para el piloto y la evidencia de compatibilidad del [#6]. El piloto usa dos backends personales y un portal con dos proyectos.
 
 La [fase 1 local](../verify/pilot/evidence.md) verificó DietApp y Guía Redactado con sus servidores reales. Railway solo ofrecía entornos de producción. El orden de un rollout posterior autorizado es DietApp y después Guía Redactado.
 

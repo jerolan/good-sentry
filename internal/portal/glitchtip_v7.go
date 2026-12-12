@@ -26,16 +26,29 @@ const (
 	glitchTipV7CSP     = 2
 )
 
-// CheckGlitchTipV7Schema verifies the pinned persistence contract without mutating it.
-func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
+// CheckExistingSchema verifies the pinned persistence contract without mutating it.
+func CheckExistingSchema(ctx context.Context, db *pgxpool.Pool) error {
 	var ready bool
 	err := db.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM django_migrations WHERE app = 'issue_events' AND name = '0022_drop_issue_hot_columns'
-		) AND EXISTS (
-			SELECT 1 FROM django_migrations WHERE app = 'projects' AND name = '0023_project_scrub_config'
+		WITH required_columns(relation, columns) AS (
+			VALUES
+				('users_user', ARRAY['id', 'email', 'password', 'is_active']),
+				('account_emailaddress', ARRAY['user_id', 'email', 'verified']),
+				('organizations_ext_organization', ARRAY['id', 'slug', 'is_deleted']),
+				('organizations_ext_organizationuser', ARRAY['user_id', 'organization_id', 'role']),
+				('projects_project', ARRAY['id', 'organization_id', 'slug', 'is_deleted', 'scrub_config']),
+				('issue_events_issueindex', ARRAY['status']),
+				('alerts_projectalert', ARRAY['id', 'project_id', 'created', 'name', 'quantity', 'timespan_minutes', 'uptime', 'environments']),
+				('alerts_alertrecipient', ARRAY['id', 'alert_id', 'recipient_type', 'url', 'config', 'tags_to_add'])
+		)
+		SELECT NOT EXISTS (
+			SELECT 1 FROM required_columns r, unnest(r.columns) AS expected(name)
+			WHERE NOT EXISTS (
+				SELECT 1 FROM pg_attribute a
+				WHERE a.attrelid = to_regclass(r.relation) AND a.attname = expected.name
+					AND a.attnum > 0 AND NOT a.attisdropped
+			)
 		) AND to_regclass('issue_events_issueevent') IS NOT NULL
-		  AND to_regclass('issue_events_issueindex') IS NOT NULL
 		  AND to_regprocedure('append_and_limit_tsvector(tsvector,text,integer,regconfig)') IS NOT NULL
 		  AND to_regclass('issue_events_issuehash') IS NOT NULL
 		  AND to_regclass('issue_events_userreport') IS NOT NULL
@@ -58,7 +71,7 @@ func CheckGlitchTipV7Schema(ctx context.Context, db *pgxpool.Pool) error {
 		return err
 	}
 	if !ready {
-		return errors.New("missing GlitchTip v7.0.0 migrations or relations")
+		return errors.New("required application tables, columns or functions are missing")
 	}
 	return nil
 }
