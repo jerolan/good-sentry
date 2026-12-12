@@ -10,7 +10,7 @@ import (
 
 const projectAlertDetailPath = "/api/0/projects/{organization}/{project}/alerts/{alert}/{$}"
 
-const projectAlertWriteTargetSQL = organizationScopedViewerSQL + `
+const projectAlertTargetSQL = organizationScopedViewerSQL + `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	COALESCE((SELECT viewer_role FROM organization_scope), -1),
@@ -19,15 +19,17 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	JOIN projects_project p ON p.id = a.project_id
 	JOIN organization_scope o ON o.id = p.organization_id
 	WHERE $7::boolean AND o.viewer_allowed AND NOT p.is_deleted AND p.slug = $9 AND a.id = $10
-		AND ($11::bigint = 0 OR p.id = $11)
-	FOR UPDATE OF a)
-`
+		AND ($11::bigint = 0 OR p.id = $11)`
 
-const projectAlertHasOtherRecipientsSQL = `
-SELECT EXISTS (
-	SELECT 1 FROM alerts_alertrecipient
-	WHERE alert_id = $1 AND (recipient_type <> 'email' OR url <> '')
-)
+const projectAlertWriteTargetSQL = projectAlertTargetSQL + ` FOR UPDATE OF a)`
+const projectAlertReadTargetSQL = projectAlertTargetSQL + `)`
+
+const supportedProjectAlertRecipientsSQL = `
+SELECT CASE WHEN $2::boolean
+	THEN count(*) = 1 AND count(*) FILTER (WHERE recipient_type = 'webhook') = 1
+	ELSE count(*) FILTER (WHERE recipient_type <> 'email' OR url <> '') = 0
+END
+FROM alerts_alertrecipient WHERE alert_id = $1
 `
 
 const projectAlertEditSQL = `
@@ -43,15 +45,18 @@ WITH edited AS (
 ),
 saved_recipient AS (
 	INSERT INTO alerts_alertrecipient (alert_id, recipient_type, url, config, tags_to_add)
-	SELECT id, 'email', '', '{}'::jsonb, $10::varchar[]
-	FROM edited WHERE $9::boolean
+	SELECT id, $9::text, $10, '{}'::jsonb, $11::varchar[]
+	FROM edited WHERE $9 <> ''
 	ON CONFLICT (alert_id, recipient_type, url) DO UPDATE
-	SET tags_to_add = CASE WHEN $11::boolean THEN EXCLUDED.tags_to_add ELSE alerts_alertrecipient.tags_to_add END
+	SET tags_to_add = CASE WHEN $12::boolean THEN EXCLUDED.tags_to_add ELSE alerts_alertrecipient.tags_to_add END
 	RETURNING *
 ),
 removed_recipient AS (
 	DELETE FROM alerts_alertrecipient r USING edited
-	WHERE r.alert_id = edited.id AND r.recipient_type = 'email' AND r.url = '' AND NOT $9::boolean
+	WHERE r.alert_id = edited.id AND (
+		($9 = '' AND r.recipient_type = 'email' AND r.url = '')
+		OR ($9 = 'webhook' AND r.recipient_type = 'webhook' AND r.url <> $10)
+	)
 )
 SELECT jsonb_build_object(` + projectAlertRuleFieldsSQL + `,
 	'alertRecipients', COALESCE((
@@ -79,22 +84,51 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := readAPIFields(w, r, 64<<10)
 	input, valid := readProjectAlertInput(fields)
-	valid = valid && input.recipient.destination == nil
 	changes := projectAlertChanges{
 		input: input, name: fields["name"] != nil,
 		timespan: projectAlertField(fields, "timespanMinutes", "timespan_minutes") != nil,
 		quantity: fields["quantity"] != nil, uptime: fields["uptime"] != nil,
 		environments: fields["environments"] != nil,
 	}
-	result, hasOtherRecipients, err := p.queryProjectAlertEdit(r.Context(), session, token,
-		r.PathValue("organization"), r.PathValue("project"), 0, alertID, changes, valid)
-	switch {
-	case err != nil:
+	ctx := r.Context()
+	organization, projectSlug := r.PathValue("organization"), r.PathValue("project")
+	if valid && input.recipient.destination != nil {
+		// Authorize this exact existing rule before resolving the hostname.
+		// The transaction rechecks access and locks the rule before editing it.
+		args := projectAlertEditArgs(session, token, organization, projectSlug, 0, alertID, true)
+		var access scopedOrganizationResult
+		var target *int64
+		err := p.db.QueryRow(ctx, projectAlertReadTargetSQL, args...).
+			Scan(&access.authenticated, &access.scoped, &access.viewerRole, &access.roleAllowed, &target)
+		if err != nil {
+			readError(w, r, "check project alert edit access", err)
+			return
+		}
+		if writeProjectAlertEditRejection(w, access, true, false, target != nil) {
+			return
+		}
+		if validatePublicTargetHost(ctx, input.recipient.destination.Hostname()) != nil {
+			writeAPIError(w, http.StatusUnprocessableEntity, "Expected a public webhook destination.")
+			return
+		}
+	}
+	result, unsupported, err := p.queryProjectAlertEdit(ctx, session, token,
+		organization, projectSlug, 0, alertID, changes, valid)
+	if err != nil {
 		readError(w, r, "edit project alert", err)
+		return
+	}
+	if !writeProjectAlertEditRejection(w, result, valid, unsupported, len(result.document) != 0) {
+		_, _ = w.Write(result.document)
+	}
+}
+
+func writeProjectAlertEditRejection(w http.ResponseWriter, result scopedOrganizationResult, valid, unsupported, found bool) bool {
+	switch {
 	case !result.authenticated:
 		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
-	case !valid || hasOtherRecipients:
-		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid rule with a standard email recipient or no recipients.")
+	case !valid || unsupported:
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid standard email rule or an existing rule with one updated generic webhook.")
 	case !result.scoped:
 		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			projectAlertWriteScopeNames+"; your token grants none of them.")
@@ -103,11 +137,20 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	case !result.roleAllowed:
 		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(result.viewerRole,
 			projectAlertWriteScopesByRole[:], projectWriteScopes, projectAlertWriteScopeNames))
-	case len(result.document) == 0:
+	case !found:
 		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
-		_, _ = w.Write(result.document)
+		return false
 	}
+	return true
+}
+
+func projectAlertEditArgs(session browserSession, token, organization, projectSlug string,
+	projectID, alertID int64, valid bool,
+) []any {
+	orgID, slug := parseOrganizationSelector(organization)
+	return []any{session.accountID, session.passwordVersion[:], token, projectWriteScopes,
+		orgID, slug, valid, projectAlertWriteScopesByRole[:], projectSlug, alertID, projectID}
 }
 
 type projectAlertChanges struct {
@@ -118,21 +161,28 @@ type projectAlertChanges struct {
 func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSession, token, organization,
 	projectSlug string, projectID, alertID int64, changes projectAlertChanges, valid bool,
 ) (scopedOrganizationResult, bool, error) {
-	orgID, slug := parseOrganizationSelector(organization)
+	args := projectAlertEditArgs(session, token, organization, projectSlug, projectID, alertID, valid)
+	recipient := changes.input.recipient
+	var destination string
+	if recipient.destination != nil {
+		destination = recipient.destination.String()
+	}
 	var result scopedOrganizationResult
-	var hasOtherRecipients bool
+	var unsupported bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		var target *int64
-		err := tx.QueryRow(ctx, projectAlertWriteTargetSQL, session.accountID, session.passwordVersion[:],
-			token, projectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
-			projectSlug, alertID, projectID,
-		).Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &target)
+		err := tx.QueryRow(ctx, projectAlertWriteTargetSQL, args...).
+			Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &target)
 		if err != nil || target == nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, projectAlertHasOtherRecipientsSQL, *target).Scan(&hasOtherRecipients)
-		if err != nil || hasOtherRecipients {
+		var supported bool
+		if err := tx.QueryRow(ctx, supportedProjectAlertRecipientsSQL, *target, recipient.kind == "webhook").Scan(&supported); err != nil {
 			return err
+		}
+		if !supported {
+			unsupported = true
+			return nil
 		}
 
 		var name *string
@@ -150,8 +200,8 @@ func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSessi
 		return tx.QueryRow(ctx, projectAlertEditSQL, *target, name,
 			changes.timespan, changes.input.timespan,
 			changes.quantity, changes.input.quantity, uptime, environments,
-			changes.input.recipient.kind == "email", changes.input.recipient.tags, changes.input.recipient.tagsProvided,
+			recipient.kind, destination, recipient.tags, recipient.tagsProvided,
 		).Scan(&result.document)
 	})
-	return result, hasOtherRecipients, err
+	return result, unsupported, err
 }
