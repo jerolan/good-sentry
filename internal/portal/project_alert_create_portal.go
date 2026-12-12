@@ -2,14 +2,27 @@ package portal
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const projectAlertCreatePortalPath = "/projects/{project}/alerts/new"
+const projectAlertEditPortalPath = "/projects/{project}/alerts/{alert}/edit"
 
-const projectAlertCanCreateSQL = organizationScopedViewerSQL + `
+const projectAlertFormRuleSQL = organizationScopedViewerSQL + `
+SELECT a.name, a.quantity, a.timespan_minutes, a.uptime, a.environments,
+	EXISTS (SELECT 1 FROM alerts_alertrecipient r WHERE r.alert_id = a.id AND r.recipient_type = 'email'),
+	EXISTS (SELECT 1 FROM alerts_alertrecipient r WHERE r.alert_id = a.id AND (r.recipient_type <> 'email' OR r.url <> ''))
+FROM alerts_projectalert a JOIN projects_project p ON p.id = a.project_id
+JOIN organization_scope o ON o.id = p.organization_id
+WHERE $7::boolean AND o.viewer_allowed AND NOT p.is_deleted AND p.id = $9 AND a.id = $10
+`
+
+const projectAlertCanWriteSQL = organizationScopedViewerSQL + `
 SELECT $7::boolean AND EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed)
 `
 
@@ -23,7 +36,8 @@ type alertEnvironmentChoice struct {
 	Selected bool
 }
 
-type projectAlertCreatePage struct {
+type projectAlertFormPage struct {
+	alertID      int64
 	Project      project
 	Name         string
 	Events       bool
@@ -35,52 +49,84 @@ type projectAlertCreatePage struct {
 	Error        string
 }
 
-func (p *portal) browserCanCreateProjectAlert(ctx context.Context, orgID int64) (bool, error) {
+func (p *portal) browserCanWriteProjectAlert(ctx context.Context, orgID int64) (bool, error) {
 	session, _ := currentBrowserSession(ctx)
 	if session.accountID <= 0 {
 		return false, nil
 	}
 	var canCreate bool
-	err := p.db.QueryRow(ctx, projectAlertCanCreateSQL, session.accountID, session.passwordVersion[:], "",
+	err := p.db.QueryRow(ctx, projectAlertCanWriteSQL, session.accountID, session.passwordVersion[:], "",
 		glitchTipProjectWriteScopes, orgID, "", true, projectAlertWriteScopesByRole[:]).Scan(&canCreate)
 	return canCreate, err
 }
 
-func (p *portal) projectAlertCreatePortal(w http.ResponseWriter, r *http.Request) {
+func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	selected, err := p.project(ctx, positiveID(r.PathValue("project")))
 	if err != nil {
 		readError(w, r, "read project for alert creation", err)
 		return
 	}
-	canCreate, err := p.browserCanCreateProjectAlert(ctx, selected.OrganizationID)
+	canWrite, err := p.browserCanWriteProjectAlert(ctx, selected.OrganizationID)
 	if err != nil {
-		readError(w, r, "check alert creation access", err)
+		readError(w, r, "check alert form access", err)
 		return
 	}
-	if !canCreate {
-		http.Error(w, "You do not have permission to create alerts for this project.", http.StatusForbidden)
+	if !canWrite {
+		http.Error(w, "You do not have permission to change alerts for this project.", http.StatusForbidden)
 		return
+	}
+	page := projectAlertFormPage{
+		Project: selected, Events: true, Quantity: "1", Minutes: "1", Email: true,
+	}
+	session, _ := currentBrowserSession(ctx)
+	var existing []string
+	if alert := r.PathValue("alert"); alert != "" {
+		page.alertID = positiveID(alert)
+		if page.alertID == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		var unsupported bool
+		existing, unsupported, err = p.loadProjectAlertFormRule(ctx, session, &page)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			http.NotFound(w, r)
+			return
+		case err != nil:
+			readError(w, r, "read rule for alert editing", err)
+			return
+		case unsupported:
+			http.Error(w, "This rule uses destinations outside the standard email form.", http.StatusUnprocessableEntity)
+			return
+		}
 	}
 	environments, err := p.projectEnvironments(ctx, selected.ID, environmentsVisible)
 	if err != nil {
-		readError(w, r, "read environments for alert creation", err)
+		readError(w, r, "read environments for the alert form", err)
 		return
 	}
-	page := projectAlertCreatePage{
-		Project: selected, Events: true, Quantity: "1", Minutes: "1", Email: true,
+	names := make(map[string]bool, len(environments)+len(existing))
+	for _, name := range existing {
+		if !names[name] {
+			page.Environments = append(page.Environments, alertEnvironmentChoice{Name: name, Selected: true})
+			names[name] = true
+		}
 	}
 	for _, environment := range environments {
-		page.Environments = append(page.Environments, alertEnvironmentChoice{Name: environment.Name})
+		if !names[environment.Name] {
+			page.Environments = append(page.Environments, alertEnvironmentChoice{Name: environment.Name})
+			names[environment.Name] = true
+		}
 	}
 	if r.Method != http.MethodPost {
-		render(w, "projectAlertCreate", page)
+		render(w, "projectAlertForm", page)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, alertBrowserFormLimit)
 	if err := r.ParseForm(); err != nil {
 		page.Error = "Enter a valid alert configuration."
-		renderStatus(w, http.StatusUnprocessableEntity, "projectAlertCreate", page)
+		renderStatus(w, http.StatusUnprocessableEntity, "projectAlertForm", page)
 		return
 	}
 	page.Name = strings.TrimSpace(r.PostForm.Get("name"))
@@ -99,35 +145,86 @@ func (p *portal) projectAlertCreatePortal(w http.ResponseWriter, r *http.Request
 	}
 	if len(requested) != 0 {
 		page.Error = "An environment is no longer available. Review the selection."
-		renderStatus(w, http.StatusUnprocessableEntity, "projectAlertCreate", page)
+		renderStatus(w, http.StatusUnprocessableEntity, "projectAlertForm", page)
 		return
 	}
 	input, message := page.input()
 	if message != "" {
 		page.Error = message
-		renderStatus(w, http.StatusUnprocessableEntity, "projectAlertCreate", page)
+		renderStatus(w, http.StatusUnprocessableEntity, "projectAlertForm", page)
 		return
 	}
-	session, _ := currentBrowserSession(ctx)
-	created, err := p.queryProjectAlertCreate(ctx, session, "", strconv.FormatInt(selected.OrganizationID, 10),
-		selected.Slug, selected.ID, input, true)
+	var saved scopedOrganizationResult
+	var unsupported bool
+	organization := strconv.FormatInt(selected.OrganizationID, 10)
+	if page.alertID == 0 {
+		saved, err = p.queryProjectAlertCreate(ctx, session, "", organization, selected.Slug, selected.ID, input, true)
+	} else {
+		changes := projectAlertChanges{
+			input: input, name: true, timespan: true, quantity: true, uptime: true, environments: true,
+		}
+		saved, unsupported, err = p.queryProjectAlertEdit(ctx, session, "", organization,
+			selected.Slug, selected.ID, page.alertID, changes, true)
+	}
 	switch {
 	case err != nil:
-		readError(w, r, "create alert from the browser", err)
-	case !created.authenticated:
+		readError(w, r, "save alert from the browser", err)
+	case !saved.authenticated:
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
-	case created.viewerRole < 0:
+	case saved.viewerRole < 0:
 		http.NotFound(w, r)
-	case !created.roleAllowed:
-		http.Error(w, "You do not have permission to create alerts for this project.", http.StatusForbidden)
-	case len(created.document) == 0:
+	case !saved.roleAllowed:
+		http.Error(w, "You do not have permission to change alerts for this project.", http.StatusForbidden)
+	case unsupported:
+		http.Error(w, "This rule uses destinations outside the standard email form.", http.StatusUnprocessableEntity)
+	case len(saved.document) == 0:
 		http.NotFound(w, r)
 	default:
 		http.Redirect(w, r, "/projects/"+strconv.FormatInt(selected.ID, 10)+"/alerts", http.StatusSeeOther)
 	}
 }
 
-func (page projectAlertCreatePage) input() (projectAlertInput, string) {
+func (p *portal) loadProjectAlertFormRule(ctx context.Context, session browserSession, page *projectAlertFormPage) ([]string, bool, error) {
+	var quantity, minutes *int16
+	var environments []string
+	var unsupported bool
+	err := p.db.QueryRow(ctx, projectAlertFormRuleSQL, session.accountID, session.passwordVersion[:], "",
+		glitchTipProjectWriteScopes, page.Project.OrganizationID, "", true, projectAlertWriteScopesByRole[:],
+		page.Project.ID, page.alertID,
+	).Scan(&page.Name, &quantity, &minutes, &page.Uptime, &environments, &page.Email, &unsupported)
+	if quantity != nil && *quantity != 0 {
+		page.Quantity = strconv.Itoa(int(*quantity))
+	}
+	if minutes != nil && *minutes != 0 {
+		page.Minutes = strconv.Itoa(int(*minutes))
+	}
+	page.Events = (quantity != nil && *quantity != 0) || (minutes != nil && *minutes != 0)
+	return environments, unsupported, err
+}
+
+func (page projectAlertFormPage) Title() string {
+	if page.alertID != 0 {
+		return "Edit alert"
+	}
+	return "New alert"
+}
+
+func (page projectAlertFormPage) SubmitLabel() string {
+	if page.alertID != 0 {
+		return "Save alert"
+	}
+	return "Create alert"
+}
+
+func (page projectAlertFormPage) Action() string {
+	root := "/projects/" + strconv.FormatInt(page.Project.ID, 10) + "/alerts/"
+	if page.alertID != 0 {
+		return root + strconv.FormatInt(page.alertID, 10) + "/edit"
+	}
+	return root + "new"
+}
+
+func (page projectAlertFormPage) input() (projectAlertInput, string) {
 	input := projectAlertInput{
 		name: page.Name, uptime: page.Uptime, environments: []string{},
 		email: projectAlertEmailInput{enabled: page.Email, tags: []string{}},

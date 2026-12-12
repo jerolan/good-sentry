@@ -7,10 +7,13 @@ import (
 )
 
 const projectAlertSettingsSQL = `
-SELECT rule.name, COALESCE(rule.quantity, 0), COALESCE(rule.timespan_minutes, 0),
+SELECT rule.id, rule.name, COALESCE(rule.quantity, 0), COALESCE(rule.timespan_minutes, 0),
 	rule.uptime, rule.environments, ARRAY (
 		SELECT recipient.recipient_type FROM alerts_alertrecipient recipient
 		WHERE recipient.alert_id = rule.id ORDER BY recipient.id
+	), NOT EXISTS (
+		SELECT 1 FROM alerts_alertrecipient recipient
+		WHERE recipient.alert_id = rule.id AND (recipient.recipient_type <> 'email' OR recipient.url <> '')
 	)
 FROM alerts_projectalert rule
 JOIN projects_project p ON p.id = rule.project_id
@@ -25,6 +28,8 @@ LIMIT $3
 `
 
 type projectAlertSetting struct {
+	ID                int64
+	Editable          bool
 	Name              string
 	Quantity, Minutes int16
 	Uptime            bool
@@ -64,21 +69,21 @@ func (p *portal) showProjectAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	rules, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (projectAlertSetting, error) {
 		var rule projectAlertSetting
-		err := row.Scan(&rule.Name, &rule.Quantity, &rule.Minutes, &rule.Uptime, &rule.Environments, &rule.Recipients)
+		err := row.Scan(&rule.ID, &rule.Name, &rule.Quantity, &rule.Minutes, &rule.Uptime, &rule.Environments, &rule.Recipients, &rule.Editable)
 		return rule, err
 	})
 	if err != nil {
 		readError(w, r, "list project alerts", err)
 		return
 	}
-	canCreate, err := p.browserCanCreateProjectAlert(ctx, selected.OrganizationID)
+	canWrite, err := p.browserCanWriteProjectAlert(ctx, selected.OrganizationID)
 	if err != nil {
 		readError(w, r, "check alert creation access", err)
 		return
 	}
 	render(w, "projectAlerts", struct {
-		Project   project
-		Rules     []projectAlertSetting
-		CanCreate bool
-	}{selected, rules, canCreate})
+		Project  project
+		Rules    []projectAlertSetting
+		CanWrite bool
+	}{selected, rules, canWrite})
 }

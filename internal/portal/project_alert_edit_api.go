@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
@@ -18,6 +19,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	JOIN projects_project p ON p.id = a.project_id
 	JOIN organization_scope o ON o.id = p.organization_id
 	WHERE $7::boolean AND o.viewer_allowed AND NOT p.is_deleted AND p.slug = $9 AND a.id = $10
+		AND ($11::bigint = 0 OR p.id = $11)
 	FOR UPDATE OF a)
 `
 
@@ -77,42 +79,14 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := readGlitchTipAPIFields(w, r, 64<<10)
 	input, valid := readProjectAlertInput(fields)
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
-	var result scopedOrganizationResult
-	var hasOtherRecipients bool
-	ctx := r.Context()
-	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
-		var target *int64
-		err := tx.QueryRow(ctx, projectAlertEditTargetSQL, session.accountID, session.passwordVersion[:],
-			token, glitchTipProjectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
-			r.PathValue("project"), alertID,
-		).Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &target)
-		if err != nil || target == nil {
-			return err
-		}
-		err = tx.QueryRow(ctx, projectAlertHasOtherRecipientsSQL, *target).Scan(&hasOtherRecipients)
-		if err != nil || hasOtherRecipients {
-			return err
-		}
-
-		var name *string
-		if fields["name"] != nil {
-			name = &input.name
-		}
-		var uptime *bool
-		if fields["uptime"] != nil {
-			uptime = &input.uptime
-		}
-		var environments []string
-		if fields["environments"] != nil {
-			environments = input.environments
-		}
-		return tx.QueryRow(ctx, projectAlertEditSQL, *target, name,
-			projectAlertField(fields, "timespanMinutes", "timespan_minutes") != nil, input.timespan,
-			fields["quantity"] != nil, input.quantity, uptime, environments,
-			input.email.enabled, input.email.tags, input.email.tagsProvided,
-		).Scan(&result.document)
-	})
+	changes := projectAlertChanges{
+		input: input, name: fields["name"] != nil,
+		timespan: projectAlertField(fields, "timespanMinutes", "timespan_minutes") != nil,
+		quantity: fields["quantity"] != nil, uptime: fields["uptime"] != nil,
+		environments: fields["environments"] != nil,
+	}
+	result, hasOtherRecipients, err := p.queryProjectAlertEdit(r.Context(), session, token,
+		r.PathValue("organization"), r.PathValue("project"), 0, alertID, changes, valid)
 	switch {
 	case err != nil:
 		readError(w, r, "edit project alert", err)
@@ -133,4 +107,50 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	default:
 		_, _ = w.Write(result.document)
 	}
+}
+
+type projectAlertChanges struct {
+	input                                          projectAlertInput
+	name, timespan, quantity, uptime, environments bool
+}
+
+func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSession, token, organization,
+	projectSlug string, projectID, alertID int64, changes projectAlertChanges, valid bool,
+) (scopedOrganizationResult, bool, error) {
+	orgID, slug := glitchTipAPIOrganization(organization)
+	var result scopedOrganizationResult
+	var hasOtherRecipients bool
+	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		var target *int64
+		err := tx.QueryRow(ctx, projectAlertEditTargetSQL, session.accountID, session.passwordVersion[:],
+			token, glitchTipProjectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
+			projectSlug, alertID, projectID,
+		).Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &target)
+		if err != nil || target == nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, projectAlertHasOtherRecipientsSQL, *target).Scan(&hasOtherRecipients)
+		if err != nil || hasOtherRecipients {
+			return err
+		}
+
+		var name *string
+		if changes.name {
+			name = &changes.input.name
+		}
+		var uptime *bool
+		if changes.uptime {
+			uptime = &changes.input.uptime
+		}
+		var environments []string
+		if changes.environments {
+			environments = changes.input.environments
+		}
+		return tx.QueryRow(ctx, projectAlertEditSQL, *target, name,
+			changes.timespan, changes.input.timespan,
+			changes.quantity, changes.input.quantity, uptime, environments,
+			changes.input.email.enabled, changes.input.email.tags, changes.input.email.tagsProvided,
+		).Scan(&result.document)
+	})
+	return result, hasOtherRecipients, err
 }

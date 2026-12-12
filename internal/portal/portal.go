@@ -444,9 +444,11 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, storage Sto
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}", p.showIssue)
 	if p.sharedAccounts != nil {
 		operator.HandleFunc("GET /projects/{project}/alerts", p.showProjectAlerts)
-		operator.HandleFunc("GET "+projectAlertCreatePortalPath, p.projectAlertCreatePortal)
-		mux.Handle("POST "+projectAlertCreatePortalPath, crossOrigin.Handler(
-			p.authenticate(http.HandlerFunc(p.projectAlertCreatePortal), true)))
+		for _, path := range []string{projectAlertCreatePortalPath, projectAlertEditPortalPath} {
+			operator.HandleFunc("GET "+path, p.projectAlertFormPortal)
+			mux.Handle("POST "+path, crossOrigin.Handler(
+				p.authenticate(http.HandlerFunc(p.projectAlertFormPortal), true)))
+		}
 		operator.HandleFunc("GET /projects/{project}/issues/{issue}/user-reports", p.showIssueUserReports)
 	}
 	operator.HandleFunc("GET /projects/{project}/issues/{issue}/events/{event}", p.showEvent)
