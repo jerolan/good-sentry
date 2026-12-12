@@ -43,13 +43,20 @@ def verify(record):
         assert [check for check in reversed(recent) if check in record["edits"]] == record["edits"]
 
 
-def observe(monitor, up, previous):
+def observe(monitor, up, previous, *, require_change=False):
     expires = time.monotonic() + 20
     while time.monotonic() < expires:
         row = client.document(monitor_path(monitor), headers=accounts["read"])
         check_settings(row, monitor)
         if row["checks"] and row["isUp"] is up:
-            check = row["checks"][0]
+            checks = row["checks"]
+            if require_change:
+                checks = client.document(monitor_path(monitor) + "checks/?is_change=true&limit=100",
+                                         headers=accounts["read"])
+                if not checks:
+                    time.sleep(0.18)
+                    continue
+            check = checks[0]
             newer = previous is None or datetime.fromisoformat(check["startCheck"]) > datetime.fromisoformat(previous["startCheck"])
             if newer and check["isUp"] is up:
                 assert check["reason"] == (None if up else 0)
@@ -116,7 +123,7 @@ else:
         state[side] = {"monitor": monitor, "checks": []}
     record = state[side]
     previous = record["checks"][-1] if record["checks"] else None
-    check = observe(record["monitor"], phase != "down", previous)
+    check = observe(record["monitor"], phase != "down", previous, require_change=True)
     record["checks"].append(check)
     verify(record)
     saved.write_text(json.dumps(state))
