@@ -11314,6 +11314,12 @@ elif phase == "candidate":
     verify_candidate_recovery_delivery(state["password_recovery"]["promoted_delivery"])
     read_candidate(state, state["before"])
     read_candidate(state, state["legacy_before"])
+    linked_issue = state["before_event_document"]["groupID"]
+    issue_link = f"/{state['org']}/issues/{linked_issue}"
+    body = request(issue_link, headers=candidate_authorization())
+    assert expected_message in html.unescape(body)
+    request(f"/unrelated-organization/issues/{linked_issue}", 404, headers=candidate_authorization())
+    print("GoodSentry opened the original authenticated organization issue link and rejected a different organization.")
     state["after"] = send_exception(state)
     read_candidate(state, state["after"])
     state["legacy_after"] = send_legacy_exception(state)

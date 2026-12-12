@@ -1,0 +1,85 @@
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+from session_check import Browser, reference_signup
+
+phase, base, scratch = sys.argv[1:]
+origin = urlsplit(base)
+assert origin.scheme == "http" and origin.hostname == "127.0.0.1" and origin.port
+path = Path(scratch) / "catalog.json"
+browser = Browser(base)
+project_slug = "notification-link-project"
+
+
+def setup(actor, label, requested_slug):
+    org = actor.document("/api/0/organizations/", 201, method="POST", payload={"name": label})
+    slug = org["slug"]
+    actor.document(f"/api/0/organizations/{slug}/teams/", 201, method="POST", payload={"slug": "triage"})
+    project = actor.document(f"/api/0/teams/{slug}/triage/projects/", 201, method="POST",
+                             payload={"name": requested_slug, "slug": requested_slug, "platform": "go"})
+    return slug, str(project["id"]), project["slug"]
+
+
+def dsn(state):
+    return browser.document(f"/api/0/projects/{state['org']}/{state['project_slug']}/keys/",
+                            headers=state["headers"])[0]["dsn"]["public"]
+
+
+def send(state, variant=""):
+    return subprocess.check_output([os.environ["GOODSENTRY_ISSUE_LINK_SDK"]], text=True, env={
+        **os.environ, "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_VARIANT": variant,
+        "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1",
+    }).strip()
+
+
+def event(state, event_id):
+    resource = f"/api/0/projects/{state['org']}/{state['project_slug']}/events/{event_id}/"
+    for _ in range(30):
+        code, data = browser.request(resource, (200, 404), headers=state["headers"])
+        if code == 200:
+            break
+        time.sleep(1)
+    assert code == 200
+    body = json.loads(data)
+    assert body["eventID"] == event_id and re.fullmatch(r"[0-9]+", str(body["groupID"]))
+    return {"id": event_id, "issue": str(body["groupID"])}
+
+
+def check_browser():
+    subprocess.run(["node", str(Path(__file__).with_name("organization-issue-link-browser.mjs")), phase, base, str(path)], check=True)
+
+
+if phase == "reference":
+    owner, login = reference_signup(base, "notification-link-owner@example.com")
+    outsider, outsider_login = reference_signup(base, "notification-link-outsider@example.com")
+    org, project_id, saved_slug = setup(owner, "Notification links", project_slug)
+    other, _, _ = setup(outsider, "Separate notification projects", "other-notification-link")
+    token = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "label": "Disposable issue link", "scopes": ["project:read", "event:read"],
+    })["token"]
+    state = {"org": org, "project": project_id, "project_slug": saved_slug, "other": other, "login": login,
+             "outsider": outsider_login, "headers": {"Authorization": "Bearer " + token}}
+    keys_url = f"/api/0/projects/{org}/{saved_slug}/keys/"
+    if not owner.document(keys_url):
+        owner.document(keys_url, 201, method="POST", payload={"name": "Notification link fixture"})
+    state["dsn"] = dsn(state)
+    state["original"] = event(state, send(state))
+    path.write_text(json.dumps(state))
+else:
+    state = json.loads(path.read_text())
+    assert dsn(state) == state["dsn"]
+    assert event(state, state["original"]["id"]) == state["original"]
+    if phase == "candidate":
+        state["replacement"] = event(state, send(state, "alternate"))
+        assert state["replacement"]["issue"] != state["original"]["issue"]
+        path.write_text(json.dumps(state))
+    elif phase == "return":
+        assert event(state, state["replacement"]["id"]) == state["replacement"]
+
+check_browser()
