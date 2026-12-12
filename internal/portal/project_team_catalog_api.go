@@ -9,14 +9,14 @@ import (
 )
 
 func (p *portal) projectTeamCatalogAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	projectSlug := r.PathValue("project")
 	limit, cursor, valid := catalogQuery(r.URL.Query())
 	if !valid || !projectRESTSlugPattern.MatchString(projectSlug) {
@@ -30,11 +30,11 @@ func (p *portal) projectTeamCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
-	query := glitchTipOrganizationAccessSQL + fmt.Sprintf(`,
+	query := organizationAccessSQL + fmt.Sprintf(`,
 visible_teams AS NOT MATERIALIZED (
 	SELECT t.id, t.slug, t.created, t.organization_id
 	FROM membership m
-	-- GlitchTip lists links to a soft-deleted project until cleanup removes them.
+	-- List links to a soft-deleted project until cleanup removes them.
 	JOIN projects_project p ON p.organization_id = m.organization_id AND p.slug = $5
 	JOIN teams_team_projects tp ON tp.project_id = p.id
 	JOIN teams_team t ON t.id = tp.team_id AND t.organization_id = m.organization_id
@@ -69,23 +69,23 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	var authenticated, scoped bool
 	var hits int
 	var items []datedCatalogItem
-	err := p.db.QueryRow(r.Context(), query, token, glitchTipTeamCatalogReadScopes, orgID, orgSlug, projectSlug,
+	err := p.db.QueryRow(r.Context(), query, token, teamCatalogReadScopes, orgID, orgSlug, projectSlug,
 		cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
 	).Scan(&authenticated, &scoped, &hits, &items)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project team catalog database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires a team or organization scope.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires a team or organization scope.")
 		return
 	}
 	page := items[:min(len(items), limit)]

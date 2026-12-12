@@ -23,7 +23,7 @@ renamed AS (
 SELECT (SELECT metadata FROM renamed) FROM current_account`
 
 func (p *portal) renameAccountSecurityKey(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	token := sessionToken(r)
 	session, ok := p.sessions.get(token, time.Now())
 	if !ok {
@@ -31,7 +31,7 @@ func (p *portal) renameAccountSecurityKey(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	fields := readGlitchTipAPIFields(w, r, 4096)
+	fields := readAPIFields(w, r, 4096)
 	var keyID *int64
 	if raw := fields["id"]; raw != nil && json.Unmarshal(raw, &keyID) != nil {
 		writeAuthenticatorError(w, http.StatusBadRequest, "invalid_choice", "Select a valid choice.", "id")

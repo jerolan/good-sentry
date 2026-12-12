@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-var glitchTipAccountTokenScopes = []string{
+var accountTokenScopes = []string{
 	"project:read", "project:write", "project:admin", "project:releases",
 	"team:read", "team:write", "team:admin",
 	"event:read", "event:write", "event:admin",
@@ -18,29 +18,29 @@ var glitchTipAccountTokenScopes = []string{
 	"member:read", "member:write", "member:admin",
 }
 
-const glitchTipAccountTokenDateSQL = `to_char(t.created AT TIME ZONE 'UTC',
+const accountTokenDateSQL = `to_char(t.created AT TIME ZONE 'UTC',
 	CASE WHEN t.created = date_trunc('second', t.created)
 		THEN 'YYYY-MM-DD"T"HH24:MI:SS"Z"'
 		ELSE 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
 	END)`
 
 func (p *portal) accountTokenCatalog(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	accountID := currentAccountID(r.Context())
 	if accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	limit, cursor, valid := catalogQuery(r.URL.Query())
 	if !valid {
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 		return
 	}
 	page, previous, next, hits, err := p.readAccountTokenPage(r.Context(), accountID, limit, cursor, true)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "account token catalog database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	documents := make([]json.RawMessage, 0, len(page))
@@ -79,7 +79,7 @@ SELECT (SELECT count(*) FROM (SELECT 1 FROM owned_tokens LIMIT %d) AS counted),
 		SELECT jsonb_agg(jsonb_build_object(
 			'id', t.id, 'position', t.created, 'document', jsonb_build_object(
 				'id', t.id,
-				'created', `+glitchTipAccountTokenDateSQL+`,
+				'created', `+accountTokenDateSQL+`,
 				'label', t.label,
 				'scopes', ARRAY(
 					SELECT name FROM unnest($7::text[]) WITH ORDINALITY AS flags(name, bit)
@@ -94,7 +94,7 @@ SELECT (SELECT count(*) FROM (SELECT 1 FROM owned_tokens LIMIT %d) AS counted),
 	var hits int
 	var items []datedCatalogItem
 	err := p.db.QueryRow(ctx, query, accountID, cursor.Position, offset, limit+1,
-		cursor.Keyset.Position, cursor.Keyset.ID, glitchTipAccountTokenScopes, includeTokenValues).Scan(&hits, &items)
+		cursor.Keyset.Position, cursor.Keyset.ID, accountTokenScopes, includeTokenValues).Scan(&hits, &items)
 	if err != nil {
 		return nil, nil, nil, 0, err
 	}

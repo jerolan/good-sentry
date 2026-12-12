@@ -33,43 +33,43 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 	)`
 
 func (p *portal) organizationTeamRenameAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	oldSlug := r.PathValue("team")
 	if !projectRESTSlugPattern.MatchString(oldSlug) {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Organization team changes require HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Organization team changes require HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	newSlug, validation := readOrganizationTeamSlug(w, r)
 	data, err := p.renameOrganizationTeam(r.Context(), session, token, orgID, orgSlug, oldSlug, newSlug)
 	switch {
 	case organizationTeamRenameConflict(err):
-		writeGlitchTipAPIError(w, http.StatusConflict, organizationTeamConflictMessage)
+		writeAPIError(w, http.StatusConflict, organizationTeamConflictMessage)
 	case err != nil:
 		readError(w, r, "rename organization team", err)
 	case !data.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !data.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			organizationTeamRenameScopeNames+"; your token grants none of them.")
 	case data.viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !data.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(data.viewerRole,
-			organizationTeamCatalogScopesByRole[:], glitchTipTeamWriteScopes, organizationTeamRenameScopeNames))
+		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(data.viewerRole,
+			organizationTeamCatalogScopesByRole[:], teamWriteScopes, organizationTeamRenameScopeNames))
 	case validation != nil:
 		writeOrganizationTeamSlugIssue(w, validation)
 	case len(data.document) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	default:
 		_ = json.NewEncoder(w).Encode(data.document)
 	}
@@ -85,7 +85,7 @@ func (p *portal) renameOrganizationTeam(ctx context.Context, session browserSess
 ) (scopedOrganizationResult, error) {
 	var data scopedOrganizationResult
 	err := p.db.QueryRow(ctx, organizationTeamRenameSQL, session.accountID, session.passwordVersion[:],
-		token, glitchTipTeamWriteScopes, orgID, orgSlug, oldSlug, organizationTeamCatalogScopesByRole[:], newSlug,
+		token, teamWriteScopes, orgID, orgSlug, oldSlug, organizationTeamCatalogScopesByRole[:], newSlug,
 	).Scan(&data.authenticated, &data.scoped, &data.viewerRole, &data.roleAllowed, &data.document)
 	return data, err
 }

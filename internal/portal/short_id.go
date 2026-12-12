@@ -22,7 +22,7 @@ type issueLocation struct {
 
 var issueShortIDPattern = regexp.MustCompile(`^([A-Za-z0-9_-]{1,50})-([0-9A-Va-v]{1,13})$`)
 
-func parseGlitchTipIssueShortID(value string) (string, *int32) {
+func parseIssueShortID(value string) (string, *int32) {
 	match := issueShortIDPattern.FindStringSubmatch(strings.TrimSpace(value))
 	if len(match) == 0 || len(match[2]) > 7 {
 		return "", nil
@@ -47,7 +47,7 @@ func displayShortID(selected project, number int64) string {
 	return strings.ToUpper(slug + "-" + strconv.FormatInt(number, 32))
 }
 
-func (s *glitchTipV7Store) issueOrganizations(ctx context.Context) ([]issueOrganization, error) {
+func (s *postgresStore) issueOrganizations(ctx context.Context) ([]issueOrganization, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT o.slug, o.name FROM organizations_ext_organization o
 		WHERE NOT o.is_deleted AND ($1::bigint = 0 OR EXISTS (
@@ -60,7 +60,7 @@ func (s *glitchTipV7Store) issueOrganizations(ctx context.Context) ([]issueOrgan
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[issueOrganization])
 }
 
-func (s *glitchTipV7Store) lookupIssue(ctx context.Context, organization, slug string, number int64) (issueLocation, error) {
+func (s *postgresStore) lookupIssue(ctx context.Context, organization, slug string, number int64) (issueLocation, error) {
 	var location issueLocation
 	err := s.db.QueryRow(ctx, `
 		SELECT p.id, i.id FROM issue_events_issue i

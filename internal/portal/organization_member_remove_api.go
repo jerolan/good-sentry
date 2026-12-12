@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const glitchTipMemberRemoveScope = 1 << 15
+const memberRemoveScope = 1 << 15
 
 type organizationMemberRemovalMode uint8
 
@@ -48,17 +48,17 @@ func (p *portal) removeOrganizationMemberAPI(w http.ResponseWriter, r *http.Requ
 		http.NotFound(w, r)
 		return
 	}
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Organization member changes require HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Organization member changes require HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	err := p.removeOrganizationMembership(r.Context(), session, token, orgID, slug, organizationMemberRemovalTarget{
 		memberID: positiveID(rawID),
 		mode:     removeOwnOrOtherOrganizationMember,
@@ -66,7 +66,7 @@ func (p *portal) removeOrganizationMemberAPI(w http.ResponseWriter, r *http.Requ
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
-		writeGlitchTipAPIError(w, failure.status, failure.detail)
+		writeAPIError(w, failure.status, failure.detail)
 	case err != nil:
 		readError(w, r, "remove organization membership or invitation", err)
 	default:
@@ -77,7 +77,7 @@ func (p *portal) removeOrganizationMemberAPI(w http.ResponseWriter, r *http.Requ
 func readOrganizationMemberRemovalScope(ctx context.Context, tx pgx.Tx, session browserSession,
 	token string, orgID int, slug string,
 ) (organizationMemberRoleScope, error) {
-	scope, err := queryOrganizationMemberRoleScope(ctx, tx, session, token, orgID, slug, glitchTipMemberRemoveScope)
+	scope, err := queryOrganizationMemberRoleScope(ctx, tx, session, token, orgID, slug, memberRemoveScope)
 	switch {
 	case err != nil:
 		return scope, err
@@ -89,9 +89,9 @@ func readOrganizationMemberRemovalScope(ctx context.Context, tx pgx.Tx, session 
 		return scope, &organizationMemberWriteError{http.StatusNotFound, "Organization not found."}
 	case scope.role < 0 || scope.role >= len(organizationRoleNames):
 		return scope, &organizationMemberWriteError{http.StatusForbidden, "Permission denied"}
-	case scope.role < 2 && scope.tokenScopes != 0 && scope.tokenScopes&glitchTipMemberReadScope == 0:
+	case scope.role < 2 && scope.tokenScopes != 0 && scope.tokenScopes&memberReadScope == 0:
 		return scope, &organizationMemberWriteError{http.StatusForbidden,
-			"Permission denied. This endpoint requires one of " + glitchTipMemberRequiredScopes +
+			"Permission denied. This endpoint requires one of " + memberRequiredScopes +
 				"; your role (" + organizationRoleNames[scope.role] + ") grants them but the API token you used does not."}
 	default:
 		return scope, nil

@@ -20,10 +20,10 @@ SELECT EXISTS (SELECT 1 FROM authenticated WHERE id IS NOT NULL),
 	)`
 
 func (p *portal) accountProjectAlertPreferencesAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, bearer := p.accountAPICredentials(r)
 	if bearer == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	id, validTarget := accountProfileTarget(r.PathValue("user"))
@@ -34,13 +34,13 @@ func (p *portal) accountProjectAlertPreferencesAPI(w http.ResponseWriter, r *htt
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "account project alert preferences database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !validTarget:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
 	case document == nil:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		_ = json.NewEncoder(w).Encode(document)
 	}

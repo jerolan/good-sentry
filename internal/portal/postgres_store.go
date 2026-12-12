@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type glitchTipV7Store struct {
+type postgresStore struct {
 	scrubPolicy       EventScrubPolicy
 	db                *pgxpool.Pool
 	operatorEmail     string
@@ -21,9 +21,9 @@ type glitchTipV7Store struct {
 }
 
 const (
-	glitchTipV7Message = 0
-	glitchTipV7Error   = 1
-	glitchTipV7CSP     = 2
+	issueKindMessage = 0
+	issueKindError   = 1
+	issueKindCSP     = 2
 )
 
 // CheckExistingSchema verifies the pinned persistence contract without mutating it.
@@ -76,11 +76,11 @@ func CheckExistingSchema(ctx context.Context, db *pgxpool.Pool) error {
 	return nil
 }
 
-func (s *glitchTipV7Store) projects(ctx context.Context) ([]project, error) {
+func (s *postgresStore) projects(ctx context.Context) ([]project, error) {
 	return s.projectsForOrganization(ctx, nil)
 }
 
-func (s *glitchTipV7Store) projectsForOrganization(ctx context.Context, slug *string) ([]project, error) {
+func (s *postgresStore) projectsForOrganization(ctx context.Context, slug *string) ([]project, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT p.id, p.name FROM projects_project p
 		JOIN organizations_ext_organization o ON o.id = p.organization_id
@@ -99,7 +99,7 @@ func (s *glitchTipV7Store) projectsForOrganization(ctx context.Context, slug *st
 	})
 }
 
-func (s *glitchTipV7Store) project(ctx context.Context, projectID int64) (project, error) {
+func (s *postgresStore) project(ctx context.Context, projectID int64) (project, error) {
 	item := project{ID: projectID}
 	err := s.db.QueryRow(ctx, `
 		SELECT p.name, o.name, o.id, p.slug, COALESCE(p.platform, ''), COALESCE((
@@ -116,7 +116,7 @@ func (s *glitchTipV7Store) project(ctx context.Context, projectID int64) (projec
 	return item, err
 }
 
-func (s *glitchTipV7Store) authenticateProject(ctx context.Context, projectID int64, key string) (project, error) {
+func (s *postgresStore) authenticateProject(ctx context.Context, projectID int64, key string) (project, error) {
 	if !validEventID(key) {
 		return project{}, pgx.ErrNoRows
 	}
@@ -132,15 +132,15 @@ func (s *glitchTipV7Store) authenticateProject(ctx context.Context, projectID in
 	return item, err
 }
 
-const glitchTipV7IssueFields = "SELECT i.id, i.title, x.count, COALESCE(i.short_id, -1), x.status"
-const glitchTipV7IssueScope = `
+const postgresIssueFieldsSQL = "SELECT i.id, i.title, x.count, COALESCE(i.short_id, -1), x.status"
+const postgresIssueScopeSQL = `
 	FROM issue_events_issue i
 	JOIN projects_project p ON p.id = i.project_id
 	JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
 	WHERE p.id = $1 AND NOT p.is_deleted AND NOT i.is_deleted`
 
-func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64, options issueListOptions) ([]issue, error) {
-	rows, err := s.db.Query(ctx, glitchTipV7IssueFields+glitchTipV7IssueScope+`
+func (s *postgresStore) issues(ctx context.Context, projectID int64, options issueListOptions) ([]issue, error) {
+	rows, err := s.db.Query(ctx, postgresIssueFieldsSQL+postgresIssueScopeSQL+`
 		AND ($3::smallint IS NULL OR x.status = $3)
 		AND ($2 = '' OR EXISTS (
 			SELECT 1 FROM issue_events_issuetag t
@@ -167,27 +167,27 @@ func (s *glitchTipV7Store) issues(ctx context.Context, projectID int64, options 
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (issue, error) {
-		return scanGlitchTipV7Issue(row)
+		return scanStoredIssue(row)
 	})
 }
 
-func (s *glitchTipV7Store) issue(ctx context.Context, projectID, issueID int64) (issue, error) {
+func (s *postgresStore) issue(ctx context.Context, projectID, issueID int64) (issue, error) {
 	var item issue
-	err := s.db.QueryRow(ctx, glitchTipV7IssueFields+`,
+	err := s.db.QueryRow(ctx, postgresIssueFieldsSQL+`,
 		COALESCE((SELECT r.version FROM releases_release r
 			WHERE x.status = 1 AND r.id = i.resolved_in_release_id AND r.organization_id = p.organization_id), '')
-	`+glitchTipV7IssueScope+` AND i.id = $2`, projectID, issueID).
+	`+postgresIssueScopeSQL+` AND i.id = $2`, projectID, issueID).
 		Scan(&item.ID, &item.Title, &item.Count, &item.ShortNumber, &item.Status, &item.ResolvedInRelease)
 	return item, err
 }
 
-func scanGlitchTipV7Issue(row pgx.Row) (issue, error) {
+func scanStoredIssue(row pgx.Row) (issue, error) {
 	var item issue
 	err := row.Scan(&item.ID, &item.Title, &item.Count, &item.ShortNumber, &item.Status)
 	return item, err
 }
 
-const glitchTipV7EventQuery = `
+const storedEventQuerySQL = `
 	SELECT replace(COALESCE(e.event_id, e.id)::text, '-', ''), e.title, e.timestamp, e.data, COALESCE(e.tags->>'environment', ''),
 		COALESCE(r.version, e.tags->>'release', ''), EXISTS (
 			SELECT 1 FROM releases_release_projects rp WHERE rp.release_id = r.id AND rp.project_id = p.id
@@ -198,30 +198,30 @@ const glitchTipV7EventQuery = `
 	LEFT JOIN releases_release r ON r.id = e.release_id AND r.organization_id = e.organization_id
 	WHERE p.id = $1 AND i.id = $2 AND NOT p.is_deleted AND NOT i.is_deleted`
 
-type glitchTipV7Data struct {
+type storedEventPayload struct {
 	eventDetails
-	Message     string                 `json:"message,omitempty"`
-	Logentry    *sentryMessage         `json:"logentry,omitempty"`
-	Exception   *glitchTipV7Exceptions `json:"exception,omitempty"`
-	CSP         *cspReport             `json:"csp,omitempty"`
-	Environment string                 `json:"environment,omitempty"`
-	Release     string                 `json:"release,omitempty"`
+	Message     string               `json:"message,omitempty"`
+	Logentry    *sentryMessage       `json:"logentry,omitempty"`
+	Exception   *storedExceptionList `json:"exception,omitempty"`
+	CSP         *cspReport           `json:"csp,omitempty"`
+	Environment string               `json:"environment,omitempty"`
+	Release     string               `json:"release,omitempty"`
 }
 
-type glitchTipV7Exceptions struct {
+type storedExceptionList struct {
 	Values []sentryException `json:"values"`
 }
 
-func scanGlitchTipV7Event(row pgx.Row) (event, error) {
+func scanStoredEvent(row pgx.Row) (event, error) {
 	var item event
 	var raw, rawTags json.RawMessage
 	if err := row.Scan(&item.ID, &item.Message, &item.ReceivedAt, &raw, &item.Environment, &item.Release, &item.ReleaseLink, &rawTags); err != nil {
 		return event{}, err
 	}
-	return decodeGlitchTipV7Event(item, raw, rawTags), nil
+	return decodeStoredEvent(item, raw, rawTags), nil
 }
 
-func decodeGlitchTipV7Event(item event, raw, rawTags json.RawMessage) event {
+func decodeStoredEvent(item event, raw, rawTags json.RawMessage) event {
 	item.Tags = readSDKTags(rawTags)
 
 	// Existing events may contain older representations of optional fields.
@@ -258,44 +258,44 @@ func decodeGlitchTipV7Event(item event, raw, rawTags json.RawMessage) event {
 	return item
 }
 
-func (s *glitchTipV7Store) events(ctx context.Context, projectID, issueID int64) ([]event, error) {
-	rows, err := s.db.Query(ctx, glitchTipV7EventQuery+` ORDER BY e.id DESC`, projectID, issueID)
+func (s *postgresStore) events(ctx context.Context, projectID, issueID int64) ([]event, error) {
+	rows, err := s.db.Query(ctx, storedEventQuerySQL+` ORDER BY e.id DESC`, projectID, issueID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (event, error) {
-		return scanGlitchTipV7Event(row)
+		return scanStoredEvent(row)
 	})
 }
 
-func (s *glitchTipV7Store) event(ctx context.Context, projectID, issueID int64, id string) (event, error) {
-	return scanGlitchTipV7Event(s.db.QueryRow(ctx, glitchTipV7EventQuery+`
+func (s *postgresStore) event(ctx context.Context, projectID, issueID int64, id string) (event, error) {
+	return scanStoredEvent(s.db.QueryRow(ctx, storedEventQuerySQL+`
 		AND (e.event_id = $3::text::uuid OR (e.event_id IS NULL AND e.id = $3::text::uuid))
 		ORDER BY e.id DESC LIMIT 1`, projectID, issueID, id))
 }
 
-func glitchTipV7EventData(item event) (glitchTipV7Data, glitchTipV7IssueAttributes, string) {
-	data := glitchTipV7Data{CSP: item.CSP, Environment: item.Environment, Release: item.Release}
+func eventStorageData(item event) (storedEventPayload, storedIssueAttributes, string) {
+	data := storedEventPayload{CSP: item.CSP, Environment: item.Environment, Release: item.Release}
 	if item.LogMessage != "" {
 		data.Message = item.LogMessage
 		data.Logentry = &sentryMessage{Formatted: item.LogMessage}
 	}
-	issueAttributes := glitchTipV7IssueAttributes{
-		kind: glitchTipV7Error, title: item.Message, metadata: map[string]string{},
+	issueAttributes := storedIssueAttributes{
+		kind: issueKindError, title: item.Message, metadata: map[string]string{},
 	}
 	switch {
 	case item.CSP != nil:
-		issueAttributes.kind = glitchTipV7CSP
+		issueAttributes.kind = issueKindCSP
 		issueAttributes.transaction = item.CSP.EffectiveDirective
 	case item.MessageOnly:
-		issueAttributes.kind = glitchTipV7Message
+		issueAttributes.kind = issueKindMessage
 	default:
 		exception := sentryException{Type: item.Type, Value: item.Message}
 		exception.Stacktrace.Frames = item.Frames
 		if exception.Stacktrace.Frames == nil {
 			exception.Stacktrace.Frames = []frame{}
 		}
-		data.Exception = &glitchTipV7Exceptions{Values: []sentryException{exception}}
+		data.Exception = &storedExceptionList{Values: []sentryException{exception}}
 		issueAttributes.metadata["type"] = item.Type
 		issueAttributes.metadata["value"] = item.Message
 		if item.Type != "" {
@@ -307,13 +307,13 @@ func glitchTipV7EventData(item event) (glitchTipV7Data, glitchTipV7IssueAttribut
 	}
 	fingerprint := eventFingerprint(item)
 	hash := hex.EncodeToString(fingerprint[:16])
-	if item.Grouping.UseReference && issueAttributes.kind == glitchTipV7Error && item.Type != "" {
-		issueAttributes.title, issueAttributes.transaction, hash = glitchTipErrorGrouping(item)
+	if item.Grouping.UseReference && issueAttributes.kind == issueKindError && item.Type != "" {
+		issueAttributes.title, issueAttributes.transaction, hash = errorGrouping(item)
 	}
 	return data, issueAttributes, hash
 }
 
-func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
+func (s *postgresStore) saveEvent(ctx context.Context, projectID int64, item event) (int64, error) {
 	resolved := s.resolveBrowserSourceMaps(ctx, projectID, item)
 	if resolved == nil {
 		clearSourceMapPositions(item.Frames)
@@ -356,25 +356,25 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		item = scrubPolicy.eventFrames(item)
 		item = scrubPolicy.eventCSP(item)
 		tags := scrubPolicy.eventTags(item)
-		data, issueAttributes, hash := glitchTipV7EventData(item)
+		data, issueAttributes, hash := eventStorageData(item)
 		if resolved != nil {
 			exception := &data.Exception.Values[0]
 			exception.RawStacktrace = &sentryStackTrace{Frames: item.Frames}
 			exception.Stacktrace.Frames = scrubPolicy.scrubFrames(resolved)
 		}
-		level := glitchTipV7Level(item.Level)
+		level := eventStorageLevel(item.Level)
 		if details := scrubPolicy.eventDetails(item.Details); details != nil {
 			data.eventDetails = *details
 		}
 		now := time.Now().UTC()
-		if err := registerGlitchTipEnvironment(ctx, tx, orgID, projectID, item.Environment, now); err != nil {
+		if err := registerEnvironment(ctx, tx, orgID, projectID, item.Environment, now); err != nil {
 			return err
 		}
-		releaseID, err := registerGlitchTipRelease(ctx, tx, orgID, projectID, releaseRegistration{Version: item.Release}, now)
+		releaseID, err := registerRelease(ctx, tx, orgID, projectID, releaseRegistration{Version: item.Release}, now)
 		if err != nil {
 			return err
 		}
-		issueID, err = glitchTipV7Issue(ctx, tx, projectID, hash, now, issueAttributes, releaseID)
+		issueID, err = postgresIssue(ctx, tx, projectID, hash, now, issueAttributes, releaseID)
 		if err != nil {
 			return err
 		}
@@ -386,7 +386,7 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 		if err != nil {
 			return err
 		}
-		if err := indexGlitchTipTags(ctx, tx, orgID, issueID, tags, now); err != nil {
+		if err := indexTags(ctx, tx, orgID, issueID, tags, now); err != nil {
 			return err
 		}
 		searchText := eventFrameSearchText(issueAttributes.title, item.Frames)
@@ -420,7 +420,7 @@ func (s *glitchTipV7Store) saveEvent(ctx context.Context, projectID int64, item 
 	return issueID, err
 }
 
-func indexGlitchTipTags(ctx context.Context, tx pgx.Tx, organizationID, issueID int64, tags map[string]string, received time.Time) error {
+func indexTags(ctx context.Context, tx pgx.Tx, organizationID, issueID int64, tags map[string]string, received time.Time) error {
 	if len(tags) == 0 {
 		return nil
 	}
@@ -456,13 +456,13 @@ func indexGlitchTipTags(ctx context.Context, tx pgx.Tx, organizationID, issueID 
 	return err
 }
 
-type glitchTipV7IssueAttributes struct {
+type storedIssueAttributes struct {
 	kind               int
 	title, transaction string
 	metadata           map[string]string
 }
 
-func glitchTipV7Issue(ctx context.Context, tx pgx.Tx, projectID int64, hash string, now time.Time, attributes glitchTipV7IssueAttributes, releaseID int64) (int64, error) {
+func postgresIssue(ctx context.Context, tx pgx.Tx, projectID int64, hash string, now time.Time, attributes storedIssueAttributes, releaseID int64) (int64, error) {
 	var issueID int64
 	err := tx.QueryRow(ctx, `
 		SELECT issue_id FROM issue_events_issuehash
@@ -504,7 +504,7 @@ func occurrenceID(receivedAt time.Time) string {
 	return hex.EncodeToString(id)
 }
 
-func glitchTipV7Level(level string) int16 {
+func eventStorageLevel(level string) int16 {
 	switch level {
 	case "sample":
 		return 0

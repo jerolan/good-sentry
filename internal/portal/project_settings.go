@@ -58,10 +58,10 @@ func (p *portal) projectSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	view.Name = r.PostForm.Get("name")
 	view.Platform = strings.TrimSpace(r.PostForm.Get("platform"))
-	if strings.TrimSpace(view.Name) == "" || !utf8.ValidString(view.Name) || !validGlitchTipAPIText(view.Name, 64) {
+	if strings.TrimSpace(view.Name) == "" || !utf8.ValidString(view.Name) || !validAPIText(view.Name, 64) {
 		view.NameError = "Enter a project name of 64 characters or fewer."
 	}
-	if !utf8.ValidString(view.Platform) || !validGlitchTipAPIText(view.Platform, 64) {
+	if !utf8.ValidString(view.Platform) || !validAPIText(view.Platform, 64) {
 		view.PlatformError = "Enter a platform of 64 characters or fewer."
 	}
 	if view.NameError != "" || view.PlatformError != "" {
@@ -75,10 +75,10 @@ func (p *portal) projectSettings(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(selected.ID, 10), http.StatusSeeOther)
 }
 
-func (s *glitchTipV7Store) editProjectMetadata(ctx context.Context, projectID int64, name, platform string) error {
+func (s *postgresStore) editProjectMetadata(ctx context.Context, projectID int64, name, platform string) error {
 	var updatedID int64
 	return s.db.QueryRow(ctx, `
 		UPDATE projects_project p SET name = $3, platform = NULLIF($4, '')
-		WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (`+glitchTipProjectEditScope+`) RETURNING p.id`,
+		WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (`+projectEditScope+`) RETURNING p.id`,
 		projectID, s.operatorEmail, name, platform).Scan(&updatedID)
 }

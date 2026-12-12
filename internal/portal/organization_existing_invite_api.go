@@ -44,9 +44,9 @@ type organizationInviteResponse struct {
 }
 
 func (p *portal) organizationInviteTransportAllowed(w http.ResponseWriter, r *http.Request) bool {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Organization invitations require HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Organization invitations require HTTPS")
 		return false
 	}
 	return true
@@ -66,7 +66,7 @@ func (p *portal) validOrganizationInviteToken(id int64, token string, now time.T
 func (p *portal) organizationInviteMember(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id := positiveID(r.PathValue("member"))
 	if !p.validOrganizationInviteToken(id, r.PathValue("token"), time.Now()) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Invalid invite token")
+		writeAPIError(w, http.StatusForbidden, "Invalid invite token")
 		return 0, false
 	}
 	return id, true
@@ -91,7 +91,7 @@ func (p *portal) acceptOrganizationInvite(w http.ResponseWriter, r *http.Request
 	}
 	session, _ := p.accountAPICredentials(r)
 	if session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	memberID, valid := p.organizationInviteMember(w, r)
@@ -99,10 +99,10 @@ func (p *portal) acceptOrganizationInvite(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	fields := readAPIFields(w, r, 16<<10)
 	var accept *bool
 	if json.Unmarshal(fields["acceptInvite"], &accept) != nil || accept == nil {
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "acceptInvite must be a boolean.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "acceptInvite must be a boolean.")
 		return
 	}
 	document, err := p.applyOrganizationInvite(r.Context(), session, memberID, *accept)
@@ -151,13 +151,13 @@ WHERE id = $1`, memberID, session.accountID)
 func writeOrganizationInviteResponse(w http.ResponseWriter, r *http.Request, accepted bool, document json.RawMessage, err error) {
 	switch {
 	case errors.Is(err, errOrganizationInviteSession):
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case errors.Is(err, pgx.ErrNoRows):
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	case errors.Is(err, errOrganizationInviteRecipient):
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Sign in as the invitation recipient.")
+		writeAPIError(w, http.StatusForbidden, "Sign in as the invitation recipient.")
 	case errors.Is(err, errOrganizationInviteAlreadyMember):
-		writeGlitchTipAPIError(w, http.StatusConflict, "The invited account already belongs to this organization.")
+		writeAPIError(w, http.StatusConflict, "The invited account already belongs to this organization.")
 	case err != nil:
 		readError(w, r, "read organization invitation", err)
 	default:

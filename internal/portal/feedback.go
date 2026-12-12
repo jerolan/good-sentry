@@ -79,7 +79,7 @@ func truncateText(value string, limit int) string {
 	return string(runes[:limit])
 }
 
-func (s *glitchTipV7Store) userReports(ctx context.Context, projectID, issueID int64) ([]userReport, error) {
+func (s *postgresStore) userReports(ctx context.Context, projectID, issueID int64) ([]userReport, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT replace(event_id::text, '-', ''), name, email, comments, created
 		FROM issue_events_userreport WHERE project_id = $1 AND issue_id = $2
@@ -90,7 +90,7 @@ func (s *glitchTipV7Store) userReports(ctx context.Context, projectID, issueID i
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[userReport])
 }
 
-func (s *glitchTipV7Store) saveUserReport(ctx context.Context, projectID int64, report userReport) error {
+func (s *postgresStore) saveUserReport(ctx context.Context, projectID int64, report userReport) error {
 	_, err := s.db.Exec(ctx, `
 		INSERT INTO issue_events_userreport (project_id, event_id, issue_id, name, email, comments, created)
 		VALUES ($1, $2::text::uuid, (

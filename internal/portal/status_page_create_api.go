@@ -29,19 +29,19 @@ SELECT EXISTS (SELECT 1 FROM credential),
 `
 
 func (p *portal) createStatusPageAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Status page creation requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Status page creation requires HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 		return
 	}
 
-	name, public, issues := readStatusPageCreateInput(readGlitchTipAPIFields(w, r, 16<<10))
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	name, public, issues := readStatusPageCreateInput(readAPIFields(w, r, 16<<10))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	base := slugFromName(name, statusPageNameLimit)
 	first := 1
 	if base == "" {
@@ -64,17 +64,17 @@ func (p *portal) createStatusPageAPI(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			readError(w, r, "create status page", err)
 		case !created.authenticated:
-			writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+			writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 		case len(issues) != 0:
 			w.WriteHeader(http.StatusUnprocessableEntity)
-			_ = json.NewEncoder(w).Encode(map[string][]glitchTipValidationIssue{"detail": issues})
+			_ = json.NewEncoder(w).Encode(map[string][]validationIssue{"detail": issues})
 		case !created.scoped:
-			writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+			writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 				organizationProjectWriteScopeNames+"; your token grants none of them.")
 		case created.viewerRole < 0:
-			writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+			writeAPIError(w, http.StatusNotFound, "Organization not found.")
 		case !created.roleAllowed:
-			writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(created.viewerRole,
+			writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(created.viewerRole,
 				organizationProjectWriteScopesByRole[:], organizationProjectWriteOnlyScope, organizationProjectWriteScopeNames))
 		case len(created.document) == 0:
 			continue
@@ -86,12 +86,12 @@ func (p *portal) createStatusPageAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func readStatusPageCreateInput(fields map[string]json.RawMessage) (string, bool, []glitchTipValidationIssue) {
+func readStatusPageCreateInput(fields map[string]json.RawMessage) (string, bool, []validationIssue) {
 	var name string
 	var public bool
-	var issues []glitchTipValidationIssue
+	var issues []validationIssue
 	add := func(field, category, message string, context map[string]any) {
-		issues = append(issues, glitchTipValidationIssue{
+		issues = append(issues, validationIssue{
 			Type: category, Location: []string{"body", "payload", field}, Message: message, Context: context,
 		})
 	}
@@ -119,7 +119,7 @@ func readStatusPageCreateInput(fields map[string]json.RawMessage) (string, bool,
 			_ = json.Unmarshal(raw, &value)
 		}
 		var valid bool
-		public, valid = parseGlitchTipBoolean(value)
+		public, valid = parseBoolean(value)
 		if !valid {
 			add(field, "bool_parsing", "Input should be a valid boolean", nil)
 		}

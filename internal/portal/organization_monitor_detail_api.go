@@ -66,19 +66,19 @@ FROM (
 `, fmt.Sprintf(accountProfileDateSQL, "uuid_extract_timestamp(c.id)"))
 
 func (p *portal) organizationMonitorDetailAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	monitorID, err := strconv.ParseUint(r.PathValue("monitor"), 10, 63)
 	if err != nil || monitorID == 0 {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	ctx := r.Context()
 	tx, err := p.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -100,21 +100,21 @@ func (p *portal) organizationMonitorDetailAPI(w http.ResponseWriter, r *http.Req
 		writeMonitorDatabaseError(w, r, err)
 		return
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			monitorDetailReadScopeNames+"; your token grants none of them.")
 		return
 	case viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 		return
 	case !roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(viewerRole,
+		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(viewerRole,
 			organizationDetailScopeByRole[:], organizationDetailTokenReadScope, monitorDetailReadScopeNames))
 		return
 	case document == nil:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 
@@ -155,5 +155,5 @@ func (p *portal) completeMonitorDocument(document map[string]json.RawMessage, ch
 func writeMonitorDatabaseError(w http.ResponseWriter, r *http.Request, err error) {
 	// The underlying error can include query details. This route handles capability URLs.
 	slog.ErrorContext(r.Context(), "organization monitor database operation failed", "type", fmt.Sprintf("%T", err))
-	writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+	writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 }

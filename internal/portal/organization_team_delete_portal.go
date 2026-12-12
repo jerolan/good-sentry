@@ -29,7 +29,7 @@ func (p *portal) organizationTeamDeletePortal(w http.ResponseWriter, r *http.Req
 		return
 	}
 	organization := r.PathValue("organization")
-	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	orgID, orgSlug := parseOrganizationSelector(organization)
 	if r.Method == http.MethodPost {
 		p.submitOrganizationTeamDeletion(w, r, session, orgID, orgSlug, team)
 		return

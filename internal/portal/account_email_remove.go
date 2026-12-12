@@ -28,30 +28,30 @@ SELECT EXISTS (SELECT 1 FROM authenticated WHERE id IS NOT NULL),
 	EXISTS (SELECT 1 FROM removed)`
 
 func (p *portal) removeAccountEmailAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, bearer := p.accountAPICredentials(r)
 	if bearer == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	id, validTarget := accountProfileTarget(r.PathValue("user"))
-	email, validEmail := readAccountEmail(readGlitchTipAPIFields(w, r, 16<<10))
+	email, validEmail := readAccountEmail(readAPIFields(w, r, 16<<10))
 	authenticated, removed, err := p.removeAccountEmail(r.Context(), session, bearer, id, validTarget && validEmail, email)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "account email removal database write failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !validTarget:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
 	case !validEmail:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a valid email address.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid email address.")
 	case !removed:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		w.Header().Del("Content-Type")
 		w.WriteHeader(http.StatusNoContent)

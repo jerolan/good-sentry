@@ -45,10 +45,10 @@ visible_events AS NOT MATERIALIZED (
 `
 
 func (p *portal) eventListAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	limit, cursor, valid := readCatalogQuery(r.URL.Query(), parseUUIDCatalogPosition, parseUUIDCatalogPosition)
@@ -59,10 +59,10 @@ func (p *portal) eventListAPI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	organization := r.PathValue("organization")
-	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	orgID, orgSlug := parseOrganizationSelector(organization)
 	issue := r.PathValue("issue")
 	accessSQL := projectEventListAccessSQL
-	arguments := []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes}
+	arguments := []any{session.accountID, session.passwordVersion[:], token, eventScopes}
 	if issue == "" {
 		arguments = append(arguments, orgID, orgSlug, r.PathValue("project"))
 	} else {
@@ -81,16 +81,16 @@ func (p *portal) eventListAPI(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "read stored event list", err)
 		return
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid event cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid event cursor or limit.")
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
+		writeAPIError(w, http.StatusForbidden, projectEventScopeError)
 		return
 	case !visible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 		return
 	}
 

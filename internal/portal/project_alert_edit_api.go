@@ -62,22 +62,22 @@ SELECT jsonb_build_object(` + projectAlertRuleFieldsSQL + `,
 `
 
 func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Alert rule editing requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Alert rule editing requires HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 		return
 	}
 	alertID, idError := strconv.ParseInt(r.PathValue("alert"), 10, 64)
 	if idError != nil || alertID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 		return
 	}
-	fields := readGlitchTipAPIFields(w, r, 64<<10)
+	fields := readAPIFields(w, r, 64<<10)
 	input, valid := readProjectAlertInput(fields)
 	changes := projectAlertChanges{
 		input: input, name: fields["name"] != nil,
@@ -91,19 +91,19 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		readError(w, r, "edit project alert", err)
 	case !result.authenticated:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 	case !valid || hasOtherRecipients:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a valid rule with a standard email recipient or no recipients.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid rule with a standard email recipient or no recipients.")
 	case !result.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			projectAlertWriteScopeNames+"; your token grants none of them.")
 	case result.viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !result.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(result.viewerRole,
-			projectAlertWriteScopesByRole[:], glitchTipProjectWriteScopes, projectAlertWriteScopeNames))
+		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(result.viewerRole,
+			projectAlertWriteScopesByRole[:], projectWriteScopes, projectAlertWriteScopeNames))
 	case len(result.document) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		_, _ = w.Write(result.document)
 	}
@@ -117,13 +117,13 @@ type projectAlertChanges struct {
 func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSession, token, organization,
 	projectSlug string, projectID, alertID int64, changes projectAlertChanges, valid bool,
 ) (scopedOrganizationResult, bool, error) {
-	orgID, slug := glitchTipAPIOrganization(organization)
+	orgID, slug := parseOrganizationSelector(organization)
 	var result scopedOrganizationResult
 	var hasOtherRecipients bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		var target *int64
 		err := tx.QueryRow(ctx, projectAlertWriteTargetSQL, session.accountID, session.passwordVersion[:],
-			token, glitchTipProjectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
+			token, projectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
 			projectSlug, alertID, projectID,
 		).Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &target)
 		if err != nil || target == nil {

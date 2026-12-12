@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const lockGlitchTipReleaseForDeletion = glitchTipReleaseAPIVisible + `
+const lockReleaseForDeletion = releaseAPIVisible + `
 , locked AS (
 	SELECT r.id, r.organization_id
 	FROM releases_release r JOIN visible_release v ON v.id = r.id
@@ -18,14 +18,14 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 	COALESCE((SELECT id FROM locked), 0), COALESCE((SELECT organization_id FROM locked), 0)
 `
 
-func (s *glitchTipV7Store) deleteReleaseAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+func (s *postgresStore) deleteReleaseAPI(w http.ResponseWriter, r *http.Request) {
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	project, version := r.PathValue("project"), r.PathValue("version")
 	if strings.ContainsAny(project, "/\x00") || strings.ContainsRune(version, '/') || !validReleaseMetadata(version) {
 		orgID, slug, project, version = 0, "", "", ""
@@ -34,8 +34,8 @@ func (s *glitchTipV7Store) deleteReleaseAPI(w http.ResponseWriter, r *http.Reque
 	var releaseID, organizationID int64
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, lockGlitchTipReleaseForDeletion,
-			token, glitchTipReleaseScope, orgID, slug, project, version,
+		if err := tx.QueryRow(ctx, lockReleaseForDeletion,
+			token, releaseScope, orgID, slug, project, version,
 		).Scan(&authenticated, &allowed, &releaseID, &organizationID); err != nil || releaseID == 0 {
 			return err
 		}
@@ -73,18 +73,18 @@ func (s *glitchTipV7Store) deleteReleaseAPI(w http.ResponseWriter, r *http.Reque
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "release deletion API database operation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
 	case releaseID == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	case hasReleaseOnlyBundles:
-		writeGlitchTipAPIError(w, http.StatusConflict, "The release has artifacts that require it.")
+		writeAPIError(w, http.StatusConflict, "The release has artifacts that require it.")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

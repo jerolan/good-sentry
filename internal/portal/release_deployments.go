@@ -27,7 +27,7 @@ func (d releaseDeployment) Link() string {
 	return ""
 }
 
-func (s *glitchTipV7Store) releaseDeployments(ctx context.Context, projectID int64, version string) ([]releaseDeployment, error) {
+func (s *postgresStore) releaseDeployments(ctx context.Context, projectID int64, version string) ([]releaseDeployment, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT d.id, d.environment, d.url, d.date_started, d.date_finished FROM releases_deploy d
 		JOIN releases_release r ON r.id = d.release_id
@@ -40,13 +40,13 @@ func (s *glitchTipV7Store) releaseDeployments(ctx context.Context, projectID int
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[releaseDeployment])
 }
 
-func (s *glitchTipV7Store) createDeployment(ctx context.Context, projectID int64, version string, deploy releaseDeployment) error {
+func (s *postgresStore) createDeployment(ctx context.Context, projectID int64, version string, deploy releaseDeployment) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var releaseID int64
 		if err := tx.QueryRow(ctx, `
 			SELECT r.id FROM releases_release r JOIN releases_release_projects rp ON r.id = rp.release_id
 			WHERE rp.project_id = $1 AND r.version = $3 AND EXISTS (
-				SELECT 1 `+glitchTipProjectMemberScope+` AND p.organization_id = r.organization_id
+				SELECT 1 `+projectMemberScope+` AND p.organization_id = r.organization_id
 			) FOR UPDATE OF r`, projectID, s.operatorEmail, version).Scan(&releaseID); err != nil {
 			return err
 		}

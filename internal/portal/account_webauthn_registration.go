@@ -126,7 +126,7 @@ func accountKeyRegistrationUser(w http.ResponseWriter, r *http.Request, db keyRe
 }
 
 func (p *portal) beginSecurityKeyRegistration(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	token := sessionToken(r)
 	session, ok := p.sessions.get(token, time.Now())
 	if !ok {
@@ -178,7 +178,7 @@ func (p *portal) beginSecurityKeyRegistration(w http.ResponseWriter, r *http.Req
 }
 
 func (p *portal) completeSecurityKeyRegistration(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	token := sessionToken(r)
 	session, ok := p.sessions.get(token, time.Now())
 	if !ok {
@@ -186,7 +186,7 @@ func (p *portal) completeSecurityKeyRegistration(w http.ResponseWriter, r *http.
 		return
 	}
 	var name string
-	fields := readGlitchTipAPIFields(w, r, 64<<10)
+	fields := readAPIFields(w, r, 64<<10)
 	if rawName, present := fields["name"]; present {
 		if err := json.Unmarshal(rawName, &name); err != nil {
 			writeAuthenticatorError(w, http.StatusBadRequest, "invalid", "Enter a valid security key name.", "name")
@@ -194,7 +194,7 @@ func (p *portal) completeSecurityKeyRegistration(w http.ResponseWriter, r *http.
 		}
 	}
 	name = strings.TrimSpace(name)
-	if !validGlitchTipAPIText(name, 100) {
+	if !validAPIText(name, 100) {
 		writeAuthenticatorError(w, http.StatusBadRequest, "invalid", "Enter a security key name of up to 100 characters.", "name")
 		return
 	}

@@ -51,33 +51,33 @@ func loadOrganizationTeamDetail(ctx context.Context, queryRow func(context.Conte
 }
 
 func (p *portal) organizationTeamDetailAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	teamSlug := r.PathValue("team")
 	if !projectRESTSlugPattern.MatchString(teamSlug) {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	data, err := p.readOrganizationTeamDetail(r.Context(), session, token, orgID, orgSlug, teamSlug)
 	switch {
 	case err != nil:
 		readError(w, r, "read organization team detail", err)
 	case !data.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !data.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+organizationTeamDetailScopeNames+"; your token grants none of them.")
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+organizationTeamDetailScopeNames+"; your token grants none of them.")
 	case data.viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !data.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(data.viewerRole,
+		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(data.viewerRole,
 			organizationTeamCatalogScopesByRole[:], organizationTeamDetailReadScopes, organizationTeamDetailScopeNames))
 	case len(data.document) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	default:
 		_ = json.NewEncoder(w).Encode(data.document)
 	}

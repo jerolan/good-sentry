@@ -35,10 +35,10 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `
 
 func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	input := readProjectIssueBulkStatus(w, r)
@@ -46,8 +46,8 @@ func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Reques
 		input.errorCode, input.errorText = http.StatusUnprocessableEntity, "Select issue IDs and provide a merge flag."
 	}
 
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
-	scope := []any{session.accountID, session.passwordVersion[:], token, glitchTipEventWriteScopes, orgID, slug}
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
+	scope := []any{session.accountID, session.passwordVersion[:], token, eventWriteScopes, orgID, slug}
 	ctx := r.Context()
 	var authenticated, allowed, visible, overLimit, mixed bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
@@ -75,19 +75,19 @@ func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Reques
 
 	switch {
 	case errors.Is(err, errIssueMergePending):
-		writeGlitchTipAPIError(w, http.StatusConflict, "A merge is already finishing in this project.")
+		writeAPIError(w, http.StatusConflict, "A merge is already finishing in this project.")
 	case err != nil:
 		readError(w, r, "merge selected organization issues", err)
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, issueMergeScopeError)
+		writeAPIError(w, http.StatusForbidden, issueMergeScopeError)
 	case !visible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	case input.errorCode != 0:
-		writeGlitchTipAPIError(w, input.errorCode, input.errorText)
+		writeAPIError(w, input.errorCode, input.errorText)
 	case mixed:
-		writeGlitchTipAPIError(w, http.StatusBadRequest, "Cannot merge issues from different projects")
+		writeAPIError(w, http.StatusBadRequest, "Cannot merge issues from different projects")
 	case overLimit:
 		writeIssueMergeEventLimit(w)
 	default:
@@ -98,7 +98,7 @@ func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Reques
 const issueMergeScopeError = "Permission denied. This endpoint requires one of ['event:admin', 'event:write']; your token grants none of them."
 
 func writeIssueMergeEventLimit(w http.ResponseWriter) {
-	writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "This issue merge exceeds the supported event limit.")
+	writeAPIError(w, http.StatusUnprocessableEntity, "This issue merge exceeds the supported event limit.")
 }
 
 func writeIssueMergeResult(w http.ResponseWriter, merge int64) {

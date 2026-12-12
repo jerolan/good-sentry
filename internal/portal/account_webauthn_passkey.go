@@ -119,7 +119,7 @@ func (p *portal) clearPasskeySignIn(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *portal) beginAccountPasskeySignIn(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
 		writeAuthenticatorError(w, http.StatusForbidden, "secure_transport_required", "Sign-in requires HTTPS.", "")
 		return
@@ -152,7 +152,7 @@ func writeInvalidPasskey(w http.ResponseWriter) {
 }
 
 func (p *portal) completeAccountPasskeySignIn(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
 		writeAuthenticatorError(w, http.StatusForbidden, "secure_transport_required", "Sign-in requires HTTPS.", "")
 		return
@@ -166,7 +166,7 @@ func (p *portal) completeAccountPasskeySignIn(w http.ResponseWriter, r *http.Req
 	defer p.sessions.closePasskeySignIn(challenge, pending)
 	http.SetCookie(w, p.passkeySignInCookie("", -1))
 
-	fields := readGlitchTipAPIFields(w, r, 32<<10)
+	fields := readAPIFields(w, r, 32<<10)
 	assertion, err := protocol.ParseCredentialRequestResponseBytes(fields["credential"])
 	if err != nil || !assertion.Response.AuthenticatorData.Flags.HasUserVerified() {
 		writeInvalidPasskey(w)

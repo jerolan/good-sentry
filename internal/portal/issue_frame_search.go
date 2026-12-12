@@ -2,7 +2,7 @@ package portal
 
 import "strings"
 
-// GlitchTip v7 indexes up to three nonempty filenames from a single stack.
+// Index up to three nonempty filenames from a single stack.
 func eventFrameSearchText(title string, frames []frame) string {
 	parts := make([]string, 1, 4)
 	parts[0] = title

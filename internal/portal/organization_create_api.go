@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	glitchTipOrganizationCreateScopes = 3 << 11
-	organizationNameLimit             = 200
-	organizationBootstrapLock         = 7835462402
+	organizationCreateScopes  = 3 << 11
+	organizationNameLimit     = 200
+	organizationBootstrapLock = 7835462402
 )
 
 var (
@@ -29,7 +29,7 @@ type createdOrganization struct {
 	document json.RawMessage
 }
 
-var organizationOwnerAccess = append(append([]string{}, glitchTipAccountTokenScopes...), "org:integrations")
+var organizationOwnerAccess = append(append([]string{}, accountTokenScopes...), "org:integrations")
 
 const organizationCreateActorSQL = organizationAPICredentialSQL + `
 SELECT c.user_id, c.allowed, u.is_superuser
@@ -66,31 +66,31 @@ SELECT o.slug, ` + organizationCatalogDocumentSQL + ` || jsonb_build_object(
 FROM created o JOIN owner ON owner.organization_id = o.id`
 
 func (p *portal) createOrganizationAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	var name *string
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	fields := readAPIFields(w, r, 16<<10)
 	if json.Unmarshal(fields["name"], &name) != nil {
 		name = nil
 	}
 	created, err := p.createOrganization(r.Context(), session, token, name)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case errors.Is(err, errOrganizationCreateName):
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected an organization name of at most 200 characters.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected an organization name of at most 200 characters.")
 	case errors.Is(err, errOrganizationCreateScope):
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied")
+		writeAPIError(w, http.StatusForbidden, "Permission denied")
 	case errors.Is(err, errOrganizationCreateClosed):
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Organization creation is not open")
+		writeAPIError(w, http.StatusForbidden, "Organization creation is not open")
 	case err != nil:
 		slog.ErrorContext(r.Context(), "organization creation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 	default:
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(created.document)
@@ -103,11 +103,11 @@ func (p *portal) createOrganization(ctx context.Context, session browserSession,
 		var actor int64
 		var scoped, superuser bool
 		if err := tx.QueryRow(ctx, organizationCreateActorSQL,
-			session.accountID, session.passwordVersion[:], token, glitchTipOrganizationCreateScopes).
+			session.accountID, session.passwordVersion[:], token, organizationCreateScopes).
 			Scan(&actor, &scoped, &superuser); err != nil {
 			return err
 		}
-		if name == nil || !validGlitchTipAPIText(*name, organizationNameLimit) {
+		if name == nil || !validAPIText(*name, organizationNameLimit) {
 			return errOrganizationCreateName
 		}
 		if !scoped {

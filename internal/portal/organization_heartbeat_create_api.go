@@ -58,19 +58,19 @@ SELECT EXISTS (SELECT 1 FROM credential),
 `
 
 func (p *portal) organizationMonitorCreateAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Monitor creation requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Monitor creation requires HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 		return
 	}
 
-	input, issues := readMonitorCreateInput(readGlitchTipAPIFields(w, r, 64<<10))
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	input, issues := readMonitorCreateInput(readAPIFields(w, r, 64<<10))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	arguments := []any{session.accountID, session.passwordVersion[:], token, organizationProjectWriteOnlyScope,
 		orgID, orgSlug, len(issues) == 0, organizationProjectWriteScopesByRole[:]}
 	var created scopedOrganizationResult
@@ -87,7 +87,7 @@ func (p *portal) organizationMonitorCreateAPI(w http.ResponseWriter, r *http.Req
 			return
 		}
 		if err := p.validateUptimeMonitorTarget(r.Context(), input.monitorType, input.url); err != nil {
-			writeMonitorWriteRejection(w, created, []glitchTipValidationIssue{monitorCreateValueError(err.Error())})
+			writeMonitorWriteRejection(w, created, []validationIssue{monitorCreateValueError(err.Error())})
 			return
 		}
 	}
@@ -107,26 +107,26 @@ func (p *portal) organizationMonitorCreateAPI(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if document == nil || canonicalSlug == nil || (input.monitorType == "Heartbeat" && endpointID == nil) {
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	p.writeMonitorDocument(w, http.StatusCreated, document, json.RawMessage("[]"), *canonicalSlug, endpointID)
 }
 
-func writeMonitorWriteRejection(w http.ResponseWriter, access scopedOrganizationResult, issues []glitchTipValidationIssue) bool {
+func writeMonitorWriteRejection(w http.ResponseWriter, access scopedOrganizationResult, issues []validationIssue) bool {
 	switch {
 	case !access.authenticated:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 	case len(issues) != 0:
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		_ = json.NewEncoder(w).Encode(map[string][]glitchTipValidationIssue{"detail": issues})
+		_ = json.NewEncoder(w).Encode(map[string][]validationIssue{"detail": issues})
 	case !access.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			organizationProjectWriteScopeNames+"; your token grants none of them.")
 	case access.viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !access.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(access.viewerRole,
+		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(access.viewerRole,
 			organizationProjectWriteScopesByRole[:], organizationProjectWriteOnlyScope, organizationProjectWriteScopeNames))
 	default:
 		return false
@@ -134,8 +134,8 @@ func writeMonitorWriteRejection(w http.ResponseWriter, access scopedOrganization
 	return true
 }
 
-func monitorCreateValueError(message string) glitchTipValidationIssue {
-	return glitchTipValidationIssue{
+func monitorCreateValueError(message string) validationIssue {
+	return validationIssue{
 		Type: "value_error", Location: []string{"body", "payload"}, Message: message,
 	}
 }
@@ -163,12 +163,12 @@ func (field monitorInputField) read(fields map[string]json.RawMessage) (json.Raw
 	return nil, field.name
 }
 
-func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInput, []glitchTipValidationIssue) {
+func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInput, []validationIssue) {
 	defaultThreshold := int64(1)
 	input := monitorCreateInput{confirmationThreshold: &defaultThreshold}
-	var issues []glitchTipValidationIssue
+	var issues []validationIssue
 	add := func(location, kind, message string, context map[string]any) {
-		issues = append(issues, glitchTipValidationIssue{
+		issues = append(issues, validationIssue{
 			Location: []string{"body", "payload", location}, Type: kind, Message: message, Context: context,
 		})
 	}

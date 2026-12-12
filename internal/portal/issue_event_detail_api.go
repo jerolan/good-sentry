@@ -87,19 +87,19 @@ func (p *portal) issueEventDetailAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *portal) serveIssueEvent(w http.ResponseWriter, r *http.Request, exportJSON bool) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	organization := r.PathValue("organization")
-	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	orgID, orgSlug := parseOrganizationSelector(organization)
 	var authenticated, scoped bool
 	var raw json.RawMessage
 	query := issueLatestEventSQL
 	arguments := []any{session.accountID, session.passwordVersion[:], token,
-		glitchTipEventScopes, organization != "", orgID, orgSlug, positiveID(r.PathValue("issue"))}
+		eventScopes, organization != "", orgID, orgSlug, positiveID(r.PathValue("issue"))}
 	idValid := true
 	var selected pgtype.UUID
 	value := r.PathValue("event")
@@ -127,13 +127,13 @@ func (p *portal) serveIssueEvent(w http.ResponseWriter, r *http.Request, exportJ
 	case err != nil:
 		readError(w, r, "read latest issue event", err)
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !idValid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid event ID.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid event ID.")
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
+		writeAPIError(w, http.StatusForbidden, projectEventScopeError)
 	case len(raw) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	case exportJSON:
 		_, _ = w.Write(raw)
 	default:

@@ -42,10 +42,10 @@ SELECT EXISTS (SELECT 1 FROM authenticated WHERE id IS NOT NULL),
 	)`
 
 func (p *portal) accountEmailAddressesAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, bearer := p.accountAPICredentials(r)
 	if bearer == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	id, valid := accountProfileTarget(r.PathValue("user"))
@@ -55,16 +55,16 @@ func (p *portal) accountEmailAddressesAPI(w http.ResponseWriter, r *http.Request
 		session.passwordVersion[:], bearer, id, valid).Scan(&authenticated, &document)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "account email list database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
 	case document == nil:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		_ = json.NewEncoder(w).Encode(document)
 	}

@@ -39,7 +39,7 @@ func scanReleaseCommits(row pgx.Row) (releaseCommitList, error) {
 	return result, err
 }
 
-func (s *glitchTipV7Store) releaseCommits(ctx context.Context, projectID int64, version string) (releaseCommitList, error) {
+func (s *postgresStore) releaseCommits(ctx context.Context, projectID int64, version string) (releaseCommitList, error) {
 	return scanReleaseCommits(s.db.QueryRow(ctx, `
 		SELECT r.commit_count, COALESCE(r.data->'commits', '[]'::jsonb) FROM releases_release r
 		JOIN releases_release_projects rp ON rp.release_id = r.id
@@ -47,13 +47,13 @@ func (s *glitchTipV7Store) releaseCommits(ctx context.Context, projectID int64, 
 		WHERE p.id = $1 AND r.version = $2`, projectID, version))
 }
 
-func (s *glitchTipV7Store) setReleaseCommits(ctx context.Context, projectID int64, version string, list releaseCommitList) error {
+func (s *postgresStore) setReleaseCommits(ctx context.Context, projectID int64, version string, list releaseCommitList) error {
 	var id int64
 	return s.db.QueryRow(ctx, `
 		UPDATE releases_release r SET data = jsonb_set(r.data, '{commits}', $4, true), commit_count = $5
 		FROM releases_release_projects rp WHERE r.id = rp.release_id AND rp.project_id = $1
 			AND r.version = $3 AND EXISTS (
-				SELECT 1 `+glitchTipProjectMemberScope+` AND p.organization_id = r.organization_id
+				SELECT 1 `+projectMemberScope+` AND p.organization_id = r.organization_id
 			) RETURNING r.id`,
 		projectID, s.operatorEmail, version, list.Items, list.Count).Scan(&id)
 }

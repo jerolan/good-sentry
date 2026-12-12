@@ -80,7 +80,7 @@ type portal struct {
 	projectEditor    projectEditor
 	db               *pgxpool.Pool
 	sessions         *sessionRegistry
-	sharedAccounts   *glitchTipV7Store
+	sharedAccounts   *postgresStore
 	activeHTTP       *ActiveHTTPWorker
 	loginTransport   LoginTransport
 	emailConfirmKey  *[sha256.Size]byte
@@ -116,7 +116,7 @@ func New(db *pgxpool.Pool, publicURL url.URL, user, password string, operatorEma
 	mux := http.NewServeMux()
 	organizationPages := http.NewServeMux()
 	crossOrigin := http.NewCrossOriginProtection()
-	shared := &glitchTipV7Store{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
+	shared := &postgresStore{db: db, operatorEmail: strings.TrimSpace(operatorEmail), scrubPolicy: scrubPolicy}
 	p.eventStore = shared
 	if sourceMapBlobDir != "" {
 		shared.browserSourceMaps = &browserSourceMaps{blobDir: sourceMapBlobDir, slots: make(chan struct{}, 2)}

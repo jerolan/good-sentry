@@ -21,33 +21,33 @@ SELECT EXISTS (SELECT 1 FROM authenticated WHERE id IS NOT NULL),
 	(SELECT ` + accountProfileDocumentSQL + ` FROM updated u)`
 
 func (p *portal) updateAccountProfileAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, bearer := p.accountAPICredentials(r)
 	if bearer == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	id, validTarget := accountProfileTarget(r.PathValue("user"))
-	name, options, validBody := readAccountProfileUpdate(readGlitchTipAPIFields(w, r, 16<<10))
+	name, options, validBody := readAccountProfileUpdate(readAPIFields(w, r, 16<<10))
 	var authenticated bool
 	var document json.RawMessage
 	err := p.db.QueryRow(r.Context(), updateAccountProfileSQL, session.accountID, session.passwordVersion[:],
 		bearer, validTarget && validBody, name, options, id).Scan(&authenticated, &document)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "account profile database update failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !validTarget:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
 	case !validBody:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a name and valid profile options.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a name and valid profile options.")
 	case document == nil:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		_ = json.NewEncoder(w).Encode(document)
 	}
@@ -55,7 +55,7 @@ func (p *portal) updateAccountProfileAPI(w http.ResponseWriter, r *http.Request)
 
 func readAccountProfileUpdate(fields map[string]json.RawMessage) (string, json.RawMessage, bool) {
 	var name *string
-	if json.Unmarshal(fields["name"], &name) != nil || name == nil || !validGlitchTipAPIText(*name, 255) {
+	if json.Unmarshal(fields["name"], &name) != nil || name == nil || !validAPIText(*name, 255) {
 		return "", nil, false
 	}
 	var options map[string]json.RawMessage
@@ -110,7 +110,7 @@ func decodeAccountProfileOption(field string, raw json.RawMessage) (any, bool) {
 		}
 		return int64(0), string(raw) == "false"
 	case "clock24Hours":
-		return parseGlitchTipBoolean(text)
+		return parseBoolean(text)
 	default:
 		return text, raw[0] == '"'
 	}

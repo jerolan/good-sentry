@@ -33,7 +33,7 @@ func (p *portal) submitOrganizationTeamSelfMembership(w http.ResponseWriter, r *
 	session browserSession, teamSlug string, action browserTeamMembershipAction,
 ) {
 	organization := r.PathValue("organization")
-	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	orgID, orgSlug := parseOrganizationSelector(organization)
 	target := organizationTeamMembershipTarget{self: true}
 	if action == leaveTeamFromRoster {
 		target.minimumRole = 1

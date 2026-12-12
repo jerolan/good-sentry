@@ -33,17 +33,17 @@ type OTLPLogConfig struct {
 
 func (p *portal) ingestOTLPLogs(w http.ResponseWriter, r *http.Request) {
 	if p.otlpLogs.Disabled {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Logs are not enabled")
+		writeAPIError(w, http.StatusNotFound, "Logs are not enabled")
 		return
 	}
 	if p.otlpLogs.Frozen {
-		writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Events are not currently being accepted due to maintenance.")
+		writeAPIError(w, http.StatusServiceUnavailable, "Events are not currently being accepted due to maintenance.")
 		return
 	}
 
 	selectedProject, err := p.sharedAccounts.authenticateProject(r.Context(), 0, otlpProjectKey(r))
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Invalid DSN")
+		writeAPIError(w, http.StatusUnauthorized, "Invalid DSN")
 		return
 	}
 	if err != nil {
@@ -58,7 +58,7 @@ func (p *portal) ingestOTLPLogs(w http.ResponseWriter, r *http.Request) {
 	if contentType := r.Header.Get("Content-Type"); contentType != "" {
 		mediaType, _, err = mime.ParseMediaType(contentType)
 		if err != nil || (mediaType != otlpProtobufType && mediaType != otlpJSONType) {
-			writeGlitchTipAPIError(w, http.StatusUnsupportedMediaType, "Use application/x-protobuf or application/json")
+			writeAPIError(w, http.StatusUnsupportedMediaType, "Use application/x-protobuf or application/json")
 			return
 		}
 	}
@@ -66,10 +66,10 @@ func (p *portal) ingestOTLPLogs(w http.ResponseWriter, r *http.Request) {
 	payload, err := p.ingestLimits.readIngestPayload(w, r, envelopeTransport)
 	switch {
 	case errors.Is(err, errEnvelopeTooBig), errors.Is(err, errDecodedPayloadTooBig):
-		writeGlitchTipAPIError(w, http.StatusRequestEntityTooLarge, "OTLP logs payload is too large")
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "OTLP logs payload is too large")
 		return
 	case err != nil:
-		writeGlitchTipAPIError(w, http.StatusBadRequest, "Invalid compressed body")
+		writeAPIError(w, http.StatusBadRequest, "Invalid compressed body")
 		return
 	}
 	decode := decodeOTLPLogs
@@ -78,11 +78,11 @@ func (p *portal) ingestOTLPLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	records, err := decode(payload, p.ingestLimits.decodedBytes)
 	if errors.Is(err, errOTLPLogBatchTooLarge) {
-		writeGlitchTipAPIError(w, http.StatusRequestEntityTooLarge, err.Error())
+		writeAPIError(w, http.StatusRequestEntityTooLarge, err.Error())
 		return
 	}
 	if err != nil {
-		writeGlitchTipAPIError(w, http.StatusBadRequest, "Malformed OTLP logs payload")
+		writeAPIError(w, http.StatusBadRequest, "Malformed OTLP logs payload")
 		return
 	}
 	if len(records) != 0 {
@@ -112,7 +112,7 @@ func otlpProjectKey(r *http.Request) string {
 	query := r.URL.Query()
 	key := query.Get("sentry_key")
 	if key == "" {
-		key = query.Get("glitchtip_key")
+		key = query.Get(legacyProjectKeyQueryParameter)
 	}
 	if key == "" {
 		scheme, bearer, _ := strings.Cut(r.Header.Get("Authorization"), " ")

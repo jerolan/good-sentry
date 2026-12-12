@@ -23,7 +23,7 @@ type projectEnvironment struct {
 	Hidden bool
 }
 
-func (s *glitchTipV7Store) projectEnvironments(ctx context.Context, projectID int64, visibility environmentVisibility) ([]projectEnvironment, error) {
+func (s *postgresStore) projectEnvironments(ctx context.Context, projectID int64, visibility environmentVisibility) ([]projectEnvironment, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT ep.id, e.name, ep.is_hidden FROM environments_environmentproject ep
 		JOIN environments_environment e ON e.id = ep.environment_id
@@ -35,15 +35,15 @@ func (s *glitchTipV7Store) projectEnvironments(ctx context.Context, projectID in
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectEnvironment])
 }
 
-func (s *glitchTipV7Store) setEnvironmentHidden(ctx context.Context, projectID, environmentID int64, hidden bool) error {
+func (s *postgresStore) setEnvironmentHidden(ctx context.Context, projectID, environmentID int64, hidden bool) error {
 	var id int64
 	return s.db.QueryRow(ctx, `
 		UPDATE environments_environmentproject SET is_hidden = $4
-		WHERE project_id = $1 AND id = $3 AND EXISTS (`+glitchTipProjectEditScope+`)
+		WHERE project_id = $1 AND id = $3 AND EXISTS (`+projectEditScope+`)
 		RETURNING id`, projectID, s.operatorEmail, environmentID, hidden).Scan(&id)
 }
 
-func registerGlitchTipEnvironment(ctx context.Context, tx pgx.Tx, orgID, projectID int64, name string, now time.Time) error {
+func registerEnvironment(ctx context.Context, tx pgx.Tx, orgID, projectID int64, name string, now time.Time) error {
 	if name == "" {
 		return nil
 	}

@@ -117,9 +117,9 @@ func (p *portal) loadProjectTeamLinks(w http.ResponseWriter, r *http.Request) (p
 	return view, true
 }
 
-const glitchTipPortalTeamLinkScope = glitchTipProjectEditScope + " AND m.role IN (2, 3)"
+const portalTeamLinkScope = projectEditScope + " AND m.role IN (2, 3)"
 
-func (s *glitchTipV7Store) projectTeamLinks(ctx context.Context, projectID int64) ([]projectTeamLink, bool, error) {
+func (s *postgresStore) projectTeamLinks(ctx context.Context, projectID int64) ([]projectTeamLink, bool, error) {
 	var links []projectTeamLink
 	var canLink bool
 	err := s.db.QueryRow(ctx, `
@@ -130,24 +130,24 @@ func (s *glitchTipV7Store) projectTeamLinks(ctx context.Context, projectID int64
 				)
 			) ORDER BY t.slug, t.id)
 			FROM teams_team t WHERE t.organization_id = p.organization_id
-		), '[]'::jsonb), EXISTS (`+glitchTipPortalTeamLinkScope+`)
+		), '[]'::jsonb), EXISTS (`+portalTeamLinkScope+`)
 		FROM projects_project p
-		WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (`+glitchTipProjectEditScope+`)`,
+		WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (`+projectEditScope+`)`,
 		projectID, s.operatorEmail).Scan(&links, &canLink)
 	return links, canLink, err
 }
 
-const glitchTipPortalTeamTargetSQL = `
+const portalTeamTargetSQL = `
 	WITH target AS (
 		SELECT p.id AS project_id, t.id AS team_id FROM projects_project p
 		JOIN teams_team t ON t.organization_id = p.organization_id AND t.id = $3
-		WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (` + glitchTipPortalTeamLinkScope + `)
+		WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (` + portalTeamLinkScope + `)
 		FOR SHARE OF p
 	)`
 
-func (s *glitchTipV7Store) linkProjectTeam(ctx context.Context, projectID, teamID int64) error {
+func (s *postgresStore) linkProjectTeam(ctx context.Context, projectID, teamID int64) error {
 	var found int64
-	return s.db.QueryRow(ctx, glitchTipPortalTeamTargetSQL+`,
+	return s.db.QueryRow(ctx, portalTeamTargetSQL+`,
 		linked AS (
 			INSERT INTO teams_team_projects (team_id, project_id)
 			SELECT team_id, project_id FROM target
@@ -156,9 +156,9 @@ func (s *glitchTipV7Store) linkProjectTeam(ctx context.Context, projectID, teamI
 		SELECT project_id FROM target`, projectID, s.operatorEmail, teamID).Scan(&found)
 }
 
-func (s *glitchTipV7Store) unlinkProjectTeam(ctx context.Context, projectID, teamID int64) error {
+func (s *postgresStore) unlinkProjectTeam(ctx context.Context, projectID, teamID int64) error {
 	var found int64
-	return s.db.QueryRow(ctx, glitchTipPortalTeamTargetSQL+`
+	return s.db.QueryRow(ctx, portalTeamTargetSQL+`
 		DELETE FROM teams_team_projects tp USING target
 		WHERE tp.project_id = target.project_id AND tp.team_id = target.team_id
 		RETURNING tp.team_id`, projectID, s.operatorEmail, teamID).Scan(&found)

@@ -233,7 +233,7 @@ func (p *portal) saveStatusPageAdminEditor(w http.ResponseWriter, r *http.Reques
 	}
 
 	name := strings.TrimSpace(r.PostForm.Get("name"))
-	if name == "" || !validGlitchTipAPIText(name, statusPageNameLimit) {
+	if name == "" || !validAPIText(name, statusPageNameLimit) {
 		p.renderStatusPageAdminEditor(w, r, http.StatusUnprocessableEntity, "Enter a page name of 200 characters or fewer.")
 		return
 	}

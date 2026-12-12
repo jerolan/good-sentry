@@ -22,7 +22,7 @@ func (p *portal) organizationSettings(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	organization, err := p.queryOrganizationDetail(r.Context(), session, "", orgID, slug, false, nil)
 	if err != nil {
 		readError(w, r, "read organization settings", err)

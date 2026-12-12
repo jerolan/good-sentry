@@ -8,7 +8,7 @@ import (
 	"slices"
 )
 
-const glitchTipOrganizationReadScopes = 7 << 10
+const organizationReadScopes = 7 << 10
 
 const organizationAPICredentialSQL = sharedAccountSessionSQL + `,
 api_token AS (
@@ -32,7 +32,7 @@ visible_organizations AS NOT MATERIALIZED (
 )
 `
 
-const organizationCatalogDocumentSQL = `jsonb_build_object(` + glitchTipOrganizationFieldsSQL + `,
+const organizationCatalogDocumentSQL = `jsonb_build_object(` + organizationFieldsSQL + `,
 	'dateCreated', to_char(o.created AT TIME ZONE 'UTC',
 		CASE WHEN o.created = date_trunc('second', o.created)
 			THEN 'YYYY-MM-DD"T"HH24:MI:SS"Z"'
@@ -41,17 +41,17 @@ const organizationCatalogDocumentSQL = `jsonb_build_object(` + glitchTipOrganiza
 )`
 
 func (p *portal) organizationCatalogAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	requested := r.URL.Query()
 	limit, cursor, valid := readCatalogQuery(requested, catalogText, catalogText)
 	if requested.Has("owner") {
-		_, ownerValid := parseGlitchTipBoolean(requested.Get("owner"))
+		_, ownerValid := parseBoolean(requested.Get("owner"))
 		valid = valid && ownerValid
 	}
 
@@ -85,21 +85,21 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	var hits int
 	var items []catalogItem[string]
 	err := p.db.QueryRow(r.Context(), query, session.accountID, session.passwordVersion[:], token,
-		glitchTipOrganizationReadScopes, cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID).
+		organizationReadScopes, cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID).
 		Scan(&authenticated, &scoped, &hits, &items)
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "organization catalog database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog query.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog query.")
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied")
+		writeAPIError(w, http.StatusForbidden, "Permission denied")
 		return
 	}
 

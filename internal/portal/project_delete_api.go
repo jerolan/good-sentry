@@ -6,39 +6,39 @@ import (
 )
 
 func (p *portal) deleteProjectAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	projectSlug := r.PathValue("project")
 	if !projectRESTSlugPattern.MatchString(projectSlug) {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 		return
 	}
 
 	var authenticated, scoped, member, permitted, deleted bool
-	err := p.db.QueryRow(r.Context(), glitchTipProjectDeleteSQL,
-		token, glitchTipProjectAdminScope, orgID, orgSlug, projectSlug,
+	err := p.db.QueryRow(r.Context(), projectDeleteSQL,
+		token, projectAdminScope, orgID, orgSlug, projectSlug,
 	).Scan(&authenticated, &scoped, &member, &permitted, &deleted)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project deletion failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires project:admin.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires project:admin.")
 	case !member:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !permitted:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The project scope exceeds the organization's role.")
+		writeAPIError(w, http.StatusForbidden, "The project scope exceeds the organization's role.")
 	case !deleted:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -46,7 +46,7 @@ func (p *portal) deleteProjectAPI(w http.ResponseWriter, r *http.Request) {
 
 // The pinned v7 PostgreSQL worker consumes the cleanup task on a switch back.
 // Commit the logical deletion and its cleanup request together.
-const glitchTipProjectDeletionSQL = `,
+const projectDeletionSQL = `,
 deleted_project AS (
 	UPDATE projects_project p
 	SET is_deleted = true
@@ -77,7 +77,7 @@ queued AS (
 )
 `
 
-const glitchTipProjectDeleteSQL = glitchTipProjectAccessSQL + glitchTipProjectDeletionSQL + `
+const projectDeleteSQL = projectAccessSQL + projectDeletionSQL + `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM membership),

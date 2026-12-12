@@ -29,7 +29,7 @@ var issueDeletionRelations = []struct {
 }
 
 func (p *portal) deleteSelectedProjectIssues(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, allowed := p.organizationBrowserSession(w, r)
 	if !allowed {
 		return
@@ -38,7 +38,7 @@ func (p *portal) deleteSelectedProjectIssues(w http.ResponseWriter, r *http.Requ
 	values := r.URL.Query()["id"]
 	ids, valid := parseProjectIssueIDs(values)
 	if !valid || len(ids) == 0 || len(ids) > projectStatusSelectionLimit || slices.Min(ids) <= 0 {
-		writeGlitchTipAPIError(w, http.StatusBadRequest, "Select between 1 and 50 issues to delete.")
+		writeAPIError(w, http.StatusBadRequest, "Select between 1 and 50 issues to delete.")
 		return
 	}
 	slices.Sort(ids)
@@ -60,7 +60,7 @@ func (p *portal) deleteSelectedProjectIssues(w http.ResponseWriter, r *http.Requ
 		var authenticated, scoped, visible bool
 		var lockedProject int64
 		if err := tx.QueryRow(ctx, projectIssueBulkStatusLockSQL, session.accountID, session.passwordVersion[:],
-			"", glitchTipEventWriteScopes, project.OrganizationID, "", project.Slug, true).
+			"", eventWriteScopes, project.OrganizationID, "", project.Slug, true).
 			Scan(&authenticated, &scoped, &visible, &lockedProject); err != nil {
 			return err
 		}
@@ -112,9 +112,9 @@ func (p *portal) deleteSelectedProjectIssues(w http.ResponseWriter, r *http.Requ
 	})
 	switch {
 	case errors.Is(err, errIssueDeleteBatchLimit):
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "This selection has too much history to delete here. Try fewer issues.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "This selection has too much history to delete here. Try fewer issues.")
 	case errors.Is(err, pgx.ErrNoRows):
-		writeGlitchTipAPIError(w, http.StatusNotFound, "The selection changed. Reload the issue list and select again.")
+		writeAPIError(w, http.StatusNotFound, "The selection changed. Reload the issue list and select again.")
 	case err != nil:
 		readError(w, r, "delete selected project issues", err)
 	default:

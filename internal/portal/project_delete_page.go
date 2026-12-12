@@ -21,14 +21,14 @@ func (p *portal) projectDeletePage(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-func (s *glitchTipV7Store) deleteProject(ctx context.Context, projectID int64) error {
+func (s *postgresStore) deleteProject(ctx context.Context, projectID int64) error {
 	var queued int
-	return s.db.QueryRow(ctx, glitchTipPortalProjectDeleteSQL, projectID, s.operatorEmail).Scan(&queued)
+	return s.db.QueryRow(ctx, portalProjectDeleteSQL, projectID, s.operatorEmail).Scan(&queued)
 }
 
-const glitchTipPortalProjectDeleteSQL = `
+const portalProjectDeleteSQL = `
 WITH reachable_project AS (
 	SELECT p.id FROM projects_project p
-	WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (` + glitchTipProjectEditScope + `)
+	WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (` + projectEditScope + `)
 )
-` + glitchTipProjectDeletionSQL + "SELECT 1 FROM queued"
+` + projectDeletionSQL + "SELECT 1 FROM queued"

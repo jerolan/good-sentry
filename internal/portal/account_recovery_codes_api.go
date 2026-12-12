@@ -52,7 +52,7 @@ func lockRecoveryAccount(ctx context.Context, tx pgx.Tx, accountID int64) error 
 }
 
 func (p *portal) accountRecoveryCodes(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, _ := p.sessions.get(sessionToken(r), time.Now())
 	if session.accountID <= 0 {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)

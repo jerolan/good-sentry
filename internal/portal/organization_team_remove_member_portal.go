@@ -44,7 +44,7 @@ func (p *portal) organizationTeamRemoveMemberPortal(w http.ResponseWriter, r *ht
 		return
 	}
 	organization := r.PathValue("organization")
-	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	orgID, orgSlug := parseOrganizationSelector(organization)
 	if r.Method == http.MethodPost {
 		p.removeOrganizationTeamMemberFromRoster(w, r, session, orgID, orgSlug, teamSlug, memberID)
 		return
@@ -54,7 +54,7 @@ func (p *portal) organizationTeamRemoveMemberPortal(w http.ResponseWriter, r *ht
 	var canonicalSlug, email string
 	err := p.db.QueryRow(r.Context(), organizationTeamRemovalConfirmationSQL, session.accountID, session.passwordVersion[:],
 		"", organizationTeamDetailReadScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
-		false, memberID, glitchTipTeamWriteScopes, true, 0,
+		false, memberID, teamWriteScopes, true, 0,
 	).Scan(&authenticated, &found, &permitted, &canonicalSlug, &email)
 	switch {
 	case err != nil:

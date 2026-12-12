@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-const glitchTipMemberReadScope = 1 << 13
-const glitchTipMemberCatalogScopes = 7 << 13
-const glitchTipMemberRequiredScopes = "['member:admin', 'member:read', 'member:write']"
-const glitchTipMemberMissingScope = "Permission denied. This endpoint requires one of " +
-	glitchTipMemberRequiredScopes + "; your token grants none of them."
+const memberReadScope = 1 << 13
+const memberCatalogScopes = 7 << 13
+const memberRequiredScopes = "['member:admin', 'member:read', 'member:write']"
+const memberMissingScope = "Permission denied. This endpoint requires one of " +
+	memberRequiredScopes + "; your token grants none of them."
 
 const organizationMemberAccessSQL = organizationAPICredentialSQL + `,
 organization_member_viewer AS NOT MATERIALIZED (
@@ -150,7 +150,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 
 	var data organizationMemberCatalogData
 	err := p.db.QueryRow(ctx, query, session.accountID, session.passwordVersion[:],
-		token, glitchTipMemberCatalogScopes, orgID, slug, glitchTipMemberReadScope,
+		token, memberCatalogScopes, orgID, slug, memberReadScope,
 		team, cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID, includeMemberChoices,
 	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug,
 		&data.viewerMemberID, &data.teamCreated, &data.viewerRole,
@@ -159,28 +159,28 @@ SELECT EXISTS (SELECT 1 FROM credential),
 }
 
 func (p *portal) organizationMemberCatalogAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	limit, cursor, valid := catalogQuery(r.URL.Query())
 	data, err := p.readOrganizationMemberCatalog(r.Context(), session, token, orgID, slug, r.PathValue("team"), limit, cursor, false)
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "organization member catalog database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	case !data.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 		return
 	case !data.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, glitchTipMemberMissingScope)
+		writeAPIError(w, http.StatusForbidden, memberMissingScope)
 		return
 	}
 

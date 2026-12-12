@@ -44,10 +44,10 @@ type issueHashRow struct {
 }
 
 func (p *portal) issueHashListAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	limit, cursor, valid := readCatalogQuery(r.URL.Query(), parseUUIDCatalogPosition, parseUUIDCatalogPosition)
@@ -56,7 +56,7 @@ func (p *portal) issueHashListAPI(w http.ResponseWriter, r *http.Request) {
 	if cursor.Position != nil {
 		_ = position.Scan(*cursor.Position)
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	query := issueHashListSQL(cursor.Reverse)
 
 	var authenticated, scoped, visible bool
@@ -70,17 +70,17 @@ func (p *portal) issueHashListAPI(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "read issue grouping hashes", err)
 		return
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid issue hash cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid issue hash cursor or limit.")
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden,
+		writeAPIError(w, http.StatusForbidden,
 			"Permission denied. This endpoint requires one of ['event:read']; your token grants none of them.")
 		return
 	case !visible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 		return
 	}
 

@@ -42,10 +42,10 @@ type organizationLogStatsDocument struct {
 }
 
 func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
@@ -62,7 +62,7 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 
 	levels := structuredLogLevelSelection(parameters["level"])
 
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	now := time.Now().UTC()
 	requestStart, validStart := parseIssueDateBound(parameters, "start", now)
 	requestEnd, validEnd := parseIssueDateBound(parameters, "end", now)
@@ -78,7 +78,7 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 		start = end.Add(-organizationLogStatsMaxWindow)
 	}
 	rows, err := p.db.Query(r.Context(), organizationLogStatsSQL, session.accountID, session.passwordVersion[:], token,
-		glitchTipEventScopes, orgID, orgSlug, start, end, projects, valid, levels, organizationLogStatsBuckets(parameters["service"]),
+		eventScopes, orgID, orgSlug, start, end, projects, valid, levels, organizationLogStatsBuckets(parameters["service"]),
 		organizationLogStatsBuckets(parameters["environment"]))
 	if err != nil {
 		readError(w, r, "read organization log statistics", err)
@@ -120,13 +120,13 @@ func (p *portal) organizationLogStatsAPI(w http.ResponseWriter, r *http.Request)
 
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Forbidden")
+		writeAPIError(w, http.StatusForbidden, "Forbidden")
 	case !organizationVisible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, services, environments or date bounds.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, services, environments or date bounds.")
 	default:
 		document := organizationLogStatsDocument{
 			Intervals: make([]string, len(hours)),
@@ -154,7 +154,7 @@ func organizationLogStatsBuckets(values []string) []int16 {
 	for _, value := range values {
 		var bucket int16
 		if value != "" {
-			// GlitchTip stores the first MD5 byte of a nonempty resource name.
+			// The stored hash is the first MD5 byte of a nonempty resource name.
 			bucket = int16(md5.Sum([]byte(value))[0])
 		}
 		buckets = append(buckets, bucket)

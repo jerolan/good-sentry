@@ -104,20 +104,20 @@ type projectEventRow struct {
 }
 
 func (p *portal) projectEventDetailAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	var selected pgtype.UUID
 	idValid := selected.Scan(r.PathValue("event")) == nil && selected.Valid
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	var authenticated, scoped bool
 	var raw json.RawMessage
 	var archiveOrganization, archiveProject pgtype.Int8
 	err := p.db.QueryRow(r.Context(), projectEventDetailSQL, session.accountID, session.passwordVersion[:], token,
-		glitchTipEventScopes, orgID, orgSlug, r.PathValue("project"), selected, selected.Bytes[6]>>4 == 7,
+		eventScopes, orgID, orgSlug, r.PathValue("project"), selected, selected.Bytes[6]>>4 == 7,
 	).Scan(&authenticated, &scoped, &raw, &archiveOrganization, &archiveProject)
 	if err == nil && authenticated && scoped && idValid && len(raw) == 0 && selected.Bytes[6]>>4 == 7 &&
 		archiveOrganization.Valid && archiveProject.Valid {
@@ -133,14 +133,14 @@ func (p *portal) projectEventDetailAPI(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		readError(w, r, "read project event detail", err)
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !idValid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid event ID.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid event ID.")
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden,
+		writeAPIError(w, http.StatusForbidden,
 			projectEventScopeError)
 	case len(raw) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		writeProjectEventDetail(w, r, raw)
 	}
@@ -158,9 +158,9 @@ func writeProjectEventDetail(w http.ResponseWriter, r *http.Request, raw json.Ra
 func (r projectEventRow) document() map[string]any {
 	kind := "default"
 	switch r.Kind {
-	case glitchTipV7Error:
+	case issueKindError:
 		kind = "error"
-	case glitchTipV7CSP:
+	case issueKindCSP:
 		kind = "csp"
 	}
 	message := any(r.Title)

@@ -12,7 +12,7 @@ import (
 )
 
 const projectIssueBulkStatusPath = "/api/0/projects/{organization}/{project}/issues/{$}"
-const glitchTipEventWriteScopes = (1 << 8) | (1 << 9)
+const eventWriteScopes = (1 << 8) | (1 << 9)
 const projectStatusSelectionLimit = 50
 
 var projectIssueBulkStatusLockSQL = projectEventAccessSQL + `
@@ -81,7 +81,7 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 	if !validIDs {
 		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue ID."}
 	}
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	fields := readAPIFields(w, r, 16<<10)
 	if len(ids) == 0 {
 		for name := range fields {
 			if name != "status" && name != "statusDetails" && name != "status_details" {
@@ -146,16 +146,16 @@ func parseBulkIssueStatus(name string) (issueStatus, bool) {
 }
 
 func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	input := readProjectIssueBulkStatus(w, r)
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
-	arguments := []any{session.accountID, session.passwordVersion[:], token, glitchTipEventWriteScopes,
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
+	arguments := []any{session.accountID, session.passwordVersion[:], token, eventWriteScopes,
 		orgID, orgSlug, r.PathValue("project")}
 	ctx := r.Context()
 	var authenticated, allowed, visible, overLimit bool
@@ -180,21 +180,21 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 	})
 	switch {
 	case errors.Is(err, errIssueMergePending):
-		writeGlitchTipAPIError(w, http.StatusConflict, "A merge is already finishing in this project.")
+		writeAPIError(w, http.StatusConflict, "A merge is already finishing in this project.")
 	case err != nil:
 		readError(w, r, "update selected project issue statuses", err)
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, issueMergeScopeError)
+		writeAPIError(w, http.StatusForbidden, issueMergeScopeError)
 	case !visible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	case input.errorCode != 0:
-		writeGlitchTipAPIError(w, input.errorCode, input.errorText)
+		writeAPIError(w, input.errorCode, input.errorText)
 	case overLimit && input.merge > 0:
 		writeIssueMergeEventLimit(w)
 	case overLimit:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity,
+		writeAPIError(w, http.StatusUnprocessableEntity,
 			"Select at most "+strconv.Itoa(projectStatusSelectionLimit)+" matching issues, or provide issue IDs.")
 	case input.merge > 0:
 		writeIssueMergeResult(w, input.merge)

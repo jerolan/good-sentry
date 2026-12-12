@@ -49,7 +49,7 @@ type artifactPair struct {
 }
 
 func artifactChecksum(data []byte) string {
-	digest := sha1.Sum(data) // GlitchTip's blob and chunk keys use the SHA-1 digest.
+	digest := sha1.Sum(data) // Blob and chunk keys use the SHA-1 digest.
 	return hex.EncodeToString(digest[:])
 }
 

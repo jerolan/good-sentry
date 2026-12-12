@@ -56,13 +56,13 @@ WITH target AS (
 SELECT count(*) FROM inserted
 `
 
-func (s *glitchTipV7Store) saveStructuredLogEnvelope(ctx context.Context, projectID int64, items []json.RawMessage) (bool, error) {
+func (s *postgresStore) saveStructuredLogEnvelope(ctx context.Context, projectID int64, items []json.RawMessage) (bool, error) {
 	return s.saveStructuredLogs(ctx, projectID, func(policy EventScrubPolicy, now time.Time) []structuredLogInsert {
 		return policy.structuredEnvelopeLogs(items, now)
 	})
 }
 
-func (s *glitchTipV7Store) saveStructuredLogs(ctx context.Context, projectID int64, normalize func(EventScrubPolicy, time.Time) []structuredLogInsert) (bool, error) {
+func (s *postgresStore) saveStructuredLogs(ctx context.Context, projectID int64, normalize func(EventScrubPolicy, time.Time) []structuredLogInsert) (bool, error) {
 	var saved bool
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var projectScrub json.RawMessage

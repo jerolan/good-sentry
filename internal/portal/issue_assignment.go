@@ -36,7 +36,7 @@ func (a issueAssignment) Label() string {
 	return "Unassigned"
 }
 
-func (s *glitchTipV7Store) issueAssignment(ctx context.Context, projectID, issueID int64, editable bool) (issueAssignment, error) {
+func (s *postgresStore) issueAssignment(ctx context.Context, projectID, issueID int64, editable bool) (issueAssignment, error) {
 	var item issueAssignment
 	err := s.db.QueryRow(ctx, `
 		SELECT COALESCE(t.id, 0), COALESCE(t.slug, ''), COALESCE(u.id, 0),
@@ -61,13 +61,13 @@ func (s *glitchTipV7Store) issueAssignment(ctx context.Context, projectID, issue
 	return item, err
 }
 
-func (s *glitchTipV7Store) setIssueTeam(ctx context.Context, projectID, issueID, teamID int64) error {
+func (s *postgresStore) setIssueTeam(ctx context.Context, projectID, issueID, teamID int64) error {
 	var id int64
 	return s.db.QueryRow(ctx, `
 		UPDATE issue_events_issue i SET assigned_to_team_id = NULLIF($4::bigint, 0), assigned_to_org_user_id = NULL
 		WHERE i.project_id = $1 AND i.id = $3 AND NOT i.is_deleted
 			AND EXISTS (
-				SELECT 1 `+glitchTipProjectMemberScope+` AND ($4 = 0 OR EXISTS (
+				SELECT 1 `+projectMemberScope+` AND ($4 = 0 OR EXISTS (
 					SELECT 1 FROM teams_team t WHERE t.id = $4 AND t.organization_id = p.organization_id
 				))
 			)
@@ -94,7 +94,7 @@ func (p *portal) setIssueTeam(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(projectID, 10)+"/issues/"+strconv.FormatInt(issueID, 10), http.StatusSeeOther)
 }
 
-func (s *glitchTipV7Store) assignIssuePerson(w http.ResponseWriter, r *http.Request) {
+func (s *postgresStore) assignIssuePerson(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
 	if err := r.ParseForm(); err != nil || len(r.PostForm["person_id"]) != 1 {
 		http.Error(w, "Select a person", http.StatusBadRequest)
@@ -109,7 +109,7 @@ func (s *glitchTipV7Store) assignIssuePerson(w http.ResponseWriter, r *http.Requ
 	var updated int64
 	err := s.db.QueryRow(r.Context(), `
 		WITH authorized_project AS (
-			SELECT p.id, p.organization_id `+glitchTipProjectMemberScope+`
+			SELECT p.id, p.organization_id `+projectMemberScope+`
 		)
 		UPDATE issue_events_issue i
 		SET assigned_to_org_user_id = membership.id, assigned_to_team_id = NULL

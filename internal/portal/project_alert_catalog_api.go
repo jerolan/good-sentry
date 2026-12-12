@@ -16,13 +16,13 @@ const projectAlertRecipientFieldsSQL = `'id', recipient.id, 'recipientType', rec
 	'url', recipient.url, 'config', recipient.config, 'tagsToAdd', recipient.tags_to_add`
 
 func (p *portal) projectAlertCatalogAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	projectSlug := r.PathValue("project")
 	limit, cursor, valid := catalogQuery(r.URL.Query())
 	order, seek := "DESC", "<"
@@ -66,22 +66,22 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	var hits int
 	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), query, session.accountID, session.passwordVersion[:], token,
-		glitchTipProjectReadScopes, orgID, orgSlug, projectSlug, cursor.Position, offset, limit+1,
+		projectReadScopes, orgID, orgSlug, projectSlug, cursor.Position, offset, limit+1,
 		cursor.Keyset.Position, cursor.Keyset.ID,
 	).Scan(&authenticated, &scoped, &hits, &items)
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "project alert catalog database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog query.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog query.")
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied")
+		writeAPIError(w, http.StatusForbidden, "Permission denied")
 		return
 	}
 	page, previous, next := datedCatalogPage(items, limit, cursor)

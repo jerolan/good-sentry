@@ -85,10 +85,10 @@ type catalogMonitor struct {
 }
 
 func (p *portal) statusPageCatalogAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	limit, cursor, valid := catalogQuery(r.URL.Query())
@@ -105,7 +105,7 @@ func (p *portal) statusPageCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	var authenticated, scoped bool
 	var organizationID *int
 	var organizationSlug *string
@@ -120,13 +120,13 @@ func (p *portal) statusPageCatalogAPI(w http.ResponseWriter, r *http.Request) {
 		writeMonitorDatabaseError(w, r, err)
 		return
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog query.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog query.")
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			monitorDetailReadScopeNames+"; your token grants none of them.")
 		return
 	}

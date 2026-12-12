@@ -82,7 +82,7 @@ func organizationLogScalarSelector(values []string) string {
 var organizationLogBodyEscaper = strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_")
 
 func organizationLogPaginationRequest(r *http.Request, params url.Values) *http.Request {
-	// GlitchTip omits empty values from log pagination links after applying the request filters.
+	// Omit empty values from log pagination links after applying the filters.
 	for name, values := range params {
 		params[name] = slices.DeleteFunc(values, func(value string) bool { return value == "" })
 	}
@@ -92,10 +92,10 @@ func organizationLogPaginationRequest(r *http.Request, params url.Values) *http.
 }
 
 func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
@@ -140,7 +140,7 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 		limit = 1
 	}
 	position := organizationLogPosition(params.Get("cursor"))
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	service := organizationLogScalarSelector(params["service"])
 	environment := organizationLogScalarSelector(params["environment"])
 	host := organizationLogScalarSelector(params["host"])
@@ -151,7 +151,7 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 	}
 	levels := structuredLogLevelSelection(params["level"])
 	rows, err := p.db.Query(r.Context(), organizationLogListSQL, session.accountID, session.passwordVersion[:], token,
-		glitchTipEventScopes, orgID, orgSlug, organizationLogTimeBound(start),
+		eventScopes, orgID, orgSlug, organizationLogTimeBound(start),
 		organizationLogTimeBound(end), projectIDs, position, int64(limit)+1, catalogMaxHits, valid, levels,
 		service, environment, host, trace, pattern, organizationLogTimeBound(hotStart))
 	if err != nil {
@@ -186,13 +186,13 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Forbidden")
+		writeAPIError(w, http.StatusForbidden, "Forbidden")
 	case organizationID == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, trace ID, dates, cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Provide valid project IDs, levels, trace ID, dates, cursor or limit.")
 	default:
 		coldEnd := end
 		if hotStart.Before(coldEnd) {
@@ -213,7 +213,7 @@ func (p *portal) organizationLogListAPI(w http.ResponseWriter, r *http.Request) 
 		})
 		if errors.Is(err, errLogArchiveBusy) {
 			if pageLimit > 0 {
-				writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Log archive is busy")
+				writeAPIError(w, http.StatusServiceUnavailable, "Log archive is busy")
 				return
 			}
 		} else if err != nil {

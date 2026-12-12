@@ -49,7 +49,7 @@ type issueUserReportCatalog struct {
 func (p *portal) readIssueUserReports(r *http.Request, projectID int64, limit int, cursor catalogCursor[time.Time]) (issueUserReportCatalog, error) {
 	session, token := p.accountAPICredentials(r)
 	organization := r.PathValue("organization")
-	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	orgID, orgSlug := parseOrganizationSelector(organization)
 	statement := issueUserReportRowsSQL
 	if cursor.Reverse {
 		statement = issueUserReportRowsReverseSQL
@@ -60,22 +60,22 @@ func (p *portal) readIssueUserReports(r *http.Request, projectID int64, limit in
 	}
 	var data issueUserReportCatalog
 	err := p.db.QueryRow(r.Context(), statement, session.accountID, session.passwordVersion[:], token,
-		glitchTipEventScopes, organization != "", orgID, orgSlug, positiveID(r.PathValue("issue")), projectID,
+		eventScopes, organization != "", orgID, orgSlug, positiveID(r.PathValue("issue")), projectID,
 		cursor.Position, cursor.Keyset.Position, cursor.Keyset.ID, offset, limit+1,
 	).Scan(&data.authenticated, &data.allowed, &data.organizationVisible, &data.hits, &data.rows)
 	return data, err
 }
 
 func (p *portal) issueUserReportsAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	limit, cursor, valid := catalogQuery(r.URL.Query())
 	if !valid {
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 		return
 	}
 	data, err := p.readIssueUserReports(r, 0, limit, cursor)
@@ -83,11 +83,11 @@ func (p *portal) issueUserReportsAPI(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		readError(w, r, "read issue user reports", err)
 	case !data.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !data.allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied.")
+		writeAPIError(w, http.StatusForbidden, "Permission denied.")
 	case !data.organizationVisible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	default:
 		page, previous, next := datedCatalogPage(data.rows, limit, cursor)
 		writeCatalogHeaders(w, r, p.publicURL, data.hits, previous, next, formatCatalogTime)

@@ -31,7 +31,7 @@ WHERE user_id = $1 AND (
 )`
 
 func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	token := sessionToken(r)
 	session, ok := p.sessions.get(token, time.Now())
 	if !ok {
@@ -39,7 +39,7 @@ func (p *portal) removeAccountSecurityKeys(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var ids []int64
-	fields := readGlitchTipAPIFields(w, r, 8192)
+	fields := readAPIFields(w, r, 8192)
 	if raw := fields["authenticators"]; raw != nil && json.Unmarshal(raw, &ids) != nil {
 		writeAuthenticatorError(w, http.StatusBadRequest, "invalid_list", "Enter a list of security key IDs.", "authenticators")
 		return

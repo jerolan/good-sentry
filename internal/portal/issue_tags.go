@@ -31,8 +31,8 @@ func issueTagPercent(count, total int64) int {
 	return int(math.Round(100 * float64(count) / float64(total)))
 }
 
-func (s *glitchTipV7Store) issueTags(ctx context.Context, projectID, issueID int64) ([]issueTagGroup, error) {
-	return readIssueTags(ctx, s.db, glitchTipIssueTags, projectID, issueID)
+func (s *postgresStore) issueTags(ctx context.Context, projectID, issueID int64) ([]issueTagGroup, error) {
+	return readIssueTags(ctx, s.db, projectIssueTagGroupsSQL, projectID, issueID)
 }
 
 func readIssueTags(ctx context.Context, db *pgxpool.Pool, query string, projectID, issueID int64) ([]issueTagGroup, error) {
@@ -61,7 +61,7 @@ func readIssueTags(ctx context.Context, db *pgxpool.Pool, query string, projectI
 	return groups, rows.Err()
 }
 
-const glitchTipIssueTagValues = `
+const issueTagValues = `
 	SELECT k.key, v.value, t.count
 	FROM visible_issue i
 	JOIN issue_events_issuetag t ON t.issue_id = i.id AND t.organization_id = i.organization_id
@@ -87,9 +87,9 @@ const issueTagPortalCounts = issueTagCounts + `
 SELECT key, value, count, total FROM ranked WHERE position <= 10 ORDER BY key, position
 `
 
-const glitchTipIssueTags = `
+const projectIssueTagGroupsSQL = `
 WITH visible_issue AS (
 	SELECT i.id, p.organization_id
-` + glitchTipV7IssueScope + ` AND i.id = $2
-), tag_values AS (` + glitchTipIssueTagValues + `)
+` + postgresIssueScopeSQL + ` AND i.id = $2
+), tag_values AS (` + issueTagValues + `)
 ` + issueTagPortalCounts

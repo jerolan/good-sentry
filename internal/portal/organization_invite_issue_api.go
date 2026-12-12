@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const glitchTipMemberWriteScopes = 3 << 14
+const memberWriteScopes = 3 << 14
 const organizationMemberWriteScopeMessage = "Permission denied. This endpoint requires one of ['member:admin', 'member:write']; "
 
 const inviteIssuerSQL = organizationAPICredentialSQL + `,
@@ -119,24 +119,24 @@ func (p *portal) issueOrganizationInvite(w http.ResponseWriter, r *http.Request)
 	}
 	session, token := p.accountAPICredentials(r)
 	if session.accountID <= 0 && token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	var input organizationInviteInput
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 	if err != nil || json.Unmarshal(body, &input) != nil {
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide a valid organization invitation.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Provide a valid organization invitation.")
 		return
 	}
 	email, emailIssues := validateAccountEmailInput(input.Email, false)
 	if len(emailIssues) != 0 {
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, emailIssues[0].Message)
+		writeAPIError(w, http.StatusUnprocessableEntity, emailIssues[0].Message)
 		return
 	}
 	role := organizationMemberRole(input.Role)
 	if role == -1 {
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Choose a valid organization role.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Choose a valid organization role.")
 		return
 	}
 	teams := make([]string, 0, len(input.TeamRoles))
@@ -156,7 +156,7 @@ func (p *portal) issueOrganizationInvite(w http.ResponseWriter, r *http.Request)
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
-		writeGlitchTipAPIError(w, failure.status, failure.detail)
+		writeAPIError(w, failure.status, failure.detail)
 	case err != nil:
 		readError(w, r, "issue organization invitation", err)
 	default:
@@ -196,7 +196,7 @@ func (p *portal) createPendingOrganizationInvite(ctx context.Context, tx pgx.Tx,
 	var inviterID, organizationID int64
 	var inviterRole int
 	err := tx.QueryRow(ctx, inviteIssuerSQL, session.accountID, session.passwordVersion[:], token,
-		glitchTipMemberWriteScopes, orgID, orgSlug).Scan(&authenticated, &permitted, &inviterID, &organizationID, &inviterRole)
+		memberWriteScopes, orgID, orgSlug).Scan(&authenticated, &permitted, &inviterID, &organizationID, &inviterRole)
 	switch {
 	case err != nil:
 		return nil, err

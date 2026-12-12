@@ -35,10 +35,10 @@ type notificationInputError struct {
 }
 
 func (p *portal) accountNotificationDefaultAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, bearer := p.accountAPICredentials(r)
 	if bearer == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	_, validTarget := accountProfileTarget(r.PathValue("user"))
@@ -54,14 +54,14 @@ func (p *portal) accountNotificationDefaultAPI(w http.ResponseWriter, r *http.Re
 	document, err := p.accountNotificationDefault(r.Context(), session, bearer, change)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case err != nil:
 		slog.ErrorContext(r.Context(), "account notification default database operation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 	case !validTarget:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
 	case issue != nil && issue.status == http.StatusBadRequest:
-		writeGlitchTipAPIError(w, issue.status, issue.Message)
+		writeAPIError(w, issue.status, issue.Message)
 	case issue != nil:
 		w.WriteHeader(issue.status)
 		_ = json.NewEncoder(w).Encode(map[string]any{"detail": []notificationInputError{*issue}})
@@ -115,7 +115,7 @@ func readAccountNotificationDefault(w http.ResponseWriter, r *http.Request) (boo
 	switch raw[0] {
 	case '"':
 		if json.Unmarshal(raw, &value) == nil {
-			if result, valid := parseGlitchTipBoolean(value); valid {
+			if result, valid := parseBoolean(value); valid {
 				return result, nil
 			}
 		}

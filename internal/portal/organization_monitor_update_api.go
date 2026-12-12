@@ -61,24 +61,24 @@ SELECT ` + monitorUpdateAccessFieldsSQL + `,
 `
 
 func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Monitor updates require HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Monitor updates require HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 		return
 	}
 
 	monitorID, err := strconv.ParseUint(r.PathValue("monitor"), 10, 63)
 	if err != nil || monitorID == 0 {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
-	input, issues := readMonitorCreateInput(readGlitchTipAPIFields(w, r, 64<<10))
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	input, issues := readMonitorCreateInput(readAPIFields(w, r, 64<<10))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	arguments := []any{session.accountID, session.passwordVersion[:], token, organizationProjectWriteOnlyScope,
 		orgID, slug, int64(monitorID), organizationProjectWriteScopesByRole[:]}
 	ctx := r.Context()
@@ -96,7 +96,7 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 	checksDestination := monitorUsesHTTP(input.monitorType) || input.monitorType == tcpPortMonitorType
 	if checksDestination {
 		if err := p.validateUptimeMonitorTarget(ctx, input.monitorType, input.url); err != nil {
-			writeMonitorWriteRejection(w, access, []glitchTipValidationIssue{monitorCreateValueError(err.Error())})
+			writeMonitorWriteRejection(w, access, []validationIssue{monitorCreateValueError(err.Error())})
 			return
 		}
 	}
@@ -123,7 +123,7 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if document == nil || organizationID == nil || organizationSlug == nil {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 	histories, err := readCatalogMonitorHistory(ctx, tx, organizationID, []int64{int64(monitorID)})
@@ -141,7 +141,7 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 	p.writeMonitorDocument(w, http.StatusOK, document, histories[int64(monitorID)], *organizationSlug, endpointID)
 }
 
-func rejectMonitorUpdate(w http.ResponseWriter, access scopedOrganizationResult, issues []glitchTipValidationIssue,
+func rejectMonitorUpdate(w http.ResponseWriter, access scopedOrganizationResult, issues []validationIssue,
 	kind *string, intendedKind string,
 ) bool {
 	if writeMonitorWriteRejection(w, access, issues) {
@@ -149,12 +149,12 @@ func rejectMonitorUpdate(w http.ResponseWriter, access scopedOrganizationResult,
 	}
 	switch {
 	case kind == nil:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	case *kind == intendedKind,
 		monitorUsesHTTP(*kind) && monitorUsesHTTP(intendedKind):
 		return false
 	default:
-		writeMonitorWriteRejection(w, access, []glitchTipValidationIssue{monitorCreateValueError("Choose the existing monitor type")})
+		writeMonitorWriteRejection(w, access, []validationIssue{monitorCreateValueError("Choose the existing monitor type")})
 	}
 	return true
 }

@@ -8,9 +8,9 @@ import (
 )
 
 // Commit and deployment routes accept project:write, project:admin, and project:releases.
-const glitchTipReleaseChildScope = (1 << 1) | (1 << 2) | glitchTipReleaseScope
+const releaseChildScope = (1 << 1) | (1 << 2) | releaseScope
 
-const glitchTipReleaseChildTarget = glitchTipAPICredential + `
+const releaseChildTarget = apiCredentialSQL + `
 , membership AS (
 	SELECT o.id, (c.scopes & CASE WHEN m.role = 0 THEN $6::bigint ELSE $2::bigint END) <> 0 AS permitted
 	FROM organizations_ext_organization o
@@ -24,28 +24,28 @@ const glitchTipReleaseChildTarget = glitchTipAPICredential + `
 )
 `
 
-const glitchTipReleaseChildResult = `
+const releaseChildResult = `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM membership WHERE NOT permitted),
 	(SELECT document FROM result)
 `
 
-func (s *glitchTipV7Store) releaseChildAPI(w http.ResponseWriter, r *http.Request, read, write string,
+func (s *postgresStore) releaseChildAPI(w http.ResponseWriter, r *http.Request, read, write string,
 	writeStatus int, validationMessage string, parse func() ([]any, bool),
 ) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	version := r.PathValue("version")
 	if !validReleaseMetadata(version) || strings.ContainsRune(version, '/') {
 		orgID, slug, version = 0, "", ""
 	}
 	query := read
-	params := []any{token, glitchTipReleaseChildScope, orgID, slug, version, glitchTipReleaseScope}
+	params := []any{token, releaseChildScope, orgID, slug, version, releaseScope}
 	valid := true
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
@@ -60,18 +60,18 @@ func (s *glitchTipV7Store) releaseChildAPI(w http.ResponseWriter, r *http.Reques
 	err := s.db.QueryRow(r.Context(), query, params...).Scan(&authenticated, &hasScope, &roleDenied, &document)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "release subresource API database operation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, validationMessage)
+		writeAPIError(w, http.StatusUnprocessableEntity, validationMessage)
 	case !hasScope || roleDenied:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The token or organization role lacks permission for this release operation.")
+		writeAPIError(w, http.StatusForbidden, "The token or organization role lacks permission for this release operation.")
 	case len(document) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		w.WriteHeader(status)
 		_, _ = w.Write(document)

@@ -26,6 +26,8 @@ En el portal se abrió cada issue y ocurrencia, se leyó su marcador y se encont
 
 ## Reproducción por SSH
 
+El lanzador de esta prueba histórica se reproduce con la [configuración de la época del esquema nativo](https://github.com/jerolan/good-sentry/tree/759089a94efffc7266b949e58c08fabd5177fcbc/verify/pilot). Para probar la revisión actual, usar la [prueba del esquema existente](../candidate/README.md).
+
 Ejecutar desde `/home/dev/projects/SentryGo` en `codex-linux`, con las copias aisladas de la tabla y Bun 1.4.3. Si faltan dependencias en una copia, ejecutar allí `bun install --frozen-lockfile`. La generación del cliente de Prisma en Guía se comprobó con `bun run prisma:generate` y una URL de base sintética en loopback, sin conexión a producción. Las comprobaciones de tipos se ejecutaron como `bun run typecheck` en DietApp y `bunx tsc --noEmit --pretty false` en Guía.
 
 ```bash

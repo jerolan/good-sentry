@@ -36,7 +36,7 @@ func (p *portal) organizationTeamLeaveConfirmation(w http.ResponseWriter, r *htt
 		p.submitOrganizationTeamSelfMembership(w, r, session, teamSlug, action)
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	data, err := p.readOrganizationTeamDetail(r.Context(), session, "", orgID, orgSlug, teamSlug)
 	switch {
 	case err != nil:

@@ -45,9 +45,9 @@ type accountPasswordChangeResult struct {
 }
 
 func (p *portal) changeAccountPasswordAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	result := p.applyAccountPasswordChange(w, r, func() accountPasswordChangeInput {
-		fields := readGlitchTipAPIFields(w, r, 16<<10)
+		fields := readAPIFields(w, r, 16<<10)
 		current, invalidCurrent := readAccountFormField(fields["current_password"])
 		replacement, invalidReplacement := readAccountFormField(fields["new_password"])
 		return accountPasswordChangeInput{
@@ -67,11 +67,11 @@ func (p *portal) changeAccountPasswordAPI(w http.ResponseWriter, r *http.Request
 	case http.StatusUnauthorized:
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
 	case http.StatusForbidden:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Password change requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Password change requires HTTPS")
 	case http.StatusTooManyRequests:
 		writePasswordChangeLimit(w)
 	default:
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Could not change password")
+		writeAPIError(w, http.StatusInternalServerError, "Could not change password")
 	}
 }
 

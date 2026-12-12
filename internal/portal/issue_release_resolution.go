@@ -9,12 +9,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *glitchTipV7Store) resolveIssueInRelease(ctx context.Context, projectID, issueID int64, version string) error {
+func (s *postgresStore) resolveIssueInRelease(ctx context.Context, projectID, issueID int64, version string) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var updated int64
 		return tx.QueryRow(ctx, `
 			WITH project_scope AS (
-				SELECT p.id, p.organization_id `+glitchTipProjectMemberScope+`
+				SELECT p.id, p.organization_id `+projectMemberScope+`
 			), chosen AS (
 				SELECT p.organization_id, selected.id
 				FROM project_scope p LEFT JOIN LATERAL (

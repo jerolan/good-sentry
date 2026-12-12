@@ -2,6 +2,7 @@ package portal
 
 import (
 	"context"
+	_ "embed"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -10,6 +11,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 )
+
+// Keep the public query field used in existing report and log collector URLs.
+//
+//go:embed wire/project-key-query.txt
+var legacyProjectKeyQueryParameter string
 
 type projectKey struct {
 	ID        int64
@@ -24,7 +30,7 @@ type projectKeyView struct {
 	SecurityURL string
 }
 
-func (s *glitchTipV7Store) projectKeys(ctx context.Context, projectID int64) ([]projectKey, error) {
+func (s *postgresStore) projectKeys(ctx context.Context, projectID int64) ([]projectKey, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT id, replace(public_key::text, '-', ''), name, is_active
 		FROM projects_projectkey WHERE project_id = $1 ORDER BY id`, projectID)
@@ -34,7 +40,7 @@ func (s *glitchTipV7Store) projectKeys(ctx context.Context, projectID int64) ([]
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectKey])
 }
 
-const glitchTipProjectEditScope = `
+const projectEditScope = `
 	SELECT 1 FROM projects_project p
 	JOIN organizations_ext_organization o ON o.id = p.organization_id
 	JOIN organizations_ext_organizationuser m ON m.organization_id = o.id
@@ -42,26 +48,26 @@ const glitchTipProjectEditScope = `
 	WHERE p.id = $1 AND u.email = $2 AND u.is_active
 		AND NOT p.is_deleted AND NOT o.is_deleted AND m.role IN (1, 2, 3)`
 
-func (s *glitchTipV7Store) canEditProject(ctx context.Context, projectID int64) (bool, error) {
+func (s *postgresStore) canEditProject(ctx context.Context, projectID int64) (bool, error) {
 	var allowed bool
-	err := s.db.QueryRow(ctx, "SELECT EXISTS ("+glitchTipProjectEditScope+")", projectID, s.operatorEmail).Scan(&allowed)
+	err := s.db.QueryRow(ctx, "SELECT EXISTS ("+projectEditScope+")", projectID, s.operatorEmail).Scan(&allowed)
 	return allowed, err
 }
 
-func (s *glitchTipV7Store) addProjectKey(ctx context.Context, projectID int64, name string) error {
+func (s *postgresStore) addProjectKey(ctx context.Context, projectID int64, name string) error {
 	var id int64
 	return s.db.QueryRow(ctx, `
 		INSERT INTO projects_projectkey (project_id, public_key, name, created, is_active)
 		SELECT $1, $3::text::uuid, $4, CURRENT_TIMESTAMP, true
-		WHERE EXISTS (`+glitchTipProjectEditScope+`) RETURNING id`,
+		WHERE EXISTS (`+projectEditScope+`) RETURNING id`,
 		projectID, s.operatorEmail, randomEventID(), name).Scan(&id)
 }
 
-func (s *glitchTipV7Store) revokeProjectKey(ctx context.Context, projectID, keyID int64) error {
+func (s *postgresStore) revokeProjectKey(ctx context.Context, projectID, keyID int64) error {
 	var id int64
 	return s.db.QueryRow(ctx, `
 		DELETE FROM projects_projectkey WHERE project_id = $1 AND id = $3
-		AND EXISTS (`+glitchTipProjectEditScope+`) RETURNING id`, projectID, s.operatorEmail, keyID).Scan(&id)
+		AND EXISTS (`+projectEditScope+`) RETURNING id`, projectID, s.operatorEmail, keyID).Scan(&id)
 }
 
 func (p *portal) projectKeyView(projectID int64, key projectKey) projectKeyView {
@@ -71,7 +77,7 @@ func (p *portal) projectKeyView(projectID int64, key projectKey) projectKeyView 
 	origin.Path = "/" + id
 	reporting := p.publicURL
 	reporting.Path = "/api/" + id + "/security/"
-	reporting.RawQuery = url.Values{"glitchtip_key": {key.PublicKey}}.Encode()
+	reporting.RawQuery = url.Values{legacyProjectKeyQueryParameter: {key.PublicKey}}.Encode()
 	return projectKeyView{projectKey: key, DSN: origin.String(), SecurityURL: reporting.String()}
 }
 

@@ -27,7 +27,7 @@ type releaseRegistration struct {
 	ReleasedAt *time.Time
 }
 
-func (s *glitchTipV7Store) projectReleases(ctx context.Context, projectID int64, version string) ([]projectRelease, error) {
+func (s *postgresStore) projectReleases(ctx context.Context, projectID int64, version string) ([]projectRelease, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT r.version, r.created, COALESCE(r.ref, ''), r.released, COALESCE(src.name, '')
 		FROM releases_release_projects rp
@@ -42,7 +42,7 @@ func (s *glitchTipV7Store) projectReleases(ctx context.Context, projectID int64,
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectRelease])
 }
 
-func registerGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID, projectID int64, release releaseRegistration, observed time.Time) (int64, error) {
+func registerRelease(ctx context.Context, tx pgx.Tx, orgID, projectID int64, release releaseRegistration, observed time.Time) (int64, error) {
 	if release.Version == "" {
 		return 0, nil
 	}
@@ -50,14 +50,14 @@ func registerGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID, projectID i
 	if release.Ref != "" {
 		ref = &release.Ref
 	}
-	id, err := ensureGlitchTipRelease(ctx, tx, orgID, release.Version, ref, release.ReleasedAt, observed)
+	id, err := ensureRelease(ctx, tx, orgID, release.Version, ref, release.ReleasedAt, observed)
 	if err != nil {
 		return 0, err
 	}
-	return id, linkGlitchTipReleaseProjects(ctx, tx, id, []int64{projectID})
+	return id, linkReleaseProjects(ctx, tx, id, []int64{projectID})
 }
 
-func ensureGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID int64, version string, ref *string, date *time.Time, observed time.Time) (int64, error) {
+func ensureRelease(ctx context.Context, tx pgx.Tx, orgID int64, version string, ref *string, date *time.Time, observed time.Time) (int64, error) {
 	for range 2 {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO releases_release (version, organization_id, created, data, commit_count, deploy_count, ref, released)
@@ -77,7 +77,7 @@ func ensureGlitchTipRelease(ctx context.Context, tx pgx.Tx, orgID int64, version
 	return 0, pgx.ErrNoRows
 }
 
-func linkGlitchTipReleaseProjects(ctx context.Context, tx pgx.Tx, releaseID int64, projects []int64) error {
+func linkReleaseProjects(ctx context.Context, tx pgx.Tx, releaseID int64, projects []int64) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO releases_release_projects (release_id, project_id)
 		SELECT $1, project_id FROM unnest($2::bigint[]) AS selected(project_id) ORDER BY project_id
@@ -138,14 +138,14 @@ func (p *portal) showReleases(w http.ResponseWriter, r *http.Request) {
 	}{selected, items, version, canRegister, deploys, commits})
 }
 
-func (s *glitchTipV7Store) createRelease(ctx context.Context, projectID int64, release releaseRegistration) error {
+func (s *postgresStore) createRelease(ctx context.Context, projectID int64, release releaseRegistration) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var organizationID int64
-		if err := tx.QueryRow(ctx, "SELECT p.organization_id "+glitchTipProjectMemberScope+" FOR UPDATE OF p",
+		if err := tx.QueryRow(ctx, "SELECT p.organization_id "+projectMemberScope+" FOR UPDATE OF p",
 			projectID, s.operatorEmail).Scan(&organizationID); err != nil {
 			return err
 		}
-		_, err := registerGlitchTipRelease(ctx, tx, organizationID, projectID, release, time.Now().UTC())
+		_, err := registerRelease(ctx, tx, organizationID, projectID, release, time.Now().UTC())
 		return err
 	})
 }
@@ -170,13 +170,13 @@ func (p *portal) createRelease(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, releaseDetailPath(projectID, version), http.StatusSeeOther)
 }
 
-func (s *glitchTipV7Store) editRelease(ctx context.Context, projectID int64, version, ref string, date *time.Time) error {
+func (s *postgresStore) editRelease(ctx context.Context, projectID int64, version, ref string, date *time.Time) error {
 	var id int64
 	return s.db.QueryRow(ctx, `
 		UPDATE releases_release r SET ref = NULLIF($4, ''), released = $5
 		FROM releases_release_projects rp
 		WHERE rp.release_id = r.id AND rp.project_id = $1 AND r.version = $3
-			AND EXISTS (SELECT 1 `+glitchTipProjectMemberScope+` AND p.organization_id = r.organization_id)
+			AND EXISTS (SELECT 1 `+projectMemberScope+` AND p.organization_id = r.organization_id)
 		RETURNING r.id`, projectID, s.operatorEmail, version, ref, date).Scan(&id)
 }
 

@@ -10,7 +10,7 @@ import (
 
 const projectAlertWriteScopeNames = "['project:admin', 'project:write']"
 
-var projectAlertWriteScopesByRole = [...]int64{0, glitchTipProjectWriteScopes, glitchTipProjectWriteScopes, glitchTipProjectWriteScopes}
+var projectAlertWriteScopesByRole = [...]int64{0, projectWriteScopes, projectWriteScopes, projectWriteScopes}
 
 const projectAlertCreateSQL = organizationScopedViewerSQL + `,
 selected_project AS (
@@ -54,36 +54,36 @@ type projectAlertInput struct {
 }
 
 func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Alert rule creation requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Alert rule creation requires HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 		return
 	}
-	input, valid := readProjectAlertInput(readGlitchTipAPIFields(w, r, 64<<10))
+	input, valid := readProjectAlertInput(readAPIFields(w, r, 64<<10))
 	result, err := p.queryProjectAlertCreate(r.Context(), session, token, r.PathValue("organization"),
 		r.PathValue("project"), 0, input, valid)
 	switch {
 	case err != nil:
 		readError(w, r, "create project alert", err)
 	case !result.authenticated:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a valid alert rule with a standard email recipient or no recipients.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid alert rule with a standard email recipient or no recipients.")
 	case !result.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			projectAlertWriteScopeNames+"; your token grants none of them.")
 	case result.viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !result.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(result.viewerRole,
-			projectAlertWriteScopesByRole[:], glitchTipProjectWriteScopes, projectAlertWriteScopeNames))
+		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(result.viewerRole,
+			projectAlertWriteScopesByRole[:], projectWriteScopes, projectAlertWriteScopeNames))
 	case len(result.document) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(result.document)
@@ -93,10 +93,10 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 func (p *portal) queryProjectAlertCreate(ctx context.Context, session browserSession, token, organization,
 	projectSlug string, projectID int64, input projectAlertInput, valid bool,
 ) (scopedOrganizationResult, error) {
-	orgID, slug := glitchTipAPIOrganization(organization)
+	orgID, slug := parseOrganizationSelector(organization)
 	var result scopedOrganizationResult
 	err := p.db.QueryRow(ctx, projectAlertCreateSQL, session.accountID, session.passwordVersion[:],
-		token, glitchTipProjectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
+		token, projectWriteScopes, orgID, slug, valid, projectAlertWriteScopesByRole[:],
 		projectSlug, input.name, input.timespan, input.quantity, input.uptime,
 		input.environments, input.email.enabled, input.email.tags, projectID,
 	).Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &result.document)
@@ -109,7 +109,7 @@ func readProjectAlertInput(fields map[string]json.RawMessage) (projectAlertInput
 		return input, false
 	}
 	if raw := fields["name"]; raw != nil {
-		if string(raw) == "null" || json.Unmarshal(raw, &input.name) != nil || !validGlitchTipAPIText(input.name, 255) {
+		if string(raw) == "null" || json.Unmarshal(raw, &input.name) != nil || !validAPIText(input.name, 255) {
 			return input, false
 		}
 	}
@@ -127,7 +127,7 @@ func readProjectAlertInput(fields map[string]json.RawMessage) (projectAlertInput
 		if raw[0] == '"' {
 			_ = json.Unmarshal(raw, &text)
 		}
-		input.uptime, valid = parseGlitchTipBoolean(text)
+		input.uptime, valid = parseBoolean(text)
 		if !valid {
 			return input, false
 		}
@@ -162,7 +162,7 @@ func parseProjectAlertThreshold(raw json.RawMessage) (*int16, bool) {
 	if json.Unmarshal(raw, &number) != nil {
 		return nil, false
 	}
-	value, valid := glitchTipAPINonnegativeInt16(number)
+	value, valid := aPINonnegativeInt16(number)
 	return &value, valid
 }
 
@@ -219,7 +219,7 @@ func readProjectAlertEmail(raw json.RawMessage) (projectAlertEmailInput, bool) {
 			return input, true
 		}
 		for _, tag := range list {
-			if tag == nil || !validGlitchTipAPIText(*tag, 255) {
+			if tag == nil || !validAPIText(*tag, 255) {
 				return projectAlertEmailInput{}, false
 			}
 			input.tags = append(input.tags, *tag)

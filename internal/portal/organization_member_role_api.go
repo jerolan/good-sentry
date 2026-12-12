@@ -75,7 +75,7 @@ func lockOrganizationMemberships(ctx context.Context, tx pgx.Tx, organizationID 
 func readOrganizationMemberRoleScope(ctx context.Context, tx pgx.Tx, session browserSession,
 	token string, orgID int, slug string,
 ) (organizationMemberRoleScope, error) {
-	scope, err := queryOrganizationMemberRoleScope(ctx, tx, session, token, orgID, slug, glitchTipMemberWriteScopes)
+	scope, err := queryOrganizationMemberRoleScope(ctx, tx, session, token, orgID, slug, memberWriteScopes)
 	switch {
 	case err != nil:
 		return scope, err
@@ -102,36 +102,36 @@ func (p *portal) changeOrganizationMemberRoleAPI(w http.ResponseWriter, r *http.
 		http.NotFound(w, r)
 		return
 	}
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Organization member changes require HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Organization member changes require HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
-	fields := readGlitchTipAPIFields(w, r, 64<<10)
+	fields := readAPIFields(w, r, 64<<10)
 	var name string
 	if err := json.Unmarshal(fields["orgRole"], &name); err != nil {
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Choose a valid organization role.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Choose a valid organization role.")
 		return
 	}
 	role := organizationMemberRole(name)
 	if role < 0 {
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Choose a valid organization role.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Choose a valid organization role.")
 		return
 	}
 
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	memberID := positiveID(rawID)
 	document, err := p.updateOrganizationMemberRole(r.Context(), session, token, orgID, slug, memberID, role)
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
-		writeGlitchTipAPIError(w, failure.status, failure.detail)
+		writeAPIError(w, failure.status, failure.detail)
 	case err != nil:
 		readError(w, r, "change organization member role", err)
 	default:

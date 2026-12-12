@@ -186,7 +186,7 @@ func placeArtifactBlob(root *os.Root, name string, data []byte, pending bool) er
 	return err
 }
 
-func (s *glitchTipV7Store) publishArtifactPairs(ctx context.Context, root *os.Root, owner artifactUploadOwner,
+func (s *postgresStore) publishArtifactPairs(ctx context.Context, root *os.Root, owner artifactUploadOwner,
 	payload artifactAssemblyRequest, pairs []artifactPair,
 ) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -200,11 +200,11 @@ func (s *glitchTipV7Store) publishArtifactPairs(ctx context.Context, root *os.Ro
 			return err
 		}
 		now := time.Now().UTC()
-		releaseID, err := ensureGlitchTipRelease(ctx, tx, owner.orgID, payload.Version, nil, nil, now)
+		releaseID, err := ensureRelease(ctx, tx, owner.orgID, payload.Version, nil, nil, now)
 		if err != nil {
 			return err
 		}
-		if err := linkGlitchTipReleaseProjects(ctx, tx, releaseID, []int64{projectID}); err != nil {
+		if err := linkReleaseProjects(ctx, tx, releaseID, []int64{projectID}); err != nil {
 			return err
 		}
 		for _, pair := range pairs {

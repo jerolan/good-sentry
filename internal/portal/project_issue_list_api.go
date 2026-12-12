@@ -197,7 +197,7 @@ func parseIssueListQuery(raw string) (issueListQuery, bool) {
 			level := int16(-1) // An unknown reference severity has no matching issue.
 			switch value {
 			case "sample", "debug", "info", "warning", "error", "fatal":
-				level = glitchTipV7Level(value)
+				level = eventStorageLevel(value)
 			}
 			query.level = &level
 		case "has":
@@ -271,7 +271,7 @@ func parseIssueListShortLookup(option, query string) (string, *int32) {
 	if option != "1" {
 		return "", nil
 	}
-	return parseGlitchTipIssueShortID(query)
+	return parseIssueShortID(query)
 }
 
 func validIssueEnvironmentFilters(environments []string) bool {
@@ -284,10 +284,10 @@ func validIssueEnvironmentFilters(environments []string) bool {
 }
 
 func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
@@ -311,9 +311,9 @@ func (p *portal) projectIssueListAPI(w http.ResponseWriter, r *http.Request) {
 			valid = false
 		}
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	input := issueListRequest{
-		credentials: []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug},
+		credentials: []any{session.accountID, session.passwordVersion[:], token, eventScopes, orgID, orgSlug},
 		project:     &projectSlug, query: issueQuery, environments: environments, ids: ids,
 		eventID: eventID, shortProject: shortProject, shortNumber: shortNumber, start: start, end: end,
 		valid: valid,
@@ -405,20 +405,20 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 		readError(w, r, "read issues", err)
 		return
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !input.valid:
 		message := "Provide valid issue IDs, cursor, limit, first-seen bounds, time, count or priority sort, text, status, severity or tag query, or environment filter."
 		if input.project == nil {
 			message = "Provide valid project and issue IDs, environments, search query, first-seen bounds, cursor, limit or sort."
 		}
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, message)
+		writeAPIError(w, http.StatusUnprocessableEntity, message)
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
+		writeAPIError(w, http.StatusForbidden, projectEventScopeError)
 		return
 	case !visible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 		return
 	}
 

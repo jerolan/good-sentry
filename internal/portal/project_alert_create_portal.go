@@ -69,7 +69,7 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 		readError(w, r, "read project for alert creation", err)
 		return
 	}
-	canWrite, err := p.browserProjectAlertPermission(ctx, selected.OrganizationID, glitchTipProjectWriteScopes, projectAlertWriteScopesByRole[:])
+	canWrite, err := p.browserProjectAlertPermission(ctx, selected.OrganizationID, projectWriteScopes, projectAlertWriteScopesByRole[:])
 	if err != nil {
 		readError(w, r, "check alert form access", err)
 		return
@@ -105,7 +105,7 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 	}
 	if page.alertID != 0 {
 		page.CanDelete, err = p.browserProjectAlertPermission(ctx, selected.OrganizationID,
-			glitchTipProjectAdminScope, projectAlertAdminScopesByRole[:])
+			projectAdminScope, projectAlertAdminScopesByRole[:])
 		if err != nil {
 			readError(w, r, "check alert deletion access", err)
 			return
@@ -199,7 +199,7 @@ func (p *portal) loadProjectAlertFormRule(ctx context.Context, session browserSe
 	var environments []string
 	var unsupported bool
 	err := p.db.QueryRow(ctx, projectAlertFormRuleSQL, session.accountID, session.passwordVersion[:], "",
-		glitchTipProjectWriteScopes, page.Project.OrganizationID, "", true, projectAlertWriteScopesByRole[:],
+		projectWriteScopes, page.Project.OrganizationID, "", true, projectAlertWriteScopesByRole[:],
 		page.Project.ID, page.alertID,
 	).Scan(&page.Name, &quantity, &minutes, &page.Uptime, &environments, &page.Email, &unsupported)
 	rule := projectAlertSetting{Name: page.Name, Uptime: page.Uptime}
@@ -253,7 +253,7 @@ func (page projectAlertFormPage) input() (projectAlertInput, string) {
 		email: projectAlertEmailInput{enabled: page.Email, tags: []string{}},
 	}
 	switch {
-	case !validGlitchTipAPIText(input.name, 255):
+	case !validAPIText(input.name, 255):
 		return input, "Enter an alert name of 255 characters or fewer."
 	case !page.Events && !page.Uptime:
 		return input, "Select at least one condition."

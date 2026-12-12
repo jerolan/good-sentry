@@ -256,7 +256,7 @@ func (p *portal) redirectAfterFactor(w http.ResponseWriter, r *http.Request, tok
 
 var errIncorrectTOTP = errors.New("incorrect verification code")
 
-func (s *glitchTipV7Store) authenticateTOTP(ctx context.Context, actor browserIdentity, code string) error {
+func (s *postgresStore) authenticateTOTP(ctx context.Context, actor browserIdentity, code string) error {
 	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
 		return errIncorrectTOTP
 	}
@@ -281,7 +281,7 @@ func (s *glitchTipV7Store) authenticateTOTP(ctx context.Context, actor browserId
 		return errIncorrectTOTP
 	}
 
-	// GlitchTip v7.0.0 uses Django's version-1 cache key and a base64
+	// The stored replay record uses Django's version-1 cache key and a base64
 	// protocol-5 pickle of "y" for a used code with a 30-second lifetime.
 	const used = "gAWVBQAAAAAAAACMAXmULg=="
 	key := ":1:allauth.mfa.totp.used?user=" + strconv.FormatInt(actor.accountID, 10) + "&code=" + code

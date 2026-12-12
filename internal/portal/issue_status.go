@@ -54,7 +54,7 @@ func (s issueStatus) Label() string {
 }
 
 // These actions require a live organization membership for the configured operator.
-const glitchTipProjectMembers = `
+const projectMembers = `
 	FROM projects_project p
 	JOIN organizations_ext_organization o ON o.id = p.organization_id
 	JOIN organizations_ext_organizationuser m ON m.organization_id = o.id
@@ -62,23 +62,23 @@ const glitchTipProjectMembers = `
 	WHERE p.id = $1 AND NOT p.is_deleted AND NOT o.is_deleted
 		AND u.is_active AND m.role IN (0, 1, 2, 3)`
 
-const glitchTipProjectMemberScope = glitchTipProjectMembers + " AND u.email = $2"
+const projectMemberScope = projectMembers + " AND u.email = $2"
 
-func (s *glitchTipV7Store) hasProjectOperatorMembership(ctx context.Context, projectID int64) (bool, error) {
+func (s *postgresStore) hasProjectOperatorMembership(ctx context.Context, projectID int64) (bool, error) {
 	var allowed bool
-	err := s.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 "+glitchTipProjectMemberScope+")",
+	err := s.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 "+projectMemberScope+")",
 		projectID, s.operatorEmail).Scan(&allowed)
 	return allowed, err
 }
 
-func (s *glitchTipV7Store) setIssueStatus(ctx context.Context, projectID, issueID int64, status issueStatus) error {
+func (s *postgresStore) setIssueStatus(ctx context.Context, projectID, issueID int64, status issueStatus) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var updatedID int64
 		if err := tx.QueryRow(ctx, `
 			UPDATE issue_events_issueindex x SET status = $4
 			FROM issue_events_issue i
 			WHERE x.issue_id = i.id AND i.project_id = $1 AND i.id = $3 AND NOT i.is_deleted
-				AND EXISTS (SELECT 1 `+glitchTipProjectMemberScope+` AND p.organization_id = x.organization_id)
+				AND EXISTS (SELECT 1 `+projectMemberScope+` AND p.organization_id = x.organization_id)
 			RETURNING x.issue_id`, projectID, s.operatorEmail, issueID, status).Scan(&updatedID); err != nil {
 			return err
 		}
@@ -134,7 +134,7 @@ func (p *portal) changeAccountIssueStatus(w http.ResponseWriter, r *http.Request
 		return
 	}
 	projectID, issueID := positiveID(r.PathValue("project")), positiveID(r.PathValue("issue"))
-	arguments := []any{session.accountID, session.passwordVersion[:], "", glitchTipEventWriteScopes,
+	arguments := []any{session.accountID, session.passwordVersion[:], "", eventWriteScopes,
 		false, 0, "", issueID}
 
 	ctx := r.Context()

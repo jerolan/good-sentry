@@ -13,7 +13,7 @@ import (
 )
 
 // django-vtasks writes small, unkeyed tasks as JSON with func first. Keep
-// compressed, keyed and unrelated jobs available to the GlitchTip worker.
+// compressed, keyed and unrelated jobs available to their handlers.
 const referenceIssueMergeTaskPrefix = `{"func":"` + issueMergeTaskFunction + `",`
 const referenceIssueMergeLookupSQL = `
 	SELECT id::text, data FROM db_queuedtask
@@ -72,7 +72,7 @@ func runReferenceIssueMergeTask(ctx context.Context, tx pgx.Tx, cursor *string) 
 		if _, err := tx.Exec(ctx, "DELETE FROM db_queuedtask WHERE id = $1::uuid", job.id); err != nil {
 			return err
 		}
-		slog.InfoContext(ctx, "completed GlitchTip issue merge continuation", "task_id", job.id)
+		slog.InfoContext(ctx, "completed issue merge continuation", "task_id", job.id)
 		return nil
 	}
 	return nil

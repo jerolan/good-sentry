@@ -208,7 +208,7 @@ func (e recoveryEnrollment) generatedValues() ([generatedRecoveryCodeCount]uint3
 	mac := hmac.New(sha1.New, []byte(e.Seed))
 	for slot := range values {
 		// Each slot extends the authenticated transcript with a right-aligned
-		// index and comma. GlitchTip uses the first four digest bytes.
+		// index and comma. Use the first four digest bytes.
 		label := [4]byte{' ', ' ', byte('0' + slot), ','}
 		mac.Write(label[:])
 		values[slot] = binary.BigEndian.Uint32(mac.Sum(nil)[:4]) % 100000000

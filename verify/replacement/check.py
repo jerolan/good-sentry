@@ -4845,13 +4845,14 @@ def capture_otlp_json_logs(state, label):
         "body": {"stringValue": companion},
     }]
     payload = json.dumps({"resourceLogs": [{"resource": resource, "scopeLogs": [{"logRecords": logs}]}]}).encode()
-    headers = {"Authorization": f"Bearer {dsn.username}", "Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json"}
     if label == "reference":
         payload = gzip.compress(payload)
         headers["Content-Encoding"] = "gzip"
 
     browser = session_check.Browser(base)
-    wire = Request(base + "/v1/logs", data=payload, headers=headers, method="POST")
+    endpoint = base + "/v1/logs?" + urlencode({"glitchtip_key": dsn.username})
+    wire = Request(endpoint, data=payload, headers=headers, method="POST")
     with browser.opener.open(wire, timeout=6) as reply:
         assert reply.status == 200 and reply.headers["Content-Type"] == "application/json"
         assert json.loads(reply.read()) == {}
@@ -4880,6 +4881,7 @@ def capture_otlp_json_logs(state, label):
         assert browser.document(root + row["id"] + "/", headers=reader) == row
     fixture["rows"].extend(rows)
     state.setdefault("otlp_json_rows", {})[label] = rows
+    print(f"{label} authenticated OTLP JSON with the existing project-key query field.")
     if label == "reference":
         print("Pinned GlitchTip accepted canonical OTLP JSON and preserved hexadecimal identifiers and decimal-string values.")
     else:

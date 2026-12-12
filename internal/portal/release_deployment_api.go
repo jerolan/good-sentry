@@ -7,21 +7,21 @@ import (
 	"unicode/utf8"
 )
 
-const glitchTipDeploymentAPIJSON = `jsonb_build_object(
+const deploymentAPIJSON = `jsonb_build_object(
 	'id', d.id, 'environment', d.environment, 'url', d.url,
 	'dateCreated', d.created, 'dateStarted', d.date_started, 'dateFinished', d.date_finished
 )`
 
-const glitchTipDeploymentAPIRead = glitchTipReleaseChildTarget + `
+const deploymentAPIRead = releaseChildTarget + `
 , result AS (
-	SELECT COALESCE(jsonb_agg(` + glitchTipDeploymentAPIJSON + ` ORDER BY d.id)
+	SELECT COALESCE(jsonb_agg(` + deploymentAPIJSON + ` ORDER BY d.id)
 		FILTER (WHERE d.id IS NOT NULL), '[]'::jsonb) AS document
 	FROM visible_release r LEFT JOIN releases_deploy d ON d.release_id = r.id
 	GROUP BY r.id
 )
-` + glitchTipReleaseChildResult
+` + releaseChildResult
 
-const glitchTipDeploymentAPIWrite = glitchTipReleaseChildTarget + `
+const deploymentAPIWrite = releaseChildTarget + `
 , inserted AS (
 	INSERT INTO releases_deploy (release_id, environment, url, date_started, date_finished, created)
 	SELECT r.id, $7, $8, $9, $10, CURRENT_TIMESTAMP FROM visible_release r WHERE $11::boolean
@@ -31,13 +31,13 @@ const glitchTipDeploymentAPIWrite = glitchTipReleaseChildTarget + `
 	FROM inserted d WHERE d.release_id = r.id
 	RETURNING r.id
 ), result AS (
-	SELECT ` + glitchTipDeploymentAPIJSON + ` AS document
+	SELECT ` + deploymentAPIJSON + ` AS document
 	FROM inserted d JOIN counted r ON d.release_id = r.id
 )
-` + glitchTipReleaseChildResult
+` + releaseChildResult
 
-func (s *glitchTipV7Store) releaseDeploymentAPI(w http.ResponseWriter, r *http.Request) {
-	s.releaseChildAPI(w, r, glitchTipDeploymentAPIRead, glitchTipDeploymentAPIWrite, http.StatusCreated,
+func (s *postgresStore) releaseDeploymentAPI(w http.ResponseWriter, r *http.Request) {
+	s.releaseChildAPI(w, r, deploymentAPIRead, deploymentAPIWrite, http.StatusCreated,
 		"Expected an environment, optional URL, and optional deployment dates.", func() ([]any, bool) {
 			deploy, valid := readReleaseDeploymentAPI(w, r)
 			return []any{deploy.Environment, deploy.URL, deploy.StartedAt, deploy.FinishedAt}, valid
@@ -45,7 +45,7 @@ func (s *glitchTipV7Store) releaseDeploymentAPI(w http.ResponseWriter, r *http.R
 }
 
 func readReleaseDeploymentAPI(w http.ResponseWriter, r *http.Request) (releaseDeployment, bool) {
-	fields := readGlitchTipAPIFields(w, r, 8192)
+	fields := readAPIFields(w, r, 8192)
 	var environment *string
 	if json.Unmarshal(fields["environment"], &environment) != nil || environment == nil ||
 		!validReleaseMetadata(*environment) || utf8.RuneCountInString(*environment) > 64 {

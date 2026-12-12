@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-const glitchTipReleaseArtifactRows = glitchTipAPICredential + `,
+const releaseArtifactRows = apiCredentialSQL + `,
 	artifacts AS NOT MATERIALIZED (
 		SELECT b.id, b.created, b.file_id
 		FROM sourcecode_debugsymbolbundle b
-		JOIN (` + glitchTipReleaseAPIReachable + ` AND r.version = $6) release
+		JOIN (` + releaseAPIReachable + ` AND r.version = $6) release
 			ON release.id = b.release_id AND release.organization_id = b.organization_id
 	), page AS (
 		SELECT b.* FROM artifacts b
@@ -35,24 +35,24 @@ const glitchTipReleaseArtifactRows = glitchTipAPICredential + `,
 `
 
 // Only the comparison and ordering of fixed SQL expressions change when going backward.
-var glitchTipReleaseArtifactRowsReverse = strings.NewReplacer(" < ", " > ", " DESC", " ASC").Replace(glitchTipReleaseArtifactRows)
+var releaseArtifactRowsReverse = strings.NewReplacer(" < ", " > ", " DESC", " ASC").Replace(releaseArtifactRows)
 
-func (s *glitchTipV7Store) releaseArtifactCatalogAPI(w http.ResponseWriter, r *http.Request, publicURL url.URL) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+func (s *postgresStore) releaseArtifactCatalogAPI(w http.ResponseWriter, r *http.Request, publicURL url.URL) {
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	project, version := r.PathValue("project"), r.PathValue("version")
 	limit, cursor, valid := catalogQuery(r.URL.Query())
 	if !valid || strings.ContainsAny(project, "/\x00") || strings.ContainsRune(version, '/') || !validReleaseMetadata(version) {
 		orgID, slug, project, version = 0, "", "", ""
 	}
-	statement := glitchTipReleaseArtifactRows
+	statement := releaseArtifactRows
 	if cursor.Reverse {
-		statement = glitchTipReleaseArtifactRowsReverse
+		statement = releaseArtifactRowsReverse
 	}
 	offset := cursor.Offset
 	if cursor.Keyset.Position != nil {
@@ -62,19 +62,19 @@ func (s *glitchTipV7Store) releaseArtifactCatalogAPI(w http.ResponseWriter, r *h
 	var authenticated, allowed bool
 	var hits int
 	var rows []datedCatalogItem
-	err := s.db.QueryRow(r.Context(), statement, token, glitchTipReleaseScope, orgID, slug, project, version,
+	err := s.db.QueryRow(r.Context(), statement, token, releaseScope, orgID, slug, project, version,
 		cursor.Position, cursor.Keyset.Position, cursor.Keyset.ID, offset, limit+1,
 	).Scan(&authenticated, &allowed, &hits, &rows)
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "release artifact catalog database read failed", "error", err)
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of ['project:releases']; your token grants none of them.")
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of ['project:releases']; your token grants none of them.")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 	default:
 		page, previous, next := datedCatalogPage(rows, limit, cursor)
 		writeCatalogHeaders(w, r, publicURL, hits, previous, next, formatCatalogTime)

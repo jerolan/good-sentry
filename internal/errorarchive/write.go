@@ -1,4 +1,4 @@
-// Package errorarchive writes errors in GlitchTip's local Parquet format.
+// Package errorarchive writes errors in the event archive's Parquet format.
 package errorarchive
 
 import (

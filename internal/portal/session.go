@@ -307,7 +307,7 @@ type browserAccountLogin struct {
 	WebAuthn bool
 }
 
-func (s *glitchTipV7Store) signInAccount(ctx context.Context, email, password string) (browserAccountLogin, error) {
+func (s *postgresStore) signInAccount(ctx context.Context, email, password string) (browserAccountLogin, error) {
 	rows, err := s.db.Query(ctx, passwordLoginCandidatesSQL, email, strings.ToLower(email), maxAliasLoginCandidates+1)
 	if err != nil {
 		return browserAccountLogin{}, err
@@ -383,7 +383,7 @@ WITH current_account AS (
 	WHERE u.id = $1 AND u.is_active AND (` + accountSessionVersionSQL + `) = $2
 )`
 
-func (s *glitchTipV7Store) browserAccountCurrent(ctx context.Context, identity browserIdentity) (bool, error) {
+func (s *postgresStore) browserAccountCurrent(ctx context.Context, identity browserIdentity) (bool, error) {
 	var active bool
 	err := s.db.QueryRow(ctx, sharedAccountSessionSQL+` SELECT EXISTS (SELECT 1 FROM current_account)`,
 		identity.accountID, identity.passwordVersion[:]).Scan(&active)

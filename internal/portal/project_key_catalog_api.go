@@ -10,14 +10,14 @@ import (
 )
 
 func (p *portal) projectKeyCatalogAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	projectSlug := r.PathValue("project")
 	limit, cursor, valid := catalogQuery(r.URL.Query())
 	if !valid || strings.ContainsAny(projectSlug, "/\x00") {
@@ -31,7 +31,7 @@ func (p *portal) projectKeyCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
-	query := glitchTipProjectAccessSQL + fmt.Sprintf(`,
+	query := projectAccessSQL + fmt.Sprintf(`,
 visible_keys AS NOT MATERIALIZED (
 	SELECT k.id, k.project_id, k.public_key, k.name, k.created, k.rate_limit_count, k.rate_limit_window
 	FROM projects_projectkey k JOIN reachable_project p ON p.id = k.project_id
@@ -59,23 +59,23 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	var hits int
 	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), query,
-		token, glitchTipProjectReadScopes, orgID, orgSlug, projectSlug,
+		token, projectReadScopes, orgID, orgSlug, projectSlug,
 		cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
 	).Scan(&authenticated, &scoped, &hits, &items)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project key catalog database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires a project scope.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires a project scope.")
 		return
 	}
 
@@ -89,7 +89,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 		var record projectKeyAPIRecord
 		if err := json.Unmarshal(item.Document, &record); err != nil {
 			slog.ErrorContext(r.Context(), "project key catalog document could not be read")
-			writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+			writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 			return
 		}
 		result = append(result, p.projectKeyDocument(record, item.Position))

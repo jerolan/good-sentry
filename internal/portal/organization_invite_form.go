@@ -60,12 +60,12 @@ func (p *portal) organizationInviteFormPage(w http.ResponseWriter, r *http.Reque
 	}
 	w.Header().Set("Referrer-Policy", "no-referrer")
 
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	var page organizationInviteForm
 	var inviterRole int
 	var availableTeams []string
 	err := p.db.QueryRow(r.Context(), organizationInviteFormSQL, session.accountID, session.passwordVersion[:],
-		"", glitchTipMemberCatalogScopes, orgID, orgSlug, glitchTipMemberReadScope,
+		"", memberCatalogScopes, orgID, orgSlug, memberReadScope,
 	).Scan(&page.OrganizationName, &page.OrganizationSlug, &inviterRole, &availableTeams)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):

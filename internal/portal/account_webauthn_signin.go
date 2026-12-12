@@ -168,7 +168,7 @@ func (s *sessionRegistry) reserveSecurityKeySession(token string, ceremony *weba
 }
 
 func (p *portal) pendingSecurityKey(w http.ResponseWriter, r *http.Request) (totpChallenge, bool) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
 		writeAccountUnauthenticated(w, http.StatusForbidden)
 		return totpChallenge{}, false
@@ -228,7 +228,7 @@ func (p *portal) completeSecurityKeyChallenge(w http.ResponseWriter, r *http.Req
 		writeAuthenticatorError(w, http.StatusTooManyRequests, "too_many_login_attempts", "Try again shortly.", "")
 		return
 	}
-	fields := readGlitchTipAPIFields(w, r, 32<<10)
+	fields := readAPIFields(w, r, 32<<10)
 	assertion, err := protocol.ParseCredentialRequestResponseBytes(fields["credential"])
 	if err != nil {
 		writeAuthenticatorError(w, http.StatusBadRequest, "incorrect_code", "The security key could not be verified.", "credential")

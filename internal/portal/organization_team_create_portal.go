@@ -17,7 +17,7 @@ type organizationTeamCreatePage struct {
 
 func canCreateOrganizationTeam(role int) bool {
 	return role >= 0 && role < len(organizationTeamCatalogScopesByRole) &&
-		organizationTeamCatalogScopesByRole[role]&glitchTipTeamCreateScopes != 0
+		organizationTeamCatalogScopesByRole[role]&teamCreateScopes != 0
 }
 
 func (p *portal) organizationTeamCreatePortal(w http.ResponseWriter, r *http.Request) {
@@ -25,7 +25,7 @@ func (p *portal) organizationTeamCreatePortal(w http.ResponseWriter, r *http.Req
 	if !allowed {
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	data, err := p.readOrganizationTeamCatalog(r.Context(), session, "", orgID, slug, 0, catalogCursor[time.Time]{})
 	switch {
 	case err != nil:

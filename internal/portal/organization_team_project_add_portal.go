@@ -35,15 +35,15 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM organization_sco
 	COALESCE((SELECT slug FROM organization_scope WHERE viewer_allowed), ''),
 `
 
-const organizationTeamAddProjectSQL = organizationTeamProjectTargetSQL + ",\n" + glitchTipProjectTeamAttachChangeSQL +
+const organizationTeamAddProjectSQL = organizationTeamProjectTargetSQL + ",\n" + projectTeamAttachChangeSQL +
 	organizationTeamProjectResultSQL + "EXISTS (SELECT 1 FROM team_target)"
 
-const organizationTeamRemoveProjectSQL = organizationTeamProjectTargetSQL + ",\n" + glitchTipProjectTeamDetachChangeSQL +
+const organizationTeamRemoveProjectSQL = organizationTeamProjectTargetSQL + ",\n" + projectTeamDetachChangeSQL +
 	organizationTeamProjectResultSQL + "EXISTS (SELECT 1 FROM detached)"
 
 func canEditOrganizationTeamProjects(role int) bool {
 	scopes := organizationDetailScopeByRole
-	return role >= 0 && role < len(scopes) && scopes[role]&glitchTipOrganizationWriteScope != 0
+	return role >= 0 && role < len(scopes) && scopes[role]&organizationWriteScope != 0
 }
 
 func (p *portal) organizationTeamAvailableProjects(ctx context.Context, session browserSession,
@@ -51,7 +51,7 @@ func (p *portal) organizationTeamAvailableProjects(ctx context.Context, session 
 ) ([]organizationTeamProjectRow, error) {
 	var projects []organizationTeamProjectRow
 	err := p.db.QueryRow(ctx, organizationTeamAvailableProjectsSQL, session.accountID, session.passwordVersion[:],
-		"", glitchTipOrganizationWriteScope, orgID, orgSlug, team, organizationDetailScopeByRole[:],
+		"", organizationWriteScope, orgID, orgSlug, team, organizationDetailScopeByRole[:],
 	).Scan(&projects)
 	return projects, err
 }
@@ -78,7 +78,7 @@ func (p *portal) writeOrganizationTeamProject(w http.ResponseWriter, r *http.Req
 	var authenticated, member, permitted, found bool
 	var canonicalOrganization string
 	err := p.db.QueryRow(r.Context(), query, session.accountID, session.passwordVersion[:],
-		"", glitchTipOrganizationWriteScope, orgID, orgSlug, team, organizationDetailScopeByRole[:], projectID, teamID,
+		"", organizationWriteScope, orgID, orgSlug, team, organizationDetailScopeByRole[:], projectID, teamID,
 	).Scan(&authenticated, &member, &permitted, &canonicalOrganization, &found)
 	switch {
 	case err != nil:

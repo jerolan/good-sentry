@@ -97,7 +97,7 @@ const issueRecordAccessResultSQL = `SELECT EXISTS (SELECT 1 FROM credential), EX
 
 var issueCommitListSQL = issueEventAccessSQL + `,
 document AS (
-    SELECT ` + glitchTipReleaseCommitDocumentSQL + ` AS value
+    SELECT ` + releaseCommitDocumentSQL + ` AS value
     FROM visible_issue scope
     JOIN issue_events_issue issue ON issue.id = scope.id
     LEFT JOIN releases_release r ON r.id = issue.first_release_id AND r.organization_id = scope.organization_id
@@ -113,15 +113,15 @@ func (p *portal) issueCommitListAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *portal) serveIssueRecordRead(w http.ResponseWriter, r *http.Request, commits bool) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	organization := r.PathValue("organization")
-	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	orgID, orgSlug := parseOrganizationSelector(organization)
 	issueID, parseErr := strconv.ParseUint(r.PathValue("issue"), 10, 63)
 	if parseErr != nil {
 		issueID = 0
@@ -131,7 +131,7 @@ func (p *portal) serveIssueRecordRead(w http.ResponseWriter, r *http.Request, co
 	var slug string
 	var shortID int64
 	query := issueRecordDetailSQL
-	arguments := []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes,
+	arguments := []any{session.accountID, session.passwordVersion[:], token, eventScopes,
 		organization != "", orgID, orgSlug, int64(issueID)}
 	destination := []any{&authenticated, &allowed, &organizationVisible, &raw}
 	if commits {
@@ -145,19 +145,19 @@ func (p *portal) serveIssueRecordRead(w http.ResponseWriter, r *http.Request, co
 	case err != nil:
 		readError(w, r, "read issue detail", err)
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case issueID == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	case !allowed:
 		detail := "Permission denied"
 		if organization != "" {
 			detail = projectEventScopeError
 		}
-		writeGlitchTipAPIError(w, http.StatusForbidden, detail)
+		writeAPIError(w, http.StatusForbidden, detail)
 	case !organizationVisible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case len(raw) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	case commits:
 		_, _ = w.Write(raw)
 	default:

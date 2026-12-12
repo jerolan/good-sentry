@@ -100,14 +100,14 @@ func run(ctx context.Context, args []string) error {
 		loginTransport.ProxyCIDRs = append(loginTransport.ProxyCIDRs, prefix)
 	}
 	otlpLogs := portal.OTLPLogConfig{
-		Disabled: !glitchTipEnvBool("GLITCHTIP_ENABLE_LOGS", true),
-		Frozen:   glitchTipEnvBool("MAINTENANCE_EVENT_FREEZE", false),
+		Disabled: !envBool("GOODSENTRY_ENABLE_LOGS", true),
+		Frozen:   envBool("MAINTENANCE_EVENT_FREEZE", false),
 	}
-	scrubPolicy, err := portal.ParseEventScrubPolicy(os.Getenv("GLITCHTIP_PII_SCRUB_DEFAULT"))
+	scrubPolicy, err := portal.ParseEventScrubPolicy(os.Getenv("GOODSENTRY_PII_SCRUB_DEFAULT"))
 	if err != nil {
-		return errors.New("GLITCHTIP_PII_SCRUB_DEFAULT must contain a valid JSON scrubbing policy")
+		return errors.New("GOODSENTRY_PII_SCRUB_DEFAULT must contain a valid JSON scrubbing policy")
 	}
-	ingestLimits, err := portal.ParseIngestLimits(os.Getenv("DATA_UPLOAD_MAX_MEMORY_SIZE"), os.Getenv("GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE"))
+	ingestLimits, err := portal.ParseIngestLimits(os.Getenv("DATA_UPLOAD_MAX_MEMORY_SIZE"), os.Getenv("GOODSENTRY_MAX_UNZIPPED_PAYLOAD_SIZE"))
 	if err != nil {
 		return err
 	}
@@ -130,7 +130,7 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("EMAIL_INVITE_REQUIRE_VERIFICATION must be true or false")
 		}
 	}
-	accounts.Email.SigningSecret = os.Getenv("GOODSENTRY_GLITCHTIP_SECRET_KEY")
+	accounts.Email.SigningSecret = os.Getenv("GOODSENTRY_ACCOUNT_SIGNING_SECRET")
 	accounts.Email.SMTP, err = portal.ParseAccountEmailSMTP(portal.AccountEmailSMTPSettings{
 		URL: os.Getenv("EMAIL_URL"), Backend: os.Getenv("EMAIL_BACKEND"), Sender: os.Getenv("DEFAULT_FROM_EMAIL"),
 		Enabled: os.Getenv("EMAIL_ENABLED"), Host: os.Getenv("EMAIL_HOST"), Port: os.Getenv("EMAIL_PORT"),
@@ -141,14 +141,14 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if accounts.Email.SMTP != nil && accounts.Email.SigningSecret == "" {
-		return errors.New("SMTP email confirmation requires GOODSENTRY_GLITCHTIP_SECRET_KEY")
+		return errors.New("SMTP email confirmation requires GOODSENTRY_ACCOUNT_SIGNING_SECRET")
 	}
 	var logArchiveDir string
-	if strings.EqualFold(os.Getenv("GLITCHTIP_ENABLE_DUCKDB"), "true") {
-		logArchiveDir = os.Getenv("GLITCHTIP_COLD_STORAGE_DIR")
+	if strings.EqualFold(os.Getenv("GOODSENTRY_ENABLE_ARCHIVE"), "true") {
+		logArchiveDir = os.Getenv("GOODSENTRY_ARCHIVE_DIR")
 	}
 	var activeHTTP *portal.ActiveHTTPWorker
-	if glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) && glitchTipEnvBool("GOODSENTRY_ENABLE_HTTP_UPTIME", false) {
+	if envBool("GOODSENTRY_ENABLE_UPTIME", true) && envBool("GOODSENTRY_ENABLE_HTTP_UPTIME", false) {
 		loopback := os.Getenv("GOODSENTRY_HTTP_UPTIME_LOOPBACK_ORIGIN")
 		if loopback != "" {
 			address, err := netip.ParseAddr(publicURL.Hostname())
@@ -163,11 +163,11 @@ func run(ctx context.Context, args []string) error {
 		activeHTTP = worker
 	}
 	sourceMapDir := os.Getenv("GOODSENTRY_SOURCE_MAP_BLOBS_DIR")
-	sourceMapUploads := glitchTipEnvBool("GOODSENTRY_ENABLE_SOURCE_MAP_UPLOADS", false)
+	sourceMapUploads := envBool("GOODSENTRY_ENABLE_SOURCE_MAP_UPLOADS", false)
 	if sourceMapUploads && sourceMapDir == "" {
 		return errors.New("source-map uploads require GOODSENTRY_SOURCE_MAP_BLOBS_DIR")
 	}
-	handler := portal.New(db, *publicURL, user, password, os.Getenv("GOODSENTRY_GLITCHTIP_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir, sourceMapDir, sourceMapUploads, activeHTTP)
+	handler := portal.New(db, *publicURL, user, password, os.Getenv("GOODSENTRY_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir, sourceMapDir, sourceMapUploads, activeHTTP)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,
@@ -181,7 +181,7 @@ func run(ctx context.Context, args []string) error {
 	ensureSharedPartitions(partitionCtx, db)
 	go maintainSharedPartitions(partitionCtx, db)
 	go portal.RunIssueMergeWorker(partitionCtx, db)
-	if glitchTipEnvBool("GLITCHTIP_ENABLE_UPTIME", true) {
+	if envBool("GOODSENTRY_ENABLE_UPTIME", true) {
 		go monitorOverdueHeartbeats(partitionCtx, db)
 		if activeHTTP != nil {
 			go activeHTTP.Run(partitionCtx)
@@ -216,22 +216,22 @@ func maintainSharedPartitions(ctx context.Context, db *pgxpool.Pool) {
 func ensureSharedPartitions(ctx context.Context, db *pgxpool.Pool) {
 	attempt, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	days, weeks, err := portal.ReconcileGlitchTipLogPartitions(attempt, db, time.Now())
+	days, weeks, err := portal.ReconcileLogPartitions(attempt, db, time.Now())
 	if err != nil && ctx.Err() == nil {
-		log.Printf("Maintain GlitchTip log partitions: %v", err)
+		log.Printf("Maintain log partitions: %v", err)
 	}
 	if days+weeks != 0 {
-		log.Printf("Created GlitchTip log partitions: %d daily and %d weekly", days, weeks)
+		log.Printf("Created log partitions: %d daily and %d weekly", days, weeks)
 	}
 
 	uptimeAttempt, cancelUptime := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelUptime()
-	checkWeeks, statWeeks, err := portal.ReconcileGlitchTipUptimePartitions(uptimeAttempt, db, time.Now())
+	checkWeeks, statWeeks, err := portal.ReconcileUptimePartitions(uptimeAttempt, db, time.Now())
 	if err != nil && ctx.Err() == nil {
-		log.Printf("Maintain GlitchTip uptime partitions: %v", err)
+		log.Printf("Maintain uptime partitions: %v", err)
 	}
 	if checkWeeks+statWeeks != 0 {
-		log.Printf("Created GlitchTip uptime partitions: %d check weeks and %d statistics weeks", checkWeeks, statWeeks)
+		log.Printf("Created uptime partitions: %d check weeks and %d statistics weeks", checkWeeks, statWeeks)
 	}
 }
 
@@ -258,7 +258,7 @@ func monitorOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool) {
 	}
 }
 
-func glitchTipEnvBool(name string, fallback bool) bool {
+func envBool(name string, fallback bool) bool {
 	value, found := os.LookupEnv(name)
 	if !found {
 		return fallback

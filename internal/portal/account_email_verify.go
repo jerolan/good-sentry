@@ -38,7 +38,7 @@ SELECT EXISTS (SELECT 1 FROM verified),
 	(SELECT ` + accountAuthenticationUserSQL + ` FROM current_account a JOIN users_user u ON u.id = a.id)`
 
 func (p *portal) inspectEmailVerification(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	id := p.emailConfirmationID(r.Header.Get("X-Email-Verification-Key"), time.Now())
 	if id == 0 {
 		writeEmailVerificationError(w, "invalid_or_expired_key", "Invalid or expired key.")
@@ -66,9 +66,9 @@ func (p *portal) inspectEmailVerification(w http.ResponseWriter, r *http.Request
 }
 
 func (p *portal) verifyEmail(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	var key string
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	fields := readAPIFields(w, r, 16<<10)
 	if json.Unmarshal(fields["key"], &key) != nil || strings.TrimSpace(key) == "" {
 		writeEmailVerificationError(w, "required", "This field is required.")
 		return
@@ -164,5 +164,5 @@ func writeEmailVerificationError(w http.ResponseWriter, code, message string) {
 
 func writeEmailVerificationFailure(w http.ResponseWriter, r *http.Request) {
 	slog.ErrorContext(r.Context(), "account email verification database operation failed")
-	writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+	writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 }

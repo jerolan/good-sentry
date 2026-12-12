@@ -182,7 +182,7 @@ func (p *portal) inspectTOTPSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *portal) inspectTOTPPreview(w http.ResponseWriter, r *http.Request, includeQRCode bool) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	token := sessionToken(r)
 	session, _ := p.sessions.get(token, time.Now())
 	if session.accountID <= 0 {
@@ -244,7 +244,7 @@ func lockAuthenticatorEnrollment(ctx context.Context, tx pgx.Tx, accountID int64
 }
 
 func (p *portal) activateAccountTOTP(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	token := sessionToken(r)
 	session, _ := p.sessions.get(token, time.Now())
 	if session.accountID <= 0 {

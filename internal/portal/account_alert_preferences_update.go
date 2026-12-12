@@ -37,29 +37,29 @@ SELECT EXISTS (SELECT 1 FROM authenticated WHERE id IS NOT NULL),
 	EXISTS (SELECT 1 FROM selected_account), EXISTS (SELECT 1 FROM visible_project)`
 
 func (p *portal) changeAccountProjectAlertPreferenceAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, bearer := p.accountAPICredentials(r)
 	if bearer == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	target, validTarget := accountProfileTarget(r.PathValue("user"))
-	change := readAccountProjectAlertPreference(readGlitchTipAPIFields(w, r, 16<<10))
+	change := readAccountProjectAlertPreference(readAPIFields(w, r, 16<<10))
 	scope, err := p.changeAccountProjectAlertPreference(r.Context(), session, bearer, target, validTarget, change)
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "account project alert preference database operation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 	case !scope.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !validTarget:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
 	case !scope.ownAccount:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	case change == nil:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide one project ID with status -1, 0, or 1.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Provide one project ID with status -1, 0, or 1.")
 	case !scope.visibleProject:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		w.Header().Del("Content-Type")
 		w.WriteHeader(http.StatusNoContent)

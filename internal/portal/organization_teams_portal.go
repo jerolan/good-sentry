@@ -46,7 +46,7 @@ func (p *portal) showOrganizationTeams(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid team page.", http.StatusUnprocessableEntity)
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	data, err := p.readOrganizationTeamCatalog(r.Context(), session, "", orgID, slug, limit, cursor)
 	switch {
 	case err != nil:

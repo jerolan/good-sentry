@@ -39,7 +39,7 @@ func (p *portal) showOrganizationTeamProjects(w http.ResponseWriter, r *http.Req
 		http.NotFound(w, r)
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	if r.Method == http.MethodPost {
 		p.addOrganizationTeamProject(w, r, session, orgID, orgSlug, teamSlug)
 		return

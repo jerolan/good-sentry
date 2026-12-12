@@ -25,7 +25,7 @@ func (p *portal) organizationTransferOwnerPortal(w http.ResponseWriter, r *http.
 		return
 	}
 	organization := r.PathValue("organization")
-	orgID, slug := glitchTipAPIOrganization(organization)
+	orgID, slug := parseOrganizationSelector(organization)
 	if r.Method == http.MethodPost {
 		if !validOrganizationMemberConfirmation(w, r, targetMemberID) {
 			http.Error(w, "Open the member's ownership confirmation before continuing.", http.StatusBadRequest)

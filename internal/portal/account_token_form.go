@@ -36,7 +36,7 @@ func (p *portal) accountTokenCreateForm(w http.ResponseWriter, r *http.Request) 
 		form.Label = r.PostForm.Get("label")
 		if form.Label == "" {
 			form.LabelError = "Enter a label for the token."
-		} else if !validGlitchTipAPIText(form.Label, 255) {
+		} else if !validAPIText(form.Label, 255) {
 			form.LabelError = "Use at most 255 valid characters for the label."
 		}
 		var valid bool
@@ -61,7 +61,7 @@ func (p *portal) accountTokenCreateForm(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	for index, scope := range glitchTipAccountTokenScopes {
+	for index, scope := range accountTokenScopes {
 		form.Scopes = append(form.Scopes, accountTokenScopeChoice{Name: scope, Selected: mask&(1<<index) != 0})
 	}
 	status := http.StatusOK

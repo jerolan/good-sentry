@@ -21,7 +21,7 @@ type artifactUploads struct {
 	slot      chan struct{}
 }
 
-const artifactUploadAccess = glitchTipAPICredential + `,
+const artifactUploadAccess = apiCredentialSQL + `,
 membership AS (
 	SELECT o.id, o.slug, c.user_id,
 		(c.scopes & CASE WHEN m.role = 0 THEN $5::bigint ELSE $2::bigint END) <> 0 AS permitted
@@ -43,34 +43,34 @@ type artifactUploadOwner struct {
 	orgSlug       string
 }
 
-func (s *glitchTipV7Store) artifactUploadCaller(w http.ResponseWriter, r *http.Request) (artifactUploadOwner, bool) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+func (s *postgresStore) artifactUploadCaller(w http.ResponseWriter, r *http.Request) (artifactUploadOwner, bool) {
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return artifactUploadOwner{}, false
 	}
-	id, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	id, slug := parseOrganizationSelector(r.PathValue("organization"))
 	var authenticated, allowed, denied bool
 	var owner artifactUploadOwner
-	err := s.db.QueryRow(r.Context(), artifactUploadAccess, token, glitchTipReleaseChildScope, id, slug, glitchTipReleaseScope).
+	err := s.db.QueryRow(r.Context(), artifactUploadAccess, token, releaseChildScope, id, slug, releaseScope).
 		Scan(&authenticated, &allowed, &denied, &owner.orgID, &owner.orgSlug, &owner.userID)
 	switch {
 	case err != nil:
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Unable to check artifact upload permissions.")
+		writeAPIError(w, http.StatusInternalServerError, "Unable to check artifact upload permissions.")
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed || denied:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The token or organization role lacks permission to upload artifacts.")
+		writeAPIError(w, http.StatusForbidden, "The token or organization role lacks permission to upload artifacts.")
 	case owner.orgID == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		return owner, true
 	}
 	return artifactUploadOwner{}, false
 }
 
-func (s *glitchTipV7Store) artifactUploadInfo(w http.ResponseWriter, r *http.Request) {
+func (s *postgresStore) artifactUploadInfo(w http.ResponseWriter, r *http.Request) {
 	owner, allowed := s.artifactUploadCaller(w, r)
 	if !allowed {
 		return
@@ -93,7 +93,7 @@ func (a *artifactUploads) acquire(w http.ResponseWriter) bool {
 		return true
 	default:
 		w.Header().Set("Retry-After", "1")
-		writeGlitchTipAPIError(w, http.StatusTooManyRequests, "Another artifact upload is in progress.")
+		writeAPIError(w, http.StatusTooManyRequests, "Another artifact upload is in progress.")
 		return false
 	}
 }
@@ -102,7 +102,7 @@ func (o artifactUploadOwner) pendingPrefix() string {
 	return fmt.Sprintf(".goodsentry-pending-%d-%d-", o.orgID, o.userID)
 }
 
-func (s *glitchTipV7Store) uploadArtifactChunk(w http.ResponseWriter, r *http.Request) {
+func (s *postgresStore) uploadArtifactChunk(w http.ResponseWriter, r *http.Request) {
 	owner, allowed := s.artifactUploadCaller(w, r)
 	if !allowed || !s.artifactUploads.acquire(w) {
 		return
@@ -111,23 +111,23 @@ func (s *glitchTipV7Store) uploadArtifactChunk(w http.ResponseWriter, r *http.Re
 
 	data, checksum, err := readArtifactChunk(w, r)
 	if err != nil {
-		writeGlitchTipAPIError(w, http.StatusBadRequest, "Expected one gzip chunk with a matching checksum.")
+		writeAPIError(w, http.StatusBadRequest, "Expected one gzip chunk with a matching checksum.")
 		return
 	}
 	root, err := os.OpenRoot(s.artifactUploads.blobDir)
 	if err != nil {
-		writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
+		writeAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
 		return
 	}
 	defer root.Close()
 	pending, err := openPendingArtifacts(root, true)
 	if err != nil {
-		writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
+		writeAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
 		return
 	}
 	defer pending.Close()
 	if err := stageArtifactChunk(pending, owner.pendingPrefix(), checksum, data); err != nil {
-		writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
+		writeAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
 		return
 	}
 	_, _ = w.Write([]byte("null\n"))
@@ -170,7 +170,7 @@ type artifactAssemblyRequest struct {
 	Chunks   []string `json:"chunks"`
 }
 
-func (s *glitchTipV7Store) assembleArtifactBundle(w http.ResponseWriter, r *http.Request) {
+func (s *postgresStore) assembleArtifactBundle(w http.ResponseWriter, r *http.Request) {
 	owner, allowed := s.artifactUploadCaller(w, r)
 	if !allowed || !s.artifactUploads.acquire(w) {
 		return
@@ -182,13 +182,13 @@ func (s *glitchTipV7Store) assembleArtifactBundle(w http.ResponseWriter, r *http
 		payload.Version == "" || len(payload.Projects) != 1 || payload.Projects[0] == "" ||
 		strings.ContainsAny(payload.Projects[0], "/\x00") || !validArtifactChecksum(payload.Checksum) ||
 		!validArtifactChunks(payload.Chunks) {
-		writeGlitchTipAPIError(w, http.StatusBadRequest, "Expected one project, a named release, and one or two artifact chunks.")
+		writeAPIError(w, http.StatusBadRequest, "Expected one project, a named release, and one or two artifact chunks.")
 		return
 	}
 
 	root, err := os.OpenRoot(s.artifactUploads.blobDir)
 	if err != nil {
-		writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
+		writeAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
 		return
 	}
 	defer root.Close()
@@ -199,16 +199,16 @@ func (s *glitchTipV7Store) assembleArtifactBundle(w http.ResponseWriter, r *http
 		return
 	}
 	if err != nil {
-		writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
+		writeAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
 		return
 	}
 	defer pending.Close()
 	data, missing, err := loadArtifactArchive(pending, owner.pendingPrefix(), payload.Chunks)
 	if err != nil {
 		if errors.Is(err, errArtifactBundle) {
-			writeGlitchTipAPIError(w, http.StatusBadRequest, "Artifact chunks exceed the bundle limit or do not match their checksums.")
+			writeAPIError(w, http.StatusBadRequest, "Artifact chunks exceed the bundle limit or do not match their checksums.")
 		} else {
-			writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
+			writeAPIError(w, http.StatusServiceUnavailable, "Artifact storage is unavailable.")
 		}
 		return
 	}
@@ -217,23 +217,23 @@ func (s *glitchTipV7Store) assembleArtifactBundle(w http.ResponseWriter, r *http
 		return
 	}
 	if artifactChecksum(data) != payload.Checksum {
-		writeGlitchTipAPIError(w, http.StatusBadRequest, "Assembled artifact checksum does not match.")
+		writeAPIError(w, http.StatusBadRequest, "Assembled artifact checksum does not match.")
 		return
 	}
 	pairs, err := readArtifactBundle(data, owner.orgSlug, payload.Projects[0], payload.Version)
 	if err != nil {
 		removeArtifactChunks(pending, owner.pendingPrefix(), payload.Chunks)
-		writeGlitchTipAPIError(w, http.StatusBadRequest, errArtifactBundle.Error())
+		writeAPIError(w, http.StatusBadRequest, errArtifactBundle.Error())
 		return
 	}
 	err = s.publishArtifactPairs(r.Context(), root, owner, payload, pairs)
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Project not found.")
+		writeAPIError(w, http.StatusNotFound, "Project not found.")
 		return
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "artifact assembly failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Unable to store artifact bundle.")
+		writeAPIError(w, http.StatusInternalServerError, "Unable to store artifact bundle.")
 		return
 	}
 	removeArtifactChunks(pending, owner.pendingPrefix(), payload.Chunks)

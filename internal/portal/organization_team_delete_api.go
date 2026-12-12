@@ -36,38 +36,38 @@ type organizationTeamDeleteResult struct {
 }
 
 func (p *portal) organizationTeamDeleteAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	slug := r.PathValue("team")
 	if !projectRESTSlugPattern.MatchString(slug) {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Organization team changes require HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Organization team changes require HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	data, err := p.deleteOrganizationTeam(r.Context(), session, token, orgID, orgSlug, slug, 0)
 	switch {
 	case err != nil:
 		readError(w, r, "delete organization team", err)
 	case !data.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !data.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			organizationTeamDeleteScopeNames+"; your token grants none of them.")
 	case data.viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !data.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(data.viewerRole,
+		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(data.viewerRole,
 			organizationTeamCatalogScopesByRole[:], organizationTeamDeleteScope, organizationTeamDeleteScopeNames))
 	case data.teamID == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}

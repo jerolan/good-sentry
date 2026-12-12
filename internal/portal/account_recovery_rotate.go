@@ -24,7 +24,7 @@ VALUES ($1, 'recovery_codes',
 RETURNING ` + accountAuthenticatorCommonSQL
 
 func (p *portal) rotateAccountRecoveryCodes(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, _ := p.sessions.get(sessionToken(r), time.Now())
 	if session.accountID <= 0 {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)

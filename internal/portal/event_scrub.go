@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-// EventScrubPolicy applies supported GlitchTip scrubbing settings before event storage.
+// EventScrubPolicy applies the configured scrubbing policy before event storage.
 type EventScrubPolicy struct {
 	enabled     bool
 	aggressive  bool

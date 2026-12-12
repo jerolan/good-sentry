@@ -58,7 +58,7 @@ func (p *portal) organizationMemberRemovalPortal(w http.ResponseWriter, r *http.
 		return
 	}
 	organization := r.PathValue("organization")
-	orgID, slug := glitchTipAPIOrganization(organization)
+	orgID, slug := parseOrganizationSelector(organization)
 	query := organizationTeamsPageQuery(r.URL.Query())
 	target := organizationMemberRemovalTarget{memberID: memberID, mode: mode}
 	if r.Method == http.MethodPost {

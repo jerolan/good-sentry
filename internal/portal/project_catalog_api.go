@@ -10,21 +10,21 @@ import (
 )
 
 func (p *portal) projectCatalogAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	limit, cursor, valid := readCatalogQuery(r.URL.Query(), catalogText, catalogText)
 	invalidDetail := "Invalid catalog cursor or limit."
 	accessSQL := projectCatalogAccountAccessSQL
 	visibilitySQL := ""
-	extraFieldsSQL := ", 'organization', " + glitchTipProjectOrganizationSQL
+	extraFieldsSQL := ", 'organization', " + projectOrganizationSQL
 	documentJoinsSQL := "JOIN organizations_ext_organization o ON o.id = p.organization_id"
 	var scopeArgs []any
 	if organization := r.PathValue("organization"); organization != "" {
-		orgID, orgSlug := glitchTipAPIOrganization(organization)
+		orgID, orgSlug := parseOrganizationSelector(organization)
 		accessSQL = projectCatalogScopedAccessSQL
 		extraFieldsSQL, documentJoinsSQL = "", ""
 		if team := r.PathValue("team"); team != "" {
@@ -42,7 +42,7 @@ func (p *portal) projectCatalogAPI(w http.ResponseWriter, r *http.Request) {
 			scopeArgs = []any{orgID, orgSlug, included, excluded}
 		}
 	}
-	requestedScope := glitchTipProjectReadScope
+	requestedScope := projectReadScope
 	if !valid {
 		requestedScope = 0
 	}
@@ -76,8 +76,8 @@ SELECT EXISTS (SELECT 1 FROM credential),
 		SELECT jsonb_agg(jsonb_build_object(
 			'id', p.id,
 			'position', p.name,
-			'document', jsonb_build_object(`+glitchTipProjectFieldsSQL+`,
-				'isMember', `+glitchTipProjectIsMemberSQL+extraFieldsSQL+`)
+			'document', jsonb_build_object(`+projectFieldsSQL+`,
+				'isMember', `+projectIsMemberSQL+extraFieldsSQL+`)
 		) ORDER BY p.name %s, p.id %s)
 		FROM page p CROSS JOIN credential c `+documentJoinsSQL+`
 	), '[]'::jsonb)`, seek, seek, order, order, catalogMaxHits, order, order)
@@ -90,18 +90,18 @@ SELECT EXISTS (SELECT 1 FROM credential),
 		Scan(&authenticated, &scoped, &hits, &items)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project catalog database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, invalidDetail)
+		writeAPIError(w, http.StatusUnprocessableEntity, invalidDetail)
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires project:read.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires project:read.")
 		return
 	}
 	page := items[:min(len(items), limit)]
@@ -117,9 +117,9 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	_ = json.NewEncoder(w).Encode(result)
 }
 
-const projectCatalogAccountAccessSQL = glitchTipOrganizationMembershipSQL + "\n)\n"
+const projectCatalogAccountAccessSQL = organizationMembershipSQL + "\n)\n"
 
-const projectCatalogScopedAccessSQL = glitchTipOrganizationMembershipSQL + `
+const projectCatalogScopedAccessSQL = organizationMembershipSQL + `
 		AND (($8 <> 0 AND o.id = $8) OR ($8 = 0 AND $9 <> '' AND o.slug = $9))
 )`
 

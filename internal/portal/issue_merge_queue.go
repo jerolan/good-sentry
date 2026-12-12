@@ -111,7 +111,7 @@ func enqueueIssueMerge(ctx context.Context, tx pgx.Tx, key string, task issueMer
 }
 
 // RunIssueMergeWorker consumes bounded merge continuations from either writer.
-// Other GlitchTip tasks remain available to the reference worker on reversal.
+// Leave unrelated queued jobs available to their handlers.
 func RunIssueMergeWorker(ctx context.Context, db *pgxpool.Pool) {
 	var queueAvailable bool
 	if err := db.QueryRow(ctx, issueMergeQueueExistsSQL).Scan(&queueAvailable); err != nil || !queueAvailable {

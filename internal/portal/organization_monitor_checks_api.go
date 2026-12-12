@@ -45,15 +45,15 @@ SELECT EXISTS (SELECT 1 FROM credential),
 }
 
 func (p *portal) organizationMonitorChecksAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	monitor := r.PathValue("monitor")
 	if strings.Trim(monitor, "0123456789") != "" {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	// Out-of-range IDs still name no monitor in the organization-scoped list.
@@ -77,7 +77,7 @@ func (p *portal) organizationMonitorChecksAPI(w http.ResponseWriter, r *http.Req
 		isChange = &value
 	}
 
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	var authenticated, scoped bool
 	var hits int
 	var items []catalogItem[string]
@@ -90,13 +90,13 @@ func (p *portal) organizationMonitorChecksAPI(w http.ResponseWriter, r *http.Req
 		writeMonitorDatabaseError(w, r, err)
 		return
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !validCursor || !validChange:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid monitor check query.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid monitor check query.")
 		return
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			monitorDetailReadScopeNames+"; your token grants none of them.")
 		return
 	}

@@ -27,7 +27,7 @@ func (p *portal) addOrganizationTeamMemberFromRoster(w http.ResponseWriter, r *h
 		return
 	}
 	organization := r.PathValue("organization")
-	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	orgID, orgSlug := parseOrganizationSelector(organization)
 	_, err := p.changeOrganizationTeamMembership(r.Context(), session, "",
 		orgID, orgSlug, teamSlug, organizationTeamMembershipTarget{memberID: memberID, delegated: true}, false)
 	var failure *organizationMemberWriteError

@@ -34,22 +34,22 @@ func (p *portal) transferOrganizationOwnerAPI(w http.ResponseWriter, r *http.Req
 		http.NotFound(w, r)
 		return
 	}
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Organization member changes require HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Organization member changes require HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	document, err := p.transferOrganizationOwnership(r.Context(), session, token, orgID, slug, positiveID(rawID), restOwnershipTransfer)
 	var failure *organizationMemberWriteError
 	switch {
 	case errors.As(err, &failure):
-		writeGlitchTipAPIError(w, failure.status, failure.detail)
+		writeAPIError(w, failure.status, failure.detail)
 	case err != nil:
 		readError(w, r, "transfer organization account ownership", err)
 	default:
@@ -60,7 +60,7 @@ func (p *portal) transferOrganizationOwnerAPI(w http.ResponseWriter, r *http.Req
 func readOrganizationOwnershipTransferScope(ctx context.Context, tx pgx.Tx, session browserSession,
 	token string, orgID int, slug string,
 ) (organizationMemberRoleScope, error) {
-	scope, err := queryOrganizationMemberRoleScope(ctx, tx, session, token, orgID, slug, glitchTipMemberRemoveScope)
+	scope, err := queryOrganizationMemberRoleScope(ctx, tx, session, token, orgID, slug, memberRemoveScope)
 	const required = "Permission denied. This endpoint requires one of ['member:admin']; "
 	switch {
 	case err != nil:

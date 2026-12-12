@@ -11,37 +11,37 @@ import (
 )
 
 func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	projectSlug := r.PathValue("project")
 	if strings.ContainsAny(projectSlug, "/\x00") {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 		return
 	}
 	keyID := r.PathValue("key")
-	query, scopes := glitchTipProjectKeyDetailSQL, glitchTipProjectReadScopes
+	query, scopes := projectKeyDetailSQL, projectReadScopes
 	creating := r.Method == http.MethodPost
 	deleting := r.Method == http.MethodDelete
 	var creation projectKeyCreation
 	valid := true
 	if creating {
-		query, scopes = glitchTipProjectKeyCreateSQL, glitchTipProjectWriteScopes
-		creation, valid = readProjectKeyCreation(readGlitchTipAPIFields(w, r, p.ingestLimits.requestBytes))
+		query, scopes = projectKeyCreateSQL, projectWriteScopes
+		creation, valid = readProjectKeyCreation(readAPIFields(w, r, p.ingestLimits.requestBytes))
 		keyID = randomEventID()
 	} else {
 		var key pgtype.UUID
 		if key.Scan(keyID) != nil || key.String() != keyID {
-			writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+			writeAPIError(w, http.StatusNotFound, "Not found.")
 			return
 		}
 		if deleting {
-			query, scopes = glitchTipProjectKeyDeleteSQL, glitchTipProjectAdminScope
+			query, scopes = projectKeyDeleteSQL, projectAdminScope
 		}
 	}
 	params := []any{token, scopes, orgID, orgSlug, projectSlug, keyID}
@@ -58,23 +58,23 @@ func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project key API database operation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a project key name and an optional count and window.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a project key name and an optional count and window.")
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires a project scope.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires a project scope.")
 	case !member:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !permitted:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The project scope exceeds the organization's role.")
+		writeAPIError(w, http.StatusForbidden, "The project scope exceeds the organization's role.")
 	case record.ProjectID == 0 || created == nil:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	case deleting:
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -104,34 +104,34 @@ func (p *portal) projectKeyDocument(record projectKeyAPIRecord, created time.Tim
 	}
 }
 
-const glitchTipProjectKeyDetailSQL = glitchTipProjectAccessSQL + `,
+const projectKeyDetailSQL = projectAccessSQL + `,
 key_result AS (
 	SELECT k.project_id, k.public_key, k.name, k.created, k.rate_limit_count, k.rate_limit_window
 	FROM projects_projectkey k
 	JOIN reachable_project p ON p.id = k.project_id
 	WHERE k.public_key = $6::text::uuid
 )
-` + glitchTipProjectKeyResultSQL
+` + projectKeyResultSQL
 
-const glitchTipProjectKeyCreateSQL = glitchTipProjectAccessSQL + `,
+const projectKeyCreateSQL = projectAccessSQL + `,
 key_result AS (
 	INSERT INTO projects_projectkey (project_id, public_key, name, created, is_active, rate_limit_count, rate_limit_window)
 	SELECT p.id, $6::text::uuid, $7, CURRENT_TIMESTAMP, true, $8::smallint, $9::smallint
 	FROM reachable_project p WHERE $10::boolean
 	RETURNING project_id, public_key, name, created, rate_limit_count, rate_limit_window
 )
-` + glitchTipProjectKeyResultSQL
+` + projectKeyResultSQL
 
-const glitchTipProjectKeyDeleteSQL = glitchTipProjectAccessSQL + `,
+const projectKeyDeleteSQL = projectAccessSQL + `,
 key_result AS (
 	DELETE FROM projects_projectkey AS k
 	USING reachable_project p
 	WHERE p.id = k.project_id AND k.public_key = $6::text::uuid
 	RETURNING k.project_id, k.public_key, k.name, k.created, k.rate_limit_count, k.rate_limit_window
 )
-` + glitchTipProjectKeyResultSQL
+` + projectKeyResultSQL
 
-const glitchTipProjectKeyResultSQL = `
+const projectKeyResultSQL = `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM membership),
@@ -153,7 +153,7 @@ type projectKeyCreation struct {
 
 func readProjectKeyCreation(fields map[string]json.RawMessage) (projectKeyCreation, bool) {
 	var name *string
-	if json.Unmarshal(fields["name"], &name) != nil || name == nil || !validGlitchTipAPIText(*name, 64) {
+	if json.Unmarshal(fields["name"], &name) != nil || name == nil || !validAPIText(*name, 64) {
 		return projectKeyCreation{}, false
 	}
 	result := projectKeyCreation{name: *name}
@@ -171,8 +171,8 @@ func readProjectKeyCreation(fields map[string]json.RawMessage) (projectKeyCreati
 	if quota == nil {
 		return result, true
 	}
-	count, validCount := glitchTipAPINonnegativeInt16(quota.Count)
-	window, validWindow := glitchTipAPINonnegativeInt16(quota.Window)
+	count, validCount := aPINonnegativeInt16(quota.Count)
+	window, validWindow := aPINonnegativeInt16(quota.Window)
 	if !validCount || !validWindow {
 		return projectKeyCreation{}, false
 	}

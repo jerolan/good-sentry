@@ -12,62 +12,62 @@ import (
 )
 
 func (p *portal) createTeamProjectAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	teamSlug := r.PathValue("team")
 	if !projectRESTSlugPattern.MatchString(teamSlug) {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 		return
 	}
-	input, valid := readProjectAPICreate(readGlitchTipAPIFields(w, r, p.ingestLimits.requestBytes))
+	input, valid := readProjectAPICreate(readAPIFields(w, r, p.ingestLimits.requestBytes))
 
 	var actorID, teamID, organizationID int64
 	var scoped, member, permitted bool
 	var document json.RawMessage
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, glitchTipProjectCreateAccessSQL,
-			token, glitchTipProjectWriteScopes, orgID, orgSlug, teamSlug,
+		err := tx.QueryRow(ctx, projectCreateAccessSQL,
+			token, projectWriteScopes, orgID, orgSlug, teamSlug,
 		).Scan(&actorID, &scoped, &member, &permitted, &teamID, &organizationID)
 		if err != nil || teamID == 0 || !valid {
 			return err
 		}
-		id, err := createGlitchTipProjectWithSlug(ctx, tx, organizationID, teamID, input)
+		id, err := createProjectWithSlug(ctx, tx, organizationID, teamID, input)
 		if err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, glitchTipProjectCreateDocumentSQL, id, actorID).Scan(&document)
+		return tx.QueryRow(ctx, projectCreateDocumentSQL, id, actorID).Scan(&document)
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "project creation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case actorID == 0:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a project name and valid project metadata.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a project name and valid project metadata.")
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires a project scope.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires a project scope.")
 	case !member:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !permitted:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The project scope exceeds the organization's role.")
+		writeAPIError(w, http.StatusForbidden, "The project scope exceeds the organization's role.")
 	case teamID == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write(document)
 	}
 }
 
-const glitchTipProjectCreateAccessSQL = glitchTipOrganizationAccessSQL + `,
+const projectCreateAccessSQL = organizationAccessSQL + `,
 team_target AS (
 	SELECT t.id, t.organization_id
 	FROM membership m
@@ -81,9 +81,9 @@ SELECT COALESCE((SELECT user_id FROM credential), 0),
 	COALESCE((SELECT id FROM team_target), 0),
 	COALESCE((SELECT organization_id FROM team_target), 0)`
 
-const glitchTipProjectCreateDocumentSQL = `
-SELECT jsonb_build_object(` + glitchTipProjectFieldsSQL + `,
-	'isMember', ` + glitchTipProjectIsMemberSQL + `)
+const projectCreateDocumentSQL = `
+SELECT jsonb_build_object(` + projectFieldsSQL + `,
+	'isMember', ` + projectIsMemberSQL + `)
 FROM projects_project p
 CROSS JOIN (SELECT $2::bigint AS user_id) c
 WHERE p.id = $1`
@@ -92,7 +92,7 @@ func readProjectAPICreate(fields map[string]json.RawMessage) (projectAPIUpdate, 
 	// The reference validates a supplied slug and generates the stored value from the name.
 	if raw, supplied := fields["slug"]; supplied {
 		var slug *string
-		if json.Unmarshal(raw, &slug) != nil || (slug != nil && !validGlitchTipAPIText(*slug, 50)) {
+		if json.Unmarshal(raw, &slug) != nil || (slug != nil && !validAPIText(*slug, 50)) {
 			return projectAPIUpdate{}, false
 		}
 		delete(fields, "slug")
@@ -100,7 +100,7 @@ func readProjectAPICreate(fields map[string]json.RawMessage) (projectAPIUpdate, 
 	return readProjectAPIUpdate(fields)
 }
 
-func createGlitchTipProjectWithSlug(ctx context.Context, tx pgx.Tx, organizationID, teamID int64, input projectAPIUpdate) (int64, error) {
+func createProjectWithSlug(ctx context.Context, tx pgx.Tx, organizationID, teamID int64, input projectAPIUpdate) (int64, error) {
 	rate := int16(0)
 	if input.rate != nil {
 		rate = *input.rate
@@ -112,12 +112,12 @@ func createGlitchTipProjectWithSlug(ctx context.Context, tx pgx.Tx, organization
 	}
 	for ; ; suffix++ {
 		var id int64
-		err := tx.QueryRow(ctx, insertGlitchTipProjectSQL+
+		err := tx.QueryRow(ctx, insertProjectSQL+
 			" ON CONFLICT (organization_id, slug) DO NOTHING RETURNING id",
 			organizationID, input.name, slug, input.platform, rate,
 		).Scan(&id)
 		if err == nil {
-			return id, addGlitchTipProjectRelations(ctx, tx, teamID, id)
+			return id, addProjectRelations(ctx, tx, teamID, id)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return 0, err

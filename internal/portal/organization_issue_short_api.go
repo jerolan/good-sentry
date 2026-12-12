@@ -26,20 +26,20 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `
 
 func (p *portal) organizationIssueShortAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
-	projectSlug, shortNumber := parseGlitchTipIssueShortID(r.PathValue("short"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
+	projectSlug, shortNumber := parseIssueShortID(r.PathValue("short"))
 	var authenticated, allowed bool
 	var matchedOrganization string
 	var raw json.RawMessage
 	err := p.db.QueryRow(r.Context(), organizationIssueShortSQL,
-		session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug,
+		session.accountID, session.passwordVersion[:], token, eventScopes, orgID, orgSlug,
 		projectSlug, shortNumber, strings.TrimRight(p.publicURL.String(), "/"),
 	).Scan(&authenticated, &allowed, &matchedOrganization, &raw)
 	switch {
@@ -47,13 +47,13 @@ func (p *portal) organizationIssueShortAPI(w http.ResponseWriter, r *http.Reques
 		readError(w, r, "resolve organization issue short ID", err)
 		return
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, projectEventScopeError)
+		writeAPIError(w, http.StatusForbidden, projectEventScopeError)
 		return
 	case shortNumber == nil || len(raw) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 		return
 	}
 

@@ -26,7 +26,7 @@ func (p *portal) organizationTeamProjectRemovePortal(w http.ResponseWriter, r *h
 		http.NotFound(w, r)
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		if err := r.ParseForm(); err != nil || len(r.PostForm["team_id"]) != 1 {

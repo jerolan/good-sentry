@@ -56,7 +56,7 @@ const accountAuthenticatorsSQL = sharedAccountSessionSQL + `
 SELECT ` + accountAuthenticatorMetadataSQL + ` FROM current_account a`
 
 func (p *portal) accountAuthenticators(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, _ := p.sessions.get(sessionToken(r), time.Now())
 	if session.accountID <= 0 {
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
@@ -71,7 +71,7 @@ func (p *portal) accountAuthenticators(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "read account authenticator metadata failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Could not read authenticators")
+		writeAPIError(w, http.StatusInternalServerError, "Could not read authenticators")
 		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"status": http.StatusOK, "data": catalog})

@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-const glitchTipAPICredential = `
+const apiCredentialSQL = `
 WITH credential AS (
 	SELECT t.user_id, t.scopes, (t.scopes & $2::bigint) <> 0 AS allowed
 	FROM api_tokens_apitoken t JOIN users_user u ON u.id = t.user_id
@@ -20,15 +20,15 @@ WITH credential AS (
 `
 
 // The first three v7 API token bits grant project:read, project:write, and project:admin.
-const glitchTipProjectAdminScope = 1 << 2
-const glitchTipProjectWriteScopes = 1<<1 | glitchTipProjectAdminScope
-const glitchTipProjectReadScope = 1 << 0
-const glitchTipProjectReadScopes = glitchTipProjectReadScope | glitchTipProjectWriteScopes
-const glitchTipOrganizationWriteScope = 1 << 11
-const glitchTipTeamCatalogReadScopes = (7 << 4) | (7 << 10)
-const glitchTipTeamWriteScopes = 3 << 5
+const projectAdminScope = 1 << 2
+const projectWriteScopes = 1<<1 | projectAdminScope
+const projectReadScope = 1 << 0
+const projectReadScopes = projectReadScope | projectWriteScopes
+const organizationWriteScope = 1 << 11
+const teamCatalogReadScopes = (7 << 4) | (7 << 10)
+const teamWriteScopes = 3 << 5
 
-const glitchTipOrganizationMembershipSQL = glitchTipAPICredential + `,
+const organizationMembershipSQL = apiCredentialSQL + `,
 membership AS (
 	SELECT o.id AS organization_id,
 		(c.scopes & $2::bigint & CASE m.role
@@ -45,12 +45,12 @@ membership AS (
 	WHERE NOT o.is_deleted
 `
 
-const glitchTipOrganizationAccessSQL = glitchTipOrganizationMembershipSQL + `
+const organizationAccessSQL = organizationMembershipSQL + `
 		AND (($3 <> 0 AND o.id = $3) OR ($3 = 0 AND $4 <> '' AND o.slug = $4))
 )
 `
 
-const glitchTipProjectAccessSQL = glitchTipOrganizationAccessSQL + `,
+const projectAccessSQL = organizationAccessSQL + `,
 reachable_project AS (
 	SELECT p.id
 	FROM projects_project p
@@ -59,7 +59,7 @@ reachable_project AS (
 )
 `
 
-func glitchTipAPIOrganization(segment string) (int, string) {
+func parseOrganizationSelector(segment string) (int, string) {
 	if segment == "" || strings.ContainsAny(segment, "/\x00") {
 		return 0, ""
 	}
@@ -73,12 +73,12 @@ func glitchTipAPIOrganization(segment string) (int, string) {
 	return int(id), ""
 }
 
-func setGlitchTipAPIHeaders(w http.ResponseWriter) {
+func setAPIHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 }
 
-func glitchTipAPIToken(r *http.Request) string {
+func requestAPIToken(r *http.Request) string {
 	authorization := strings.Fields(r.Header.Get("Authorization"))
 	if len(authorization) != 2 || !strings.EqualFold(authorization[0], "Bearer") || len(authorization[1]) != 64 {
 		return ""
@@ -90,12 +90,12 @@ func glitchTipAPIToken(r *http.Request) string {
 	return token
 }
 
-func writeGlitchTipAPIError(w http.ResponseWriter, status int, detail string) {
+func writeAPIError(w http.ResponseWriter, status int, detail string) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"detail": detail})
 }
 
-func readGlitchTipAPIFields(w http.ResponseWriter, r *http.Request, limit int64) map[string]json.RawMessage {
+func readAPIFields(w http.ResponseWriter, r *http.Request, limit int64) map[string]json.RawMessage {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		return nil
@@ -107,11 +107,11 @@ func readGlitchTipAPIFields(w http.ResponseWriter, r *http.Request, limit int64)
 	return fields
 }
 
-func validGlitchTipAPIText(name string, limit int) bool {
+func validAPIText(name string, limit int) bool {
 	return !strings.ContainsRune(name, 0) && utf8.RuneCountInString(name) <= limit
 }
 
-func parseGlitchTipBoolean(text string) (bool, bool) {
+func parseBoolean(text string) (bool, bool) {
 	switch strings.ToLower(text) {
 	case "1", "true", "t", "y", "yes", "on":
 		return true, true
@@ -122,7 +122,7 @@ func parseGlitchTipBoolean(text string) (bool, bool) {
 	}
 }
 
-func glitchTipAPINonnegativeInt16(number json.Number) (int16, bool) {
+func aPINonnegativeInt16(number json.Number) (int16, bool) {
 	value, err := number.Float64()
 	if err != nil || value < 0 || value > math.MaxInt16 || math.Trunc(value) != value {
 		return 0, false

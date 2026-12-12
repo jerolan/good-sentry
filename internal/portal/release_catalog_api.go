@@ -11,14 +11,14 @@ import (
 	"strings"
 )
 
-func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Request, publicURL url.URL) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+func (s *postgresStore) releaseCatalogAPI(w http.ResponseWriter, r *http.Request, publicURL url.URL) {
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	organization, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	organization, slug := parseOrganizationSelector(r.PathValue("organization"))
 	project := r.PathValue("project")
 	limit, cursor, valid := catalogQuery(r.URL.Query())
 	if !valid || strings.ContainsAny(project, "/\x00") {
@@ -32,7 +32,7 @@ func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Requ
 	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
-	statement := glitchTipAPICredential + ", visible_release AS NOT MATERIALIZED (" + glitchTipReleaseAPIReachable + ")," +
+	statement := apiCredentialSQL + ", visible_release AS NOT MATERIALIZED (" + releaseAPIReachable + ")," +
 		fmt.Sprintf(`
 	page AS (
 		SELECT r.* FROM visible_release r
@@ -45,7 +45,7 @@ func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Requ
 		(SELECT count(*) FROM (SELECT 1 FROM visible_release LIMIT %d) AS counted),
 		COALESCE((
 			SELECT jsonb_agg(
-				jsonb_build_object('id', r.id, 'position', r.created, 'document', `+glitchTipReleaseAPIJSON+`)
+				jsonb_build_object('id', r.id, 'position', r.created, 'document', `+releaseAPIJSON+`)
 				ORDER BY r.created %s, r.id %s
 			)
 			FROM page r
@@ -54,22 +54,22 @@ func (s *glitchTipV7Store) releaseCatalogAPI(w http.ResponseWriter, r *http.Requ
 	var authenticated, allowed bool
 	var hits int
 	var rows []datedCatalogItem
-	err := s.db.QueryRow(r.Context(), statement, token, glitchTipReleaseScope, organization, slug, project,
+	err := s.db.QueryRow(r.Context(), statement, token, releaseScope, organization, slug, project,
 		cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID).Scan(&authenticated, &allowed, &hits, &rows)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "release catalog database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 		return
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
 		return
 	}
 

@@ -41,22 +41,22 @@ func recoveryPreviewEnrollment(stored string) recoveryEnrollment {
 }
 
 func (p *portal) accountRecoverySetup(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, _ := p.sessions.get(sessionToken(r), time.Now())
 	if session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	confirm := r.Method == http.MethodPost
 	var code string
 	if confirm {
-		fields := readGlitchTipAPIFields(w, r, 1024)
+		fields := readAPIFields(w, r, 1024)
 		switch {
 		case fields == nil:
-			writeGlitchTipAPIError(w, http.StatusBadRequest, "Cannot parse request body")
+			writeAPIError(w, http.StatusBadRequest, "Cannot parse request body")
 			return
 		case len(fields["code"]) == 0 || fields["code"][0] != '"' || json.Unmarshal(fields["code"], &code) != nil:
-			writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a recovery code as a string")
+			writeAPIError(w, http.StatusUnprocessableEntity, "Expected a recovery code as a string")
 			return
 		}
 	}
@@ -79,7 +79,7 @@ func (p *portal) accountRecoverySetup(w http.ResponseWriter, r *http.Request) {
 			accountID, session.passwordVersion[:]).Scan(&owner)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	if err != nil {
@@ -124,7 +124,7 @@ func (p *portal) confirmRecoverySetup(w http.ResponseWriter, r *http.Request, tx
 	err := tx.QueryRow(ctx, `SELECT value FROM django_cache WHERE cache_key = $1 AND expires > $2`,
 		key, now).Scan(&stored)
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeGlitchTipAPIError(w, http.StatusBadRequest, "No recovery codes set, use GET first")
+		writeAPIError(w, http.StatusBadRequest, "No recovery codes set, use GET first")
 		return
 	}
 	if err != nil {
@@ -133,7 +133,7 @@ func (p *portal) confirmRecoverySetup(w http.ResponseWriter, r *http.Request, tx
 	}
 	enrollment := recoveryPreviewEnrollment(stored)
 	if enrollment.match(code) < 0 {
-		writeGlitchTipAPIError(w, http.StatusBadRequest, "Invalid code")
+		writeAPIError(w, http.StatusBadRequest, "Invalid code")
 		return
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM mfa_authenticator WHERE user_id = $1 AND type = 'recovery_codes'`, accountID); err != nil {

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const glitchTipReleaseCommitDocumentSQL = `COALESCE((
+const releaseCommitDocumentSQL = `COALESCE((
 		SELECT jsonb_agg(jsonb_build_object(
 			'id', item.value->'id',
 			'message', COALESCE(item.value->'message', '""'::jsonb),
@@ -20,27 +20,27 @@ const glitchTipReleaseCommitDocumentSQL = `COALESCE((
 		) WITH ORDINALITY AS item(value, position)
 	), '[]'::jsonb)`
 
-const glitchTipCommitAPIRead = glitchTipReleaseChildTarget + `
+const commitAPIRead = releaseChildTarget + `
 , result AS (
-	SELECT ` + glitchTipReleaseCommitDocumentSQL + ` AS document
+	SELECT ` + releaseCommitDocumentSQL + ` AS document
 	FROM releases_release r JOIN visible_release v ON v.id = r.id
 )
-` + glitchTipReleaseChildResult
+` + releaseChildResult
 
-const glitchTipCommitAPIWrite = glitchTipReleaseChildTarget + `
+const commitAPIWrite = releaseChildTarget + `
 , updated AS (
 	UPDATE releases_release r SET data = jsonb_set(r.data, '{commits}', $7::jsonb, true), commit_count = $8
 	FROM visible_release v WHERE r.id = v.id AND $9::boolean
 	RETURNING r.*
 ), result AS (
-	SELECT ` + glitchTipReleaseAPIJSON + ` AS document
+	SELECT ` + releaseAPIJSON + ` AS document
 	FROM updated r
 	LEFT JOIN sourcecode_repository src ON src.id = r.repository_id AND src.organization_id = r.organization_id
 )
-` + glitchTipReleaseChildResult
+` + releaseChildResult
 
-func (s *glitchTipV7Store) releaseCommitAPI(w http.ResponseWriter, r *http.Request) {
-	s.releaseChildAPI(w, r, glitchTipCommitAPIRead, glitchTipCommitAPIWrite, http.StatusOK,
+func (s *postgresStore) releaseCommitAPI(w http.ResponseWriter, r *http.Request) {
+	s.releaseChildAPI(w, r, commitAPIRead, commitAPIWrite, http.StatusOK,
 		"Expected an array of commits with IDs and optional message and author strings.", func() ([]any, bool) {
 			commits, valid := readReleaseCommitAPI(w, r)
 			return []any{commits.Items, commits.Count}, valid

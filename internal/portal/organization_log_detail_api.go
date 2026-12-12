@@ -55,10 +55,10 @@ type organizationLogDocument struct {
 }
 
 func (p *portal) organizationLogDetailAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
@@ -67,22 +67,22 @@ func (p *portal) organizationLogDetailAPI(w http.ResponseWriter, r *http.Request
 	if selected.Bytes[6]>>4 != 7 {
 		selected = pgtype.UUID{}
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	var row organizationLogRow
 	var authenticated, allowed bool
 	var organizationID int64
 	destinations := append([]any{&authenticated, &allowed, &organizationID}, row.destinations()...)
 	err := p.db.QueryRow(r.Context(), organizationLogDetailSQL, session.accountID, session.passwordVersion[:],
-		token, glitchTipEventScopes, orgID, orgSlug, selected).Scan(destinations...)
+		token, eventScopes, orgID, orgSlug, selected).Scan(destinations...)
 	switch {
 	case err != nil:
 		readError(w, r, "read organization log detail", err)
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Forbidden")
+		writeAPIError(w, http.StatusForbidden, "Forbidden")
 	case organizationID == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		p.writeOrganizationLogDetail(w, r, organizationID, selected, row)
 	}
@@ -93,7 +93,7 @@ func (p *portal) writeOrganizationLogDetail(w http.ResponseWriter, r *http.Reque
 		var err error
 		row, err = p.logArchive.detail(r.Context(), organizationID, id)
 		if errors.Is(err, errLogArchiveBusy) {
-			writeGlitchTipAPIError(w, http.StatusServiceUnavailable, "Log archive is busy")
+			writeAPIError(w, http.StatusServiceUnavailable, "Log archive is busy")
 			return
 		}
 		if err != nil {
@@ -101,7 +101,7 @@ func (p *portal) writeOrganizationLogDetail(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if !row.ID.Valid {
-			writeGlitchTipAPIError(w, http.StatusNotFound, "Log event not found")
+			writeAPIError(w, http.StatusNotFound, "Log event not found")
 			return
 		}
 	}

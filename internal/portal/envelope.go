@@ -47,7 +47,7 @@ func ParseIngestLimits(requestValue, decodedValue string) (IngestLimits, error) 
 	if decodedValue != "" {
 		value, err := strconv.ParseInt(strings.TrimSpace(decodedValue), 10, 64)
 		if err != nil || value < 0 || value > math.MaxInt64-(1<<20) {
-			return IngestLimits{}, errors.New("GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE must be a non-negative byte count within the supported integer range")
+			return IngestLimits{}, errors.New("GOODSENTRY_MAX_UNZIPPED_PAYLOAD_SIZE must be a non-negative byte count within the supported integer range")
 		}
 		limits.decodedBytes = value
 	}

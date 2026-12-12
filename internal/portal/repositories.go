@@ -30,7 +30,7 @@ func (r repository) Link() string {
 	return ""
 }
 
-func (s *glitchTipV7Store) repositories(ctx context.Context, projectID int64) ([]repository, error) {
+func (s *postgresStore) repositories(ctx context.Context, projectID int64) ([]repository, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT r.id, r.name, r.url, r.status, r.provider FROM sourcecode_repository r
 		JOIN projects_project p ON p.organization_id = r.organization_id
@@ -41,20 +41,20 @@ func (s *glitchTipV7Store) repositories(ctx context.Context, projectID int64) ([
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[repository])
 }
 
-const glitchTipRepositoryWriterScope = glitchTipProjectMemberScope + " AND m.role IN (2, 3)"
+const repositoryWriterScope = projectMemberScope + " AND m.role IN (2, 3)"
 
-func (s *glitchTipV7Store) canRegisterRepository(ctx context.Context, projectID int64) (bool, error) {
+func (s *postgresStore) canRegisterRepository(ctx context.Context, projectID int64) (bool, error) {
 	var allowed bool
-	err := s.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 "+glitchTipRepositoryWriterScope+")",
+	err := s.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 "+repositoryWriterScope+")",
 		projectID, s.operatorEmail).Scan(&allowed)
 	return allowed, err
 }
 
-func (s *glitchTipV7Store) createRepository(ctx context.Context, projectID int64, repo repository) error {
+func (s *postgresStore) createRepository(ctx context.Context, projectID int64, repo repository) error {
 	var id int64
 	return s.db.QueryRow(ctx, `
 		INSERT INTO sourcecode_repository (organization_id, name, url, provider, status, created)
-		SELECT p.organization_id, $3, $4, $5, 'active', CURRENT_TIMESTAMP `+glitchTipRepositoryWriterScope+`
+		SELECT p.organization_id, $3, $4, $5, 'active', CURRENT_TIMESTAMP `+repositoryWriterScope+`
 		RETURNING id`, projectID, s.operatorEmail, repo.Name, repo.URL, repo.Provider).Scan(&id)
 }
 

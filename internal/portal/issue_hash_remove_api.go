@@ -43,14 +43,14 @@ type issueHashRemovalAccess struct {
 }
 
 func (p *portal) issueHashRemoveAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	ids, valid := issueHashIDs(r.URL.Query()["id"])
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	arguments := []any{session.accountID, session.passwordVersion[:], token, issueHashRemoveScope,
 		orgID, orgSlug, positiveID(r.PathValue("issue"))}
 	ctx := r.Context()
@@ -73,14 +73,14 @@ func (p *portal) issueHashRemoveAPI(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		readError(w, r, "remove issue grouping hashes", err)
 	case !access.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Provide one or more hash UUIDs.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Provide one or more hash UUIDs.")
 	case !access.allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden,
+		writeAPIError(w, http.StatusForbidden,
 			"Permission denied. This endpoint requires one of ['event:admin']; your token grants none of them.")
 	case !access.organization:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	default:
 		w.WriteHeader(http.StatusAccepted)
 	}

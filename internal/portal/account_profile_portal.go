@@ -72,7 +72,7 @@ func (p *portal) accountProfilePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PostForm.Get("name")
-	if !r.PostForm.Has("name") || !utf8.ValidString(name) || !validGlitchTipAPIText(name, 255) {
+	if !r.PostForm.Has("name") || !utf8.ValidString(name) || !validAPIText(name, 255) {
 		p.renderAccountProfilePage(w, r, session.accountID, http.StatusUnprocessableEntity, accountProfilePageData{
 			Name: name, NameError: "Use at most 255 valid characters for the name.",
 		})
@@ -106,7 +106,7 @@ func (p *portal) updateAccountProfileTimeZone(w http.ResponseWriter, r *http.Req
 	if zone == defaultAccountTimeZone {
 		zone = ""
 	}
-	if !r.PostForm.Has("timezone") || !utf8.ValidString(zone) || !validGlitchTipAPIText(zone, 255) {
+	if !r.PostForm.Has("timezone") || !utf8.ValidString(zone) || !validAPIText(zone, 255) {
 		p.renderAccountProfilePage(w, r, session.accountID, http.StatusUnprocessableEntity,
 			accountProfilePageData{TimeZone: zone, TimeZoneError: "Select a valid time zone."})
 		return

@@ -22,7 +22,7 @@ inserted AS (
 	FROM current_account
 	RETURNING id, created
 )
-SELECT t.id, ` + glitchTipAccountTokenDateSQL + ` FROM inserted t`
+SELECT t.id, ` + accountTokenDateSQL + ` FROM inserted t`
 
 const accountTokenRevokeSQL = sharedAccountSessionSQL + `,
 removed AS (
@@ -42,26 +42,26 @@ type accountTokenDocument struct {
 }
 
 func (p *portal) createAccountToken(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, _ := currentBrowserSession(r.Context())
 	if session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
-		writeGlitchTipAPIError(w, http.StatusUnsupportedMediaType, "Expected application/json.")
+		writeAPIError(w, http.StatusUnsupportedMediaType, "Expected application/json.")
 		return
 	}
 
 	var label string
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	fields := readAPIFields(w, r, 16<<10)
 	if fields == nil {
 		writeAccountTokenValidation(w, "msg", "Expected a JSON object.")
 		return
 	}
 	if value, ok := fields["label"]; ok && (json.Unmarshal(value, &label) != nil ||
-		!validGlitchTipAPIText(label, 255)) {
+		!validAPIText(label, 255)) {
 		writeAccountTokenValidation(w, "msg", "Label must contain at most 255 valid characters.")
 		return
 	}
@@ -73,12 +73,12 @@ func (p *portal) createAccountToken(w http.ResponseWriter, r *http.Request) {
 
 	record, err := p.issueAccountToken(r.Context(), session, label, mask)
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "account token creation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
@@ -90,7 +90,7 @@ func (p *portal) issueAccountToken(ctx context.Context, session browserSession, 
 	rand.Read(secret[:])
 	record := accountTokenDocument{Label: label, Token: hex.EncodeToString(secret[:])}
 	record.Scopes = make([]string, 0)
-	for index, name := range glitchTipAccountTokenScopes {
+	for index, name := range accountTokenScopes {
 		if mask&(1<<index) != 0 {
 			record.Scopes = append(record.Scopes, name)
 		}
@@ -101,10 +101,10 @@ func (p *portal) issueAccountToken(ctx context.Context, session browserSession, 
 }
 
 func (p *portal) revokeAccountToken(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, _ := currentBrowserSession(r.Context())
 	if session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	tokenID, err := strconv.ParseInt(r.PathValue("token"), 10, 64)
@@ -115,14 +115,14 @@ func (p *portal) revokeAccountToken(w http.ResponseWriter, r *http.Request) {
 	authenticated, removed, err := p.removeAccountToken(r.Context(), session, tokenID)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "account token revocation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !removed:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -141,7 +141,7 @@ func readAccountTokenScopes(raw json.RawMessage) (int64, bool) {
 	if raw[0] != '[' {
 		mask := int64(-1)
 		err := json.Unmarshal(raw, &mask)
-		return mask, err == nil && mask >= 0 && mask < 1<<len(glitchTipAccountTokenScopes)
+		return mask, err == nil && mask >= 0 && mask < 1<<len(accountTokenScopes)
 	}
 	var scopes []string
 	if json.Unmarshal(raw, &scopes) != nil {
@@ -153,7 +153,7 @@ func readAccountTokenScopes(raw json.RawMessage) (int64, bool) {
 func accountTokenScopeMask(scopes []string) (int64, bool) {
 	var mask int64
 	for _, scope := range scopes {
-		index := slices.Index(glitchTipAccountTokenScopes, scope)
+		index := slices.Index(accountTokenScopes, scope)
 		if index < 0 {
 			return 0, false
 		}

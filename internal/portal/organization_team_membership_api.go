@@ -74,19 +74,19 @@ type organizationTeamMembershipAccess struct {
 }
 
 func (p *portal) organizationTeamMembershipAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	teamSlug, rawTarget := r.PathValue("team"), r.PathValue("member")
 	if !projectRESTSlugPattern.MatchString(teamSlug) || !projectRESTSlugPattern.MatchString(rawTarget) {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Organization team changes require HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Organization team changes require HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
@@ -100,13 +100,13 @@ func (p *portal) organizationTeamMembershipAPI(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	remove := r.Method == http.MethodDelete
 	document, err := p.changeOrganizationTeamMembership(r.Context(), session, token, orgID, orgSlug, teamSlug, organizationTeamMembershipTarget{self: self, memberID: memberID}, remove)
 	var denied *organizationMemberWriteError
 	switch {
 	case errors.As(err, &denied):
-		writeGlitchTipAPIError(w, denied.status, denied.detail)
+		writeAPIError(w, denied.status, denied.detail)
 	case err != nil:
 		readError(w, r, "change organization team membership", err)
 	default:
@@ -121,7 +121,7 @@ func (p *portal) organizationTeamMembershipAPI(w http.ResponseWriter, r *http.Re
 
 func writeOrganizationTeamMemberTargetIssue(w http.ResponseWriter) {
 	w.WriteHeader(http.StatusUnprocessableEntity)
-	_ = json.NewEncoder(w).Encode(map[string][]glitchTipValidationIssue{"detail": {
+	_ = json.NewEncoder(w).Encode(map[string][]validationIssue{"detail": {
 		{Type: "literal_error", Location: []string{"path", "member_id", "literal['me']"},
 			Message: "Input should be 'me'", Context: map[string]any{"expected": "'me'"}},
 		{Type: "int_parsing", Location: []string{"path", "member_id", "int"},
@@ -141,7 +141,7 @@ func (p *portal) changeOrganizationTeamMembership(ctx context.Context, session b
 		var access organizationTeamMembershipAccess
 		err := tx.QueryRow(ctx, query, session.accountID, session.passwordVersion[:],
 			token, organizationTeamDetailReadScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
-			target.self, target.memberID, glitchTipTeamWriteScopes, target.delegated, target.minimumRole,
+			target.self, target.memberID, teamWriteScopes, target.delegated, target.minimumRole,
 		).Scan(&access.authenticated, &access.writeScope, &access.viewerRole, &access.roleAllowed,
 			&access.targetFound, &access.ownMembership, &access.canChange)
 		switch {

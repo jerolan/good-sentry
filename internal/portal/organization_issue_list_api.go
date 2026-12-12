@@ -9,10 +9,10 @@ import (
 const organizationIssueListPath = "/api/0/organizations/{organization}/issues/{$}"
 
 func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
@@ -34,9 +34,9 @@ func (p *portal) organizationIssueListAPI(w http.ResponseWriter, r *http.Request
 			valid = false
 		}
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	input := issueListRequest{
-		credentials:  []any{session.accountID, session.passwordVersion[:], token, glitchTipEventScopes, orgID, orgSlug},
+		credentials:  []any{session.accountID, session.passwordVersion[:], token, eventScopes, orgID, orgSlug},
 		projectIDs:   projects,
 		ids:          ids,
 		environments: environments,

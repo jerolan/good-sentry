@@ -47,7 +47,7 @@ func (p *portal) archivedOccurrence(ctx context.Context, project project, issueI
 	if selected.EventID != nil {
 		item.ID = strings.ReplaceAll(*selected.EventID, "-", "")
 	}
-	item = decodeGlitchTipV7Event(item, json.RawMessage(selected.Data), json.RawMessage(selected.Tags))
+	item = decodeStoredEvent(item, json.RawMessage(selected.Data), json.RawMessage(selected.Tags))
 	if item.Environment == "" {
 		item.Environment = item.Tags["environment"]
 	}

@@ -10,22 +10,22 @@ import (
 
 const projectAlertAdminScopeNames = "['project:admin']"
 
-var projectAlertAdminScopesByRole = [...]int64{0, glitchTipProjectAdminScope, glitchTipProjectAdminScope, glitchTipProjectAdminScope}
+var projectAlertAdminScopesByRole = [...]int64{0, projectAdminScope, projectAdminScope, projectAdminScope}
 
 func (p *portal) deleteProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Alert rule deletion requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Alert rule deletion requires HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 		return
 	}
 	alertID, idError := strconv.ParseInt(r.PathValue("alert"), 10, 64)
 	if idError != nil || alertID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 		return
 	}
 	access, removed, err := p.queryProjectAlertDelete(r.Context(), session, token,
@@ -34,17 +34,17 @@ func (p *portal) deleteProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		readError(w, r, "delete project alert", err)
 	case !access.authenticated:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 	case !access.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			projectAlertAdminScopeNames+"; your token grants none of them.")
 	case access.viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !access.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(access.viewerRole,
-			projectAlertAdminScopesByRole[:], glitchTipProjectAdminScope, projectAlertAdminScopeNames))
+		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(access.viewerRole,
+			projectAlertAdminScopesByRole[:], projectAdminScope, projectAlertAdminScopeNames))
 	case !removed:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -53,20 +53,20 @@ func (p *portal) deleteProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 func (p *portal) queryProjectAlertDelete(ctx context.Context, session browserSession, token, organization,
 	projectSlug string, projectID, alertID int64,
 ) (scopedOrganizationResult, bool, error) {
-	orgID, slug := glitchTipAPIOrganization(organization)
+	orgID, slug := parseOrganizationSelector(organization)
 	var access scopedOrganizationResult
 	var removed bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		var rule *int64
 		err := tx.QueryRow(ctx, projectAlertWriteTargetSQL, session.accountID, session.passwordVersion[:],
-			token, glitchTipProjectAdminScope, orgID, slug, true, projectAlertAdminScopesByRole[:],
+			token, projectAdminScope, orgID, slug, true, projectAlertAdminScopesByRole[:],
 			projectSlug, alertID, projectID,
 		).Scan(&access.authenticated, &access.scoped, &access.viewerRole, &access.roleAllowed, &rule)
 		if err != nil || rule == nil {
 			return err
 		}
 
-		// GlitchTip removes these relationships with Django's delete cascade.
+		// Remove relationships with non-cascading foreign keys before deleting the rule.
 		for _, query := range []string{
 			`DELETE FROM alerts_notification_issues link USING alerts_notification notification
 			 WHERE link.notification_id = notification.id AND notification.project_alert_id = $1`,

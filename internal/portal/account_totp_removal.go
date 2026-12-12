@@ -29,7 +29,7 @@ func (s *sessionRegistry) claimAccountFactorChange(token string, actor browserId
 }
 
 func (p *portal) removeAccountTOTP(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	token := sessionToken(r)
 	session, _ := p.sessions.get(token, time.Now())
 	if session.accountID <= 0 {

@@ -83,12 +83,12 @@ func (l *passwordRecoveryLimiter) allow(source, address string, now time.Time) b
 }
 
 func (p *portal) requestPasswordReset(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Password recovery requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Password recovery requires HTTPS")
 		return
 	}
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	fields := readAPIFields(w, r, 16<<10)
 	raw, invalid := readAccountFormField(fields["email"])
 	email, issues := validateAccountEmailInput(raw, invalid)
 	if len(issues) != 0 {

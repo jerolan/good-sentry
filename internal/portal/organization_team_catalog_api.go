@@ -17,8 +17,8 @@ var organizationTeamCatalogScopesByRole = [...]int64{
 	organizationDetailScopeByRole[3] | (7 << 4),
 }
 
-const nestedTeamProjectDocumentSQL = `jsonb_build_object(` + glitchTipProjectFieldsSQL + `,
-	'isMember', ` + glitchTipProjectIsMemberSQL + `)`
+const nestedTeamProjectDocumentSQL = `jsonb_build_object(` + projectFieldsSQL + `,
+	'isMember', ` + projectIsMemberSQL + `)`
 
 var organizationTeamProjectsDocumentSQL = organizationTeamDocumentSQL + ` || jsonb_build_object(
 	'projects', COALESCE((
@@ -30,13 +30,13 @@ var organizationTeamProjectsDocumentSQL = organizationTeamDocumentSQL + ` || jso
 )`
 
 func (p *portal) organizationTeamCatalogAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	limit, cursor, valid := catalogQuery(r.URL.Query())
 	if !valid {
 		orgID, slug = 0, ""
@@ -47,13 +47,13 @@ func (p *portal) organizationTeamCatalogAPI(w http.ResponseWriter, r *http.Reque
 		readError(w, r, "read organization teams", err)
 		return
 	case !data.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !valid:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 		return
 	case !data.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationTeamCatalogMissingScope)
+		writeAPIError(w, http.StatusForbidden, organizationTeamCatalogMissingScope)
 		return
 	}
 	page, previous, next := datedCatalogPage(data.items, limit, cursor)
@@ -117,7 +117,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 
 	var data organizationTeamCatalogData
 	err := p.db.QueryRow(ctx, query, session.accountID, session.passwordVersion[:], token,
-		glitchTipTeamCatalogReadScopes, orgID, slug, cursor.Position, organizationTeamCatalogScopesByRole[:],
+		teamCatalogReadScopes, orgID, slug, cursor.Position, organizationTeamCatalogScopesByRole[:],
 		offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
 	).Scan(&data.authenticated, &data.scoped, &data.organizationName, &data.organizationSlug, &data.viewerRole, &data.openMembership, &data.hits, &data.items)
 	return data, err

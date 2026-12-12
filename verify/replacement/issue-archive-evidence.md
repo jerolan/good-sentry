@@ -8,7 +8,7 @@
 
 **Reversión.** GlitchTip abrió la nueva ocurrencia activa desde el issue y leyó la archivada por UUIDv7. Se conservaron el origen `http://127.0.0.1:59147`, la DSN de la [fixture Go](../reference/fixture/) (árbol `936c46ee5209eb33c73a9a730a73882c95cdeeea`), el contenedor PostgreSQL 18.7 `1d3f88a2eae81fa763a2becca8873ab18bb8ad8419a53c1c98631ab974326cdd` y el volumen. GoodSentry montó el archivo de solo lectura. El Parquet conservó SHA-256 `b7b88503be140078072eafab11460b7eb77a839ca84c9cc9c75e23143efc4733`. Se detuvo cada aplicación antes de arrancar la otra y se retiró la fixture local.
 
-La entrega usa el directorio local existente `GLITCHTIP_COLD_STORAGE_DIR` con la lectura de archivo habilitada. Quedan pendientes la escritura de archivos, la retención y el almacenamiento remoto. Este flujo cubre el navegador de GoodSentry.
+GoodSentry lee el directorio montado en `GOODSENTRY_ARCHIVE_DIR` cuando `GOODSENTRY_ENABLE_ARCHIVE=true`. Quedan pendientes la escritura de archivos, la retención y el almacenamiento remoto. Este flujo cubre el navegador de GoodSentry.
 
 ## Repetir
 

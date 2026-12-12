@@ -38,7 +38,7 @@ func (p *portal) showOrganizationTeamSettings(w http.ResponseWriter, r *http.Req
 		http.NotFound(w, r)
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	data, err := p.readOrganizationTeamDetail(r.Context(), session, "", orgID, orgSlug, teamSlug)
 	switch {
 	case err != nil:
@@ -67,7 +67,7 @@ func (p *portal) showOrganizationTeamSettings(w http.ResponseWriter, r *http.Req
 			View:             "settings",
 		},
 		Draft:     teamSlug,
-		CanRename: data.viewerRole >= 0 && data.viewerRole < len(roles) && roles[data.viewerRole]&glitchTipTeamWriteScopes != 0,
+		CanRename: data.viewerRole >= 0 && data.viewerRole < len(roles) && roles[data.viewerRole]&teamWriteScopes != 0,
 		CanDelete: canDeleteOrganizationTeam(data.viewerRole),
 	}
 	if page.CanRename {

@@ -92,8 +92,8 @@ func readLogPartitions(ctx context.Context, tx pgx.Tx, oid uint32) (map[string]*
 	return partitions, rows.Err()
 }
 
-// ReconcileGlitchTipLogPartitions extends the daily logs and weekly hourly-statistics tables.
-func ReconcileGlitchTipLogPartitions(ctx context.Context, db *pgxpool.Pool, now time.Time) (int, int, error) {
+// ReconcileLogPartitions extends the daily logs and weekly hourly-statistics tables.
+func ReconcileLogPartitions(ctx context.Context, db *pgxpool.Pool, now time.Time) (int, int, error) {
 	now = now.UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	monday := sharedPartitionMonday(now)
@@ -110,8 +110,8 @@ func ReconcileGlitchTipLogPartitions(ctx context.Context, db *pgxpool.Pool, now 
 	return days, weeks, errors.Join(dailyErr, weeklyErr)
 }
 
-// ReconcileGlitchTipUptimePartitions extends the existing weekly uptime tables.
-func ReconcileGlitchTipUptimePartitions(ctx context.Context, db *pgxpool.Pool, now time.Time) (int, int, error) {
+// ReconcileUptimePartitions extends the existing weekly uptime tables.
+func ReconcileUptimePartitions(ctx context.Context, db *pgxpool.Pool, now time.Time) (int, int, error) {
 	monday := sharedPartitionMonday(now)
 	checks := sharedPartitionPlan{
 		table: "uptime_monitorcheck", key: "RANGE (id)", active: monday, days: 7, futureRanges: 3,

@@ -19,8 +19,8 @@ const (
 var organizationDetailScopeByRole = [...]int64{
 	organizationDetailTokenReadScope,
 	organizationDetailTokenReadScope,
-	organizationDetailTokenReadScope | glitchTipOrganizationWriteScope,
-	glitchTipOrganizationReadScopes,
+	organizationDetailTokenReadScope | organizationWriteScope,
+	organizationReadScopes,
 }
 
 var organizationAccessByRole = [...][]string{
@@ -54,8 +54,8 @@ var organizationTeamDocumentSQL = fmt.Sprintf(`jsonb_build_object(
 	)
 )`, fmt.Sprintf(accountProfileDateSQL, "t.created"))
 
-const organizationDetailProjectDocumentSQL = `jsonb_build_object(` + glitchTipProjectFieldsSQL + `,
-	'isMember', ` + glitchTipProjectIsMemberSQL + projectCatalogTeamFieldsSQL + `
+const organizationDetailProjectDocumentSQL = `jsonb_build_object(` + projectFieldsSQL + `,
+	'isMember', ` + projectIsMemberSQL + projectCatalogTeamFieldsSQL + `
 )`
 
 const organizationScopedViewerSQL = organizationAPICredentialSQL + `,
@@ -110,37 +110,37 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `
 
 func (p *portal) organizationDetailAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	writing := r.Method == http.MethodPut
-	scopeMask, scopeNames := int64(glitchTipOrganizationReadScopes), organizationDetailReadScopeNames
+	scopeMask, scopeNames := int64(organizationReadScopes), organizationDetailReadScopeNames
 	var name *string
 	var issue *organizationNameInputIssue
 	if writing {
 		if !p.loginTransportAllowed(r) {
-			writeGlitchTipAPIError(w, http.StatusForbidden, "Organization name changes require HTTPS")
+			writeAPIError(w, http.StatusForbidden, "Organization name changes require HTTPS")
 			return
 		}
 		scopeMask, scopeNames = organizationDetailTokenWriteScopes, organizationDetailWriteScopeNames
 		name, issue = readOrganizationNameUpdate(w, r)
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	result, err := p.queryOrganizationDetail(r.Context(), session, token, orgID, slug, writing, name)
 	switch {
 	case err != nil:
 		readError(w, r, "read or update organization detail", err)
 	case !result.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !result.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+scopeNames+"; your token grants none of them.")
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+scopeNames+"; your token grants none of them.")
 	case result.viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !result.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(result.viewerRole, organizationDetailScopeByRole[:], scopeMask, scopeNames))
+		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(result.viewerRole, organizationDetailScopeByRole[:], scopeMask, scopeNames))
 	case issue != nil:
 		detail := map[string]any{"loc": []string{"body", "payload", "name"}, "type": issue.kind, "msg": issue.message}
 		if issue.kind == "string_too_long" {
@@ -149,7 +149,7 @@ func (p *portal) organizationDetailAPI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_ = json.NewEncoder(w).Encode(map[string][]map[string]any{"detail": {detail}})
 	case len(result.document) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	default:
 		_ = json.NewEncoder(w).Encode(result.document)
 	}
@@ -167,7 +167,7 @@ func (p *portal) queryOrganizationDetail(ctx context.Context, session browserSes
 	orgID int, slug string, writing bool, name *string,
 ) (scopedOrganizationResult, error) {
 	query := organizationDetailSQL
-	scope := int64(glitchTipOrganizationReadScopes)
+	scope := int64(organizationReadScopes)
 	if writing {
 		query, scope = organizationNameUpdateSQL, organizationDetailTokenWriteScopes
 	}
@@ -200,7 +200,7 @@ type organizationNameInputIssue struct {
 }
 
 func readOrganizationNameUpdate(w http.ResponseWriter, r *http.Request) (*string, *organizationNameInputIssue) {
-	field := readGlitchTipAPIFields(w, r, 16<<10)["name"]
+	field := readAPIFields(w, r, 16<<10)["name"]
 	if field == nil {
 		return nil, &organizationNameInputIssue{"missing", "Field required"}
 	}
@@ -218,7 +218,7 @@ func validateOrganizationNameUpdate(name string) *organizationNameInputIssue {
 	if utf8.RuneCountInString(name) > organizationNameLimit {
 		return &organizationNameInputIssue{"string_too_long", "String should have at most 200 characters"}
 	}
-	if !validGlitchTipAPIText(name, organizationNameLimit) {
+	if !validAPIText(name, organizationNameLimit) {
 		return &organizationNameInputIssue{"value_error", "Enter a valid organization name"}
 	}
 	return nil

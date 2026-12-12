@@ -128,9 +128,9 @@ func (p *portal) lookupPasswordReset(ctx context.Context, link passwordResetLink
 }
 
 func (p *portal) inspectPasswordReset(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Password recovery requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Password recovery requires HTTPS")
 		return
 	}
 	link, valid := parsePasswordResetLink(r.Header.Get("X-Password-Reset-Key"))
@@ -161,12 +161,12 @@ func (p *portal) inspectPasswordReset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *portal) resetAccountPassword(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Password recovery requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Password recovery requires HTTPS")
 		return
 	}
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	fields := readAPIFields(w, r, 16<<10)
 	var key string
 	if json.Unmarshal(fields["key"], &key) != nil || strings.TrimSpace(key) == "" {
 		writeAccountFieldErrors(w, accountFieldError{"required", "This field is required.", "key"})

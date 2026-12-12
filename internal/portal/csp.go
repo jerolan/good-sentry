@@ -25,7 +25,7 @@ type cspReport struct {
 
 func (p *portal) captureCSP(w http.ResponseWriter, r *http.Request) {
 	projectID := positiveID(r.PathValue("project"))
-	key := r.URL.Query().Get("glitchtip_key")
+	key := r.URL.Query().Get(legacyProjectKeyQueryParameter)
 	if key == "" {
 		key = ingestKey(r)
 	}

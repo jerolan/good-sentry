@@ -17,7 +17,7 @@ type issueGroupingHints struct {
 	Frames        []frame
 }
 
-func glitchTipErrorGrouping(item event) (title, location, key string) {
+func errorGrouping(item event) (title, location, key string) {
 	firstLine := item.Message
 	if end := strings.IndexAny(firstLine, "\r\n\v\f\x1c\x1d\x1e\u0085\u2028\u2029"); end >= 0 {
 		firstLine = firstLine[:end]
@@ -25,13 +25,13 @@ func glitchTipErrorGrouping(item event) (title, location, key string) {
 	title = shortenReferenceText(item.Type+": "+firstLine, 100)
 	location = item.Grouping.Location
 	if location == "" {
-		location = glitchTipStackLocation(item.Grouping.Frames)
+		location = stackLocation(item.Grouping.Frames)
 	}
 	if location == "" {
 		location = item.Grouping.requestURL
 	}
 	location = shortenReferenceText(location, 200)
-	defaultKey := title + location + strconv.Itoa(glitchTipV7Error)
+	defaultKey := title + location + strconv.Itoa(issueKindError)
 	// Stream the components to keep default-placeholder expansion out of a temporary buffer.
 	digest := md5.New()
 	if len(item.Grouping.fingerprint) == 0 {
@@ -46,7 +46,7 @@ func glitchTipErrorGrouping(item event) (title, location, key string) {
 	return title, location, hex.EncodeToString(digest.Sum(nil))
 }
 
-func glitchTipStackLocation(frames []frame) string {
+func stackLocation(frames []frame) string {
 	var fallback string
 	var haveFallback bool
 	for index := len(frames) - 1; index >= 0; index-- {

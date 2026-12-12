@@ -7,52 +7,52 @@ import (
 )
 
 func (p *portal) projectTeamAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	projectSlug, teamSlug := r.PathValue("project"), r.PathValue("team")
 	if !projectRESTSlugPattern.MatchString(projectSlug) || !projectRESTSlugPattern.MatchString(teamSlug) {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 		return
 	}
 
-	query, success := glitchTipProjectTeamAttachSQL, http.StatusCreated
+	query, success := projectTeamAttachSQL, http.StatusCreated
 	if r.Method == http.MethodDelete {
-		query, success = glitchTipProjectTeamDetachSQL, http.StatusOK
+		query, success = projectTeamDetachSQL, http.StatusOK
 	}
 
 	var authenticated, scoped, member, permitted bool
 	var document json.RawMessage
 	err := p.db.QueryRow(r.Context(), query,
-		token, glitchTipOrganizationWriteScope, orgID, orgSlug, projectSlug, teamSlug).
+		token, organizationWriteScope, orgID, orgSlug, projectSlug, teamSlug).
 		Scan(&authenticated, &scoped, &member, &permitted, &document)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project team update failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires org:write.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires org:write.")
 	case !member:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !permitted:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The organization scope exceeds the organization's role.")
+		writeAPIError(w, http.StatusForbidden, "The organization scope exceeds the organization's role.")
 	case len(document) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		w.WriteHeader(success)
 		_, _ = w.Write(document)
 	}
 }
 
-const glitchTipProjectTeamTargetSQL = glitchTipProjectAccessSQL + `,
+const projectTeamTargetSQL = projectAccessSQL + `,
 team_target AS (
 	SELECT p.id AS project_id, t.id AS team_id
 	FROM reachable_project scope
@@ -61,14 +61,14 @@ team_target AS (
 )
 `
 
-const glitchTipProjectTeamAttachChangeSQL = `attached AS (
+const projectTeamAttachChangeSQL = `attached AS (
 	INSERT INTO teams_team_projects (team_id, project_id)
 	SELECT team_id, project_id FROM team_target
 	ON CONFLICT (team_id, project_id) DO NOTHING
 )`
 
-const glitchTipProjectTeamAttachSQL = glitchTipProjectTeamTargetSQL + `,
-` + glitchTipProjectTeamAttachChangeSQL + `,
+const projectTeamAttachSQL = projectTeamTargetSQL + `,
+` + projectTeamAttachChangeSQL + `,
 effective_teams AS (
 	SELECT tp.team_id
 	FROM team_target target JOIN teams_team_projects tp ON tp.project_id = target.project_id
@@ -79,17 +79,17 @@ effective_teams AS (
 project_result AS (
 	SELECT project_id FROM team_target
 )
-` + glitchTipProjectTeamResultSQL
+` + projectTeamResultSQL
 
-const glitchTipProjectTeamDetachChangeSQL = `detached AS (
+const projectTeamDetachChangeSQL = `detached AS (
 	DELETE FROM teams_team_projects tp
 	USING team_target target
 	WHERE tp.project_id = target.project_id AND tp.team_id = target.team_id
 	RETURNING tp.project_id, tp.team_id
 )`
 
-const glitchTipProjectTeamDetachSQL = glitchTipProjectTeamTargetSQL + `,
-` + glitchTipProjectTeamDetachChangeSQL + `,
+const projectTeamDetachSQL = projectTeamTargetSQL + `,
+` + projectTeamDetachChangeSQL + `,
 effective_teams AS (
 	SELECT tp.team_id
 	FROM detached d JOIN teams_team_projects tp ON tp.project_id = d.project_id
@@ -98,15 +98,15 @@ effective_teams AS (
 project_result AS (
 	SELECT project_id FROM detached
 )
-` + glitchTipProjectTeamResultSQL
+` + projectTeamResultSQL
 
-const glitchTipProjectTeamResultSQL = `
+const projectTeamResultSQL = `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM membership),
 	EXISTS (SELECT 1 FROM membership WHERE permitted),
 	(
-		SELECT jsonb_build_object(` + glitchTipProjectFieldsSQL + `,
+		SELECT jsonb_build_object(` + projectFieldsSQL + `,
 			'isMember', EXISTS (
 				SELECT 1 FROM effective_teams et
 				JOIN teams_team_members tm ON tm.team_id = et.team_id

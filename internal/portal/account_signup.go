@@ -44,9 +44,9 @@ type passwordSignup struct {
 var errSignupCapacity = errors.New("signup limit reached")
 
 func (p *portal) signupAccount(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Registration requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Registration requires HTTPS")
 		return
 	}
 	if !p.allowSignup {
@@ -138,7 +138,7 @@ func (p *portal) registerPasswordAccount(r *http.Request, email, password string
 }
 
 func readAccountSignup(w http.ResponseWriter, r *http.Request) (string, string, []accountFieldError, error) {
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	fields := readAPIFields(w, r, 16<<10)
 	email, invalidEmail := readAccountFormField(fields["email"])
 	password, invalidPassword := readAccountFormField(fields["password"])
 	return validateAccountSignup(email, password, invalidEmail, invalidPassword)
@@ -178,7 +178,7 @@ func lockSignupEmail(ctx context.Context, tx pgx.Tx, email string) error {
 	return err
 }
 
-func (s *glitchTipV7Store) createPasswordAccount(ctx context.Context, email, password string) (browserIdentity, int64, error) {
+func (s *postgresStore) createPasswordAccount(ctx context.Context, email, password string) (browserIdentity, int64, error) {
 	hash, err := encodeAccountPassword(password)
 	if err != nil {
 		return browserIdentity{}, 0, err

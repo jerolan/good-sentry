@@ -61,13 +61,13 @@ var accountProfileDocumentSQL = fmt.Sprintf(`jsonb_build_object(
 	fmt.Sprintf(accountProfileDateSQL, "u.last_login"), fmt.Sprintf(accountProfileDateSQL, "u.created"),
 	fmt.Sprintf(accountProfileDateSQL, "s.last_login"), fmt.Sprintf(accountProfileDateSQL, "s.date_joined"))
 
-var glitchTipAccountProfileSQL = sharedAccountAPIAuthSQL + `
+var accountProfileSQL = sharedAccountAPIAuthSQL + `
 SELECT ` + accountProfileDocumentSQL + ` || '{"chatwootIdentifierHash":null}'::jsonb
 FROM authenticated a JOIN users_user u ON u.id = a.id`
 
 func (p *portal) accountAPICredentials(r *http.Request) (browserSession, string) {
 	session, _ := p.sessions.get(sessionToken(r), time.Now())
-	return session, glitchTipAPIToken(r)
+	return session, requestAPIToken(r)
 }
 
 func accountProfileTarget(value string) (*int64, bool) {
@@ -79,27 +79,27 @@ func accountProfileTarget(value string) (*int64, bool) {
 }
 
 func (p *portal) accountProfileAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, bearer := p.accountAPICredentials(r)
 	if bearer == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	var document json.RawMessage
-	err := p.db.QueryRow(r.Context(), glitchTipAccountProfileSQL, session.accountID,
+	err := p.db.QueryRow(r.Context(), accountProfileSQL, session.accountID,
 		session.passwordVersion[:], bearer).Scan(&document)
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "account profile database read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
-	// GlitchTip accepts the "me" alias and numeric selectors, and reads the authenticating account in either form.
+	// The "me" alias and numeric selector can both resolve to the authenticating account.
 	if _, valid := accountProfileTarget(r.PathValue("user")); !valid {
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
 		return
 	}
 	_ = json.NewEncoder(w).Encode(document)

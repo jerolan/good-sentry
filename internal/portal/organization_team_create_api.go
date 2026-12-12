@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	glitchTipTeamCreateScopes       = (3 << 5) | (3 << 11)
+	teamCreateScopes                = (3 << 5) | (3 << 11)
 	organizationTeamConflictMessage = "A team with this slug already exists."
 	organizationTeamSlugLimit       = 50
 	organizationTeamSlugPattern     = "^[-a-zA-Z0-9_]+$"
@@ -43,17 +43,17 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 	)`, fmt.Sprintf(accountProfileDateSQL, "t.created"))
 
 func (p *portal) organizationTeamCreateAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Organization team changes require HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Organization team changes require HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	teamSlug, validation := readOrganizationTeamSlug(w, r)
 
 	created, err := p.createOrganizationTeam(r.Context(), session, token, orgID, orgSlug, teamSlug)
@@ -61,19 +61,19 @@ func (p *portal) organizationTeamCreateAPI(w http.ResponseWriter, r *http.Reques
 	case err != nil:
 		readError(w, r, "create organization team", err)
 	case !created.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !created.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			organizationTeamWriteScopeNames+"; your token grants none of them.")
 	case created.viewerRole < 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !created.roleAllowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(created.viewerRole,
-			organizationTeamCatalogScopesByRole[:], glitchTipTeamCreateScopes, organizationTeamWriteScopeNames))
+		writeAPIError(w, http.StatusForbidden, organizationRoleScopeDenial(created.viewerRole,
+			organizationTeamCatalogScopesByRole[:], teamCreateScopes, organizationTeamWriteScopeNames))
 	case validation != nil:
 		writeOrganizationTeamSlugIssue(w, validation)
 	case len(created.document) == 0:
-		writeGlitchTipAPIError(w, http.StatusConflict, organizationTeamConflictMessage)
+		writeAPIError(w, http.StatusConflict, organizationTeamConflictMessage)
 	default:
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(created.document)
@@ -85,29 +85,29 @@ func (p *portal) createOrganizationTeam(ctx context.Context, session browserSess
 ) (scopedOrganizationResult, error) {
 	var created scopedOrganizationResult
 	err := p.db.QueryRow(ctx, organizationTeamCreateSQL, session.accountID, session.passwordVersion[:],
-		token, glitchTipTeamCreateScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
+		token, teamCreateScopes, orgID, orgSlug, teamSlug, organizationTeamCatalogScopesByRole[:],
 	).Scan(&created.authenticated, &created.scoped, &created.viewerRole, &created.roleAllowed, &created.document)
 	return created, err
 }
 
-type glitchTipValidationIssue struct {
+type validationIssue struct {
 	Type     string         `json:"type"`
 	Location []string       `json:"loc"`
 	Message  string         `json:"msg"`
 	Context  map[string]any `json:"ctx,omitempty"`
 }
 
-func writeOrganizationTeamSlugIssue(w http.ResponseWriter, issue *glitchTipValidationIssue) {
+func writeOrganizationTeamSlugIssue(w http.ResponseWriter, issue *validationIssue) {
 	w.WriteHeader(http.StatusUnprocessableEntity)
-	_ = json.NewEncoder(w).Encode(map[string][]*glitchTipValidationIssue{"detail": {issue}})
+	_ = json.NewEncoder(w).Encode(map[string][]*validationIssue{"detail": {issue}})
 }
 
-func newOrganizationTeamSlugIssue(kind, message string, fields map[string]any) *glitchTipValidationIssue {
-	return &glitchTipValidationIssue{Type: kind, Location: []string{"body", "payload", "slug"}, Message: message, Context: fields}
+func newOrganizationTeamSlugIssue(kind, message string, fields map[string]any) *validationIssue {
+	return &validationIssue{Type: kind, Location: []string{"body", "payload", "slug"}, Message: message, Context: fields}
 }
 
-func readOrganizationTeamSlug(w http.ResponseWriter, r *http.Request) (*string, *glitchTipValidationIssue) {
-	field := readGlitchTipAPIFields(w, r, 8<<10)["slug"]
+func readOrganizationTeamSlug(w http.ResponseWriter, r *http.Request) (*string, *validationIssue) {
+	field := readAPIFields(w, r, 8<<10)["slug"]
 	if field == nil {
 		return nil, newOrganizationTeamSlugIssue("missing", "Field required", nil)
 	}
@@ -121,7 +121,7 @@ func readOrganizationTeamSlug(w http.ResponseWriter, r *http.Request) (*string, 
 	return slug, nil
 }
 
-func validateOrganizationTeamSlug(slug string) *glitchTipValidationIssue {
+func validateOrganizationTeamSlug(slug string) *validationIssue {
 	if utf8.RuneCountInString(slug) > organizationTeamSlugLimit {
 		return newOrganizationTeamSlugIssue("string_too_long", "String should have at most 50 characters",
 			map[string]any{"max_length": organizationTeamSlugLimit})

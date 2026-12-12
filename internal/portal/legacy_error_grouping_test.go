@@ -18,7 +18,7 @@ func TestLegacyPythonGroupingScrubsTheSelectedLocation(t *testing.T) {
 	if !item.Grouping.UseReference || item.Grouping.Location != "synthetic-route" {
 		t.Fatal("expected ordinary default grouping with the transaction alias")
 	}
-	_, attributes, _ := glitchTipV7EventData(policy.eventText(item))
+	_, attributes, _ := eventStorageData(policy.eventText(item))
 	if attributes.transaction != "[Filtered]" {
 		t.Fatal("expected the selected location to be scrubbed before grouping and storage")
 	}
@@ -49,7 +49,7 @@ func TestLegacyPythonRequestFallbackUsesScrubbedURL(t *testing.T) {
 		t.Fatal("expected a request fallback for ordinary legacy grouping")
 	}
 	for _, filtered := range []event{policy.eventText(item), item.withFilteredText()} {
-		_, attributes, _ := glitchTipV7EventData(filtered)
+		_, attributes, _ := eventStorageData(filtered)
 		if attributes.transaction != "[Filtered]" {
 			t.Fatal("expected the request URL to be scrubbed before grouping and storage")
 		}

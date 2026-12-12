@@ -29,7 +29,7 @@ type projectInput struct {
 	Platform string
 }
 
-var errSharedProjectName = errors.New("GlitchTip project names must contain at most 64 characters")
+var errSharedProjectName = errors.New("Project names must contain at most 64 characters")
 var errSelectTeam = errors.New("Select a team")
 
 var projectSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,49}$`)
@@ -50,7 +50,7 @@ func newProjectSlug(name string) string {
 
 // The configured account authorizes writes in shared mode. The existing Basic
 // operator password remains the credential for this portal.
-const glitchTipProjectTeamScope = `
+const projectTeamScope = `
 	FROM teams_team t
 	JOIN organizations_ext_organization o ON o.id = t.organization_id
 	JOIN organizations_ext_organizationuser m ON m.organization_id = o.id
@@ -61,8 +61,8 @@ const glitchTipProjectTeamScope = `
 		))
 	)`
 
-func (s *glitchTipV7Store) projectTeams(ctx context.Context) ([]projectTeam, error) {
-	rows, err := s.db.Query(ctx, `SELECT t.id, o.name, t.slug `+glitchTipProjectTeamScope+
+func (s *postgresStore) projectTeams(ctx context.Context) ([]projectTeam, error) {
+	rows, err := s.db.Query(ctx, `SELECT t.id, o.name, t.slug `+projectTeamScope+
 		` ORDER BY o.name, t.slug, t.id`, s.operatorEmail)
 	if err != nil {
 		return nil, err
@@ -70,7 +70,7 @@ func (s *glitchTipV7Store) projectTeams(ctx context.Context) ([]projectTeam, err
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[projectTeam])
 }
 
-func (s *glitchTipV7Store) createProject(ctx context.Context, input projectInput) (int64, error) {
+func (s *postgresStore) createProject(ctx context.Context, input projectInput) (int64, error) {
 	if input.TeamID == 0 {
 		return 0, errSelectTeam
 	}
@@ -84,27 +84,27 @@ func (s *glitchTipV7Store) createProject(ctx context.Context, input projectInput
 	var projectID int64
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var organizationID int64
-		err := tx.QueryRow(ctx, `SELECT o.id `+glitchTipProjectTeamScope+` AND t.id = $2`,
+		err := tx.QueryRow(ctx, `SELECT o.id `+projectTeamScope+` AND t.id = $2`,
 			s.operatorEmail, input.TeamID).Scan(&organizationID)
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, insertGlitchTipProjectSQL+" RETURNING id",
+		err = tx.QueryRow(ctx, insertProjectSQL+" RETURNING id",
 			organizationID, input.Name, input.Slug, platform, 0).Scan(&projectID)
 		if err != nil {
 			return err
 		}
-		return addGlitchTipProjectRelations(ctx, tx, input.TeamID, projectID)
+		return addProjectRelations(ctx, tx, input.TeamID, projectID)
 	})
 	return projectID, err
 }
 
-const insertGlitchTipProjectSQL = `
+const insertProjectSQL = `
 	INSERT INTO projects_project (organization_id, name, slug, platform,
 		created, scrub_ip_addresses, is_deleted, event_throttle_rate)
 	VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP, true, false, $5)`
 
-func addGlitchTipProjectRelations(ctx context.Context, tx pgx.Tx, teamID, projectID int64) error {
+func addProjectRelations(ctx context.Context, tx pgx.Tx, teamID, projectID int64) error {
 	if _, err := tx.Exec(ctx, "INSERT INTO teams_team_projects (team_id, project_id) VALUES ($1, $2)", teamID, projectID); err != nil {
 		return err
 	}

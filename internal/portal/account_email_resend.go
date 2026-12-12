@@ -15,35 +15,35 @@ SELECT EXISTS (SELECT 1 FROM authenticated WHERE id IS NOT NULL),
 	), 0)`
 
 func (p *portal) resendAccountEmailConfirmationAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, bearer := p.accountAPICredentials(r)
 	if bearer == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	// The pinned route accepts the selector syntax and looks up the caller's address.
 	_, validTarget := accountProfileTarget(r.PathValue("user"))
-	email, validEmail := readAccountEmail(readGlitchTipAPIFields(w, r, 16<<10))
+	email, validEmail := readAccountEmail(readAPIFields(w, r, 16<<10))
 	authenticated, addressID, err := p.lookupEmailConfirmationAddress(
 		r.Context(), session, bearer, validTarget && validEmail, email, false,
 	)
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "account email confirmation address read failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	case !validTarget:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a numeric account ID or me.")
 		return
 	case !validEmail:
-		writeGlitchTipAPIError(w, http.StatusUnprocessableEntity, "Expected a valid email address.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid email address.")
 		return
 	case addressID == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 		return
 	}
 

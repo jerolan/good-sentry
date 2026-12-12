@@ -9,20 +9,20 @@ import (
 )
 
 // The pinned v7 API accepts any of event:read, event:write, and event:admin.
-const glitchTipEventScopes = (1 << 7) | (1 << 8) | (1 << 9)
+const eventScopes = (1 << 7) | (1 << 8) | (1 << 9)
 
-func (s *glitchTipV7Store) issueTagsAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+func (s *postgresStore) issueTagsAPI(w http.ResponseWriter, r *http.Request) {
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 	organization := r.PathValue("organization")
 	if !utf8.ValidString(organization) {
 		organization = ""
 	}
-	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	orgID, orgSlug := parseOrganizationSelector(organization)
 	issueID := positiveID(r.PathValue("issue"))
 	key := r.URL.Query().Get("key")
 	validKey := utf8.ValidString(key) && !strings.ContainsRune(key, 0)
@@ -32,28 +32,28 @@ func (s *glitchTipV7Store) issueTagsAPI(w http.ResponseWriter, r *http.Request) 
 
 	var authenticated, allowed bool
 	var document json.RawMessage
-	err := s.db.QueryRow(r.Context(), glitchTipIssueTagsAPIRead, token,
-		glitchTipEventScopes, orgID, orgSlug, issueID, key, validKey).Scan(&authenticated, &allowed, &document)
+	err := s.db.QueryRow(r.Context(), issueTagsAPIRead, token,
+		eventScopes, orgID, orgSlug, issueID, key, validKey).Scan(&authenticated, &allowed, &document)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "issue tags API database operation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires event:read, event:write, or event:admin.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires event:read, event:write, or event:admin.")
 	case len(document) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	case !validKey:
-		writeGlitchTipAPIError(w, http.StatusBadRequest, "Invalid tag key")
+		writeAPIError(w, http.StatusBadRequest, "Invalid tag key")
 	default:
 		_, _ = w.Write(document)
 	}
 }
 
-const glitchTipIssueTagsAPIRead = glitchTipAPICredential + `
+const issueTagsAPIRead = apiCredentialSQL + `
 , visible_issue AS (
 	SELECT i.id, p.organization_id
 	FROM issue_events_issue i
@@ -67,7 +67,7 @@ const glitchTipIssueTagsAPIRead = glitchTipAPICredential + `
 			JOIN organizations_ext_organizationuser m ON m.user_id = c.user_id
 			WHERE c.allowed AND m.organization_id = o.id AND m.role IN (0, 1, 2, 3)
 		)
-), tag_values AS (` + glitchTipIssueTagValues + `
+), tag_values AS (` + issueTagValues + `
 	WHERE $7::boolean AND ($6 = '' OR k.key = $6)
 )
 ` + issueTagCounts + `

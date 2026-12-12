@@ -10,29 +10,29 @@ import (
 	"time"
 )
 
-// Bit 3 of the pinned GlitchTip v7 APIToken.scopes field grants project:releases.
-const glitchTipReleaseScope = 1 << 3
+// Bit 3 of the stored API token scope mask grants project:releases.
+const releaseScope = 1 << 3
 
-func (s *glitchTipV7Store) releaseAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
-	token := glitchTipAPIToken(r)
+func (s *postgresStore) releaseAPI(w http.ResponseWriter, r *http.Request) {
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
 	if token == "" {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	projectSlug, version := r.PathValue("project"), r.PathValue("version")
 	if strings.ContainsAny(projectSlug, "/\x00") || strings.ContainsAny(version, "/\x00") || !validReleaseMetadata(version) {
 		orgID, orgSlug, projectSlug, version = 0, "", "", ""
 	}
-	query := glitchTipReleaseAPIRead
-	params := []any{token, glitchTipReleaseScope, orgID, orgSlug, projectSlug, version}
+	query := releaseAPIRead
+	params := []any{token, releaseScope, orgID, orgSlug, projectSlug, version}
 	invalid := false
 	if r.Method == http.MethodPut {
 		update, valid := readReleaseAPIUpdate(w, r)
 		invalid = !valid
-		query = glitchTipReleaseAPIVisible + glitchTipReleaseAPIUpdate + glitchTipReleaseAPIResponse
+		query = releaseAPIVisible + releaseAPIUpdateSQL + releaseAPIResponse
 		params = append(params, update.Ref, update.ReleasedAt, valid)
 	}
 	var authenticated, allowed bool
@@ -40,25 +40,25 @@ func (s *glitchTipV7Store) releaseAPI(w http.ResponseWriter, r *http.Request) {
 	err := s.db.QueryRow(r.Context(), query, params...).Scan(&authenticated, &allowed, &document)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "release API database operation failed")
-		writeGlitchTipAPIError(w, http.StatusInternalServerError, "Internal server error")
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
 		return
 	}
 	switch {
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case invalid:
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = w.Write([]byte(`{"detail":[{"type":"value_error","loc":["body","payload"],"msg":"Expected an optional source reference and an ISO 8601 date or Unix timestamp."}]}`))
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
+		writeAPIError(w, http.StatusForbidden, "The API token requires project:releases.")
 	case len(document) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		_, _ = w.Write(document)
 	}
 }
 
-const glitchTipReleaseAPIReachable = `
+const releaseAPIReachable = `
 	SELECT r.* FROM releases_release r
 	JOIN organizations_ext_organization o ON o.id = r.organization_id
 	WHERE NOT o.is_deleted
@@ -75,28 +75,28 @@ const glitchTipReleaseAPIReachable = `
 		))
 `
 
-const glitchTipReleaseAPIVisible = glitchTipAPICredential + ", visible_release AS (" +
-	glitchTipReleaseAPIReachable + "AND r.version = $6)"
+const releaseAPIVisible = apiCredentialSQL + ", visible_release AS (" +
+	releaseAPIReachable + "AND r.version = $6)"
 
-const glitchTipReleaseAPIRead = glitchTipReleaseAPIVisible + ", result AS (SELECT * FROM visible_release)" + glitchTipReleaseAPIResponse
+const releaseAPIRead = releaseAPIVisible + ", result AS (SELECT * FROM visible_release)" + releaseAPIResponse
 
-const glitchTipReleaseAPIUpdate = `, result AS (
+const releaseAPIUpdateSQL = `, result AS (
 	UPDATE releases_release r SET ref = $7, released = $8
 	FROM visible_release visible WHERE r.id = visible.id AND $9::boolean
 	RETURNING r.*
 )`
 
-const glitchTipReleaseAPIResponse = `
+const releaseAPIResponse = `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
 	(
-		SELECT ` + glitchTipReleaseAPIJSON + `
+		SELECT ` + releaseAPIJSON + `
 		FROM result r
 		LEFT JOIN sourcecode_repository src ON src.id = r.repository_id AND src.organization_id = r.organization_id
 	)
 `
 
-const glitchTipReleaseAPIJSON = `jsonb_build_object(
+const releaseAPIJSON = `jsonb_build_object(
 	'version', r.version, 'shortVersion', r.version, 'ref', r.ref, 'url', r.url,
 	'dateCreated', r.created, 'dateReleased', r.released, 'data', r.data,
 	'commitCount', r.commit_count, 'deployCount', r.deploy_count,
@@ -115,7 +115,7 @@ type releaseAPIUpdate struct {
 }
 
 func readReleaseAPIUpdate(w http.ResponseWriter, r *http.Request) (releaseAPIUpdate, bool) {
-	return parseReleaseAPIUpdate(readGlitchTipAPIFields(w, r, 8192))
+	return parseReleaseAPIUpdate(readAPIFields(w, r, 8192))
 }
 
 func parseReleaseAPIUpdate(fields map[string]json.RawMessage) (releaseAPIUpdate, bool) {

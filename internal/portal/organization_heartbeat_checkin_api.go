@@ -46,11 +46,11 @@ FROM updated
 `, fmt.Sprintf(accountProfileDateSQL, "uuid_extract_timestamp(id)"))
 
 func (p *portal) organizationHeartbeatCheckinAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	endpoint := r.PathValue("endpoint")
 	id, valid := parseUUIDCatalogPosition(endpoint)
 	if !valid || id != endpoint {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 
@@ -58,7 +58,7 @@ func (p *portal) organizationHeartbeatCheckinAPI(w http.ResponseWriter, r *http.
 	err := p.db.QueryRow(r.Context(), heartbeatCheckinSQL, r.PathValue("organization"), id).Scan(&document)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	case err != nil:
 		writeMonitorDatabaseError(w, r, err)
 	default:

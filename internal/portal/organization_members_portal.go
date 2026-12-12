@@ -69,7 +69,7 @@ func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "Invalid member page.", http.StatusUnprocessableEntity)
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	data, err := p.readOrganizationMemberCatalog(r.Context(), session, "", orgID, slug, "", limit, cursor, false)
 	switch {
 	case err != nil:
@@ -124,7 +124,7 @@ func (p *portal) showOrganizationMember(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	data, err := p.readOrganizationMemberDetail(r.Context(), session, "", orgID, slug, memberID)
 	switch {
 	case err != nil:

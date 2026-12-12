@@ -55,7 +55,7 @@ func browserDebugIDs(raw json.RawMessage) map[string]uuid.UUID {
 
 // Resolve only maps already registered for the project's organization. The request
 // provides a Debug ID and a matching code location, never a filesystem or network target.
-func (s *glitchTipV7Store) resolveBrowserSourceMaps(ctx context.Context, projectID int64, item event) []frame {
+func (s *postgresStore) resolveBrowserSourceMaps(ctx context.Context, projectID int64, item event) []frame {
 	if s.browserSourceMaps == nil || len(item.debugImages) == 0 || len(item.Frames) == 0 {
 		return nil
 	}
@@ -120,7 +120,7 @@ const browserSourceMapBlob = `
 	WHERE p.id = $1 AND NOT p.is_deleted AND bundle.debug_id = $2
 `
 
-func (s *glitchTipV7Store) loadBrowserSourceMap(ctx context.Context, root *os.Root, projectID int64, debugID uuid.UUID) *sourcemap.Consumer {
+func (s *postgresStore) loadBrowserSourceMap(ctx context.Context, root *os.Root, projectID int64, debugID uuid.UUID) *sourcemap.Consumer {
 	var storageName, checksum string
 	if err := s.db.QueryRow(ctx, browserSourceMapBlob, projectID, debugID.String()).Scan(&storageName, &checksum); err != nil {
 		return nil

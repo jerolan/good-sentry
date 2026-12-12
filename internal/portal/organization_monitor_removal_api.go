@@ -23,19 +23,19 @@ SELECT EXISTS (SELECT 1 FROM credential),
 `
 
 func (p *portal) organizationMonitorRemovalAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	if !p.loginTransportAllowed(r) {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Monitor removal requires HTTPS")
+		writeAPIError(w, http.StatusForbidden, "Monitor removal requires HTTPS")
 		return
 	}
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 		return
 	}
 	monitorID, err := strconv.ParseUint(r.PathValue("monitor"), 10, 63)
 	if err != nil || monitorID == 0 {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 
@@ -46,7 +46,7 @@ func (p *portal) organizationMonitorRemovalAPI(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer tx.Rollback(ctx)
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	var access scopedOrganizationResult
 	var organizationID *int64
 	err = tx.QueryRow(ctx, lockMonitorForRemovalSQL, session.accountID, session.passwordVersion[:], token,
@@ -60,7 +60,7 @@ func (p *portal) organizationMonitorRemovalAPI(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if organizationID == nil {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 
@@ -77,7 +77,7 @@ func (p *portal) organizationMonitorRemovalAPI(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if deleted.RowsAffected() != 1 {
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {

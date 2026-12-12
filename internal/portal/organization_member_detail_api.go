@@ -46,7 +46,7 @@ func (p *portal) readOrganizationMemberDetail(ctx context.Context, session brows
 ) (organizationMemberDetailData, error) {
 	var data organizationMemberDetailData
 	err := p.db.QueryRow(ctx, organizationMemberDetailSQL, session.accountID, session.passwordVersion[:],
-		token, glitchTipMemberCatalogScopes, orgID, slug, glitchTipMemberReadScope, memberID).
+		token, memberCatalogScopes, orgID, slug, memberReadScope, memberID).
 		Scan(&data.authenticated, &data.scoped, &data.role, &data.permitted, &data.organizationSlug, &data.organizationName, &data.viewerMemberID, &data.document)
 	return data, err
 }
@@ -62,33 +62,33 @@ func (p *portal) organizationMemberDetailAPI(w http.ResponseWriter, r *http.Requ
 		memberID = 0
 	}
 
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	orgID, slug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 
 	data, err := p.readOrganizationMemberDetail(r.Context(), session, token, orgID, slug, memberID)
 	switch {
 	case err != nil:
 		readError(w, r, "read organization member detail", err)
 	case !data.authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !data.scoped:
-		writeGlitchTipAPIError(w, http.StatusForbidden, glitchTipMemberMissingScope)
+		writeAPIError(w, http.StatusForbidden, memberMissingScope)
 	case data.role == -1:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !data.permitted:
 		roleName := "Member"
 		if data.role == 1 {
 			roleName = "Admin"
 		}
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
-			glitchTipMemberRequiredScopes+"; your role ("+roleName+") grants them but the API token you used does not.")
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
+			memberRequiredScopes+"; your role ("+roleName+") grants them but the API token you used does not.")
 	case len(data.document) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	default:
 		_ = json.NewEncoder(w).Encode(data.document)
 	}

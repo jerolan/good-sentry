@@ -20,7 +20,7 @@ import (
 const accountEmailSMTPTimeout = 8 * time.Second
 const djangoSMTPBackend = "django.core.mail.backends.smtp.EmailBackend"
 
-// AccountEmailSMTPSettings represents the GlitchTip environment's SMTP configuration.
+// AccountEmailSMTPSettings represents the account email transport settings.
 type AccountEmailSMTPSettings struct {
 	URL, Backend, Sender, Enabled  string
 	Host, Port, Username, Password string
@@ -38,7 +38,7 @@ type AccountEmailSMTP struct {
 	timeout  time.Duration
 }
 
-// ParseAccountEmailSMTP reads the GlitchTip SMTP URL or individual relay settings for shared storage.
+// ParseAccountEmailSMTP reads the SMTP URL or the individual email relay settings.
 func ParseAccountEmailSMTP(settings AccountEmailSMTPSettings) (*AccountEmailSMTP, error) {
 	enabledValue := strings.TrimSpace(settings.Enabled)
 	enabled, valid := smtpBool(enabledValue)

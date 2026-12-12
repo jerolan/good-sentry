@@ -26,29 +26,29 @@ FROM resources resource
 `
 
 func (p *portal) organizationLogResourcesAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
-	orgID, orgSlug := glitchTipAPIOrganization(r.PathValue("organization"))
+	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	var authenticated, allowed, organizationVisible bool
 	var resources json.RawMessage
 	err := p.db.QueryRow(r.Context(), organizationLogResourcesSQL, session.accountID, session.passwordVersion[:],
-		token, glitchTipEventScopes, orgID, orgSlug, r.URL.Query().Get("resource_type")).Scan(
+		token, eventScopes, orgID, orgSlug, r.URL.Query().Get("resource_type")).Scan(
 		&authenticated, &allowed, &organizationVisible, &resources,
 	)
 	switch {
 	case err != nil:
 		readError(w, r, "read organization log resources", err)
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
-		writeGlitchTipAPIError(w, http.StatusForbidden, "Forbidden")
+		writeAPIError(w, http.StatusForbidden, "Forbidden")
 	case !organizationVisible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not found.")
+		writeAPIError(w, http.StatusNotFound, "Not found.")
 	default:
 		_ = json.NewEncoder(w).Encode(resources)
 	}

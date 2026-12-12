@@ -123,7 +123,7 @@ type ActiveHTTPWorker struct {
 
 var errActiveHTTPMonitorBusy = errors.New("active HTTP monitor is locked")
 
-// NewActiveHTTPWorker runs Ping, GET, POST and TCP Port monitors on the shared GlitchTip schema.
+// NewActiveHTTPWorker runs Ping, GET, POST and TCP Port monitors using the PostgreSQL monitor tables.
 func NewActiveHTTPWorker(db *pgxpool.Pool, loopbackOrigin string) (*ActiveHTTPWorker, error) {
 	probe, err := newActiveHTTPProbe(loopbackOrigin)
 	if err != nil {

@@ -136,7 +136,7 @@ type issueRecordUpdateInput struct {
 }
 
 func readIssueRecordUpdate(w http.ResponseWriter, r *http.Request) (issueRecordUpdateInput, int) {
-	fields := readGlitchTipAPIFields(w, r, 16<<10)
+	fields := readAPIFields(w, r, 16<<10)
 	if assignee, present := fields["assignedTo"]; present {
 		var value *string
 		if len(fields) != 1 || json.Unmarshal(assignee, &value) != nil {
@@ -170,22 +170,22 @@ func readIssueRecordUpdate(w http.ResponseWriter, r *http.Request) (issueRecordU
 }
 
 func (p *portal) issueRecordUpdateAPI(w http.ResponseWriter, r *http.Request) {
-	setGlitchTipAPIHeaders(w)
+	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
 	organization := r.PathValue("organization")
-	orgID, orgSlug := glitchTipAPIOrganization(organization)
+	orgID, orgSlug := parseOrganizationSelector(organization)
 	issueID, parseErr := strconv.ParseUint(r.PathValue("issue"), 10, 63)
 	if parseErr != nil {
 		issueID = 0
 	}
 
 	input, validationStatus := readIssueRecordUpdate(w, r)
-	arguments := []any{session.accountID, session.passwordVersion[:], token, glitchTipEventWriteScopes,
+	arguments := []any{session.accountID, session.passwordVersion[:], token, eventWriteScopes,
 		organization != "", orgID, orgSlug, int64(issueID)}
 	ctx := r.Context()
 	var authenticated, allowed, orgVisible, issueVisible, written, targetMissing bool
@@ -224,31 +224,31 @@ func (p *portal) issueRecordUpdateAPI(w http.ResponseWriter, r *http.Request) {
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		readError(w, r, "update issue", err)
 	case !authenticated:
-		writeGlitchTipAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case issueID == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	case !allowed:
 		detail := "Permission denied"
 		if organization != "" {
 			detail = "Permission denied. This endpoint requires one of ['event:admin', 'event:write']; your token grants none of them."
 		}
-		writeGlitchTipAPIError(w, http.StatusForbidden, detail)
+		writeAPIError(w, http.StatusForbidden, detail)
 	case !orgVisible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Organization not found.")
+		writeAPIError(w, http.StatusNotFound, "Organization not found.")
 	case !issueVisible:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	case validationStatus == http.StatusBadRequest:
-		writeGlitchTipAPIError(w, validationStatus, "Invalid assignedTo format")
+		writeAPIError(w, validationStatus, "Invalid assignedTo format")
 	case validationStatus != 0:
-		writeGlitchTipAPIError(w, validationStatus, "Provide an issue status, a release resolution, or an assignee.")
+		writeAPIError(w, validationStatus, "Provide an issue status, a release resolution, or an assignee.")
 	case targetMissing:
 		detail := "User is not a member of this organization"
 		if input.teamSlug != nil {
 			detail = "Team not found"
 		}
-		writeGlitchTipAPIError(w, http.StatusNotFound, detail)
+		writeAPIError(w, http.StatusNotFound, detail)
 	case !written || len(raw) == 0:
-		writeGlitchTipAPIError(w, http.StatusNotFound, "Not Found")
+		writeAPIError(w, http.StatusNotFound, "Not Found")
 	default:
 		writeIssueRecordDocument(w, r, raw, slug, shortID)
 	}

@@ -22,19 +22,19 @@ type issueComment struct {
 
 var errCommentModerationDenied = errors.New("comment moderation denied")
 
-const glitchTipCommentMembership = glitchTipProjectMembers + `
+const commentMembership = projectMembers + `
 		AND (($5::bigint = 0 AND u.email = $2) OR ($5 <> 0 AND u.id = $5))`
 
-const glitchTipCommentActor = "SELECT p.id AS project_id, u.id AS user_id, m.role " + glitchTipCommentMembership
-const glitchTipCanManageComment = "(c.user_id = a.user_id OR ($5::bigint = 0 AND a.role IN (2, 3)))"
+const commentActor = "SELECT p.id AS project_id, u.id AS user_id, m.role " + commentMembership
+const canManageComment = "(c.user_id = a.user_id OR ($5::bigint = 0 AND a.role IN (2, 3)))"
 
 const issueDiscussionCommentPath = "/projects/{project}/issues/{issue}/discussion/comments"
 
-func (s *glitchTipV7Store) issueComments(ctx context.Context, projectID, issueID int64, editable bool) ([]issueComment, error) {
+func (s *postgresStore) issueComments(ctx context.Context, projectID, issueID int64, editable bool) ([]issueComment, error) {
 	rows, err := s.db.Query(ctx, `
-		WITH actor AS (`+glitchTipCommentActor+` AND ($4::boolean OR $5 <> 0))
+		WITH actor AS (`+commentActor+` AND ($4::boolean OR $5 <> 0))
 		SELECT c.id, COALESCE(u.email, 'Deleted user'), COALESCE(c.text, ''), c.created,
-			COALESCE(`+glitchTipCanManageComment+`, false)
+			COALESCE(`+canManageComment+`, false)
 		FROM issue_events_comment c JOIN issue_events_issue i ON i.id = c.issue_id
 		LEFT JOIN users_user u ON u.id = c.user_id
 		LEFT JOIN actor a ON a.project_id = i.project_id
@@ -46,11 +46,11 @@ func (s *glitchTipV7Store) issueComments(ctx context.Context, projectID, issueID
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[issueComment])
 }
 
-func (s *glitchTipV7Store) addIssueComment(ctx context.Context, projectID, issueID int64, body string) error {
+func (s *postgresStore) addIssueComment(ctx context.Context, projectID, issueID int64, body string) error {
 	var id int64
 	return s.db.QueryRow(ctx, `
 		INSERT INTO issue_events_comment (issue_id, user_id, text, created)
-		SELECT $3, u.id, $4, CURRENT_TIMESTAMP `+glitchTipCommentMembership+`
+		SELECT $3, u.id, $4, CURRENT_TIMESTAMP `+commentMembership+`
 			AND EXISTS (SELECT 1 FROM issue_events_issue i WHERE i.project_id = p.id AND i.id = $3 AND NOT i.is_deleted)
 		RETURNING id`, projectID, s.operatorEmail, issueID, body, currentAccountID(ctx)).Scan(&id)
 }
@@ -82,7 +82,7 @@ func (p *portal) addIssueComment(w http.ResponseWriter, r *http.Request) {
 	redirectToIssueComments(w, r, projectID, issueID)
 }
 
-func (s *glitchTipV7Store) changeIssueComment(ctx context.Context, projectID, issueID, commentID int64, body *string) error {
+func (s *postgresStore) changeIssueComment(ctx context.Context, projectID, issueID, commentID int64, body *string) error {
 	mutation := `DELETE FROM issue_events_comment c USING target t`
 	params := []any{projectID, s.operatorEmail, issueID, commentID, currentAccountID(ctx)}
 	if body != nil {
@@ -91,8 +91,8 @@ func (s *glitchTipV7Store) changeIssueComment(ctx context.Context, projectID, is
 	}
 	var found, permitted, changed bool
 	err := s.db.QueryRow(ctx, `
-		WITH actor AS (`+glitchTipCommentActor+`), target AS (
-			SELECT c.id, `+glitchTipCanManageComment+` AS permitted
+		WITH actor AS (`+commentActor+`), target AS (
+			SELECT c.id, `+canManageComment+` AS permitted
 			FROM issue_events_comment c JOIN issue_events_issue i ON i.id = c.issue_id
 			JOIN actor a ON a.project_id = i.project_id
 			WHERE i.id = $3 AND NOT i.is_deleted AND c.id = $4
