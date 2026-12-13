@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -36,6 +37,16 @@ selected AS MATERIALIZED (
 	WHERE project.id = $8 AND NOT issue.is_deleted
 		AND ($9::bigint[] IS NULL OR issue.id = ANY($9::bigint[]))
 		AND ($11::smallint IS NULL OR observed.status = $11)
+		AND ($13::timestamptz IS NULL OR issue.first_seen >= $13)
+		AND ($14::timestamptz IS NULL OR issue.first_seen <= $14)
+		AND ($15::text[] IS NULL OR EXISTS (
+			SELECT 1
+			FROM issue_events_issuetag tag
+			JOIN issue_events_tagkey tag_key ON tag_key.id = tag.tag_key_id
+			JOIN issue_events_tagvalue tag_value ON tag_value.id = tag.tag_value_id
+			WHERE tag.issue_id = issue.id AND tag.organization_id = project.organization_id
+				AND tag_key.key = 'environment' AND tag_value.value = ANY($15::text[])
+		))
 	LIMIT CASE WHEN $9::bigint[] IS NULL THEN $12::int + 1 END
 ), selection_size AS (
 	SELECT $9::bigint[] IS NULL AND COUNT(*) > $12::int AS over_limit FROM selected
@@ -57,12 +68,14 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `
 
 type projectIssueBulkStatusInput struct {
-	ids       []int64
-	status    issueStatus
-	prior     *issueStatus
-	merge     int64
-	errorCode int
-	errorText string
+	ids          []int64
+	environments []string
+	start, end   *time.Time
+	status       issueStatus
+	prior        *issueStatus
+	merge        int64
+	errorCode    int
+	errorText    string
 }
 
 func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectIssueBulkStatusInput {
@@ -72,9 +85,9 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 	}
 	values := query["id"]
 	for key := range query {
-		if key != "id" && key != "status" {
+		if key != "id" && key != "status" && key != "environment" && key != "start" && key != "end" {
 			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity,
-				errorText: "Only issue IDs and a status filter are supported here."}
+				errorText: "Unsupported issue selection filter."}
 		}
 	}
 	ids, validIDs := parseProjectIssueIDs(values)
@@ -89,8 +102,18 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 			}
 		}
 	}
-	input := projectIssueBulkStatusInput{ids: ids}
+	now := time.Now()
+	start, validStart := parseIssueDateBound(query, "start", now)
+	end, validEnd := parseIssueDateBound(query, "end", now)
+	environments := query["environment"]
+	if !validStart || !validEnd || len(query["start"]) > 1 || len(query["end"]) > 1 || !validIssueEnvironmentFilters(environments) {
+		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid first-seen interval or environment."}
+	}
+	input := projectIssueBulkStatusInput{ids: ids, start: start, end: end, environments: environments}
 	if len(fields) == 1 && fields["merge"] != nil {
+		if start != nil || end != nil || len(environments) != 0 {
+			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Date and environment filters require a status change."}
+		}
 		if len(ids) > projectStatusSelectionLimit {
 			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Select at most 50 issues to merge."}
 		}
@@ -175,7 +198,8 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		}
 		// Bound the writes for an implicit selection while holding that lock.
 		return tx.QueryRow(ctx, projectIssueBulkStatusChangeSQL,
-			append(arguments, projectID, input.ids, input.status, input.prior, projectStatusSelectionLimit)...).
+			append(arguments, projectID, input.ids, input.status, input.prior, projectStatusSelectionLimit,
+				input.start, input.end, input.environments)...).
 			Scan(&authenticated, &allowed, &visible, &overLimit)
 	})
 	switch {

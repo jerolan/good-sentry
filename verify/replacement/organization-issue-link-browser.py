@@ -41,6 +41,7 @@ def send(state, variant=""):
         tags = {"color": "blue", "region": "north", "team": "fixture team"}
     return subprocess.check_output([os.environ["GOODSENTRY_ISSUE_LINK_SDK"]], text=True, env={
         **os.environ, "GOODSENTRY_FIXTURE_TAGS": json.dumps(tags),
+        "SENTRY_ENVIRONMENT": "qa" if variant == "alternate" else "stage",
         "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_VARIANT": variant,
         "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1",
     }).strip()
@@ -201,6 +202,70 @@ def check_tag_combinations(state):
         print(phase, "verified tag combinations", endpoint.split("/")[3], old | new, flush=True)
 
 
+def check_selection(state, entering):
+    from urllib.parse import urlencode
+
+    endpoint = f"/api/0/projects/{state['org']}/{state['project_slug']}/issues/"
+    original = state["original"]["issue"]
+    alternate = state.get("replacement", {}).get("issue")
+
+    def verify(first, second=None):
+        for key, expected in [(original, first), (alternate, second)]:
+            if key:
+                item = browser.document(f"/api/0/organizations/{state['org']}/issues/{key}/", headers=state["headers"])
+                assert item["status"] == expected, (phase, key, expected, item["status"])
+
+    def change(target, **fields):
+        url = endpoint + "?" + urlencode(fields, doseq=True)
+        document = browser.document(url, method="PUT", payload={"status": target}, headers=state["writer"])
+        assert document["status"] == target
+
+    if entering:
+        if phase == "candidate":
+            verify("ignored")
+            change("unresolved", status="ignored", environment="stage")
+            verify("unresolved")
+        else:
+            verify("unresolved", "ignored")
+            change("unresolved", status="ignored", environment="qa")
+            verify("unresolved", "unresolved")
+        print(phase, "retained and restored environment-selected statuses", flush=True)
+        return
+
+    if phase == "reference":
+        token = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
+            "label": "Disposable status writer", "scopes": ["event:write"],
+        })["token"]
+        state["writer"] = {"Authorization": "Bearer " + token}
+        path.write_text(json.dumps(state))
+    browser.request(endpoint + "?environment=stage", 403, method="PUT",
+                    payload={"status": "ignored"}, headers=state["headers"])
+    control = "unresolved" if alternate else None
+    if phase == "candidate":
+        for invalid in ("start=unknown", "end=", "start=now&start=now-1d", "environment=stage&id="):
+            browser.request(endpoint + "?" + invalid, 422, method="PUT",
+                            payload={"status": "ignored"}, headers=state["writer"])
+        browser.request(endpoint + "?environment=stage&id=" + original + "&id=" + alternate, 422,
+                        method="PUT", payload={"merge": 1}, headers=state["writer"])
+    verify("unresolved", control)
+    change("resolved", environment="absent")
+    verify("unresolved", control)
+    change("resolved", environment="stage", end="2000-01-01T00:00:00Z")
+    verify("unresolved", control)
+    change("resolved", environment="stage", start="2099-01-01T00:00:00Z")
+    verify("unresolved", control)
+    ids = [original, alternate] if alternate else [original]
+    change("ignored", id=ids, environment=["absent", "stage"], start="now-1d", end="now")
+    verify("ignored", control)
+    if alternate:
+        change("resolved", status="unresolved", environment="stage")
+        verify("ignored", "unresolved")
+        change("unresolved", status="ignored", environment="stage")
+        change("ignored", environment="qa")
+        verify("unresolved", "ignored")
+    print(phase, "verified status changes by environment and first-seen interval", flush=True)
+
+
 def check_browser():
     subprocess.run(["node", str(Path(__file__).with_name("organization-issue-link-browser.mjs")), phase, base, str(path)], check=True)
 
@@ -224,6 +289,7 @@ if phase == "reference":
 else:
     state = json.loads(path.read_text())
     assert dsn(state) == state["dsn"]
+    check_selection(state, entering=True)
     assert event(state, state["original"]["id"]) == state["original"]
     if phase == "candidate":
         state["replacement"] = event(state, send(state, "alternate"))
@@ -243,3 +309,5 @@ if phase == "reference" and cross_hour:
     delay = max(0, start + 3602 - time.time())
     print("Waiting for next UTC hour before changing writer", round(delay), flush=True)
     time.sleep(delay)
+
+check_selection(state, entering=False)
