@@ -33,8 +33,15 @@ def dsn(state):
 
 
 def send(state, variant=""):
+    if variant == "alternate":
+        tags = {"color": "red", "region": "south", "team": "fixture team"}
+    elif phase == "candidate":
+        tags = {"color": "green", "region": "west"}
+    else:
+        tags = {"color": "blue", "region": "north", "team": "fixture team"}
     return subprocess.check_output([os.environ["GOODSENTRY_ISSUE_LINK_SDK"]], text=True, env={
-        **os.environ, "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_VARIANT": variant,
+        **os.environ, "GOODSENTRY_FIXTURE_TAGS": json.dumps(tags),
+        "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_VARIANT": variant,
         "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1",
     }).strip()
 
@@ -159,6 +166,41 @@ def check_quoted_search(state):
         print(phase, "verified quoted search", endpoint.split("/")[3], all_issues, flush=True)
 
 
+def check_tag_combinations(state):
+    from urllib.parse import urlencode
+
+    old = {state["original"]["issue"]: {"reference": 1, "candidate": 2, "return": 3}[phase]}
+    new = {} if phase == "reference" else {state["replacement"]["issue"]: 1}
+    changed = old if new else {}
+    cases = (
+        ("color:blue region:north", old),
+        ("color:red region:north", {}),
+        ("region:west color:blue", changed),
+        ("region:north color:red", {}),
+        ("color:blue color:red", {}),
+        ("color:red color:blue", {}),
+        ("color:blue color:blue", old),
+        ("color:blue region:south", {}),
+        ("color:green region:north", changed),
+        ("color:green color:blue", changed),
+        ("color:blue color:green", changed),
+        ('color:blue team:"fixture team"', old),
+        ('color:red team:"fixture team"', new),
+        ("has:color has:region", old | new),
+        ("has:missing has:color", {}),
+        ("has:color has:missing", {}),
+        ("is:unresolved has:team color:blue region:north synthetic", old),
+        ("is:resolved has:team color:blue region:north synthetic", {}),
+    )
+    for endpoint in (f"/api/0/projects/{state['org']}/{state['project_slug']}/issues/",
+                     f"/api/0/organizations/{state['org']}/issues/"):
+        for query, expected in cases:
+            result = browser.document(endpoint + "?" + urlencode({"query": query}), headers=state["headers"])
+            assert len(result) == len(expected), (phase, query, len(result))
+            assert {row["id"]: int(row["count"]) for row in result} == expected, (phase, query)
+        print(phase, "verified tag combinations", endpoint.split("/")[3], old | new, flush=True)
+
+
 def check_browser():
     subprocess.run(["node", str(Path(__file__).with_name("organization-issue-link-browser.mjs")), phase, base, str(path)], check=True)
 
@@ -192,6 +234,7 @@ else:
 
 check_trends()
 check_quoted_search(state)
+check_tag_combinations(state)
 check_browser()
 
 # Optional real-time replay, with no change to SDK timestamps or database records.

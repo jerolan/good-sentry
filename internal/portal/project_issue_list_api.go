@@ -46,6 +46,15 @@ organization_visible AS (
 	FROM organization_visible organization
 	JOIN issue_events_issueevent event ON event.organization_id = organization.id
 	WHERE ($18::boolean AND event.id = $17::uuid) OR (NOT $18 AND event.event_id = $17)
+), requested_tags AS MATERIALIZED (
+	SELECT k.id AS key_id, v.id AS value_id, wanted.value IS NULL AS presence_only
+	FROM (
+		SELECT unnest($21::text[]) AS key, NULL::text AS value
+		UNION
+		SELECT * FROM unnest($22::text[], $23::text[])
+	) wanted
+	LEFT JOIN issue_events_tagkey k ON k.key = wanted.key
+	LEFT JOIN issue_events_tagvalue v ON v.value = wanted.value
 ), visible_issues AS NOT MATERIALIZED (
 	SELECT issue.id, project.id AS project_id, project.organization_id, observed.last_seen, issue.first_seen, observed.count AS occurrence_count,
 		(LOG(10, GREATEST(observed.count, 1)) + EXTRACT(EPOCH FROM observed.last_seen) / 300000.0)
@@ -60,22 +69,17 @@ organization_visible AS (
 		AND ($20::smallint IS NULL OR observed.level = $20)
 		AND ($24::timestamptz IS NULL OR issue.first_seen >= $24)
 		AND ($25::timestamptz IS NULL OR issue.first_seen <= $25)
-		AND ($21::text IS NULL OR EXISTS (
-			SELECT 1
-			FROM issue_events_issuetag tag
-			JOIN issue_events_tagkey tag_key ON tag_key.id = tag.tag_key_id
-			WHERE tag.issue_id = issue.id AND tag.organization_id = project.organization_id
-				AND tag_key.key = $21
-		))
 		AND ($17::uuid IS NULL OR issue.id IN (SELECT issue_id FROM matching_event_issues))
-		AND ($22::text IS NULL OR EXISTS (
-			SELECT 1
-			FROM issue_events_issuetag tag
-			JOIN issue_events_tagkey tag_key ON tag_key.id = tag.tag_key_id
-			JOIN issue_events_tagvalue tag_value ON tag_value.id = tag.tag_value_id
-			WHERE tag.issue_id = issue.id AND tag.organization_id = project.organization_id
-				AND tag_key.key = $22 AND tag_value.value = $23::text
-		))
+		-- Every predicate must match the issue, possibly on different occurrences.
+		AND NOT EXISTS (
+			SELECT 1 FROM requested_tags wanted
+			WHERE NOT EXISTS (
+				SELECT 1 FROM issue_events_issuetag tag
+				WHERE tag.issue_id = issue.id AND tag.organization_id = project.organization_id
+					AND tag.tag_key_id = wanted.key_id
+					AND (wanted.presence_only OR tag.tag_value_id = wanted.value_id)
+			)
+		)
 		AND ($16::text = '' OR observed.fts_document @@ plainto_tsquery('english', $16)
 			OR (strpos($16, '*') > 0 AND issue.title ILIKE '%' || replace($16, '*', '%') || '%'))
 		AND (COALESCE(cardinality($14::text[]), 0) = 0 OR EXISTS (
@@ -144,12 +148,12 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 }
 
 type issueListQuery struct {
-	status   *issueStatus
-	level    *int16
-	hasTag   *string
-	tagKey   *string
-	tagValue string
-	text     string
+	status    *issueStatus
+	level     *int16
+	hasTags   []string
+	tagKeys   []string
+	tagValues []string
+	text      string
 }
 
 func parseIssueListQuery(raw string) (issueListQuery, bool) {
@@ -201,15 +205,10 @@ func parseIssueListQuery(raw string) (issueListQuery, bool) {
 			}
 			query.level = &level
 		case "has":
-			if query.hasTag != nil {
-				return issueListQuery{}, false
-			}
-			query.hasTag = &value
+			query.hasTags = append(query.hasTags, value)
 		default:
-			if query.tagKey != nil {
-				return issueListQuery{}, false
-			}
-			query.tagKey, query.tagValue = &key, value
+			query.tagKeys = append(query.tagKeys, key)
+			query.tagValues = append(query.tagValues, value)
 		}
 		remaining = strings.TrimSpace(next)
 	}
@@ -395,8 +394,8 @@ func serveIssueListPage[T catalogValue](p *portal, w http.ResponseWriter, r *htt
 		cursor.Keyset.ID, offset, limit+1)
 	serverEventID := input.eventID.Bytes[6]>>4 == 7 && input.eventID.Bytes[8]&0xc0 == 0x80
 	arguments = append(arguments, input.query.status, input.environments, input.ids, input.query.text,
-		input.eventID, serverEventID, input.shortNumber, input.query.level, input.query.hasTag,
-		input.query.tagKey, input.query.tagValue, input.start, input.end, input.projectIDs, input.shortProject)
+		input.eventID, serverEventID, input.shortNumber, input.query.level, input.query.hasTags,
+		input.query.tagKeys, input.query.tagValues, input.start, input.end, input.projectIDs, input.shortProject)
 	var authenticated, scoped, visible, shortHit bool
 	var hits int
 	var items []catalogItem[T]
