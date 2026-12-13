@@ -51,6 +51,72 @@ def event(state, event_id):
     return {"id": event_id, "issue": str(body["groupID"])}
 
 
+def trends(state, expected):
+    endpoint = f"/api/0/organizations/{state['org']}/issues-stats/"
+    headers = state["headers"]
+    group = state["original"]["issue"]
+    query = "?groups=" + group
+    for bad in ["", "?groups=bad", query + "&statsPeriod=7d"]:
+        browser.request(endpoint + bad, 422, headers=headers)
+    browser.request(endpoint + query, 401)
+    browser.request(endpoint + query, 403, headers=state["limited"])
+    browser.request(endpoint.replace(state["org"], state["other"]) + query, 404, headers=headers)
+    assert browser.document(endpoint + "?groups=0", headers=headers) == []
+    query += "&groups=" + group + "&groups=0"
+    for other in expected:
+        if other != group:
+            query += "&groups=" + other
+    results = {}
+    for period, size in [("24h", 3600), ("14d", 86400)]:
+        uri = endpoint + query + "&statsPeriod=" + period
+        rows = browser.document(uri, headers=headers)
+        by_id = {row["id"]: row for row in rows}
+        assert len(rows) == len(expected) and by_id.keys() == expected.keys()
+        numeric = uri.replace(state["org"], state["org_id"])
+        assert {r["id"]: r for r in browser.document(numeric, headers=headers)} == by_id
+        if period == "24h":
+            assert {r["id"]: r for r in browser.document(endpoint + query, headers=headers)} == by_id
+        for key, row in by_id.items():
+            count = expected[key]
+            assert row["count"] == str(count) and row["userCount"] == count
+            assert row["isUnhandled"] is False
+            assert row["firstSeen"] <= row["lastSeen"]
+            assert row["stats"]["14d" if period == "24h" else "24h"] is None
+            series = row["stats"][period]
+            assert sum(value for _, value in series) == count, (phase, period, series, count)
+            assert all(stamp % size == 0 and value > 0 for stamp, value in series)
+        results[period] = by_id
+    print(phase, "checked issue trends for both windows", expected, flush=True)
+    return results
+
+
+def check_trends():
+    group = state["original"]["issue"]
+    if phase == "reference":
+        state["org_id"] = str(owner.document(f"/api/0/organizations/{state['org']}/")["id"])
+        limited = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
+            "label": "Disposable project reader", "scopes": ["project:read"],
+        })["token"]
+        state["limited"] = {"Authorization": "Bearer " + limited}
+        state["before"] = trends(state, {group: 1})
+        path.write_text(json.dumps(state))
+    elif phase == "candidate":
+        assert trends(state, {group: 1}) == state["before"]
+        state["repeat"] = event(state, send(state))
+        assert state["repeat"]["issue"] == group
+        state["after"] = trends(state, {group: 2, state["replacement"]["issue"]: 1})
+        print("Repeated SDK event", state["repeat"]["id"])
+        path.write_text(json.dumps(state))
+    else:
+        assert event(state, state["repeat"]["id"]) == state["repeat"]
+        assert trends(state, {group: 2, state["replacement"]["issue"]: 1}) == state["after"]
+        returned = event(state, send(state))
+        assert returned["issue"] == group
+        state["after"] = trends(state, {group: 3, state["replacement"]["issue"]: 1})
+        path.write_text(json.dumps(state))
+        print("Returning SDK event", returned["id"])
+
+
 def check_browser():
     subprocess.run(["node", str(Path(__file__).with_name("organization-issue-link-browser.mjs")), phase, base, str(path)], check=True)
 
@@ -82,4 +148,5 @@ else:
     elif phase == "return":
         assert event(state, state["replacement"]["id"]) == state["replacement"]
 
+check_trends()
 check_browser()

@@ -391,6 +391,14 @@ func (s *postgresStore) saveEvent(ctx context.Context, projectID int64, item eve
 		if err := indexTags(ctx, tx, orgID, issueID, tags, now); err != nil {
 			return err
 		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO issue_events_issueaggregate (issue_id, organization_id, date, count)
+			VALUES ($1, $2, $3, 1)
+			ON CONFLICT (issue_id, organization_id, date) DO UPDATE
+			SET count = issue_events_issueaggregate.count + 1`, issueID, orgID, now.UTC().Truncate(time.Hour))
+		if err != nil {
+			return err
+		}
 		searchText := eventFrameSearchText(issueAttributes.title, item.Frames)
 		_, err = tx.Exec(ctx, `
 			WITH refreshed AS (

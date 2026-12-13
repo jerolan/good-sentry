@@ -30,6 +30,17 @@ function publicLink(org, issue) { return `/${org}/issues/${issue}`; }
 
 try {
   const page = await login(state.login);
+  for (const period of ["24h", "14d"]) {
+    const query = new URLSearchParams({ statsPeriod: period });
+    const expected = (state.after ?? state.before)[period];
+    for (const id of Object.keys(expected)) query.append("groups", id);
+    const response = await page.request.get(origin + "/api/0/organizations/" + state.org + "/issues-stats/?" + query);
+    assert.equal(response.status(), 200);
+    const rows = await response.json();
+    assert.equal(rows.length, Object.keys(expected).length);
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.id, row])), expected);
+  }
+  console.log(phase + " read the same hourly and daily issue statistics with the signed-in session.");
   const originalLink = publicLink(state.org, state.original.issue);
   for (const [key, event] of Object.entries({ original: state.original, replacement: state.replacement })) {
     if (!event) continue;
