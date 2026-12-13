@@ -46,27 +46,21 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 var organizationIssueLockSQL = organizationIssueAccessSQL + `
 SELECT p.id FROM projects_project p
 JOIN visible_organization o ON o.id = p.organization_id
-WHERE NOT p.is_deleted AND EXISTS (
+WHERE NOT p.is_deleted AND ($7::bigint[] IS NULL OR p.id = ANY($7::bigint[]))
+	AND ($8::bigint[] IS NULL OR EXISTS (
 	SELECT 1 FROM issue_events_issue i
-	WHERE i.project_id = p.id AND NOT i.is_deleted AND i.id = ANY($7::bigint[])
-)
+	WHERE i.project_id = p.id AND NOT i.is_deleted AND i.id = ANY($8::bigint[])
+))
 ORDER BY p.id FOR UPDATE OF p`
 
 var organizationIssueStatusSQL = organizationIssueAccessSQL + `,
-updated AS (
-	UPDATE issue_events_issueindex x SET status = $9
-	FROM visible_organization o
-	JOIN projects_project p ON p.organization_id = o.id AND NOT p.is_deleted
-	JOIN issue_events_issue i ON i.project_id = p.id AND NOT i.is_deleted
-	WHERE p.id = ANY($8::bigint[]) AND i.id = ANY($7::bigint[])
-		AND x.organization_id = o.id AND x.issue_id = i.id
-	RETURNING i.id
-), cleared AS (
-	UPDATE issue_events_issue i SET resolved_in_release_id = NULL
-	FROM updated WHERE i.id = updated.id AND $9::smallint <> 1
-)
+visible_project AS (
+	SELECT p.id, p.organization_id
+	FROM projects_project p JOIN visible_organization o ON o.id = p.organization_id
+	WHERE NOT p.is_deleted AND ($7::bigint[] IS NULL OR p.id = ANY($7::bigint[]))
+)` + issueBulkStatusChangeSQL + `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM visible_organization)`
+	EXISTS (SELECT 1 FROM visible_organization), (SELECT over_limit FROM selection_size)`
 
 func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
@@ -75,10 +69,10 @@ func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
-	input := readProjectIssueBulkStatus(w, r)
-	if input.errorCode == 0 && (len(input.ids) == 0 || len(input.ids) > projectStatusSelectionLimit ||
-		input.prior != nil || input.hasQuery || input.start != nil || input.end != nil || input.environments != nil) {
-		input.errorCode, input.errorText = http.StatusUnprocessableEntity, "Select up to 50 issue IDs without additional filters."
+	input := readIssueBulkStatus(w, r)
+	unfiltered := len(input.projects) == 0 && !input.hasQuery && input.start == nil && input.end == nil && len(input.environments) == 0
+	if input.errorCode == 0 && ((len(input.ids) == 0 && unfiltered) || len(input.ids) > projectStatusSelectionLimit) {
+		input.errorCode, input.errorText = http.StatusUnprocessableEntity, "Select up to 50 issue IDs or provide filters."
 	}
 
 	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
@@ -87,8 +81,8 @@ func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request
 	var authenticated, allowed, visible, overLimit, mixed bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		if input.errorCode == 0 && input.merge == 0 {
-			args := append(scope, input.ids)
-			rows, err := tx.Query(ctx, organizationIssueLockSQL, args...)
+			args := append(scope, input.projects)
+			rows, err := tx.Query(ctx, organizationIssueLockSQL, append(args, input.ids)...)
 			if err != nil {
 				return err
 			}
@@ -96,8 +90,8 @@ func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request
 			if err != nil {
 				return err
 			}
-			return tx.QueryRow(ctx, organizationIssueStatusSQL, append(args, ids, input.status)...).
-				Scan(&authenticated, &allowed, &visible)
+			return tx.QueryRow(ctx, organizationIssueStatusSQL, input.statusArgs(args, ids)...).
+				Scan(&authenticated, &allowed, &visible, &overLimit)
 		}
 		var projects []string
 		if err := tx.QueryRow(ctx, organizationIssueProjectsSQL, append(scope, input.ids)...).
@@ -136,8 +130,10 @@ func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, input.errorCode, input.errorText)
 	case mixed:
 		writeAPIError(w, http.StatusBadRequest, "Cannot merge issues from different projects")
-	case overLimit:
+	case overLimit && input.merge > 0:
 		writeIssueMergeEventLimit(w)
+	case overLimit:
+		writeAPIError(w, http.StatusUnprocessableEntity, "Select at most 50 matching issues.")
 	case input.merge > 0:
 		writeIssueMergeResult(w, input.merge)
 	default:

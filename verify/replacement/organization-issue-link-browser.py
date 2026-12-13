@@ -294,15 +294,15 @@ def check_selection(state, entering):
 
 def organization_selection_fixture():
     actor, _ = reference_signup(base, "organization-selection@example.com")
-    org, _, first = setup(actor, "Selected issues", "selection-one")
+    org, first_id, first = setup(actor, "Selected issues", "selection-one")
     second = actor.document(f"/api/0/teams/{org}/triage/projects/", 201, method="POST",
-                            payload={"name": "selection-two", "slug": "selection-two", "platform": "go"})["slug"]
-    selection = {"org": org, "projects": []}
+                            payload={"name": "selection-two", "slug": "selection-two", "platform": "go"})
+    selection = {"org": org, "projects": [], "ids": [first_id, str(second["id"])]}
     for key, scopes in [("headers", ["event:read", "project:read"]), ("writer", ["event:write"])]:
         token = actor.document("/api/0/api-tokens/", 201, method="POST",
                                payload={"label": "Selection " + key, "scopes": scopes})["token"]
         selection[key] = {"Authorization": "Bearer " + token}
-    for slug in (first, second):
+    for slug in (first, second["slug"]):
         keys = f"/api/0/projects/{org}/{slug}/keys/"
         if not actor.document(keys):
             actor.document(keys, 201, method="POST", payload={"name": "Selection fixture"})
@@ -326,7 +326,7 @@ def check_organization_selection(state):
     previous = browser.document(outside + outside_id + "/", headers=state["headers"])["status"]
     endpoint = root + "?id=" + "&id=".join(chosen)
 
-    def verify(status):
+    def verify(status, second=None):
         assert browser.document(outside + outside_id + "/", headers=state["headers"])["status"] == previous
         for project in projects:
             assert dsn(project) == project["dsn"]
@@ -336,7 +336,8 @@ def check_organization_selection(state):
                 item = project[key]
                 assert event(project, item["id"]) == item
                 detail = browser.document(root + item["issue"] + "/", headers=selection["headers"])
-                assert detail["status"] == (status if key == "chosen" else "unresolved")
+                expected = second if second and project is projects[1] else status
+                assert detail["status"] == (expected if key == "chosen" else "unresolved")
 
     before, after = {"reference": ("unresolved", "resolved"), "candidate": ("resolved", "ignored"),
                      "return": ("ignored", "unresolved")}[phase]
@@ -346,15 +347,45 @@ def check_organization_selection(state):
     browser.request(outside + "?id=" + outside_id, 404, method="PUT",
                     payload={"status": after}, headers=selection["writer"])
     if phase == "candidate":
-        for invalid in (root, endpoint + "&environment=absent", endpoint + "&query=is:unresolved"):
+        for invalid in (root, root + "?project=bad", root + "?project=&query=is:resolved",
+                        root + "?query=is:unknown", root + "?start=bad", root + "?query=color:blue&query=color:red"):
             browser.request(invalid, 422, method="PUT", payload={"status": after}, headers=selection["writer"])
     verify(before)
     result = browser.document(endpoint + "&id=" + outside_id, method="PUT",
                               payload={"status": after}, headers=selection["writer"])
     assert result == {"status": after, "status_details": None, "merge": None, "assigned_to": None}, result
     verify(after)
+    check_filtered_selection(selection, root, after, before, verify)
     print(phase, "organization selection", before, "to", after, [p["chosen"]["id"] for p in projects],
           "control", projects[1]["control"]["id"], flush=True)
+
+
+def check_filtered_selection(selection, root, initial, target, verify):
+    from urllib.parse import urlencode
+
+    def change(status, **parameters):
+        uri = root + "?" + urlencode(parameters, doseq=True)
+        result = browser.document(uri, method="PUT", payload={"status": status}, headers=selection["writer"])
+        assert result["status"] == status
+
+    both = selection["ids"]
+    terms = f"is:{initial} level:error color:blue synthetic"
+    browser.request(root + "?query=color:blue", 403, method="PUT",
+                    payload={"status": target}, headers=selection["headers"])
+    for filters in ({"environment": "absent"}, {"query": "color:absent"}, {"query": "noresultterm"},
+                    {"query": "is:" + target + " color:blue"}, {"end": "2000-01-01T00:00:00Z"},
+                    {"start": "2099-01-01T00:00:00Z"}):
+        change(target, project=both, **filters)
+        verify(initial)
+    change(target, project=both[0], query=terms, environment="stage")
+    verify(target, initial)
+    change(initial, project=both[0], query="color:blue")
+    verify(initial)
+    change(target, project=both, query=terms, environment=["absent", "stage"], start="now-1d")
+    verify(target)
+    change(initial, query="color:blue", environment="stage")
+    verify(initial)
+    print(phase, "verified filtered organization update", initial, target, initial, flush=True)
 
 
 def check_browser():

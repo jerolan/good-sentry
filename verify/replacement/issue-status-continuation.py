@@ -56,7 +56,7 @@ if phase == "reference":
     keys = owner.document(root + "keys/")
     if not keys:
         keys = [owner.document(root + "keys/", 201, method="POST", payload={"name": "Local test"})]
-    state = {"root": root, "dsn": keys[0]["dsn"]["public"]}
+    state = {"root": root, "org": org, "dsn": keys[0]["dsn"]["public"]}
     for role, scope in [("reader", "event:read"), ("writer", "event:write")]:
         token = owner.document("/api/0/api-tokens/", 201, method="POST",
                                payload={"label": role, "scopes": [scope, "project:read"]})["token"]
@@ -76,6 +76,10 @@ else:
     state = json.loads(path.read_text())
     assert state["dsn"] == client.document(state["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
     if phase == "produce":
+        client.request(f"/api/0/organizations/{state['org']}/issues/?query=is:unresolved&environment=reference-test", 422,
+                       method="PUT", payload={"status": "resolved"}, headers=state["writer"])
+        assert statuses() == initial_statuses()
+        print("Organization rejected 51 matches without partial changes", flush=True)
         for suffix, body in [("?environment=reference-test&start=now-1d", "resolved"), ("?query=is:unresolved+orchard", "resolved"), ("", "ignored")]:
             client.request(state["root"] + "issues/" + suffix, 422, method="PUT",
                            payload={"status": body}, headers=state["writer"])

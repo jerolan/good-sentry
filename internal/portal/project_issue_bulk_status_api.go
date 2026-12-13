@@ -27,14 +27,14 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 	), 0)
 `
 
-var projectIssueBulkStatusChangeSQL = projectEventAccessSQL + ", " + requestedIssueTagsSQL(17) + `,
+var issueBulkStatusChangeSQL = ", " + requestedIssueTagsSQL(17) + `,
 selected AS MATERIALIZED (
 	SELECT issue.id, project.organization_id
 	FROM issue_events_issue issue
 	JOIN visible_project project ON project.id = issue.project_id
 	JOIN issue_events_issueindex observed
 		ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
-	WHERE project.id = $8 AND NOT issue.is_deleted
+	WHERE project.id = ANY($8::bigint[]) AND NOT issue.is_deleted
 		AND ($9::bigint[] IS NULL OR issue.id = ANY($9::bigint[]))
 		AND ($11::smallint IS NULL OR observed.status = $11)
 		AND ($20::smallint IS NULL OR observed.level = $20)
@@ -64,15 +64,19 @@ selected AS MATERIALIZED (
 	FROM updated WHERE updated.id = issue.id AND $10::smallint <> 1
 	RETURNING issue.id
 )
+`
+
+var projectIssueBulkStatusChangeSQL = projectEventAccessSQL + issueBulkStatusChangeSQL + `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM visible_project WHERE id = $8),
+	EXISTS (SELECT 1 FROM visible_project WHERE id = ANY($8::bigint[])),
 	(SELECT over_limit FROM selection_size)
 `
 
-type projectIssueBulkStatusInput struct {
+type issueBulkStatusInput struct {
 	search       issueListQuery
 	hasQuery     bool
 	ids          []int64
+	projects     []int64
 	environments []string
 	start, end   *time.Time
 	status       issueStatus
@@ -82,27 +86,38 @@ type projectIssueBulkStatusInput struct {
 	errorText    string
 }
 
-func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectIssueBulkStatusInput {
+func (input issueBulkStatusInput) statusArgs(scope []any, lockedProjects []int64) []any {
+	return append(scope, lockedProjects, input.ids, input.status, input.prior, projectStatusSelectionLimit,
+		input.start, input.end, input.environments, input.search.text, input.search.hasTags,
+		input.search.tagKeys, input.search.tagValues, input.search.level)
+}
+
+func readIssueBulkStatus(w http.ResponseWriter, r *http.Request) issueBulkStatusInput {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid query parameters."}
+		return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid query parameters."}
+	}
+	projectRoute := r.PathValue("project") != ""
+	projects, validProjects := parseProjectIssueIDs(query["project"])
+	if !validProjects || (projectRoute && query.Has("project")) || (!projectRoute && query.Has("status")) {
+		return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue selection filter."}
 	}
 	values := query["id"]
 	for key := range query {
-		if key != "id" && key != "status" && key != "environment" && key != "start" && key != "end" && key != "query" {
-			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity,
+		if key != "project" && key != "id" && key != "status" && key != "environment" && key != "start" && key != "end" && key != "query" {
+			return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity,
 				errorText: "Unsupported issue selection filter."}
 		}
 	}
 	ids, validIDs := parseProjectIssueIDs(values)
 	if !validIDs {
-		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue ID."}
+		return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue ID."}
 	}
 	fields := readAPIFields(w, r, 16<<10)
 	if len(ids) == 0 {
 		for name := range fields {
 			if name != "status" && name != "statusDetails" && name != "status_details" {
-				return projectIssueBulkStatusInput{errorCode: http.StatusBadRequest, errorText: "Only a status change may omit id"}
+				return issueBulkStatusInput{errorCode: http.StatusBadRequest, errorText: "Only a status change may omit id"}
 			}
 		}
 	}
@@ -111,35 +126,35 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 	end, validEnd := parseIssueDateBound(query, "end", now)
 	environments := query["environment"]
 	if !validStart || !validEnd || len(query["start"]) > 1 || len(query["end"]) > 1 || !validIssueEnvironmentFilters(environments) {
-		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid first-seen interval or environment."}
+		return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid first-seen interval or environment."}
 	}
 	raw := strings.TrimSpace(query.Get("query"))
 	search, valid := parseIssueListQuery(raw)
 	if !valid || len(query["query"]) > 1 || search.status != nil && query.Has("status") {
-		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue selection query."}
+		return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue selection query."}
 	}
-	input := projectIssueBulkStatusInput{ids: ids, start: start, end: end, environments: environments, search: search, hasQuery: raw != ""}
+	input := issueBulkStatusInput{projects: projects, ids: ids, start: start, end: end, environments: environments, search: search, hasQuery: raw != ""}
 	if len(fields) == 1 && fields["merge"] != nil {
-		if start != nil || end != nil || len(environments) != 0 || query.Has("query") {
-			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Search, date and environment filters require a status change."}
+		if len(projects) != 0 || start != nil || end != nil || len(environments) != 0 || query.Has("query") {
+			return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Search, date and environment filters require a status change."}
 		}
 		if len(ids) > projectStatusSelectionLimit {
-			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Select at most 50 issues to merge."}
+			return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Select at most 50 issues to merge."}
 		}
 
 		if string(fields["merge"]) == "true" {
 			input.merge = 1
 		} else if json.Unmarshal(fields["merge"], &input.merge) != nil || input.merge <= 0 {
-			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Provide a merge flag or a positive merge value."}
+			return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Provide a merge flag or a positive merge value."}
 		}
 	} else {
 		var name string
 		if len(fields) != 1 || json.Unmarshal(fields["status"], &name) != nil {
-			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Provide an issue status."}
+			return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Provide an issue status."}
 		}
 		status, valid := parseBulkIssueStatus(name)
 		if !valid {
-			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue status."}
+			return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue status."}
 		}
 		input.status = status
 	}
@@ -147,10 +162,10 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 	if selected := query["status"]; len(selected) > 0 {
 		filter, valid := parseBulkIssueStatus(selected[len(selected)-1])
 		if !valid {
-			return projectIssueBulkStatusInput{errorCode: http.StatusBadRequest, errorText: "Invalid status filter."}
+			return issueBulkStatusInput{errorCode: http.StatusBadRequest, errorText: "Invalid status filter."}
 		}
 		prior = &filter
-	} else if len(ids) == 0 && !input.hasQuery {
+	} else if projectRoute && len(ids) == 0 && !input.hasQuery {
 		unresolved := issueUnresolved
 		prior = &unresolved
 	}
@@ -185,7 +200,7 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	input := readProjectIssueBulkStatus(w, r)
+	input := readIssueBulkStatus(w, r)
 	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
 	arguments := []any{session.accountID, session.passwordVersion[:], token, eventWriteScopes,
 		orgID, orgSlug, r.PathValue("project")}
@@ -207,9 +222,7 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		}
 		// Bound the writes for an implicit selection while holding that lock.
 		err := tx.QueryRow(ctx, projectIssueBulkStatusChangeSQL,
-			append(arguments, projectID, input.ids, input.status, input.prior, projectStatusSelectionLimit,
-				input.start, input.end, input.environments, input.search.text, input.search.hasTags,
-				input.search.tagKeys, input.search.tagValues, input.search.level)...).
+			input.statusArgs(arguments, []int64{projectID})...).
 			Scan(&authenticated, &allowed, &visible, &overLimit)
 		if err != nil || !overLimit || input.status != issueResolved || input.prior == nil ||
 			*input.prior != issueUnresolved || input.hasQuery || input.start != nil || input.end != nil {

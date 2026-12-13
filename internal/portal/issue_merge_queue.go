@@ -45,7 +45,7 @@ func issueMergeQueueKey(projectID int64) string {
 }
 
 func mergeSelectedProjectIssues(ctx context.Context, tx pgx.Tx, arguments []any, projectID int64,
-	input projectIssueBulkStatusInput, authenticated, allowed, visible, overLimit *bool,
+	input issueBulkStatusInput, authenticated, allowed, visible, overLimit *bool,
 ) error {
 	var queueAvailable bool
 	if err := tx.QueryRow(ctx, issueMergeQueueExistsSQL).Scan(&queueAvailable); err != nil {
