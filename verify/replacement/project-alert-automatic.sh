@@ -7,6 +7,8 @@ cd "$here/../.."
 scratch="$(mktemp -d /tmp/goodsentry-automatic-alert.XXXXXXXX)"
 run=""
 fixture_override=""
+export GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD="${GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD:-1}"
+[[ "$GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD" =~ ^[12]$ ]]
 export REFERENCE_ENABLE_SIGNUP=True
 export REPLACEMENT_ACCOUNT_EMAIL_URL=
 export REPLACEMENT_SMTP_FIXTURE="$here/smtp_fixture.py"
@@ -32,7 +34,7 @@ cleanup() {
     bash "$reference" stop "$run" >/dev/null 2>&1 || status=1
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/start.log" "$scratch/catalog.json" "$scratch/receipts.jsonl" "$scratch/fixture" "$scratch/notifications.tsv" "$scratch/observed.tsv" "$scratch/observed.jsonl" "$scratch/fixture-tests" "$scratch/fixture.yaml"
+  rm -f -- "$scratch/start.log" "$scratch/catalog.json" "$scratch/receipts.jsonl" "$scratch/fixture" "$scratch/notifications.tsv" "$scratch/observed.tsv" "$scratch/protected.tsv" "$scratch/observed.jsonl" "$scratch/fixture-tests" "$scratch/fixture.yaml"
   rmdir -- "$scratch"
   exit "$status"
 }
@@ -91,6 +93,13 @@ PY
 compose up -d --no-deps alert-receiver web
 wait_for _health/ 200
 check reference
+if [[ "$GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD" == 2 ]]; then
+  sleep 65
+  test -z "$(receipts)"
+  test -z "$(history)"
+  echo 'Reference did not combine a different environment or issue into the two-event threshold.'
+  check threshold-reference
+fi
 for attempt in {1..60}; do
   receipts >"$scratch/receipts.jsonl"
   history >"$scratch/notifications.tsv"
@@ -153,10 +162,22 @@ PYHISTORY
 }
 
 check protected
-wait_for_history 3
-validate_history old protected protected_peer
+if [[ "$GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD" == 2 ]]; then
+  sleep 65
+  history | cmp "$scratch/notifications.tsv" -
+  receipts | cmp "$scratch/receipts.jsonl" -
+  echo 'The ordinary candidate did not combine a different environment or issue into the two-event threshold.'
+  check threshold-protected
+  wait_for_history 2
+  validate_history old protected
+  echo 'The ordinary candidate recorded the threshold crossing without contacting the private receiver.'
+else
+  wait_for_history 3
+  validate_history old protected protected_peer
+  echo 'The ordinary candidate worker recorded both eligible issues without contacting the private receiver.'
+fi
 receipts | cmp "$scratch/receipts.jsonl" -
-echo 'The ordinary candidate worker recorded both eligible issues without contacting the private receiver.'
+cp "$scratch/observed.tsv" "$scratch/protected.tsv"
 compose stop -t 30 candidate
 test -z "$(compose ps -q candidate)"
 
@@ -178,8 +199,18 @@ YAML
 compose up -d --no-deps --force-recreate candidate
 wait_for healthz 204
 check receiver
-wait_for_history 4
-validate_history old protected protected_peer new
+if [[ "$GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD" == 2 ]]; then
+  sleep 65
+  history | cmp "$scratch/protected.tsv" -
+  receipts | cmp "$scratch/receipts.jsonl" -
+  echo 'The controlled candidate receiver stayed empty for one matching and one off-environment occurrence.'
+  check threshold-receiver
+  wait_for_history 3
+  validate_history old protected new
+else
+  wait_for_history 4
+  validate_history old protected protected_peer new
+fi
 receipts >"$scratch/observed.jsonl"
 python3 - "$base" "$scratch" <<'PYRECEIVER'
 import json

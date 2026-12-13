@@ -22,18 +22,18 @@ const projectAlertAutomaticScopeSQL = `
 	JOIN projects_project p ON p.id = a.project_id AND NOT p.is_deleted
 	JOIN organizations_ext_organization o ON o.id = p.organization_id AND NOT o.is_deleted
 	JOIN alerts_alertrecipient r ON r.alert_id = a.id AND r.recipient_type = 'webhook'
-	WHERE a.quantity = 1 AND a.timespan_minutes > 0
+	WHERE a.quantity > 0 AND a.timespan_minutes > 0
 		AND NOT EXISTS (SELECT 1 FROM alerts_alertrecipient other WHERE other.alert_id = a.id AND other.id <> r.id)
 `
 
 const projectAlertAutomaticRulesSQL = "SELECT a.id " + projectAlertAutomaticScopeSQL + " ORDER BY a.id"
 const projectAlertAutomaticLockSQL = `
-	SELECT p.id, p.organization_id, a.timespan_minutes, a.environments
+	SELECT p.id, p.organization_id, a.quantity, a.timespan_minutes, a.environments
 ` + projectAlertAutomaticScopeSQL + ` AND a.id = $1 FOR UPDATE OF a SKIP LOCKED`
 
 const projectAlertAutomaticCreateSQL = `
 	WITH eligible AS MATERIALIZED (
-		SELECT DISTINCT i.id
+		SELECT i.id
 		FROM issue_events_issue i
 		JOIN issue_events_issueevent event ON event.issue_id = i.id AND event.organization_id = $2
 		WHERE i.project_id = $1 AND NOT i.is_deleted AND i.type = $6 AND event.id >= $3
@@ -43,6 +43,8 @@ const projectAlertAutomaticCreateSQL = `
 				JOIN alerts_notification n ON n.id = link.notification_id
 				WHERE n.project_alert_id = $5 AND link.issue_id = i.id
 			)
+		GROUP BY i.id
+		HAVING count(event.id) >= $7
 	), created AS (
 		INSERT INTO alerts_notification (project_alert_id, created, is_sent)
 		SELECT $5, now(), false WHERE EXISTS (SELECT 1 FROM eligible)
@@ -59,7 +61,7 @@ const projectAlertAutomaticPendingSQL = `
 	JOIN projects_project p ON p.id = a.project_id AND NOT p.is_deleted
 	JOIN organizations_ext_organization o ON o.id = p.organization_id AND NOT o.is_deleted
 	JOIN alerts_alertrecipient r ON r.alert_id = a.id AND r.recipient_type = 'webhook'
-	WHERE NOT n.is_sent AND a.id = $1 AND a.quantity = 1 AND a.timespan_minutes > 0
+	WHERE NOT n.is_sent AND a.id = $1 AND a.quantity > 0 AND a.timespan_minutes > 0
 		AND NOT EXISTS (SELECT 1 FROM alerts_alertrecipient other WHERE other.alert_id = a.id AND other.id <> r.id)
 		AND NOT EXISTS (
 			SELECT 1 FROM alerts_notification_issues link JOIN issue_events_issue i ON i.id = link.issue_id
@@ -84,7 +86,7 @@ const projectAlertAutomaticTagsSQL = `
 	ORDER BY k.key, t.date DESC, t.count DESC, v.value
 `
 
-// RunProjectAlertWorker evaluates one-event generic webhook rules in the shared database.
+// RunProjectAlertWorker evaluates event-frequency rules for generic webhooks in the shared database.
 func RunProjectAlertWorker(ctx context.Context, db *pgxpool.Pool, publicURL url.URL) {
 	runProjectAlertWorker(ctx, db, publicURL, newProjectAlertWebhookClient())
 }
@@ -131,9 +133,9 @@ func evaluateProjectAlerts(ctx context.Context, db *pgxpool.Pool, publicURL url.
 func queueProjectAlert(ctx context.Context, db *pgxpool.Pool, ruleID int64, now time.Time) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var projectID, orgID int64
-		var minutes int16
+		var quantity, minutes int16
 		var environments []string
-		err := tx.QueryRow(ctx, projectAlertAutomaticLockSQL, ruleID).Scan(&projectID, &orgID, &minutes, &environments)
+		err := tx.QueryRow(ctx, projectAlertAutomaticLockSQL, ruleID).Scan(&projectID, &orgID, &quantity, &minutes, &environments)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -141,7 +143,7 @@ func queueProjectAlert(ctx context.Context, db *pgxpool.Pool, ruleID int64, now 
 			return err
 		}
 		start := organizationLogTimeBound(now.Add(-time.Duration(minutes) * time.Minute))
-		_, err = tx.Exec(ctx, projectAlertAutomaticCreateSQL, projectID, orgID, start, environments, ruleID, issueKindError)
+		_, err = tx.Exec(ctx, projectAlertAutomaticCreateSQL, projectID, orgID, start, environments, ruleID, issueKindError, quantity)
 		return err
 	})
 }

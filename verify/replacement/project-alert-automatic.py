@@ -14,6 +14,8 @@ assert origin.scheme == "http" and origin.hostname == "127.0.0.1" and origin.por
 state_file = Path(scratch) / "catalog.json"
 browser = Browser(base)
 environment = "local-alert-evaluation"
+threshold = int(os.environ["GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD"])
+assert threshold in (1, 2)
 
 
 def collection(state, name):
@@ -63,41 +65,72 @@ if phase == "reference":
         owner.document(collection(state, "keys"), 201, method="POST", payload={"name": "Automatic notification proof"})
     state["dsn"] = dsn(state)
     state["rule"] = owner.document(collection(state, "alerts"), 201, method="POST", payload={
-        "name": "Automatically deliver one matching issue", "quantity": 1, "timespanMinutes": 10,
+        "name": "Automatically deliver one matching issue", "quantity": threshold, "timespanMinutes": 10,
         "environments": [environment],
         "alertRecipients": [{"recipientType": "webhook", "url": "http://alert-receiver:8090/accepted"}],
     })
-    state["excluded"] = ingest(state, "alternate", "other-environment")
+    state["excluded"] = ingest(state, "alternate" if threshold == 1 else "", "other-environment")
     state["old"] = ingest(state, "", environment)
-    assert state["excluded"]["id"] != state["old"]["id"]
+    assert (state["excluded"]["id"] == state["old"]["id"]) == (threshold == 2)
+    if threshold == 2:
+        state["threshold_peer"] = ingest(state, "alternate", environment)
+        assert state["threshold_peer"]["id"] != state["old"]["id"]
 else:
     state = json.loads(state_file.read_text())
     assert dsn(state) == state["dsn"]
     assert browser.document(collection(state, "alerts"), headers=state["reader"]) == [state["rule"]]
     assert read_issue(state, state["old"]["event"]) == state["old"]
-    if phase == "duplicate":
+    if phase == "threshold-reference":
+        state["threshold_reference"] = ingest(state, "", environment)
+        assert state["threshold_reference"]["id"] == state["old"]["id"]
+        assert state["threshold_reference"]["event"] != state["old"]["event"]
+    elif phase == "duplicate":
         repeat = ingest(state, "", environment)
         assert repeat["id"] == state["old"]["id"] and repeat["event"] != state["old"]["event"]
     elif phase == "baseline":
         state["new"] = ingest(state, "search", environment)
         assert state["new"]["id"] not in (state["old"]["id"], state["excluded"]["id"])
+        if threshold == 2:
+            state["threshold_baseline"] = ingest(state, "search", environment)
+            assert state["threshold_baseline"]["id"] == state["new"]["id"]
+            assert state["threshold_baseline"]["event"] != state["new"]["event"]
     elif phase == "protected":
         state["protected"] = ingest(state, "search", environment)
         assert state["protected"]["id"] not in (state["old"]["id"], state["excluded"]["id"])
-        state["protected_peer"] = ingest(state, "", environment, "automatic-webhook-protected-peer")
-        assert state["protected_peer"]["id"] not in (state["old"]["id"], state["excluded"]["id"], state["protected"]["id"])
+        if threshold == 1:
+            state["protected_peer"] = ingest(state, "", environment, "automatic-webhook-protected-peer")
+            assert state["protected_peer"]["id"] not in (state["old"]["id"], state["excluded"]["id"], state["protected"]["id"])
+        else:
+            state["excluded_protected"] = ingest(state, "search", "other-environment")
+            assert state["excluded_protected"]["id"] == state["protected"]["id"]
+            state["threshold_candidate_peer"] = ingest(state, "", environment, "automatic-threshold-peer")
+            assert state["threshold_candidate_peer"]["id"] not in (state["old"]["id"], state["protected"]["id"],
+                                                                   state["threshold_peer"]["id"])
+    elif phase == "threshold-protected":
+        state["threshold_protected"] = ingest(state, "search", environment)
+        assert state["threshold_protected"]["id"] == state["protected"]["id"]
+        assert state["threshold_protected"]["event"] != state["protected"]["event"]
 
     elif phase == "receiver":
         state["new"] = ingest(state, "", environment, "automatic-webhook-replacement")
-        assert state["new"]["id"] not in (state["old"]["id"], state["excluded"]["id"],
-                                      state["protected"]["id"], state["protected_peer"]["id"])
+        previous_issues = {record["id"] for key, record in state.items()
+                           if key in ("old", "excluded", "protected", "protected_peer")}
+        assert state["new"]["id"] not in previous_issues
+        if threshold == 2:
+            state["excluded_new"] = ingest(state, "", "other-environment", "automatic-webhook-replacement")
+            assert state["excluded_new"]["id"] == state["new"]["id"]
+    elif phase == "threshold-receiver":
+        state["threshold_new"] = ingest(state, "", environment, "automatic-webhook-replacement")
+        assert state["threshold_new"]["id"] == state["new"]["id"]
+        assert state["threshold_new"]["event"] != state["new"]["event"]
     elif phase == "return":
-        for label in ("excluded", "protected", "protected_peer", "new"):
-            assert read_issue(state, state[label]["event"]) == state[label]
+        for label in ("excluded", "protected", "protected_peer", "new", "threshold_new", "threshold_peer", "threshold_candidate_peer"):
+            if label in state:
+                assert read_issue(state, state[label]["event"]) == state[label]
 
 
 state_file.write_text(json.dumps(state))
-for label in ("excluded", "old", "protected", "protected_peer", "new"):
+for label in ("excluded", "old", "threshold_reference", "threshold_baseline", "protected", "protected_peer", "threshold_protected", "new", "threshold_new"):
     if label in state:
         issue = state[label]
         print(f"{phase} {label} SDK occurrence {issue['event']} in issue {issue['id']}.")
