@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/parquet-go/parquet-go"
 )
 
 func TestSpanChunkRecovery(t *testing.T) {
@@ -51,6 +52,41 @@ func TestSpanChunkRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n, err := publishSpanChunk(root, []pendingSpan{second}); err == nil || n != 0 {
-		t.Fatal("sealed hour must not hide a new file")
+		t.Fatal("unreadable sealed file must preserve pending data")
+	}
+}
+
+func TestLateSpanLeavesSealedPeriodVisible(t *testing.T) {
+	for _, period := range []string{"20261213", "20261213/05"} {
+		t.Run(period, func(t *testing.T) {
+			dir := t.TempDir()
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			stamp := time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC)
+			path := filepath.Join(dir, "cold_storage", "performance_spans", "org_5", period+".parquet")
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			row := spanFileRow{OrganizationID: 5, ProjectID: 7, Transaction: "checkout", SpanID: "0000000000000001", TransactionID: "00000000000000000000000000000001", Op: "cache.get", Duration: 12, Timestamp: stamp.UnixMicro()}
+			if err := parquet.WriteFile(path, []spanFileRow{row}); err != nil {
+				t.Fatal(err)
+			}
+			late := pendingSpan{ID: uuid.New(), Row: row}
+			late.Row.SpanID = "0000000000000002"
+			late.Row.Duration = 25
+			for range 2 {
+				if n, err := publishSpanChunk(root, []pendingSpan{late}); err != nil || n != 1 {
+					t.Fatalf("late publication: %d %v", n, err)
+				}
+			}
+			archive := &logArchive{root: dir, slots: make(chan struct{}, 1)}
+			groups, err := archive.transactionSpans(context.Background(), 5, "checkout", stamp, stamp.Add(time.Hour))
+			if err != nil || len(groups) != 1 || groups[0].Count != 1 || groups[0].Total != 12 {
+				t.Fatalf("sealed results changed: %+v %v", groups, err)
+			}
+		})
 	}
 }

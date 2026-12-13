@@ -125,10 +125,10 @@ func publishSpanChunk(root *os.Root, batch []pendingSpan) (int, error) {
 	hour := time.UnixMicro(first.Row.Timestamp).UTC().Truncate(time.Hour)
 	day := filepath.Join("cold_storage", "performance_spans", "org_"+strconv.Itoa(int(first.Row.OrganizationID)), hour.Format("20060102"))
 	directory := filepath.Join(day, hour.Format("15"))
+	// A sealed file still wins on reads. Preserve late arrivals in a
+	// separate chunk, without replacing the published hour or day.
 	for _, sealed := range []string{day + ".parquet", directory + ".parquet"} {
-		if _, err := root.Lstat(sealed); err == nil {
-			return 0, errors.New("span period is already sealed")
-		} else if !errors.Is(err, os.ErrNotExist) {
+		if err := checkSealedSpanFile(root, sealed); err != nil {
 			return 0, err
 		}
 	}
@@ -212,4 +212,33 @@ func writeSpanFile(root *os.Root, directory, path string, data []spanFileRow) er
 		return err
 	}
 	return root.Link(tmp, path)
+}
+
+func checkSealedSpanFile(root *os.Root, path string) error {
+	info, err := root.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("invalid consolidated span file")
+	}
+	file, err := root.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	stored, err := parquet.OpenFile(file, info.Size(), parquet.SkipBloomFilters(true), parquet.SkipPageIndex(true))
+	if err != nil {
+		return err
+	}
+	for _, field := range spanSchema.Fields() {
+		if _, ok := stored.Schema().Lookup(field.Name()); !ok {
+			return fmt.Errorf("missing consolidated span column %q", field.Name())
+		}
+	}
+	_, err = parquet.Convert(spanSchema, stored.Schema())
+	return err
 }

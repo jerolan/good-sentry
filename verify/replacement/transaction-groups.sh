@@ -4,6 +4,10 @@ umask 077
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.."
 [[ $# -le 1 ]] || { echo "Usage: $0 [PRIVATE_SUBNET]" >&2; exit 2; }
+if [[ "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
+    export VERIFY_ARCHIVED_SPANS=1
+    export VERIFY_SEALED_HOUR="$(date -u -d '2 hours ago' +%Y-%m-%dT%H:00:00Z)"
+fi
 if [[ "${VERIFY_ARCHIVED_SPANS:-}" == 1 || "${VERIFY_SPAN_PUBLICATION:-}" == 1 ]]; then
     export GLITCHTIP_ENABLE_DUCKDB=True
     export GLITCHTIP_COLD_STORAGE_DIR=/code/uploads/goodsentry-archive
@@ -19,7 +23,7 @@ export CANDIDATE_IMAGE="goodsentry-transaction-groups:${scratch##*.}"
 reference="$PWD/verify/reference/reference.sh"
 compose() {
     local files=(-f verify/reference/compose.yaml -f verify/replacement/compose.yaml)
-    if [[ "${VERIFY_SPAN_PUBLICATION:-}" == 1 ]]; then files+=(-f verify/replacement/span-publication.yaml); fi
+    if [[ "${VERIFY_SPAN_PUBLICATION:-}" == 1 || "${VERIFY_LATE_SPANS:-}" == 1 ]]; then files+=(-f verify/replacement/span-publication.yaml); fi
     if [[ -f "$run/network.yaml" ]]; then files+=(-f "$run/network.yaml"); fi
     local name="goodsentry-ref-${run##*.}"
     env -u REFERENCE_PORT -u REFERENCE_SECRET_KEY -u REFERENCE_DATABASE_PASSWORD \
@@ -76,7 +80,7 @@ if [[ "${VERIFY_ARCHIVED_SPANS:-}" == 1 ]]; then
     compose exec -T web ./manage.py shell -c 'from asgiref.sync import async_to_sync
 from apps.performance.promotion import promote_spans
 print("Published spans", async_to_sync(promote_spans)())'
-    if [[ "${VERIFY_TRANSACTION_TREND:-}" == 1 ]]; then
+    if [[ "${VERIFY_TRANSACTION_TREND:-}" == 1 || "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
         compose exec -T web ./manage.py shell -c 'from apps.performance.promotion import compact_span_chunks
 print("Compacted chunks", compact_span_chunks())'
     fi
@@ -87,6 +91,14 @@ fi
 if [[ "${VERIFY_SPAN_PUBLICATION:-}" == 1 ]]; then
     # Start with a non-writable directory on this disposable volume.
     compose exec -T --user 0 web sh -c 'mkdir -p /code/uploads/goodsentry-archive && chmod 0555 /code/uploads/goodsentry-archive'
+fi
+sealed_files() {
+    compose exec -T web sh -c 'find /code/uploads/goodsentry-archive/cold_storage/performance_spans -name "*.parquet" ! -name "chunk_*" -exec sha256sum {} + | sort'
+}
+if [[ "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
+    before="$(sealed_files)"
+    test -n "$before"
+    compose exec -T --user 0 web sh -c 'find /code/uploads/goodsentry-archive/cold_storage/performance_spans -type d -exec chown 65532:65532 {} +'
 fi
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
@@ -116,11 +128,22 @@ if [[ "${VERIFY_SPAN_PUBLICATION:-}" == 1 ]]; then
     test "$storage_after" = 0
     echo "Candidate drained span staging"
 fi
+if [[ "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
+    echo "Waiting for late and current spans"
+    sleep 315
+    check archived
+    test "$(compose exec -T postgres psql -XqAt -U postgres -d postgres -c 'SELECT count(*) FROM performance_spanstaging')" = 0
+    echo "Both hours drained"
+fi
 compose stop -t 30 candidate
 test -z "$(compose ps -q candidate)"
 verify_cutover_schema
 compose up -d --no-deps web
 wait_for _health/ 200
+if [[ "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
+    test "$(sealed_files)" = "$before"
+    echo "Original compacted archive unchanged"
+fi
 browser return
 check return
 if [[ "${VERIFY_ARCHIVED_SPANS:-}" != 1 && "${VERIFY_SPAN_PUBLICATION:-}" != 1 ]]; then storage 9; fi

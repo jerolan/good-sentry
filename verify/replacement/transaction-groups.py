@@ -93,7 +93,25 @@ assert read(numeric) == records
 for row in records:
     for prefix in (root, numeric):
         assert read(prefix + str(row["id"]) + "/") == row
-if os.getenv("VERIFY_SPAN_PUBLICATION") == "1":
+if os.getenv("VERIFY_LATE_SPANS") == "1":
+    for row in records:
+        path = root + str(row["id"]) + "/spans/"
+        count = {"checkout": 2, "inventory": 1, "fulfillment": 2}[row["transaction"]]
+        expected = [{"op": op, "description": "fixture " + op, "count": count, "avgDuration": 8,
+                     "p95Duration": 8, "totalTime": count * 8} for op in ("app.render", "cache.get")]
+        if phase == "reference":
+            assert read(path) == []
+            continue
+        for _ in range(30 if phase == "archived" else 1):
+            actual = sorted(read(path), key=lambda span: span["op"])
+            if actual == expected:
+                break
+            time.sleep(1)
+        assert actual == expected, (phase, row["transaction"], actual, expected)
+        print(phase, "visible", row["transaction"], count * 2, "spans", flush=True)
+    if phase in ("published", "archived"):
+        sys.exit(0)
+elif os.getenv("VERIFY_SPAN_PUBLICATION") == "1":
     for row in records:
         path = root + str(row["id"]) + "/spans/"
         count = row["count"]

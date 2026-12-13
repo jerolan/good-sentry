@@ -42,6 +42,12 @@ func main() {
 				tx.StartTime = tx.StartTime.Add(-24 * time.Hour)
 			}
 		}
+		if stamp := os.Getenv("VERIFY_SEALED_HOUR"); stamp != "" && (i == 0 || os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "initial") {
+			tx.StartTime, err = time.Parse(time.RFC3339, stamp)
+			if err != nil {
+				log.Fatal("invalid test hour")
+			}
+		}
 		tx.EndTime = tx.StartTime.Add(time.Duration(120-40*i) * time.Millisecond)
 		tx.Status = sentry.SpanStatusOK
 		if i == 1 {
