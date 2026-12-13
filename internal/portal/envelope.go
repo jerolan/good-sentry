@@ -184,6 +184,7 @@ func envelopeReadError(err error) error {
 }
 
 type envelopeCapture struct {
+	SpanBatch   bool
 	Transaction *sdkTransaction
 	ID          string
 	Event       event
@@ -207,8 +208,9 @@ func parseEnvelope(payload []byte) (envelopeCapture, error) {
 	}
 	for len(remaining) > 0 {
 		var item struct {
-			Type   string `json:"type"`
-			Length *int   `json:"length"`
+			Type        string `json:"type"`
+			ContentType string `json:"content_type"`
+			Length      *int   `json:"length"`
 		}
 		var found bool
 		line, remaining, found = cutLine(remaining)
@@ -232,6 +234,10 @@ func parseEnvelope(payload []byte) (envelopeCapture, error) {
 			}
 		}
 		switch item.Type {
+		case "span":
+			if item.ContentType == "application/vnd.sentry.items.span.v2+json" {
+				captured.SpanBatch = true
+			}
 		case "transaction":
 			if captured.Transaction != nil || captured.Event.ID != "" {
 				return envelopeCapture{}, errInvalidEnvelope

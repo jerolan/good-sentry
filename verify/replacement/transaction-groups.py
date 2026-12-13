@@ -116,6 +116,11 @@ if os.getenv("VERIFY_BROWSER_TIMING") == "1":
     previous = state.get("operations", {})
     assert {r["op"]: r for r in read(root)} == previous
     script = Path(__file__).with_name("browser-timing.mjs")
+    stream = json.loads(subprocess.check_output(["node", script, origin, bundle, "stream"], text=True, timeout=30,
+                                                env={**os.environ, "SENTRY_DSN": dsn}))
+    print(phase, "browser stream", stream, flush=True)
+    assert len(set(stream)) == 3
+    assert {r["op"]: r for r in read(root)} == previous
     sent = subprocess.check_output(["node", script, origin, bundle], text=True, timeout=30,
                                    env={**os.environ, "SENTRY_DSN": dsn})
     print(phase, "browser transactions", sent.strip(), flush=True)

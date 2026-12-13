@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE_PATH);
-const [origin, path] = process.argv.slice(2);
+const [origin, path, mode] = process.argv.slice(2);
 const dsn = new URL(process.env.SENTRY_DSN);
 assert.equal(origin, "http://127.0.0.1:" + dsn.port);
 assert.equal(dsn.hostname, "127.0.0.1");
@@ -25,15 +25,25 @@ try {
   });
   await page.goto(origin + "/catalog");
   await page.addScriptTag({content: sdk.toString()});
-  const result = await page.evaluate(async dsn => {
+  const stream = mode === "stream";
+  const response = stream && page.waitForResponse(reply => new URL(reply.url()).pathname.endsWith("/envelope/"));
+  const result = await page.evaluate(async ({dsn, stream}) => {
     const sent = [];
-    Sentry.init({
-      integrations: [Sentry.browserTracingIntegration({instrumentPageLoad:false, instrumentNavigation:false})],
-      dsn, traceLifecycle: "static", tracesSampleRate: 1, autoSessionTracking: false, sendClientReports: false,
+    const options = stream ? {
+      beforeSendSpan(span) {
+        sent.push(span.span_id);
+        return span;
+      },
+    } : {
+      traceLifecycle: "static",
       beforeSendTransaction(event) {
         sent.push([event.event_id, event.contexts.trace.op, event.transaction]);
         return event;
       },
+    };
+    Sentry.init({
+      ...options, dsn, tracesSampleRate: 1, autoSessionTracking: false, sendClientReports: false,
+      integrations: [Sentry.browserTracingIntegration({instrumentPageLoad:false, instrumentNavigation:false})],
     });
     for (const op of ["pageload", "navigation", "navigation"]) {
       await Sentry.startSpan({name:"/catalog", op, forceTransaction:true}, async () => {
@@ -42,9 +52,22 @@ try {
     }
     await Sentry.flush(5000);
     return sent;
-  }, dsn.href);
-  assert.deepEqual(result.map(row => row[1]), ["pageload", "navigation", "navigation"]);
-  console.log(JSON.stringify(result));
+  }, {dsn: dsn.href, stream});
+  if (stream) {
+    const reply = await response;
+    const [, header, body] = reply.request().postData().split("\n").map(line => JSON.parse(line));
+    assert.equal(header.type, "span");
+    assert.equal(header.item_count, 3);
+    assert.equal(header.content_type, "application/vnd.sentry.items.span.v2+json");
+    assert.deepEqual(body.items.map(row => row.span_id), result);
+    assert.equal(reply.status(), 200);
+    assert.equal(reply.headers()["content-type"], "application/json");
+    assert.deepEqual(await reply.json(), {});
+    console.log(JSON.stringify(result));
+  } else {
+    assert.deepEqual(result.map(row => row[1]), ["pageload", "navigation", "navigation"]);
+    console.log(JSON.stringify(result));
+  }
 } finally {
   await browser.close();
 }

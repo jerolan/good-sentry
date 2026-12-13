@@ -973,6 +973,12 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 				return
 			}
 		}
+		if captured.SpanBatch {
+			// Standalone spans do not create transaction groups.
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("{}"))
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		if captured.Transaction != nil && p.sharedAccounts != nil {
