@@ -19,7 +19,7 @@ var issueTrendScript string
 
 var organizationIssueMergeScript = []byte(issueSelectionScript + "\n" + issueTrendScript)
 
-var organizationIssueMergeProjectsSQL = organizationAPICredentialSQL + `,
+var organizationIssueAccessSQL = organizationAPICredentialSQL + `,
 visible_organization AS (
 	SELECT o.id FROM organizations_ext_organization o
 	WHERE NOT o.is_deleted AND (($5::int <> 0 AND o.id = $5) OR ($5 = 0 AND o.slug = $6))
@@ -27,7 +27,9 @@ visible_organization AS (
 			SELECT 1 FROM credential c JOIN organizations_ext_organizationuser member ON member.user_id = c.user_id
 			WHERE c.allowed AND member.organization_id = o.id AND member.role IN (0, 1, 2, 3)
 		)
-)
+)`
+
+var organizationIssueProjectsSQL = organizationIssueAccessSQL + `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM visible_organization),
 	ARRAY(
@@ -39,7 +41,34 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 	)
 `
 
-func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Request) {
+// Lock affected projects in a consistent order before changing statuses.
+// The second statement rechecks access and issue ownership after waiting.
+var organizationIssueLockSQL = organizationIssueAccessSQL + `
+SELECT p.id FROM projects_project p
+JOIN visible_organization o ON o.id = p.organization_id
+WHERE NOT p.is_deleted AND EXISTS (
+	SELECT 1 FROM issue_events_issue i
+	WHERE i.project_id = p.id AND NOT i.is_deleted AND i.id = ANY($7::bigint[])
+)
+ORDER BY p.id FOR UPDATE OF p`
+
+var organizationIssueStatusSQL = organizationIssueAccessSQL + `,
+updated AS (
+	UPDATE issue_events_issueindex x SET status = $9
+	FROM visible_organization o
+	JOIN projects_project p ON p.organization_id = o.id AND NOT p.is_deleted
+	JOIN issue_events_issue i ON i.project_id = p.id AND NOT i.is_deleted
+	WHERE p.id = ANY($8::bigint[]) AND i.id = ANY($7::bigint[])
+		AND x.organization_id = o.id AND x.issue_id = i.id
+	RETURNING i.id
+), cleared AS (
+	UPDATE issue_events_issue i SET resolved_in_release_id = NULL
+	FROM updated WHERE i.id = updated.id AND $9::smallint <> 1
+)
+SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
+	EXISTS (SELECT 1 FROM visible_organization)`
+
+func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
@@ -47,8 +76,9 @@ func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	input := readProjectIssueBulkStatus(w, r)
-	if input.errorCode == 0 && (input.merge == 0 || input.prior != nil) {
-		input.errorCode, input.errorText = http.StatusUnprocessableEntity, "Select issue IDs and provide a merge flag."
+	if input.errorCode == 0 && (len(input.ids) == 0 || len(input.ids) > projectStatusSelectionLimit ||
+		input.prior != nil || input.hasQuery || input.start != nil || input.end != nil || input.environments != nil) {
+		input.errorCode, input.errorText = http.StatusUnprocessableEntity, "Select up to 50 issue IDs without additional filters."
 	}
 
 	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
@@ -56,8 +86,21 @@ func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Reques
 	ctx := r.Context()
 	var authenticated, allowed, visible, overLimit, mixed bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
+		if input.errorCode == 0 && input.merge == 0 {
+			args := append(scope, input.ids)
+			rows, err := tx.Query(ctx, organizationIssueLockSQL, args...)
+			if err != nil {
+				return err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+			if err != nil {
+				return err
+			}
+			return tx.QueryRow(ctx, organizationIssueStatusSQL, append(args, ids, input.status)...).
+				Scan(&authenticated, &allowed, &visible)
+		}
 		var projects []string
-		if err := tx.QueryRow(ctx, organizationIssueMergeProjectsSQL, append(scope, input.ids)...).
+		if err := tx.QueryRow(ctx, organizationIssueProjectsSQL, append(scope, input.ids)...).
 			Scan(&authenticated, &allowed, &visible, &projects); err != nil {
 			return err
 		}
@@ -82,7 +125,7 @@ func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Reques
 	case errors.Is(err, errIssueMergePending):
 		writeAPIError(w, http.StatusConflict, "A merge is already finishing in this project.")
 	case err != nil:
-		readError(w, r, "merge selected organization issues", err)
+		readError(w, r, "update selected organization issues", err)
 	case !authenticated:
 		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
@@ -95,8 +138,10 @@ func (p *portal) organizationIssueMergeAPI(w http.ResponseWriter, r *http.Reques
 		writeAPIError(w, http.StatusBadRequest, "Cannot merge issues from different projects")
 	case overLimit:
 		writeIssueMergeEventLimit(w)
-	default:
+	case input.merge > 0:
 		writeIssueMergeResult(w, input.merge)
+	default:
+		writeIssueStatusResult(w, input.status)
 	}
 }
 

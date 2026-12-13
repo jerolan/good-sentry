@@ -355,7 +355,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.HandleFunc("GET "+projectIssueBulkStatusPath, p.projectIssueListAPI)
 	mux.HandleFunc("GET "+organizationIssueListPath, p.organizationIssueListAPI)
 	mux.HandleFunc("GET /api/0/organizations/{organization}/issues-stats/{$}", p.organizationIssueStatsAPI)
-	mux.Handle("PUT "+organizationIssueListPath, crossOrigin.Handler(http.HandlerFunc(p.organizationIssueMergeAPI)))
+	mux.Handle("PUT "+organizationIssueListPath, crossOrigin.Handler(http.HandlerFunc(p.organizationIssueBulkAPI)))
 	mux.HandleFunc("GET "+organizationIssueMergeScriptPath, serveOrganizationIssueMergeScript)
 	mux.HandleFunc("GET "+organizationLogDetailPath, p.organizationLogDetailAPI)
 	issueLink := p.authenticate(http.HandlerFunc(p.showOrganizationIssueLink), false)

@@ -243,8 +243,12 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 	case input.merge > 0:
 		writeIssueMergeResult(w, input.merge)
 	default:
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status": input.status.Code(), "status_details": nil, "merge": nil, "assigned_to": nil,
-		})
+		writeIssueStatusResult(w, input.status)
 	}
+}
+
+func writeIssueStatusResult(w http.ResponseWriter, status issueStatus) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status": status.Code(), "status_details": nil, "merge": nil, "assigned_to": nil,
+	})
 }

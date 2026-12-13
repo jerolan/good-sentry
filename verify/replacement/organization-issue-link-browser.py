@@ -292,6 +292,71 @@ def check_selection(state, entering):
     print(phase, "verified status changes by environment and first-seen interval", flush=True)
 
 
+def organization_selection_fixture():
+    actor, _ = reference_signup(base, "organization-selection@example.com")
+    org, _, first = setup(actor, "Selected issues", "selection-one")
+    second = actor.document(f"/api/0/teams/{org}/triage/projects/", 201, method="POST",
+                            payload={"name": "selection-two", "slug": "selection-two", "platform": "go"})["slug"]
+    selection = {"org": org, "projects": []}
+    for key, scopes in [("headers", ["event:read", "project:read"]), ("writer", ["event:write"])]:
+        token = actor.document("/api/0/api-tokens/", 201, method="POST",
+                               payload={"label": "Selection " + key, "scopes": scopes})["token"]
+        selection[key] = {"Authorization": "Bearer " + token}
+    for slug in (first, second):
+        keys = f"/api/0/projects/{org}/{slug}/keys/"
+        if not actor.document(keys):
+            actor.document(keys, 201, method="POST", payload={"name": "Selection fixture"})
+        project = {"org": org, "project_slug": slug, "headers": selection["headers"]}
+        project["dsn"] = dsn(project)
+        project["chosen"] = event(project, send(project))
+        selection["projects"].append(project)
+    project["control"] = event(project, send(project, "alternate"))
+    return selection
+
+
+def check_organization_selection(state):
+    selection = state["selection"]
+    projects = selection["projects"]
+    chosen = [p["chosen"]["issue"] for p in projects]
+    control = projects[1]["control"]["issue"]
+    assert len(set(chosen + [control])) == 3
+    root = f"/api/0/organizations/{selection['org']}/issues/"
+    outside = f"/api/0/organizations/{state['org']}/issues/"
+    outside_id = state["original"]["issue"]
+    previous = browser.document(outside + outside_id + "/", headers=state["headers"])["status"]
+    endpoint = root + "?id=" + "&id=".join(chosen)
+
+    def verify(status):
+        assert browser.document(outside + outside_id + "/", headers=state["headers"])["status"] == previous
+        for project in projects:
+            assert dsn(project) == project["dsn"]
+            for key in ("chosen", "control"):
+                if key not in project:
+                    continue
+                item = project[key]
+                assert event(project, item["id"]) == item
+                detail = browser.document(root + item["issue"] + "/", headers=selection["headers"])
+                assert detail["status"] == (status if key == "chosen" else "unresolved")
+
+    before, after = {"reference": ("unresolved", "resolved"), "candidate": ("resolved", "ignored"),
+                     "return": ("ignored", "unresolved")}[phase]
+    verify(before)
+    browser.request(endpoint, 403, method="PUT", payload={"status": after}, headers=selection["headers"])
+    browser.request(endpoint, 400, method="PUT", payload={"merge": 1}, headers=selection["writer"])
+    browser.request(outside + "?id=" + outside_id, 404, method="PUT",
+                    payload={"status": after}, headers=selection["writer"])
+    if phase == "candidate":
+        for invalid in (root, endpoint + "&environment=absent", endpoint + "&query=is:unresolved"):
+            browser.request(invalid, 422, method="PUT", payload={"status": after}, headers=selection["writer"])
+    verify(before)
+    result = browser.document(endpoint + "&id=" + outside_id, method="PUT",
+                              payload={"status": after}, headers=selection["writer"])
+    assert result == {"status": after, "status_details": None, "merge": None, "assigned_to": None}, result
+    verify(after)
+    print(phase, "organization selection", before, "to", after, [p["chosen"]["id"] for p in projects],
+          "control", projects[1]["control"]["id"], flush=True)
+
+
 def check_browser():
     subprocess.run(["node", str(Path(__file__).with_name("organization-issue-link-browser.mjs")), phase, base, str(path)], check=True)
 
@@ -337,3 +402,8 @@ if phase == "reference" and cross_hour:
     time.sleep(delay)
 
 check_selection(state, entering=False)
+
+if phase == "reference":
+    state["selection"] = organization_selection_fixture()
+    path.write_text(json.dumps(state))
+check_organization_selection(state)
