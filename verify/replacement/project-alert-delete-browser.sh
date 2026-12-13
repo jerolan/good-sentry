@@ -6,6 +6,7 @@ cd "$here/../.."
 : "${PLAYWRIGHT_CORE_PATH:?Set the path to the local playwright-core package}"
 : "${GOODSENTRY_TEST_CHROMIUM:?Set the path to the local Chromium executable}"
 run=""
+source "$here/direct-start.sh"
 scratch="$(mktemp -d /tmp/goodsentry-alert-delete-browser.XXXXXXXX)"
 export REFERENCE_ENABLE_SIGNUP=True
 export REPLACEMENT_ACCOUNT_EMAIL_URL=
@@ -34,6 +35,7 @@ cleanup() {
 trap cleanup EXIT
 
 docker build -t "$CANDIDATE_IMAGE" .
+docker image inspect "$CANDIDATE_IMAGE" --format "Candidate image {{.Id}}"
 status=0
 bash "$reference" start "$@" >"$scratch/start.log" 2>&1 || status=$?
 run="$(sed -n 's/^Run directory: //p' "$scratch/start.log" | head -n 1)"
@@ -56,12 +58,10 @@ wait_for() {
 check reference
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
-compose run --rm --no-deps candidate migrate
-compose up -d --no-deps candidate
+start_candidate
 wait_for healthz 204
 check candidate
-compose stop -t 30 candidate
-test -z "$(compose ps -q candidate)"
+stop_candidate
 compose up -d --no-deps web
 wait_for _health/ 200
 check return

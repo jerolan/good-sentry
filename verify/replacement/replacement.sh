@@ -8,6 +8,7 @@ reference="$root/verify/reference/reference.sh"
 
 scratch="$(mktemp -d /tmp/goodsentry-replacement.XXXXXXXXXXXX)"
 run=""
+source "$here/direct-start.sh"
 archive_json="$scratch/archived-error-json"
 mkdir "$archive_json"
 alert_catalog="$scratch/alert-catalog"
@@ -260,9 +261,8 @@ verify_tcp_port_target reference web "$scratch/tcp-port.json" "$scratch/ping-to-
 stop_active_http_target
 compose stop -t 30 web
 [[ -z "$(compose ps -q web)" ]]
-compose run --rm --no-deps candidate migrate
 compose up -d --wait --no-deps smtp
-compose up -d --no-deps candidate
+start_candidate
 start_active_http_target candidate
 check candidate
 python3 -B "$here/heartbeat-detail.py" candidate "$url" "$scratch/heartbeat-detail.json"
@@ -313,8 +313,7 @@ SQLLOGWEEK
 echo "GoodSentry attached the previous weekly log statistics range before the return."
 verify_tcp_port_target candidate candidate "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 stop_active_http_target
-compose stop -t 30 candidate
-[[ -z "$(compose ps -q candidate)" ]]
+stop_candidate
 compose up -d --no-deps web
 start_monitor_checks_target
 start_active_http_target web

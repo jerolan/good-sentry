@@ -105,7 +105,9 @@ try {
       await save(owner).press("Enter");
       await owner.waitForURL(onList);
       await owner.getByText("GoodSentry edited availability", { exact: true }).waitFor();
-      assert.equal(await ruleLink(owner, "Existing webhook rule").count(), 0);
+      step = "the saved webhook opens the test page and stays outside the email editor";
+      const webhook = ruleLink(owner, "Existing webhook rule");
+      assert.equal(await webhook.getAttribute("href"), alerts + "/" + state.unsupported.id + "/webhook");
       const blocked = await owner.goto(origin + editor(state.unsupported));
       assert.equal(blocked.status(), 422);
     }
