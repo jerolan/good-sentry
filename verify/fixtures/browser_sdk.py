@@ -40,6 +40,9 @@ Sentry.init({
     return event;
   }
 });
+Sentry.setContext("browser", {name: "Test Browser", version: "14.2", channel: "fixture"});
+Sentry.setContext("app", {app_name: "Event Viewer", app_version: "1.3", app_memory: 4096, in_foreground: false, marker: "local"});
+Sentry.setContext("workflow", {name: "checkout", steps: [2, false, {label: "review"}]});
 Sentry.setContext("parity_fixture", {
   step: "browser capture",
   authToken: "fixture-context-marker",

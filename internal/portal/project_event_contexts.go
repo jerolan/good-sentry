@@ -3,6 +3,7 @@ package portal
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"strings"
 )
 
@@ -16,9 +17,15 @@ type sdkContextFields struct {
 	collections     string
 }
 
-// These fields are the public display contract for the contexts emitted by the
-// Go SDK. The stored event and the raw export keep their original fields.
+// Known context types have a public display contract. The raw export always
+// reads the stored event without applying the display projection.
 var sdkDetailContextFields = map[string]sdkContextFields{
+	"browser": {requiredStrings: "name", strings: "version"},
+	"app": {
+		strings:  "app_start_time device_app_hash build_type app_identifier app_name app_version app_build",
+		integers: "app_memory",
+		booleans: "in_foreground",
+	},
 	"device": {
 		strings:  "name family model model_id arch orientation manufacturer brand screen_resolution boot_time timezone language cpu_description device_type battery_status device_unique_identifier",
 		integers: "screen_height_pixels screen_width_pixels memory_size free_memory usable_memory storage_size free_storage external_storage_size external_free_storage processor_count",
@@ -38,6 +45,30 @@ var sdkDetailContextFields = map[string]sdkContextFields{
 		objects:         "dynamic_sampling_context",
 		collections:     "tags",
 	},
+}
+
+// Normalize new app and browser contexts after scrubbing. Do not change
+// custom contexts or mutate the event supplied by the caller.
+func storedSDKContexts(contexts map[string]json.RawMessage) map[string]json.RawMessage {
+	if contexts["app"] == nil && contexts["browser"] == nil {
+		return contexts
+	}
+	result := maps.Clone(contexts)
+	for _, name := range []string{"app", "browser"} {
+		var item map[string]json.RawMessage
+		if json.Unmarshal(contexts[name], &item) != nil || item == nil {
+			continue
+		}
+		var explicit string
+		if raw, ok := item["type"]; ok && (json.Unmarshal(raw, &explicit) != nil || explicit != name) {
+			continue
+		}
+		item["type"] = json.RawMessage(`"` + name + `"`)
+		if data, err := json.Marshal(sdkDetailContextFields[name].project(item)); err == nil {
+			result[name] = data
+		}
+	}
+	return result
 }
 
 func normalizedSDKDetailContexts(raw json.RawMessage) any {
