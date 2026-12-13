@@ -45,6 +45,7 @@ type projectAlertFormPage struct {
 	Minutes      string
 	Uptime       bool
 	Email        bool
+	WebhookURL   string
 	Environments []alertEnvironmentChoice
 	CanDelete    bool
 	DeleteName   string
@@ -145,6 +146,9 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 	page.Minutes = r.PostForm.Get("minutes")
 	page.Uptime = r.PostForm.Has("uptime")
 	page.Email = r.PostForm.Has("email")
+	if page.AllowsWebhook() {
+		page.WebhookURL = strings.TrimSpace(r.PostForm.Get("webhook_url"))
+	}
 	requested := make(map[string]bool, len(r.PostForm["environment"]))
 	for _, name := range r.PostForm["environment"] {
 		requested[name] = true
@@ -220,6 +224,10 @@ func (p *portal) loadProjectAlertFormRule(ctx context.Context, session browserSe
 	return environments, unsupported, err
 }
 
+func (page projectAlertFormPage) AllowsWebhook() bool {
+	return page.alertID == 0
+}
+
 func (page projectAlertFormPage) Title() string {
 	if page.alertID != 0 {
 		return "Edit alert"
@@ -251,8 +259,17 @@ func (page projectAlertFormPage) input() (projectAlertInput, string) {
 	input := projectAlertInput{
 		name: page.Name, uptime: page.Uptime, environments: []string{},
 	}
-	if page.Email {
+	switch {
+	case page.Email && page.WebhookURL != "":
+		return input, "Choose email or a single webhook recipient."
+	case page.Email:
 		input.recipient = projectAlertRecipientInput{kind: "email", tags: []string{}}
+	case page.WebhookURL != "":
+		destination := normalizeProjectAlertWebhookURL(page.WebhookURL)
+		if destination == nil {
+			return input, "Enter an HTTP or HTTPS webhook URL."
+		}
+		input.recipient = projectAlertRecipientInput{kind: "webhook", destination: destination, tags: []string{}}
 	}
 	switch {
 	case !validAPIText(input.name, 255):

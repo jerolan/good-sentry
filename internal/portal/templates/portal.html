@@ -3127,6 +3127,11 @@
             <fieldset>
               <legend>Recipients</legend>
               <label><input type="checkbox" name="email"{{if .Email}} checked{{end}}> Email project team members</label>
+              {{if .AllowsWebhook}}
+                <label for="new-alert-webhook-url">Webhook URL</label>
+                <input id="new-alert-webhook-url" name="webhook_url" type="url" value="{{.WebhookURL}}" aria-describedby="new-alert-webhook-help">
+                <small id="new-alert-webhook-help">Clear the email option to use a webhook.</small>
+              {{end}}
             </fieldset>
             <div class="form-row project-settings-actions">
               <button type="submit">{{.SubmitLabel}}</button>
