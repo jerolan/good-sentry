@@ -110,7 +110,7 @@ func enqueueIssueMerge(ctx context.Context, tx pgx.Tx, key string, task issueMer
 	return err
 }
 
-// RunIssueMergeWorker consumes bounded merge continuations from either writer.
+// RunIssueMergeWorker consumes bounded merge and resolution continuations from either writer.
 // Leave unrelated queued jobs available to their handlers.
 func RunIssueMergeWorker(ctx context.Context, db *pgxpool.Pool) {
 	var queueAvailable bool
@@ -133,7 +133,7 @@ func RunIssueMergeWorker(ctx context.Context, db *pgxpool.Pool) {
 			err := runIssueMergeTask(work, db, &referenceCursor)
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				slog.ErrorContext(ctx, "continue queued issue merge", "error", err)
+				slog.ErrorContext(ctx, "continue queued issue update", "error", err)
 				retryAfter = now.Add(15 * time.Second)
 			}
 		}
@@ -197,7 +197,7 @@ func readIssueMergeTask(raw []byte, key string) (issueMergeTaskInput, int64, err
 	return task, task.Filters.Projects[0], nil
 }
 
-const issueMergeContinuationSQL = `
+const queuedIssueProjectSQL = `
 WITH visible_project AS MATERIALIZED (
 	SELECT p.id, p.organization_id FROM projects_project p
 	JOIN organizations_ext_organization o ON o.id = p.organization_id
@@ -208,7 +208,9 @@ WITH visible_project AS MATERIALIZED (
 			WHERE member.organization_id = o.id AND member.user_id = $3 AND member.role IN (0, 1, 2, 3)
 		)
 	FOR UPDATE OF p
-), merge_plan AS (
+)`
+
+const issueMergeContinuationSQL = queuedIssueProjectSQL + `, merge_plan AS (
 	SELECT $1::bigint AS project_id, $4::bigint[] AS issue_ids, $7::smallint AS prior,
 		$6::int AS inline_limit, $6::int AS total_limit, $5::bigint AS required_target, ($7::smallint IS NOT NULL) AS require_all
 )

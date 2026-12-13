@@ -1,0 +1,49 @@
+package portal
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestProjectResolutionScope(t *testing.T) {
+	makeJob := func() queuedProjectResolution {
+		task := queuedProjectResolution{Organization: "sample", UserID: 2, MaxID: 51}
+		task.Filters.Projects = []int64{1}
+		task.Filters.Query = "is:unresolved"
+		task.Update.Status = "resolved"
+		for i := 1; i <= 50; i++ {
+			task.Excluded = append(task.Excluded, int64(i))
+		}
+		return task
+	}
+	encode := func(task queuedProjectResolution) []byte {
+		data, err := json.Marshal(map[string]any{"func": issueMergeTaskFunction, "args": []any{}, "kwargs": task})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	if _, ok := readProjectResolution(encode(makeJob())); !ok {
+		t.Fatal("valid status continuation declined")
+	}
+	cases := map[string]func(*queuedProjectResolution){
+		"other action": func(j *queuedProjectResolution) { j.Update.Status = "ignored" },
+		"release": func(j *queuedProjectResolution) {
+			d := json.RawMessage(`{"in_release":"future"}`)
+			j.Update.Details = &d
+		},
+		"IDs":                 func(j *queuedProjectResolution) { j.Filters.IDs = []int64{1, 2} },
+		"multiple projects":   func(j *queuedProjectResolution) { j.Filters.Projects = []int64{1, 2} },
+		"environment":         func(j *queuedProjectResolution) { j.Filters.Environments = []string{"qa"} },
+		"query":               func(j *queuedProjectResolution) { j.Filters.Query = "is:unresolved has:color" },
+		"repeated ID":         func(j *queuedProjectResolution) { j.Excluded[0] = 2 },
+		"invalid upper bound": func(j *queuedProjectResolution) { j.MaxID = 40 },
+	}
+	for name, change := range cases {
+		task := makeJob()
+		change(&task)
+		if _, ok := readProjectResolution(encode(task)); ok {
+			t.Errorf("accepted unsupported job: %s", name)
+		}
+	}
+}

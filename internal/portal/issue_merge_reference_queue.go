@@ -50,6 +50,9 @@ func runReferenceIssueMergeTask(ctx context.Context, tx pgx.Tx, cursor *string) 
 	}
 	for _, job := range jobs {
 		*cursor = job.id
+		if resolution, ok := readProjectResolution(job.data); ok {
+			return continueProjectResolution(ctx, tx, job.id, resolution)
+		}
 		task, supported := readReferenceIssueMergeTask(job.data)
 		if !supported {
 			continue
