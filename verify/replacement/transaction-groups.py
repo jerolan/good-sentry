@@ -12,7 +12,7 @@ from urllib.request import Request
 from session_check import Browser, reference_signup
 
 phase, origin, work = sys.argv[1:]
-assert phase in ("reference", "published", "candidate", "return")
+assert phase in ("reference", "published", "candidate", "archived", "return")
 assert urlsplit(origin).hostname == "127.0.0.1" and origin.startswith("http://127.0.0.1:")
 work = Path(work)
 catalog = work / "catalog.json"
@@ -93,7 +93,25 @@ assert read(numeric) == records
 for row in records:
     for prefix in (root, numeric):
         assert read(prefix + str(row["id"]) + "/") == row
-if os.getenv("VERIFY_REPEATED_SPANS") == "1":
+if os.getenv("VERIFY_SPAN_PUBLICATION") == "1":
+    for row in records:
+        path = root + str(row["id"]) + "/spans/"
+        count = row["count"]
+        expected = [{"op": op, "description": "fixture " + op, "count": count, "avgDuration": 8,
+                     "p95Duration": 8, "totalTime": count * 8} for op in ("app.render", "cache.get")]
+        if phase in ("reference", "candidate"):
+            assert read(path) == []
+            continue
+        for _ in range(45 if phase == "archived" else 1):
+            actual = sorted(read(path), key=lambda span: span["op"])
+            if actual == expected:
+                break
+            time.sleep(1)
+        assert actual == expected, (phase, row["transaction"], actual, expected)
+        print(phase, "published", row["transaction"], count * 2, "spans", flush=True)
+    if phase == "archived":
+        sys.exit(0)
+elif os.getenv("VERIFY_REPEATED_SPANS") == "1":
     path = root.replace("transaction-groups/", "n-plus-one/")
     patterns = read(path)
     print(phase, "repeated spans", patterns, flush=True)

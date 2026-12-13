@@ -1,0 +1,215 @@
+package portal
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/parquet-go/parquet-go"
+	parquetzstd "github.com/parquet-go/parquet-go/compress/zstd"
+)
+
+// Preserve the archive's column order for readers combining chunks by position.
+type spanFileRow struct {
+	OrganizationID int32   `parquet:"organization_id"`
+	ProjectID      int32   `parquet:"project_id"`
+	Transaction    string  `parquet:"transaction_name"`
+	SpanID         string  `parquet:"span_id"`
+	TransactionID  string  `parquet:"transaction_id"`
+	Op             string  `parquet:"op"`
+	Description    string  `parquet:"description"`
+	Duration       float64 `parquet:"duration"`
+	Timestamp      int64   `parquet:"timestamp,timestamp(microsecond:local)"`
+}
+
+type pendingSpan struct {
+	ID  uuid.UUID
+	Row spanFileRow
+}
+
+// RunSpanPublication drains eligible rows in the ordinary server process.
+func RunSpanPublication(ctx context.Context, db *pgxpool.Pool, directory string) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		if err := publishSpanPage(ctx, db, directory); err != nil && ctx.Err() == nil {
+			log.Print("Span archive publication failed. Pending rows retained.")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func publishSpanPage(ctx context.Context, db *pgxpool.Pool, directory string) error {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text,organization_id,project_id,transaction_name,span_id,
+ transaction_id,op,description,duration,timestamp
+ FROM performance_spanstaging
+ WHERE uuid_extract_timestamp(id) < now()-interval '5 minutes'
+ ORDER BY id,organization_id LIMIT 512 FOR UPDATE`)
+		if err != nil {
+			return err
+		}
+		type key struct {
+			org  int32
+			hour int64
+		}
+		batches := make(map[key][]pendingSpan)
+		for rows.Next() {
+			var id string
+			var row spanFileRow
+			var stamp time.Time
+			if err := rows.Scan(&id, &row.OrganizationID, &row.ProjectID, &row.Transaction, &row.SpanID,
+				&row.TransactionID, &row.Op, &row.Description, &row.Duration, &stamp); err != nil {
+				rows.Close()
+				return err
+			}
+			serverID, err := uuid.Parse(id)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			row.Timestamp = stamp.UnixMicro()
+			k := key{row.OrganizationID, stamp.Truncate(time.Hour).Unix()}
+			batches[k] = append(batches[k], pendingSpan{serverID, row})
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(batches) == 0 {
+			return nil
+		}
+		root, err := os.OpenRoot(directory)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		for k, batch := range batches {
+			n, err := publishSpanChunk(root, batch)
+			if err != nil {
+				return err
+			}
+			ids := make([]string, n)
+			for i := range ids {
+				ids[i] = batch[i].ID.String()
+			}
+			tag, err := tx.Exec(ctx, `DELETE FROM performance_spanstaging WHERE organization_id=$1 AND id=ANY($2::text[]::uuid[])`, k.org, ids)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != int64(n) {
+				return errors.New("span staging changed during publication")
+			}
+		}
+		return nil
+	})
+}
+
+func publishSpanChunk(root *os.Root, batch []pendingSpan) (int, error) {
+	first := batch[0]
+	hour := time.UnixMicro(first.Row.Timestamp).UTC().Truncate(time.Hour)
+	day := filepath.Join("cold_storage", "performance_spans", "org_"+strconv.Itoa(int(first.Row.OrganizationID)), hour.Format("20060102"))
+	directory := filepath.Join(day, hour.Format("15"))
+	for _, sealed := range []string{day + ".parquet", directory + ".parquet"} {
+		if _, err := root.Lstat(sealed); err == nil {
+			return 0, errors.New("span period is already sealed")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return 0, err
+		}
+	}
+	if err := root.MkdirAll(directory, 0755); err != nil {
+		return 0, err
+	}
+	data := make([]spanFileRow, len(batch))
+	for i, item := range batch {
+		if item.Row.OrganizationID != first.Row.OrganizationID || !time.UnixMicro(item.Row.Timestamp).UTC().Truncate(time.Hour).Equal(hour) {
+			return 0, errors.New("mixed span archive scope")
+		}
+		data[i] = item.Row
+	}
+	// The first staging ID remains stable across a crash between publication and
+	// database commit. More rows may have become eligible in the meantime.
+	path := filepath.Join(directory, "chunk_"+first.ID.String()+".parquet")
+	n := len(data)
+	if file, err := root.Open(path); err == nil {
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return 0, err
+		}
+		if !info.Mode().IsRegular() {
+			return 0, errors.New("invalid span chunk")
+		}
+		stored, err := parquet.OpenFile(file, info.Size())
+		if err != nil {
+			return 0, err
+		}
+		if stored.NumRows() <= 0 || stored.NumRows() > int64(len(data)) {
+			return 0, errors.New("unexpected span chunk size")
+		}
+		n = int(stored.NumRows())
+		previous := make([]spanFileRow, n)
+		reader := parquet.NewGenericReader[spanFileRow](stored)
+		defer reader.Close()
+		count, err := reader.Read(previous)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return 0, err
+		}
+		if count != n || !slices.Equal(previous, data[:n]) {
+			return 0, errors.New("span chunk differs from pending records")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	} else if err := writeSpanFile(root, directory, path, data); err != nil {
+		return 0, err
+	}
+	dir, err := root.Open(directory)
+	if err != nil {
+		return 0, err
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+func writeSpanFile(root *os.Root, directory, path string, data []spanFileRow) error {
+	tmp := filepath.Join(directory, "."+uuid.NewString()+".tmp")
+	file, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
+	defer file.Close()
+	writer := parquet.NewGenericWriter[spanFileRow](file, parquet.Compression(&parquetzstd.Codec{Concurrency: 1}))
+	n, err := writer.Write(data)
+	if err := errors.Join(err, writer.Close()); err != nil {
+		return err
+	}
+	if n != len(data) {
+		return fmt.Errorf("incomplete archive write of %d spans", n)
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return root.Link(tmp, path)
+}

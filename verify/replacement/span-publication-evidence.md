@@ -1,0 +1,15 @@
+# Publicar spans de ambos servicios desde un solo proceso
+
+**Documentado.** La [publicación de la referencia](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/performance/promotion.py#L86) difiere la escritura de spans en Parquet. El [detalle por tarea](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/performance/api.py#L122) permite comprobar la lectura. En `ffcefcf0` el detalle de checkout seguía vacío después de cinco minutos y otros 45 intentos de lectura.
+
+**Referencia observada el 13 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) recibió tres tareas de [Sentry Go 0.50.0](../reference/fixture/transaction/main.go) (árbol `849da1b8666817b04836713a401a7e6022a8872b`) en performance-check. Checkout e inventory sumaban seis spans en espera. Se detuvo la referencia antes de que pudiera publicarlos.
+
+**Candidata verificada el mismo día.** GoodSentry #382 sobre `ffcefcf0` (`sha256:adfc7c3922e80c7d6d4d96fe8ac085c2478fce18ef23349e37a06a0af8514061`) recibió en el mismo DSN checkout `167978a0baa94795a82a067291a9e1e4` y fulfillment `df64609c26c9472283f9a9a5baf01923` y `6df9154004234dcca95395a638c7ccc4`. La misma aplicación publicó los datos de los dos escritores sucesivos.
+
+1. El directorio desechable de archivo no admitía escritura. Transcurridos 320 segundos, se comprobó el aviso de publicación fallida y la presencia de las doce filas con seis IDs de transacción y doce IDs de span distintos.
+2. Se habilitó la escritura del directorio exclusivamente en el volumen local de prueba. Sin reiniciar la candidata, su API mostró seis spans de checkout, cuatro de fulfillment y dos de inventory. La tabla de espera quedó vacía.
+3. La referencia al volver leyó los mismos recuentos y tiempos por operación (8 ms por span) en ese volumen. También recibió nuevas tareas y conservó las métricas anteriores. No cambió la PostgreSQL 18.7, el esquema, el historial de migraciones, la URL ni el DSN. No se registró DDL adicional durante el relevo.
+
+Ejecutar `VERIFY_SPAN_PUBLICATION=1 bash verify/replacement/transaction-groups.sh 10.147.109.0/24`. El [ensayo](transaction-groups.sh) configura el [volumen desechable](span-publication.yaml). El [cliente REST](transaction-groups.py) contrasta cada grupo y la [prueba Go](../../internal/portal/span_publication_test.go) simula que se publicó el archivo sin confirmar aún la retirada de las filas. Comprueba la recuperación sin duplicados y el rechazo de un contenido distinto o una hora ya consolidada.
+
+**Límites.** Se verificaron fragmentos locales de horas abiertas. La candidata procesa hasta 512 filas por ciclo de 15 segundos. Un conflicto de archivo o una hora ya consolidada conserva el lote en espera y puede retrasar los siguientes. Quedan pendientes el tratamiento de llegadas tardías, la consolidación, los resúmenes horarios, la retención y el almacenamiento remoto.

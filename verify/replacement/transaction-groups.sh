@@ -4,7 +4,7 @@ umask 077
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.."
 [[ $# -le 1 ]] || { echo "Usage: $0 [PRIVATE_SUBNET]" >&2; exit 2; }
-if [[ "${VERIFY_ARCHIVED_SPANS:-}" == 1 ]]; then
+if [[ "${VERIFY_ARCHIVED_SPANS:-}" == 1 || "${VERIFY_SPAN_PUBLICATION:-}" == 1 ]]; then
     export GLITCHTIP_ENABLE_DUCKDB=True
     export GLITCHTIP_COLD_STORAGE_DIR=/code/uploads/goodsentry-archive
 fi
@@ -19,6 +19,7 @@ export CANDIDATE_IMAGE="goodsentry-transaction-groups:${scratch##*.}"
 reference="$PWD/verify/reference/reference.sh"
 compose() {
     local files=(-f verify/reference/compose.yaml -f verify/replacement/compose.yaml)
+    if [[ "${VERIFY_SPAN_PUBLICATION:-}" == 1 ]]; then files+=(-f verify/replacement/span-publication.yaml); fi
     if [[ -f "$run/network.yaml" ]]; then files+=(-f "$run/network.yaml"); fi
     local name="goodsentry-ref-${run##*.}"
     env -u REFERENCE_PORT -u REFERENCE_SECRET_KEY -u REFERENCE_DATABASE_PASSWORD \
@@ -83,6 +84,10 @@ print("Compacted chunks", compact_span_chunks())'
     check published
     browser published
 fi
+if [[ "${VERIFY_SPAN_PUBLICATION:-}" == 1 ]]; then
+    # Start with a non-writable directory on this disposable volume.
+    compose exec -T --user 0 web sh -c 'mkdir -p /code/uploads/goodsentry-archive && chmod 0555 /code/uploads/goodsentry-archive'
+fi
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
 record_cutover_schema
@@ -98,6 +103,19 @@ wait_for healthz 204
 browser candidate
 check candidate
 if [[ "${VERIFY_ARCHIVED_SPANS:-}" != 1 ]]; then storage 6; fi
+if [[ "${VERIFY_SPAN_PUBLICATION:-}" == 1 ]]; then
+    echo "Waiting for the candidate to publish twelve spans"
+    sleep 320
+    compose logs --no-color candidate | grep -F 'Span archive publication failed. Pending rows retained.' >/dev/null
+    storage 6
+    echo "Unwritable archive retained all twelve spans"
+    # This one-off shell only adjusts the local fixture's directory. No app starts.
+    compose run --rm -T --no-deps --user 0 --entrypoint sh web -c 'chown 65532:65532 /code/uploads/goodsentry-archive && chmod 0755 /code/uploads/goodsentry-archive'
+    check archived
+    storage_after=$(compose exec -T postgres psql -XqAt -U postgres -d postgres -c 'SELECT count(*) FROM performance_spanstaging')
+    test "$storage_after" = 0
+    echo "Candidate drained span staging"
+fi
 compose stop -t 30 candidate
 test -z "$(compose ps -q candidate)"
 verify_cutover_schema
@@ -105,6 +123,6 @@ compose up -d --no-deps web
 wait_for _health/ 200
 browser return
 check return
-if [[ "${VERIFY_ARCHIVED_SPANS:-}" != 1 ]]; then storage 9; fi
+if [[ "${VERIFY_ARCHIVED_SPANS:-}" != 1 && "${VERIFY_SPAN_PUBLICATION:-}" != 1 ]]; then storage 9; fi
 test "$db" = "$(compose ps -q postgres)"
 printf 'Transaction groups verified using one PostgreSQL container, public URL and SDK DSN.\n'

@@ -1,0 +1,5 @@
+# Only used with the fresh local reference volume in transaction-groups.sh.
+services:
+  candidate:
+    volumes:
+      - uploads:/reference-uploads:rw

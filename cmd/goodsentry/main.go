@@ -180,6 +180,9 @@ func run(ctx context.Context, args []string) error {
 	defer cancel()
 	go maintainSharedPartitions(partitionCtx, db)
 	go portal.RunIssueMergeWorker(partitionCtx, db)
+	if logArchiveDir != "" {
+		go portal.RunSpanPublication(partitionCtx, db, logArchiveDir)
+	}
 	go portal.RunProjectAlertWorker(partitionCtx, db, *publicURL)
 	if envBool("GOODSENTRY_ENABLE_UPTIME", true) {
 		go monitorOverdueHeartbeats(partitionCtx, db)
