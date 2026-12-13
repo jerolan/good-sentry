@@ -28,3 +28,11 @@ have separate coverage work under the spec.
 The previous GoodSentry revision 7f8c7b3ca8a91682a75fec764ee156267f567164 recorded a recovery ping and never
 scheduled the next missed checks. The focused passing image was sha256:c7a02dc0ed141472a7531c2f4a66b619fce5470a549f8ecb000a1a5940309365.
 Native public smoke passed.
+
+## Lectura del historial durante la transición
+
+El 13 de diciembre de 2026 el [job de f9fb33cf](https://github.com/jerolan/good-sentry/actions/runs/49145897043/job/151181352107) falló en la fase de la referencia. La aserción combinaba la conservación del primer fallo y el estado del monitor. El registro no permite atribuirlo a una condición específica.
+
+En la versión fijada, el [trabajo de monitorización](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/uptime/tasks.py#L140) registra los fallos y actualiza el estado por separado. El [detalle](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/uptime/api.py#L367) lee primero el estado y después los controles. La [prueba en memoria](test_heartbeat_observation.py) reprodujo la aserción con una lectura intermedia.
+
+Ejecutar `python3 -B verify/replacement/test_heartbeat_observation.py`. Pasaron cuatro pruebas. Solo para la referencia, si se ven exactamente dos fallos y el estado y la fecha siguen siendo los iniciales, se admite una lectura adicional a los 220 ms dentro del plazo original. Los dos controles deben seguir idénticos y el estado debe marcar la caída con la fecha del segundo. Se rechazan el historial modificado, el estado que sigue sin actualizarse y una transición parcial en GoodSentry.

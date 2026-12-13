@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 
 from session_check import Browser, reference_signup
+from heartbeat_observation import failures_after, observe_overdue
 
 assert len(sys.argv) == 4, "Usage: heartbeat-overdue.py PHASE ORIGIN PRIVATE_STATE_PATH"
 phase, base, saved = sys.argv[1:]
@@ -54,32 +55,8 @@ def initial_up(check_time):
     return document
 
 
-def failures_after(document, check_time):
-    return [check for check in document["checks"]
-            if datetime.fromisoformat(check["startCheck"]) > datetime.fromisoformat(check_time)]
-
-
 def find_overdue(check_time, initial_change):
-    first = None
-    deadline = time.monotonic() + 4 * interval + 10
-    while time.monotonic() < deadline:
-        document = monitor_detail()
-        failures = failures_after(document, check_time)
-        for check in failures:
-            assert check["isUp"] is False and check["reason"] is None and check["responseTime"] is None
-        if len(failures) == 1:
-            assert document["isUp"] is True and document["lastChange"] == initial_change
-            first = failures[0]
-        elif len(failures) >= 2:
-            assert first is not None, "The first failed check was not observed before the threshold."
-            assert failures[-1] == first and document["isUp"] is False
-            assert document["lastChange"] != initial_change
-            actual = datetime.fromisoformat(document["lastChange"])
-            down = datetime.fromisoformat(failures[-2]["startCheck"])
-            assert 0 <= (actual - down).total_seconds() < 0.0011
-            return document
-        time.sleep(0.22)
-    raise AssertionError("The two scheduled overdue checks were not observed.")
+    return observe_overdue(monitor_detail, check_time, initial_change, interval, reference=phase == "reference")
 
 
 def retain(history, monitor=None):

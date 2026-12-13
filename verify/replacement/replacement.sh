@@ -11,6 +11,7 @@ if [[ "${1:-}" == --partition-maintenance ]]; then
 fi
 [[ $# -le 1 ]] || { echo "Usage: $0 [--partition-maintenance] [PRIVATE_SUBNET]" >&2; exit 2; }
 
+python3 -B "$here/test_heartbeat_observation.py"
 scratch="$(mktemp -d /tmp/goodsentry-replacement.XXXXXXXXXXXX)"
 run=""
 source "$here/direct-start.sh"
