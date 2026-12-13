@@ -1,6 +1,8 @@
 (() => {
   const list = document.querySelector("[data-bulk-status-endpoint]");
   const choices = [...list.querySelectorAll("input[name=id]")];
+  const selectVisible = list.querySelector("[data-select-visible]");
+  const selectionCount = list.querySelector("[data-selection-count]");
   const statusButtons = [...list.querySelectorAll("[data-set-status]")];
   const statusError = list.querySelector("[data-bulk-status-error]");
   const mergeButton = list.querySelector("[data-open-merge]");
@@ -13,12 +15,21 @@
 
   const updateSelection = () => {
     const count = selected().length;
+    selectVisible.checked = count === choices.length;
+    selectVisible.indeterminate = count > 0 && count < choices.length;
+    selectVisible.disabled = busy;
+    for (const choice of choices) choice.disabled = busy;
+    const summary = `${count} of ${choices.length} visible issues selected`;
+    selectionCount.textContent = count > limit ? `${summary}. Select at most ${limit} to continue.` : summary;
     for (const button of statusButtons) {
       button.disabled = busy || count < 1 || count > limit;
     }
     deleteButton.disabled = busy || count < 1 || count > limit;
     if (mergeButton) mergeButton.disabled = busy || count < 2 || count > limit;
   };
+  selectVisible.addEventListener("change", () => {
+    for (const choice of choices) choice.checked = selectVisible.checked;
+  });
   list.addEventListener("change", updateSelection);
   window.addEventListener("pageshow", updateSelection);
   updateSelection();

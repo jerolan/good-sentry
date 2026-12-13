@@ -60,10 +60,12 @@ def create_project(name):
 
 
 if phase == "reference":
-    owner, _ = reference_signup(base, "batch-status-owner@example.com")
+    owner, login = reference_signup(base, "batch-status-owner@example.com")
     org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Status checks"})["slug"]
     owner.document(f"/api/0/organizations/{org}/teams/", 201, method="POST", payload={"slug": "triage"})
     state = create_project(slug)
+    if os.environ.get("GOODSENTRY_TEST_PAGE_SELECTION") == "1":
+        state["login"] = login
     state["org"] = org
     state["scope"] = f"/api/0/organizations/{org}/" if multiple else state["root"]
     state["roots"] = {}
@@ -97,6 +99,10 @@ else:
         for key in ("other", "excluded"):
             project = state[key]
             assert project["dsn"] == client.document(project["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
+    if phase == "produce" and "login" in state:
+        assert not multiple and not filtered
+        subprocess.run(["node", str(Path(__file__).with_name("issue-page-selection-limit.mjs")),
+                        base, str(path)], check=True)
     if phase == "produce":
         client.request(f"/api/0/organizations/{state['org']}/issues/?query=is:unresolved&environment=reference-test", 422,
                        method="PUT", payload={"status": "resolved"}, headers=state["writer"])

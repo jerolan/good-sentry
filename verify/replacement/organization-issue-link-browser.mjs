@@ -28,6 +28,71 @@ async function login(identity) {
 
 function publicLink(org, issue) { return `/${org}/issues/${issue}`; }
 
+async function checkPageSelection(page, row) {
+  const path = isCandidate ? "/projects/" + state.project + "?query=" :
+    "/" + state.org + "/issues?project=" + state.project + "&query=";
+  const all = isCandidate ? page.getByRole("checkbox", { name: "Select all visible issues", exact: true }) :
+    page.locator('[data-cy="selectAll"] input');
+  const checked = (input, value) => input.and(page.locator(value ? "input:checked" : "input:not(:checked)")).waitFor();
+  const original = row(state.original.issue).getByRole("checkbox");
+  const alternate = state.replacement && row(state.replacement.issue).getByRole("checkbox");
+  const button = name => page.getByRole("button", { name, exact: true });
+  const open = async (suffix = "") => {
+    await page.goto(origin + path + suffix);
+    await original.waitFor();
+    await all.waitFor();
+    await checked(all, false);
+  };
+  const checkStatus = async (id, expected) => {
+    const response = await page.request.get(origin + "/api/0/organizations/" + state.org + "/issues/" + id + "/");
+    assert.equal(response.status(), 200);
+    assert.equal((await response.json()).status, expected);
+  };
+  if (isCandidate) await page.setViewportSize({ width: 390, height: 844 });
+  await open();
+  await all.press("Space");
+  await checked(original, true);
+  if (alternate) {
+    await checked(alternate, true);
+    await alternate.press("Space");
+    await checked(all, false);
+    await checked(original, true);
+    if (isCandidate) {
+      assert.ok(await all.evaluate(input => input.indeterminate));
+      await page.getByText("1 of 2 visible issues selected", { exact: true }).waitFor();
+      assert.ok(await button("Merge selected").isDisabled());
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    }
+    await all.press("Space");
+    await checked(alternate, true);
+    if (isCandidate) {
+      await page.getByText("2 of 2 visible issues selected", { exact: true }).waitFor();
+      assert.ok(await button("Merge selected").isEnabled());
+    }
+  }
+  await all.press("Space");
+  await checked(original, false);
+  if (alternate) await checked(alternate, false);
+  assert.ok(await button("Mark resolved").isDisabled());
+  for (const [action, expected] of [["Mark ignored", "ignored"], ["Mark unresolved", "unresolved"]]) {
+    await open("&environment=stage");
+    if (alternate) assert.equal(await alternate.count(), 0);
+    await all.press("Space");
+    await checked(original, true);
+    const request = page.waitForResponse(r => r.request().method() === "PUT" && new URL(r.url()).pathname.endsWith("/issues/"));
+    const loaded = isCandidate && page.waitForEvent("load");
+    await button(action).click();
+    const response = await request;
+    assert.equal(response.status(), 200);
+    assert.deepEqual(new URL(response.url()).searchParams.getAll("id"), [state.original.issue]);
+    if (loaded) await loaded;
+    await checkStatus(state.original.issue, expected);
+    if (alternate) await checkStatus(state.replacement.issue, "unresolved");
+  }
+  if (isCandidate) await page.setViewportSize({ width: 1600, height: 900 });
+  console.log(phase, "selected and cleared visible issues, changed only the stage row", state.original.id);
+}
+
 try {
   const page = await login(state.login);
   for (const period of ["24h", "14d"]) {
@@ -109,6 +174,7 @@ try {
     await page.setViewportSize({ width: 1600, height: 900 });
     console.log("Keyboard period toggle and detail passed at 390px with selection retained.");
   }
+  await checkPageSelection(page, row);
   for (const [key, event] of Object.entries({ original: state.original, replacement: state.replacement })) {
     if (!event) continue;
     const original = publicLink(state.org, event.issue);

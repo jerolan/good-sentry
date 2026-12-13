@@ -1124,6 +1124,7 @@
                     {{if .MergeEndpoint}}<button type="button" data-open-merge disabled>Merge selected</button>{{end}}
                     <button type="button" data-open-delete disabled>Delete selected</button>
                   </div>
+                  <p role="status" data-selection-count class="muted"></p>
                   <p role="alert" data-bulk-status-error hidden></p>
                   <div data-issue-trends="/api/0/organizations/{{.Project.OrganizationID}}/issues-stats/" role="group" aria-label="Trend period" hidden>
                     <strong>Trend period</strong>
@@ -1158,7 +1159,9 @@
                   <table>
                     <thead>
                       <tr>
-                        {{if .BulkStatusEndpoint}}<th scope="col">Select</th>{{end}}
+                        {{if .BulkStatusEndpoint}}
+                        <th scope="col"><input type="checkbox" data-select-visible aria-label="Select all visible issues"></th>
+                        {{end}}
                         <th scope="col">Issue</th>
                         {{if .BulkStatusEndpoint}}<th scope="col" data-trend-heading hidden>Trend</th>{{end}}
                         <th scope="col">Events</th>
