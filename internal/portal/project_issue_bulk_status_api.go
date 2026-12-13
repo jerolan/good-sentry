@@ -197,10 +197,18 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 			return mergeSelectedProjectIssues(ctx, tx, arguments, projectID, input, &authenticated, &allowed, &visible, &overLimit)
 		}
 		// Bound the writes for an implicit selection while holding that lock.
-		return tx.QueryRow(ctx, projectIssueBulkStatusChangeSQL,
+		err := tx.QueryRow(ctx, projectIssueBulkStatusChangeSQL,
 			append(arguments, projectID, input.ids, input.status, input.prior, projectStatusSelectionLimit,
 				input.start, input.end, input.environments)...).
 			Scan(&authenticated, &allowed, &visible, &overLimit)
+		if err != nil || !overLimit || input.status != issueResolved || input.prior == nil ||
+			*input.prior != issueUnresolved || input.environments != nil || input.start != nil || input.end != nil {
+			return err
+		}
+		// The over-limit branch above never writes. Commit the first 50 and
+		// their continuation together, or roll back both.
+		overLimit = false
+		return startProjectResolution(ctx, tx, arguments, projectID)
 	})
 	switch {
 	case errors.Is(err, errIssueMergePending):

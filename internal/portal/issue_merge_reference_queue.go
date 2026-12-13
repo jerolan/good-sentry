@@ -20,7 +20,7 @@ const referenceIssueMergeLookupSQL = `
 	WHERE queue = 'default' AND status = 'QUEUED' AND unique_key IS NULL
 		AND (run_after IS NULL OR run_after <= now())
 		AND (NULLIF($1, '')::uuid IS NULL OR id > NULLIF($1, '')::uuid)
-		AND octet_length(data) <= 1024
+		AND octet_length(data) <= 4096
 		AND substring(data FOR octet_length($2::bytea)) = $2
 	ORDER BY id
 	LIMIT 16 FOR UPDATE SKIP LOCKED
@@ -52,6 +52,9 @@ func runReferenceIssueMergeTask(ctx context.Context, tx pgx.Tx, cursor *string) 
 		*cursor = job.id
 		if resolution, ok := readProjectResolution(job.data); ok {
 			return continueProjectResolution(ctx, tx, job.id, resolution)
+		}
+		if len(job.data) > 1024 {
+			continue
 		}
 		task, supported := readReferenceIssueMergeTask(job.data)
 		if !supported {

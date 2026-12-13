@@ -3,7 +3,11 @@ set -euo pipefail
 umask 077
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.."
-[[ $# -le 1 ]] || { echo "Usage: $0 [PRIVATE_SUBNET]" >&2; exit 2; }
+mode=receive
+case "${1:-}" in
+  --send|--self) mode=$1; shift ;;
+esac
+[[ $# -le 1 ]] || { echo "Usage: $0 [--send|--self] [PRIVATE_SUBNET]" >&2; exit 2; }
 run=""
 scratch="$(mktemp -d /tmp/goodsentry-issue-status-continuation.XXXXXXXX)"
 export GOODSENTRY_STATUS_SDK="$scratch/fixture"
@@ -54,6 +58,7 @@ wait_for() {
 check() { python3 -B "$here/issue-status-continuation.py" "$1" "$base" "$scratch"; }
 check reference
 compose stop -t 30 web
+if [[ "$mode" == receive ]]; then
 cat >"$scratch/producer.yaml" <<'YAML'
 services:
   web:
@@ -63,24 +68,36 @@ services:
 YAML
 compose up -d --no-deps web
 wait_for _health/ 200
+fi
 pending_count() {
     compose exec -T postgres psql -XAt -U postgres -d postgres -c \
       "SELECT count(*) FROM db_queuedtask WHERE queue = 'default' AND status = 'QUEUED'
        AND position(convert_to('apps.issue_events.tasks.update_issues_task','UTF8') in data) > 0"
 }
-check queue
-test "$(pending_count)" = 1
-rm -f -- "$scratch/producer.yaml"
-compose stop -t 30 web
+if [[ "$mode" == receive ]]; then
+    check queue
+    test "$(pending_count)" = 1
+    rm -f -- "$scratch/producer.yaml"
+    compose stop -t 30 web
+fi
 test -z "$(compose ps -q web)"
 compose up -d --no-deps candidate
 wait_for healthz 204
-check candidate
-test "$(pending_count)" = 0
+if [[ "$mode" != receive ]]; then
+    check produce
+fi
+if [[ "$mode" != --send ]]; then
+    check candidate
+    test "$(pending_count)" = 0
+fi
 compose stop -t 30 candidate
+if [[ "$mode" == --send ]]; then
+    test "$(pending_count)" = 1
+fi
 test -z "$(compose ps -q candidate)"
 compose up -d --no-deps web
 wait_for _health/ 200
 check return
+test "$(pending_count)" = 0
 test "$db" = "$(compose ps -q postgres)"
 printf 'Queued status change completed and survived the return using one PostgreSQL container, public URL and SDK DSN.\n'

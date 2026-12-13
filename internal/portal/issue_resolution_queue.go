@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -83,5 +84,59 @@ func continueProjectResolution(ctx context.Context, tx pgx.Tx, id string, task q
 		return err
 	}
 	_, err = tx.Exec(ctx, "DELETE FROM db_queuedtask WHERE id = $1::uuid", id)
+	return err
+}
+
+// The caller holds the project lock. Choose the newest matching IDs first so
+// the same bounded selection supplies the maximum issue ID for the worker.
+var startResolutionSQL = projectEventAccessSQL + `,
+batch AS (
+	SELECT i.id, p.organization_id FROM visible_project p
+	JOIN issue_events_issue i ON i.project_id = p.id AND NOT i.is_deleted
+	JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
+	WHERE p.id = $8 AND x.status = $9
+	ORDER BY i.id DESC LIMIT $10
+), changed AS (
+	UPDATE issue_events_issueindex x SET status = $11
+	FROM batch b
+	WHERE x.issue_id = b.id AND x.organization_id = b.organization_id AND x.status = $9
+	RETURNING x.issue_id
+)
+SELECT o.slug, c.user_id, ARRAY(SELECT issue_id FROM changed ORDER BY issue_id DESC)
+FROM visible_project p
+JOIN organizations_ext_organization o ON o.id = p.organization_id
+JOIN credential c ON c.allowed
+WHERE p.id = $8`
+
+func startProjectResolution(ctx context.Context, tx pgx.Tx, args []any, projectID int64) error {
+	var task queuedProjectResolution
+	err := tx.QueryRow(ctx, startResolutionSQL, append(args, projectID, issueUnresolved, projectStatusSelectionLimit, issueResolved)...).
+		Scan(&task.Organization, &task.UserID, &task.Excluded)
+	if err != nil || len(task.Excluded) < projectStatusSelectionLimit {
+		return err
+	}
+	task.MaxID = task.Excluded[0]
+	task.Filters.Projects = []int64{projectID}
+	task.Filters.Query = "is:unresolved"
+	task.Update.Status = issueResolved.Code()
+	now := time.Now().UTC()
+	// Preserve the function-first envelope used by the queue reader.
+	job := struct {
+		Function   string                  `json:"func"`
+		Args       []any                   `json:"args"`
+		Params     queuedProjectResolution `json:"kwargs"`
+		Queue      string                  `json:"queue"`
+		Timestamp  float64                 `json:"ts"`
+		Priority   int                     `json:"priority"`
+		Retries    int                     `json:"retries"`
+		MaxRescues int                     `json:"max_rescues"`
+	}{Function: issueMergeTaskFunction, Args: []any{}, Params: task, Queue: "default", Timestamp: float64(now.UnixMilli()) / 1000, MaxRescues: 3}
+	data, err := json.Marshal(job)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO db_queuedtask (id, queue, data, status, created_at, priority)
+		VALUES (gen_random_uuid(), 'default', $1, 'QUEUED', $2, 0)`, data, now)
 	return err
 }

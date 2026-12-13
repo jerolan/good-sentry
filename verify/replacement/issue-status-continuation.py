@@ -12,7 +12,7 @@ from session_check import Browser, reference_signup
 phase, base, scratch = sys.argv[1:]
 origin = urlsplit(base)
 assert origin.scheme == "http" and origin.hostname == "127.0.0.1" and origin.port
-assert phase in ("reference", "queue", "candidate", "return")
+assert phase in ("reference", "queue", "produce", "candidate", "return")
 path = Path(scratch) / "catalog.json"
 client = Browser(base)
 slug = "batch-status"
@@ -61,7 +61,15 @@ if phase == "reference":
 else:
     state = json.loads(path.read_text())
     assert state["dsn"] == client.document(state["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
-    if phase == "queue":
+    if phase == "produce":
+        for suffix, body in [("?environment=reference-test", "resolved"), ("", "ignored")]:
+            client.request(state["root"] + "issues/" + suffix, 422, method="PUT",
+                           payload={"status": body}, headers=state["writer"])
+            assert statuses() == dict.fromkeys(state["issues"], "unresolved")
+        client.request(state["root"] + "issues/", 403, method="PUT",
+                       payload={"status": "resolved"}, headers=state["reader"])
+        assert statuses() == dict.fromkeys(state["issues"], "unresolved")
+    if phase in ("queue", "produce"):
         response = client.document(state["root"] + "issues/", method="PUT",
                                    payload={"status": "resolved"}, headers=state["writer"])
         assert response["status"] == "resolved"
@@ -80,7 +88,7 @@ else:
         path.write_text(json.dumps(state))
         print("Pending issue", pending, "SDK event", state["issues"][pending], flush=True)
     else:
-        if phase == "candidate":
+        if "late" not in state:
             late, ident = capture(state, "after-cutover")
             assert int(late) > max(map(int, state["issues"]))
             state["late"] = [late, ident]
