@@ -203,7 +203,33 @@ if phase in ("reference", "candidate", "return"):
             assert {key: value for key, value in recipient.items() if key != "id"} == {
                 "recipientType": "webhook", "url": url, "config": {}, "tagsToAdd": tags,
             }
-        state[f"{phase}_webhooks"] = [fallback, normalized]
+        before_batch = [fallback, normalized] + previous
+        second = {"recipientType": "webhook", "url": "http://Alerts.Example:80/backup", "tagsToAdd": ["release"]}
+        pair = {**payload, "name": f"{phase} webhook pair", "alertRecipients": [target, second]}
+        browser.request(webhook_path, 403, method="POST", headers=state["reader"], payload=pair)
+        browser.request(webhook_path, 404, method="POST", headers=state["outside"], payload=pair)
+        browser.request(webhook_path, 422, method="POST", headers=state["writer"],
+                        payload={**pair, "alertRecipients": [target, malformed]})
+        if phase == "candidate":
+            for invalid in ({**target, "url": "https://alerts.example/"}, {**second, "url": "http://127.0.0.1/"}):
+                browser.request(webhook_path, 422, method="POST", headers=state["writer"],
+                                payload={**pair, "alertRecipients": [target, invalid]})
+        assert browser.document(webhook_path, headers=state["reader"]) == before_batch
+        dual = create(browser, webhook_path, pair, state["writer"])
+        email = {"recipientType": "email", "tagsToAdd": ["environment"]}
+        mixed = create(browser, webhook_path, {
+            **payload, "name": f"{phase} mixed", "alertRecipients": [target, email, second],
+        }, state["writer"])
+        first_fields = {**target, "url": "https://alerts.example/", "config": {}}
+        second_fields = {**second, "url": "http://alerts.example/backup", "config": {}}
+        email_fields = {**email, "url": "", "config": {}}
+        for created, expected in ((dual, [first_fields, second_fields]), (mixed, [first_fields, email_fields, second_fields])):
+            entries = created["alertRecipients"]
+            ids = [entry["id"] for entry in entries]
+            assert len(set(ids)) == len(expected) and min(ids) > 0
+            assert [{k: v for k, v in entry.items() if k != "id"} for entry in entries] == expected
+            print(f"{phase} saved rule {created['id']} with recipients {ids}.")
+        state[f"{phase}_webhooks"] = [mixed, dual, fallback, normalized]
         assert browser.document(webhook_path, headers=state["reader"]) == state[f"{phase}_webhooks"] + previous
         state_path.write_text(json.dumps(state))
         print(f"{phase} saved generic webhook URLs and tags through the scoped project API.")

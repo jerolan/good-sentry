@@ -170,7 +170,7 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	input, message := page.input()
-	if message == "" && input.recipient.destination != nil && validatePublicTargetHost(ctx, input.recipient.destination.Hostname()) != nil {
+	if message == "" && !input.publicDestinations(ctx) {
 		message = "Enter a public webhook URL."
 	}
 	if message != "" {
@@ -289,13 +289,13 @@ func (page projectAlertFormPage) input() (projectAlertInput, string) {
 	case page.Email && page.WebhookURL != "":
 		return input, "Choose email or a single webhook recipient."
 	case page.Email:
-		input.recipient = projectAlertRecipientInput{kind: "email", tags: []string{}}
+		input.recipients = []projectAlertRecipientInput{{kind: "email", tags: []string{}}}
 	case page.WebhookURL != "":
 		destination := normalizeProjectAlertWebhookURL(page.WebhookURL)
 		if destination == nil {
 			return input, "Enter an HTTP or HTTPS webhook URL."
 		}
-		input.recipient = projectAlertRecipientInput{kind: "webhook", destination: destination, tags: []string{}}
+		input.recipients = []projectAlertRecipientInput{{kind: "webhook", destination: destination, tags: []string{}}}
 	}
 	switch {
 	case !validAPIText(input.name, 255):

@@ -86,6 +86,7 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := readAPIFields(w, r, 64<<10)
 	input, valid := readProjectAlertInput(fields)
+	valid = valid && len(input.recipients) <= 1
 	changes := projectAlertChanges{
 		input: input, name: fields["name"] != nil,
 		timespan: projectAlertField(fields, "timespanMinutes", "timespan_minutes") != nil,
@@ -94,7 +95,7 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	organization, projectSlug := r.PathValue("organization"), r.PathValue("project")
-	if valid && input.recipient.destination != nil {
+	if valid && input.singleRecipient().destination != nil {
 		// Authorize this exact existing rule before resolving the hostname.
 		// The transaction rechecks access and locks the rule before editing it.
 		args := projectAlertEditArgs(session, token, organization, projectSlug, 0, alertID, true)
@@ -109,7 +110,7 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 		if writeProjectAlertEditRejection(w, access, true, false, target != nil) {
 			return
 		}
-		if validatePublicTargetHost(ctx, input.recipient.destination.Hostname()) != nil {
+		if !input.publicDestinations(ctx) {
 			writeAPIError(w, http.StatusUnprocessableEntity, "Expected a public webhook destination.")
 			return
 		}
@@ -165,11 +166,8 @@ func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSessi
 	projectSlug string, projectID, alertID int64, changes projectAlertChanges, valid bool,
 ) (scopedOrganizationResult, bool, error) {
 	args := projectAlertEditArgs(session, token, organization, projectSlug, projectID, alertID, valid)
-	recipient := changes.input.recipient
-	var destination string
-	if recipient.destination != nil {
-		destination = recipient.destination.String()
-	}
+	recipient := changes.input.singleRecipient()
+	destination := recipient.target()
 	var result scopedOrganizationResult
 	var unsupported bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {

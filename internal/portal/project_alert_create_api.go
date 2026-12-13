@@ -43,8 +43,11 @@ created_rule AS (
 ),
 created_recipient AS (
 	INSERT INTO alerts_alertrecipient (alert_id, recipient_type, url, config, tags_to_add)
-	SELECT id, $16::text, $17, '{}'::jsonb, $18::varchar[]
-	FROM created_rule WHERE $16 <> ''
+	SELECT a.id, r.kind, r.url, '{}'::jsonb, r.tags
+	FROM created_rule a
+	CROSS JOIN ROWS FROM (jsonb_to_recordset($16::jsonb) AS (kind text, url text, tags varchar[]))
+		WITH ORDINALITY AS r
+	ORDER BY r.ordinality
 	RETURNING *
 )
 SELECT ` + projectAlertWriteAccessFieldsSQL + `,
@@ -53,7 +56,7 @@ SELECT ` + projectAlertWriteAccessFieldsSQL + `,
 		'alertRecipients', COALESCE((
 			SELECT jsonb_agg(jsonb_build_object(
 				` + projectAlertRecipientFieldsSQL + `
-			)) FROM created_recipient recipient
+			) ORDER BY recipient.id) FROM created_recipient recipient
 		), '[]'::jsonb)
 	) FROM created_rule a)
 `
@@ -63,7 +66,7 @@ type projectAlertInput struct {
 	timespan, quantity *int16
 	uptime             bool
 	environments       []string
-	recipient          projectAlertRecipientInput
+	recipients         []projectAlertRecipientInput
 }
 
 func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +83,7 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	input, valid := readProjectAlertInput(readAPIFields(w, r, 64<<10))
 	ctx := r.Context()
 	organization, slug := r.PathValue("organization"), r.PathValue("project")
-	if valid && input.recipient.destination != nil {
+	if valid && slices.ContainsFunc(input.recipients, func(r projectAlertRecipientInput) bool { return r.destination != nil }) {
 		// Authorize the project before resolving a request-supplied hostname.
 		// The subsequent write repeats the same checks.
 		var access scopedOrganizationResult
@@ -95,7 +98,7 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 		if writeScopedProjectAlertRejection(w, access, true, found) {
 			return
 		}
-		if validatePublicTargetHost(ctx, input.recipient.destination.Hostname()) != nil {
+		if !input.publicDestinations(ctx) {
 			writeAPIError(w, http.StatusUnprocessableEntity, "Expected a public webhook destination.")
 			return
 		}
@@ -116,7 +119,7 @@ func writeScopedProjectAlertRejection(w http.ResponseWriter, result scopedOrgani
 	case !result.authenticated:
 		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 	case !valid:
-		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid alert rule with one standard email or generic webhook recipient, or no recipients.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid alert rule with distinct standard email or generic webhook recipients.")
 	case !result.scoped:
 		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			projectAlertWriteScopeNames+"; your token grants none of them.")
@@ -142,13 +145,14 @@ func projectAlertCreateArgs(session browserSession, token, organization, slug st
 func (p *portal) queryProjectAlertCreate(ctx context.Context, session browserSession, token, organization,
 	projectSlug string, projectID int64, input projectAlertInput, valid bool,
 ) (scopedOrganizationResult, error) {
-	var destination string
-	if input.recipient.destination != nil {
-		destination = input.recipient.destination.String()
+	recipients := make([]projectAlertTestDestination, 0, len(input.recipients))
+	for _, recipient := range input.recipients {
+		recipients = append(recipients, projectAlertTestDestination{
+			Kind: recipient.kind, URL: recipient.target(), Tags: recipient.tags,
+		})
 	}
 	args := projectAlertCreateArgs(session, token, organization, projectSlug, projectID, valid)
-	args = append(args, input.name, input.timespan, input.quantity, input.uptime, input.environments,
-		input.recipient.kind, destination, input.recipient.tags)
+	args = append(args, input.name, input.timespan, input.quantity, input.uptime, input.environments, recipients)
 	var result scopedOrganizationResult
 	err := p.db.QueryRow(ctx, projectAlertCreateSQL, args...).
 		Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &result.document)
@@ -191,7 +195,7 @@ func readProjectAlertInput(fields map[string]json.RawMessage) (projectAlertInput
 		}
 	}
 	if raw := projectAlertField(fields, "alertRecipients", "alert_recipients"); raw != nil {
-		input.recipient, valid = readProjectAlertRecipient(raw)
+		input.recipients, valid = readProjectAlertRecipients(raw)
 		if !valid {
 			return input, false
 		}
@@ -244,15 +248,54 @@ type projectAlertRecipientInput struct {
 	tagsProvided bool
 }
 
-func readProjectAlertRecipient(raw json.RawMessage) (projectAlertRecipientInput, bool) {
-	var recipients []map[string]json.RawMessage
-	if json.Unmarshal(raw, &recipients) != nil || recipients == nil || len(recipients) > 1 {
-		return projectAlertRecipientInput{}, false
+func (r projectAlertRecipientInput) target() string {
+	if r.destination == nil {
+		return ""
 	}
-	if len(recipients) == 0 {
-		return projectAlertRecipientInput{}, true
+	return r.destination.String()
+}
+
+func (input projectAlertInput) publicDestinations(ctx context.Context) bool {
+	checked := make(map[string]bool)
+	for _, recipient := range input.recipients {
+		if recipient.destination == nil {
+			continue
+		}
+		host := recipient.destination.Hostname()
+		if !checked[host] && validatePublicTargetHost(ctx, host) != nil {
+			return false
+		}
+		checked[host] = true
 	}
-	recipient := recipients[0]
+	return true
+}
+
+func (input projectAlertInput) singleRecipient() projectAlertRecipientInput {
+	if len(input.recipients) == 1 {
+		return input.recipients[0]
+	}
+	return projectAlertRecipientInput{}
+}
+
+func readProjectAlertRecipients(raw json.RawMessage) ([]projectAlertRecipientInput, bool) {
+	var entries []map[string]json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil || entries == nil {
+		return nil, false
+	}
+	seen := make(map[string]bool)
+	recipients := make([]projectAlertRecipientInput, 0, len(entries))
+	for _, entry := range entries {
+		recipient, valid := readProjectAlertRecipient(entry)
+		if !valid || seen[recipient.target()] {
+			return nil, false
+		}
+		seen[recipient.target()] = true
+		recipients = append(recipients, recipient)
+	}
+	return recipients, true
+}
+
+func readProjectAlertRecipient(recipient map[string]json.RawMessage) (projectAlertRecipientInput, bool) {
 	input := projectAlertRecipientInput{tags: []string{}}
 	if json.Unmarshal(projectAlertField(recipient, "recipientType", "recipient_type"), &input.kind) != nil {
 		return projectAlertRecipientInput{}, false
