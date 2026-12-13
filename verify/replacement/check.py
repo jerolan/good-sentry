@@ -450,6 +450,13 @@ def check_web_contexts(project, issue, exported):
         "app": {"type": "app", "app_name": "Event Viewer", "app_version": "1.3",
                 "app_memory": 4096, "in_foreground": False},
         "workflow": {"name": "checkout", "steps": [2, False, {"label": "review"}]},
+        "gpu": {"type": "gpu", "name": "Local Adapter", "memory_size": 512, "supports_ray_tracing": False},
+        "culture": {"type": "culture", "locale": "es-MX", "timezone": "America/Mexico_City",
+                    "is_24_hour_format": True},
+        "state": {"type": "state", "state": {"page": "summary", "items": [3, 8]}},
+        "cloud_resource": {"type": "cloud_resource", "cloud": {"region": "local"}, "host": {"name": "fixture"}},
+        "response": {"type": "response", "status_code": 202},
+        "replay": {"type": "replay", "replay_id": "431ad4e125ce41439958afd53fe17b30"},
     }
     assert project["eventID"] == issue["eventID"] == exported["event_id"]
     for label, document in (("project", project), ("issue", issue), ("json", exported)):

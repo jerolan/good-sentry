@@ -8,13 +8,15 @@ import (
 )
 
 type sdkContextFields struct {
-	requiredStrings string
-	strings         string
-	integers        string
-	numbers         string
-	booleans        string
-	objects         string
-	collections     string
+	requiredStrings  string
+	requiredObjects  string
+	requiredIntegers string
+	strings          string
+	integers         string
+	numbers          string
+	booleans         string
+	objects          string
+	collections      string
 }
 
 // Known context types have a public display contract. The raw export always
@@ -26,6 +28,17 @@ var sdkDetailContextFields = map[string]sdkContextFields{
 		integers: "app_memory",
 		booleans: "in_foreground",
 	},
+	"gpu": {
+		requiredStrings: "name",
+		strings:         "version id vendor_id vendor_name api_type npot_support graphics_shader_level",
+		integers:        "memory_size max_texture_size",
+		booleans:        "multi_threaded_rendering supports_draw_call_instancing supports_ray_tracing supports_compute_shaders supports_geometry_shaders",
+	},
+	"culture":        {strings: "calendar display_name locale timezone", booleans: "is_24_hour_format"},
+	"state":          {requiredObjects: "state"},
+	"cloud_resource": {requiredObjects: "cloud host"},
+	"response":       {requiredIntegers: "status_code"},
+	"replay":         {requiredStrings: "replay_id"},
 	"device": {
 		strings:  "name family model model_id arch orientation manufacturer brand screen_resolution boot_time timezone language cpu_description device_type battery_status device_unique_identifier",
 		integers: "screen_height_pixels screen_width_pixels memory_size free_memory usable_memory storage_size free_storage external_storage_size external_free_storage processor_count",
@@ -47,16 +60,18 @@ var sdkDetailContextFields = map[string]sdkContextFields{
 	},
 }
 
-// Normalize new app and browser contexts after scrubbing. Do not change
-// custom contexts or mutate the event supplied by the caller.
+// Apply the verified web context projections after scrubbing. Leave other
+// contexts and the original event untouched.
 func storedSDKContexts(contexts map[string]json.RawMessage) map[string]json.RawMessage {
-	if contexts["app"] == nil && contexts["browser"] == nil {
-		return contexts
-	}
-	result := maps.Clone(contexts)
-	for _, name := range []string{"app", "browser"} {
+	var result map[string]json.RawMessage
+	for name, value := range contexts {
+		switch name {
+		case "app", "browser", "gpu", "culture", "state", "cloud_resource", "response", "replay":
+		default:
+			continue
+		}
 		var item map[string]json.RawMessage
-		if json.Unmarshal(contexts[name], &item) != nil || item == nil {
+		if json.Unmarshal(value, &item) != nil || item == nil {
 			continue
 		}
 		var explicit string
@@ -65,8 +80,14 @@ func storedSDKContexts(contexts map[string]json.RawMessage) map[string]json.RawM
 		}
 		item["type"] = json.RawMessage(`"` + name + `"`)
 		if data, err := json.Marshal(sdkDetailContextFields[name].project(item)); err == nil {
+			if result == nil {
+				result = maps.Clone(contexts)
+			}
 			result[name] = data
 		}
+	}
+	if result == nil {
+		return contexts
 	}
 	return result
 }
@@ -113,9 +134,17 @@ func normalizedSDKDetailContexts(raw json.RawMessage) any {
 
 func (fields sdkContextFields) project(item map[string]json.RawMessage) map[string]json.RawMessage {
 	result := map[string]json.RawMessage{"type": item["type"]}
-	for _, key := range strings.Fields(fields.requiredStrings) {
-		if !addSDKContextField(result, item, key, new(string)) {
-			return item
+	for _, group := range []struct {
+		names string
+		check any
+	}{
+		{fields.requiredStrings, new(string)}, {fields.requiredObjects, new(map[string]json.RawMessage)},
+		{fields.requiredIntegers, new(int64)},
+	} {
+		for _, key := range strings.Fields(group.names) {
+			if !addSDKContextField(result, item, key, group.check) {
+				return item
+			}
 		}
 	}
 	for _, group := range []struct {
