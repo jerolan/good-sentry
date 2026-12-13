@@ -64,7 +64,34 @@ try {
   assert.equal(await link("inventory").count(),0);
   await link("checkout").press("Enter");
   await page.waitForURL(url => url.pathname === detail);
-  await page.getByText(/No span data/i).first().waitFor();
+  const archived = process.env.VERIFY_ARCHIVED_SPANS === "1" && phase !== "reference";
+  const ready = archived ? /fixture app.render/i : /No span data/i;
+  await page.getByText(ready).first().waitFor();
+  if (archived) {
+    const rows = page.locator("tbody tr").filter({hasText: /fixture /});
+    const render = page.getByRole("button", {name: /app.render/i}).first();
+    await render.waitFor();
+    await rows.nth(1).waitFor();
+    assert.equal(await rows.count(), 2);
+    if (process.env.VERIFY_SPAN_GROUPS === "1") assert.match(await rows.first().innerText(), /fixture app.render/);
+    const unequal = process.env.VERIFY_SPAN_GROUPS === "1";
+    assert.match(await render.innerText(), unequal ? /58%/ : /50%/);
+    await render.press("Enter");
+    await page.getByRole("button", {name: /Clear filter/i}).waitFor();
+    await rows.nth(1).waitFor({state:"hidden"});
+    assert.equal(await rows.count(), 1);
+    await page.getByRole("button", {name: /Clear filter/i}).click();
+    await rows.nth(1).waitFor();
+    assert.equal(await rows.count(), 2);
+    if (unequal) {
+      const total = page.getByRole("button", {name: /Total time/i}).first();
+      await total.click();
+      await rows.first().getByText("fixture cache.get").waitFor();
+      await total.click();
+      await rows.first().getByText("fixture app.render").waitFor();
+    }
+    console.log(phase, "verified operation shares, filtering and ordering");
+  }
   const content = await page.locator("body").innerText();
   assert.match(content.replace(/\s+/g," "), new RegExp(group.count + " transactions"));
   assert.match(content, /114(\.08)?\s*ms/);
@@ -84,7 +111,7 @@ try {
   console.log(phase, "verified count and timing", group.count, group.avgDuration);
   assert.match(content, /checkout/i);
   await page.goto(origin + detail);
-  await page.getByText(/No span data/i).first().waitFor();
+  await page.getByText(ready).first().waitFor();
   console.log(phase,"verified transaction browser");
 } finally {
   await browser.close();

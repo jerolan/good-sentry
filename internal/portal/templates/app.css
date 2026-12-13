@@ -1095,3 +1095,45 @@ dd {
   line-height:1.6;
   font-variant-numeric:tabular-nums
 }
+#operations:not(:empty) {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:12px;
+  padding:18px
+}
+#operations [aria-pressed],#operations>div {
+  background:transparent;
+  color:inherit;
+  font-weight:400;
+  font-variant-numeric:tabular-nums;
+  text-align:left;
+  overflow-wrap:anywhere;
+  max-width:100%;
+  border:1px solid #8397aa;
+  border-radius:6px;
+  padding:12px
+}
+#operations [aria-pressed=true],#operations [aria-pressed]:hover {
+  border-color:#078875;
+  box-shadow:inset 0 0 0 1px #078875
+}
+#operations progress {
+  display:block;
+  width:100%;
+  height:7px;
+  margin-top:8px;
+  accent-color:#078875
+}
+#spans th button {
+  background:none;
+  border:0;
+  padding:4px;
+  color:inherit;
+  font:inherit;
+  white-space:nowrap
+}
+#spans th button:hover {text-decoration:underline}
+#spans [aria-sort=descending] button::after {content:" ↓"}
+#spans [aria-sort=ascending] button::after {content:" ↑"}
+#spans td:nth-child(n+3) {white-space:nowrap;font-variant-numeric:tabular-nums}

@@ -19,7 +19,7 @@
     for (const label of headings) {
       const cell = document.createElement("th");
       cell.scope = "col";
-      cell.textContent = label;
+      cell.append(label);
       header.append(cell);
     }
     const body = grid.createTBody();
@@ -53,10 +53,75 @@
     byID("span-status").textContent = "Loading spans…";
     const spans = await (await request(path + "spans/?" + range)).json();
     byID("span-status").textContent = spans.length ? "" : "No span data";
-    if (spans.length) {
-      table("spans", ["Operation", "Description", "Count", "Average", "P95", "Total"],
-        spans.map(s => [s.op, s.description, s.count, time(s.avgDuration), time(s.p95Duration), time(s.totalTime)]));
+    if (!spans.length) return;
+    const summary = byID("operations");
+    const totals = new Map();
+    let total = 0;
+    for (const span of spans) {
+      total += span.totalTime;
+      totals.set(span.op, (totals.get(span.op) || 0) + span.totalTime);
     }
+    const share = (ms, digits) => (total ? 100 * ms / total : 0).toFixed(digits) + "%";
+    const ordered = Array.from(totals).sort((a, b) => b[1] - a[1]);
+    const controls = new Map();
+    const clear = document.createElement("button");
+    clear.textContent = "Clear filter";
+    let selected = null;
+    let sort = "totalTime";
+    let descending = true;
+    function filter(op) {
+      selected = op === selected ? null : op;
+      for (const [name, button] of controls) button.setAttribute("aria-pressed", String(name === selected));
+      clear.hidden = selected === null;
+      draw();
+    }
+    function operation(label, duration, other) {
+      const item = document.createElement(other ? "div" : "button");
+      const caption = document.createElement("strong");
+      caption.textContent = label || "(none)";
+      const bar = document.createElement("progress");
+      bar.max = total || 1;
+      bar.value = duration;
+      bar.setAttribute("aria-hidden", "true");
+      item.append(caption, " ", share(duration, 0), " · ", time(duration), bar);
+      if (!other) {
+        controls.set(label, item);
+        item.addEventListener("click", () => filter(label));
+      }
+      summary.append(item);
+    }
+    for (const [op, duration] of ordered.slice(0, 5)) operation(op, duration, false);
+    if (ordered.length > 5) operation("Other", ordered.slice(5).reduce((sum, item) => sum + item[1], 0), true);
+    clear.addEventListener("click", () => {
+      const prior = controls.get(selected);
+      filter(null);
+      prior?.focus();
+    });
+    summary.append(clear);
+    function heading(label, key) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.dataset.metric = key;
+      button.addEventListener("click", () => {
+        descending = sort === key ? !descending : false;
+        sort = key;
+        draw();
+        byID("spans").querySelector("th[aria-sort] button").focus();
+      });
+      return button;
+    }
+    function draw() {
+      const rows = spans.filter(s => selected === null || s.op === selected);
+      rows.sort((a, b) => (a[sort] - b[sort]) * (descending ? -1 : 1));
+      table("spans", ["Operation", "Description", heading("Count", "count"),
+        heading("Average", "avgDuration"), heading("P95", "p95Duration"), heading("Total time", "totalTime"), "Share"],
+        rows.map(s => [s.op, s.description || "(none)", s.count, time(s.avgDuration),
+          time(s.p95Duration), time(s.totalTime), share(s.totalTime, 1)]));
+      for (const button of byID("spans").querySelectorAll("th button")) {
+        if (button.dataset.metric === sort) button.parentElement.setAttribute("aria-sort", descending ? "descending" : "ascending");
+      }
+    }
+    filter(null);
   }
 
   async function load() {

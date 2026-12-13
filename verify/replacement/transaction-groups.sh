@@ -81,6 +81,7 @@ print("Compacted chunks", compact_span_chunks())'
     fi
     compose exec -T web find /code/uploads/goodsentry-archive -name '*.parquet'
     check published
+    browser published
 fi
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
