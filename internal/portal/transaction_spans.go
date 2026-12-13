@@ -17,6 +17,7 @@ import (
 )
 
 type archivedSpan struct {
+	TransactionID  string  `parquet:"transaction_id"`
 	ProjectID      int32   `parquet:"project_id"`
 	OrganizationID int32   `parquet:"organization_id"`
 	Name           string  `parquet:"transaction_name"`

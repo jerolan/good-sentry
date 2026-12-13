@@ -62,6 +62,14 @@ func main() {
 			span.EndTime = span.StartTime.Add(time.Duration(ms) * time.Millisecond)
 			span.Finish()
 		}
+		if os.Getenv("VERIFY_REPEATED_SPANS") == "1" && os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "initial" {
+			for j := 0; j < 7-i; j++ {
+				span := tx.StartChild("db.query", sentry.WithDescription("product lookup"))
+				span.StartTime = tx.StartTime.Add(time.Duration(20+3*j) * time.Millisecond)
+				span.EndTime = span.StartTime.Add(2 * time.Millisecond)
+				span.Finish()
+			}
+		}
 		tx.Finish()
 	}
 	if !sentry.Flush(15 * time.Second) {

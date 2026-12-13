@@ -62,10 +62,12 @@ def emit(total):
     print(phase, "SDK transactions", output.splitlines(), flush=True)
     for _ in range(60):
         records = read(root)
-        if sum(row["count"] for row in records) == total:
+        if sum(row["count"] for row in records) == total and all(
+                row["p50"] is not None and row["p95"] is not None for row in records):
             break
         time.sleep(0.5)
-    assert len(output.splitlines()) == 3 and all(line.endswith(" 2") for line in output.splitlines())
+    expected_counts = [9, 8, 7] if total == 3 and os.getenv("VERIFY_REPEATED_SPANS") == "1" else [2, 2, 2]
+    assert [int(line.split()[-1]) for line in output.splitlines()] == expected_counts
     assert sum(r["count"] for r in records) == total, (phase, records)
     return records
 
@@ -91,7 +93,36 @@ assert read(numeric) == records
 for row in records:
     for prefix in (root, numeric):
         assert read(prefix + str(row["id"]) + "/") == row
-if os.getenv("VERIFY_SPAN_GROUPS") == "1":
+if os.getenv("VERIFY_REPEATED_SPANS") == "1":
+    path = root.replace("transaction-groups/", "n-plus-one/")
+    patterns = read(path)
+    print(phase, "repeated spans", patterns, flush=True)
+    if phase == "reference":
+        assert patterns == []
+    else:
+        checkout = {"transactionName": "checkout", "op": "db.query", "description": "product lookup",
+                    "totalSpans": 13, "transactionCount": 2, "spansPerTxn": 6.5, "avgDuration": 2, "totalTime": 26}
+        inventory = {**checkout, "transactionName": "inventory", "totalSpans": 5, "transactionCount": 1,
+                     "spansPerTxn": 5, "totalTime": 10}
+        assert patterns == [checkout]
+        for suffix, expected in [
+            ("?op=db.q", patterns), ("?op=cache", []), ("?threshold=6.5", []),
+            ("?threshold=6.49", patterns), ("?threshold=4.99", [checkout, inventory]),
+            ("?threshold=4&limit=1", patterns), ("?limit=0", []),
+            ("?project=0", []), (f"?project=0&project={project}", patterns),
+            ("?end=2000-01-01T00:00:00Z", []), ("?start=now-1d", patterns),
+        ]:
+            assert read(path + suffix) == expected, (phase, suffix)
+        assert read(path.replace(state["org"], str(state["org_id"]))) == patterns
+        client.request(path, 401)
+        client.request(path, 403, headers=state["limited"])
+        assert client.document(path, headers=state["foreign"]) == []
+        for suffix in ("?threshold=invalid", "?project=bad", "?limit=abc"):
+            client.request(path + suffix, 422, headers=headers)
+        print(phase, "verified repeated spans", flush=True)
+        if phase == "published":
+            sys.exit(0)
+elif os.getenv("VERIFY_SPAN_GROUPS") == "1":
     groups_path = root.replace("transaction-groups/", "span-groups/")
     groups = read(groups_path)
     print(phase, "organization span groups", groups, flush=True)

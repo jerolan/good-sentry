@@ -2,8 +2,10 @@ package portal
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -37,7 +39,16 @@ func (p *portal) organizationSpanGroupsAPI(w http.ResponseWriter, r *http.Reques
 		q.limit, err = strconv.Atoi(params.Get("limit"))
 		q.limit = min(100, q.limit)
 	}
-	if params.Has("sort") {
+	repeated := strings.HasSuffix(r.URL.Path, "/n-plus-one/")
+	threshold := 5.0
+	if repeated {
+		if !params.Has("op") {
+			q.prefix = "db"
+		}
+		if err == nil && params.Has("threshold") {
+			threshold, err = strconv.ParseFloat(params.Get("threshold"), 64)
+		}
+	} else if params.Has("sort") {
 		q.order = params.Get("sort")
 	}
 	validSort := true
@@ -49,7 +60,7 @@ func (p *portal) organizationSpanGroupsAPI(w http.ResponseWriter, r *http.Reques
 	now := time.Now().UTC()
 	start, okStart := parseIssueDateBound(params, "start", now)
 	end, okEnd := parseIssueDateBound(params, "end", now)
-	if !okStart || !okEnd || !okProjects || !validSort || err != nil || q.limit < 0 {
+	if !okStart || !okEnd || !okProjects || !validSort || err != nil || q.limit < 0 || math.IsNaN(threshold) || math.IsInf(threshold, 0) {
 		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid span filters.")
 		return
 	}
@@ -64,7 +75,12 @@ func (p *portal) organizationSpanGroupsAPI(w http.ResponseWriter, r *http.Reques
 	if end == nil {
 		end = &now
 	}
-	groups, err := p.logArchive.spanGroups(r.Context(), org, *start, *end, q)
+	var groups any
+	if repeated {
+		groups, err = p.logArchive.repeatedSpans(r.Context(), org, *start, *end, q, threshold)
+	} else {
+		groups, err = p.logArchive.spanGroups(r.Context(), org, *start, *end, q)
+	}
 	if err != nil {
 		readError(w, r, "read organization spans", err)
 		return
