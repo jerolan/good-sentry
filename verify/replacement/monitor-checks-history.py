@@ -69,6 +69,24 @@ def read_history_until(predicate):
     raise AssertionError("The disposable reference monitor did not write its expected HTTP checks.")
 
 
+def filtered_history(route):
+    # Saving the longer interval can enqueue one last check. Compare the
+    # filters only if the complete history stayed fixed across both requests.
+    for _ in range(3):
+        before = page(route)[0]
+        changed = page(route + "?is_change=true")[0]
+        unchanged = page(route + "?is_change=false")[0]
+        if before != page(route)[0]:
+            continue
+        assert changed and unchanged and all(entry not in unchanged for entry in changed)
+        assert len(changed) + len(unchanged) == len(before)
+        assert sorted(changed + unchanged, key=lambda row: row["startCheck"]) == sorted(
+            before, key=lambda row: row["startCheck"]
+        )
+        return changed, unchanged
+    raise AssertionError("Active HTTP history kept changing across filter reads.")
+
+
 def eligible_reads():
     route = history_path()
     client.request(route, 401)
@@ -132,10 +150,7 @@ if phase == "reference":
     state["oldHeartbeat"] = saved_check
     eligible_reads()
     route = history_path()
-    changed = page(route + "?is_change=true")[0]
-    unchanged = page(route + "?is_change=false")[0]
-    assert changed and unchanged and all(entry not in unchanged for entry in changed)
-    assert len(changed) + len(unchanged) == len(page(route)[0])
+    changed, unchanged = filtered_history(route)
     state["changed"] = changed
     state["common"] = unchanged[-1]
     first, _, first_links = page(route + "?limit=1")
