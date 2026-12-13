@@ -3143,7 +3143,12 @@
               {{if .AllowsWebhook}}
                 <label for="new-alert-webhook-url">Webhook URL</label>
                 <input id="new-alert-webhook-url" name="webhook_url" type="url" value="{{.WebhookURL}}" aria-describedby="new-alert-webhook-help">
-                <small id="new-alert-webhook-help">{{if .WebhookID}}Changing the URL replaces the recipient and clears its custom tags.{{else}}Clear the email option to use a webhook.{{end}}</small>
+                <small id="new-alert-webhook-help">{{if .WebhookID}}Changing the URL replaces the recipient and clears its custom tags.{{else}}You can receive both email and webhook alerts.{{end}}</small>
+                {{if not .WebhookID}}
+                  <label for="new-alert-more-webhooks">Additional webhook URLs</label>
+                  <textarea id="new-alert-more-webhooks" rows="2" name="additional_webhooks" spellcheck="false" aria-describedby="new-alert-more-help">{{.AdditionalWebhooks}}</textarea>
+                  <small id="new-alert-more-help">Enter one HTTP or HTTPS URL per line.</small>
+                {{end}}
               {{end}}
             </fieldset>
             <div class="form-row project-settings-actions">

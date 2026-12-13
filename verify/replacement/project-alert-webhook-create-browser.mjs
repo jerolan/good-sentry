@@ -52,6 +52,12 @@ try {
     await owner.getByRole("link", { name: state.candidate.name, exact: true }).press("Enter");
     await owner.waitForURL(origin + alerts + "&alert=" + state.candidate.id);
     await owner.getByRole("button", { name: /^Actions for / }).waitFor();
+    await owner.goto(origin + alerts);
+    const group = state.candidateGroup;
+    await owner.getByRole("link", {name: group.name, exact: true}).press("Enter");
+    await owner.waitForURL(origin + alerts + "&alert=" + group.id);
+    await owner.getByRole("button", {name: /^Actions for /}).nth(1).waitFor();
+    console.log("Returning Chromium reopened the rule with email and both webhooks.");
     console.log("Returning Chromium reopened both persisted browser rules and the candidate's saved webhook.");
   } else {
     step = "open the new-alert form";
@@ -117,6 +123,44 @@ try {
         await owner.getByRole("heading", { name: "Test webhook", exact: true }).waitFor();
         await owner.getByRole("button", { name: "Send test", exact: true }).waitFor();
       }
+
+      step = "create a rule with email and two webhooks";
+      await owner.goto(origin + alerts);
+      await newRule(owner);
+      const groupName = phase + " browser group";
+      await name.fill(groupName);
+      const other = "https://second.invalid/notify";
+      if (pinned) {
+        for (const url of [validURL, other]) {
+          const dialog = await webhookDialog(owner);
+          await dialog.getByLabel("Webhook URL", {exact: true}).fill(url);
+          await dialog.getByRole("button", {name: /Add Recipient/i}).press("Enter");
+          await dialog.waitFor({state: "hidden"});
+        }
+      } else {
+        const email = owner.getByLabel("Email project team members", {exact: true});
+        assert.equal(await email.isChecked(), true);
+        const primary = owner.getByLabel("Webhook URL", {exact: true});
+        await primary.fill(validURL);
+        const more = owner.getByLabel("Additional webhook URLs", {exact: true});
+        for (const [value, message] of [
+          ["ftp://second.invalid/notify", /Enter an HTTP or HTTPS webhook URL/],
+          ["https://WEBHOOK.INVALID:443/incoming", /Enter each webhook URL only once/],
+          ["http://127.0.0.1/test", /Enter a public webhook URL/],
+        ]) {
+          await more.fill(value);
+          await owner.getByRole("button", {name: "Create alert", exact: true}).press("Enter");
+          await owner.getByText(message).waitFor();
+          assert.equal(await primary.inputValue(), validURL);
+          assert.equal(await more.inputValue(), value);
+          assert.equal(await email.isChecked(), true);
+        }
+        await more.fill(other);
+      }
+      await owner.getByRole("button", {name: "Create alert", exact: true}).press("Enter");
+      await owner.waitForURL(origin + alerts);
+      await owner.getByText(groupName, {exact: true}).waitFor();
+      console.log(`${phase} Chromium saved email and two webhooks in one rule.`);
 
       step = "check the member cannot create a rule";
       const member = await signIn("member");

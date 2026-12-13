@@ -38,20 +38,21 @@ type alertEnvironmentChoice struct {
 }
 
 type projectAlertFormPage struct {
-	alertID      int64
-	Project      project
-	Name         string
-	Events       bool
-	Quantity     string
-	Minutes      string
-	Uptime       bool
-	Email        bool
-	WebhookURL   string
-	WebhookID    int64
-	Environments []alertEnvironmentChoice
-	CanDelete    bool
-	DeleteName   string
-	Error        string
+	alertID            int64
+	Project            project
+	Name               string
+	Events             bool
+	Quantity           string
+	Minutes            string
+	Uptime             bool
+	Email              bool
+	WebhookURL         string
+	AdditionalWebhooks string
+	WebhookID          int64
+	Environments       []alertEnvironmentChoice
+	CanDelete          bool
+	DeleteName         string
+	Error              string
 }
 
 func (p *portal) browserProjectAlertPermission(ctx context.Context, orgID, scopes int64, roleScopes []int64) (bool, error) {
@@ -153,6 +154,9 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 	page.Minutes = r.PostForm.Get("minutes")
 	page.Uptime = r.PostForm.Has("uptime")
 	page.Email = r.PostForm.Has("email")
+	if page.alertID == 0 {
+		page.AdditionalWebhooks = r.PostForm.Get("additional_webhooks")
+	}
 	if page.AllowsWebhook() {
 		page.WebhookURL = strings.TrimSpace(r.PostForm.Get("webhook_url"))
 	}
@@ -283,19 +287,32 @@ func (page projectAlertFormPage) input() (projectAlertInput, string) {
 	input := projectAlertInput{
 		name: page.Name, uptime: page.Uptime, environments: []string{},
 	}
-	switch {
-	case page.WebhookID != 0 && (page.WebhookURL == "" || page.Email):
+	if page.WebhookID != 0 && (page.WebhookURL == "" || page.Email) {
 		return input, "Enter a webhook URL for this recipient."
-	case page.Email && page.WebhookURL != "":
-		return input, "Choose email or a single webhook recipient."
-	case page.Email:
-		input.recipients = []projectAlertRecipientInput{{kind: "email", tags: []string{}}}
-	case page.WebhookURL != "":
-		destination := normalizeProjectAlertWebhookURL(page.WebhookURL)
+	}
+	if page.Email {
+		input.recipients = append(input.recipients, projectAlertRecipientInput{kind: "email", tags: []string{}})
+	}
+	seen := make(map[string]bool)
+	targets := []string{page.WebhookURL}
+	if page.alertID == 0 {
+		targets = append(targets, strings.Split(page.AdditionalWebhooks, "\n")...)
+	}
+	for _, raw := range targets {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		destination := normalizeProjectAlertWebhookURL(raw)
 		if destination == nil {
 			return input, "Enter an HTTP or HTTPS webhook URL."
 		}
-		input.recipients = []projectAlertRecipientInput{{kind: "webhook", destination: destination, tags: []string{}}}
+		if seen[destination.String()] {
+			return input, "Enter each webhook URL only once."
+		}
+		seen[destination.String()] = true
+		input.recipients = append(input.recipients, projectAlertRecipientInput{
+			kind: "webhook", destination: destination, tags: []string{},
+		})
 	}
 	switch {
 	case !validAPIText(input.name, 255):

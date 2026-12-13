@@ -58,9 +58,9 @@ else:
     state = json.loads(state_path.read_text())
     assert dsn(state) == state["dsn"]
     existing = browser.document(collection(state), headers=state["reader"])
-    expected = [state["reference"], state["email"]]
+    expected = [state["referenceGroup"], state["reference"], state["email"]]
     if phase == "return":
-        expected.insert(0, state["candidate"])
+        expected[:0] = [state["candidateGroup"], state["candidate"]]
     assert existing == expected
 
 assert os.environ.get("PLAYWRIGHT_CORE_PATH")
@@ -69,8 +69,17 @@ subprocess.run(["node", str(Path(__file__).with_name("project-alert-webhook-crea
 
 if phase in ("reference", "candidate"):
     rows = browser.document(collection(state), headers=state["reader"])
-    expected = [state["email"]] if phase == "reference" else [state["reference"], state["email"]]
-    created, *originals = rows
+    expected = [state["email"]] if phase == "reference" else [state["referenceGroup"], state["reference"], state["email"]]
+    group, created, *originals = rows
+    assert group["name"] == f"{phase} browser group"
+    recipients = group["alertRecipients"]
+    ids = [item["id"] for item in recipients]
+    assert len(set(ids)) == 3 and min(ids) > 0
+    assert [(item["recipientType"], item["url"]) for item in recipients] == [
+        ("email", ""), ("webhook", "https://webhook.invalid/incoming"), ("webhook", "https://second.invalid/notify"),
+    ]
+    state[phase + "Group"] = group
+    print(f"{phase} API retained browser rule {group['id']} with recipients {ids}.")
     assert originals == expected
     assert created["name"] == f"{phase} browser webhook rule"
     assert created["quantity"] == 2 and created["timespanMinutes"] == 10

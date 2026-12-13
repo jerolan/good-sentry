@@ -542,6 +542,7 @@ dd {
 .release-commit-list p {
   margin:.4rem 0;
 }
+.alert-create-form textarea,
 .commit-form textarea {
   display:block;
   width:100%;
