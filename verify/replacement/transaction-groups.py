@@ -1,0 +1,131 @@
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+from urllib.request import Request
+
+from session_check import Browser, reference_signup
+
+phase, origin, work = sys.argv[1:]
+assert phase in ("reference", "candidate", "return")
+assert urlsplit(origin).hostname == "127.0.0.1" and origin.startswith("http://127.0.0.1:")
+work = Path(work)
+catalog = work / "catalog.json"
+client = Browser(origin)
+
+
+def setup():
+    owner, _ = reference_signup(origin, "performance-check@example.com")
+    org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Performance checks"})["slug"]
+    owner.document(f"/api/0/organizations/{org}/teams/", 201, method="POST", payload={"slug": "ingest"})
+    owner.document(f"/api/0/teams/{org}/ingest/projects/", 201, method="POST",
+                   payload={"name": "performance-check", "slug": "performance-check", "platform": "go"})
+    root = f"/api/0/projects/{org}/performance-check/"
+    keys = owner.document(root + "keys/")
+    if not keys:
+        keys = [owner.document(root + "keys/", 201, method="POST", payload={"name": "Local fixture"})]
+    token = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "label": "Read local events", "scopes": ["project:read", "event:read"]})["token"]
+    restricted = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "label": "Project only", "scopes": ["project:read"]})["token"]
+    outsider, _ = reference_signup(origin, "unrelated-owner@example.com")
+    outsider.document("/api/0/organizations/", 201, method="POST", payload={"name": "Other organization"})
+    foreign = outsider.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "label": "Other owner", "scopes": ["event:read"]})["token"]
+    org_id = owner.document("/api/0/organizations/")[0]["id"]
+    return {"org": org, "org_id": org_id, "foreign": {"Authorization": "Bearer " + foreign},
+            "limited": {"Authorization": "Bearer " + restricted}, "root": root, "headers": {"Authorization": "Bearer " + token},
+            "keys": keys[0]["dsn"]}
+
+
+state = setup() if phase == "reference" else json.loads(catalog.read_text())
+headers = state["headers"]
+dsn = state["keys"]["public"]
+assert client.document(state["root"] + "keys/", headers=headers)[0]["dsn"]["public"] == dsn
+project = int(urlsplit(dsn).path[1:])
+root = f"/api/0/organizations/{state['org']}/transaction-groups/"
+
+
+def read(path):
+    return client.document(path, headers=headers)
+
+
+if phase == "reference":
+    assert read(root) == []
+    output = subprocess.check_output([os.environ["GOODSENTRY_TRANSACTION_SDK"]], text=True, timeout=25,
+                                     env={**os.environ, "SENTRY_DSN": dsn})
+    print(phase, "SDK transactions", output.splitlines(), flush=True)
+    for _ in range(60):
+        records = read(root)
+        if len(records) == 2 and sum(row["count"] for row in records) == 3:
+            break
+        time.sleep(0.5)
+    print("Observed groups", records, flush=True)
+    assert len(records) == 2
+    assert len(output.splitlines()) == 3 and all(line.endswith(" 2") for line in output.splitlines())
+    assert [(r["transaction"], r["count"], r["avgDuration"], r["errorCount"], r["errorRate"]) for r in records] == [
+        ("checkout", 2, 100, 1, 50), ("inventory", 1, 40, 0, 0)]
+    assert all(r["project"] == project and r["op"] == "task" for r in records)
+    state["records"] = records
+    catalog.write_text(json.dumps(state))
+else:
+    received = read(root)
+    assert received == state["records"], (phase, received, state["records"])
+print(phase, "read transaction groups", flush=True)
+
+records = state["records"]
+numeric = root.replace(state["org"], str(state["org_id"]))
+assert read(numeric) == records
+for row in records:
+    for prefix in (root, numeric):
+        assert read(prefix + str(row["id"]) + "/") == row
+for suffix, expected in [
+    ("?sort=avg_duration", records[::-1]), ("?sort=count", records[::-1]),
+    ("?sort=-count", records), ("?sort=-avg_duration", records),
+    ("?query=CHECK", records[:1]), ("?query=missing", []),
+    ("?project=0", []), (f"?project=0&project={project}", records),
+    ("?start=now-1d", records), ("?end=2000-01-01T00:00:00Z", []),
+]:
+    assert read(root + suffix) == expected, (phase, suffix)
+for order in ("created", "-created"):
+    ordered = read(root + "?sort=" + order)
+    assert sorted(ordered, key=lambda r: r["id"]) == sorted(records, key=lambda r: r["id"])
+for path in (root, root + str(records[0]["id"]) + "/"):
+    client.request(path, 401)
+    client.request(path, 403, headers=state["limited"])
+    other = path.replace(state["org"], "other-organization")
+    if path == root:
+        assert read(other) == []
+        assert client.document(path, headers=state["foreign"]) == []
+    else:
+        client.request(other, 404, headers=headers)
+        client.request(path, 404, headers=state["foreign"])
+client.request(root + "999999/", 404, headers=headers)
+client.request(root + "?sort=bad", 422, headers=headers)
+client.request(root + "?project=bad", 422, headers=headers)
+
+
+def page(uri, relation):
+    assert uri.startswith(origin + root)
+    with client.opener.open(Request(uri, headers=headers), timeout=5) as response:
+        assert response.headers["X-Hits"] == "2"
+        link = response.headers["Link"]
+        url = re.search(r'<([^>]+)>; rel="' + relation + r'"', link)
+        assert url
+        return json.load(response), url[1]
+
+
+for order in ("-avg_duration", "-count"):
+    first, next_url = page(origin + root + "?limit=1&sort=" + order, "next")
+    second, prior = page(next_url, "previous")
+    assert first == records[:1] and second == records[1:]
+    assert read(prior.removeprefix(origin)) == first
+    if order in state:
+        assert read(state[order].removeprefix(origin)) == second
+    state[order] = next_url
+catalog.write_text(json.dumps(state))
+print(phase, "verified complete transaction documents, filters, permissions and pagination", flush=True)

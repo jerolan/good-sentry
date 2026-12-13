@@ -1,0 +1,51 @@
+// Command transaction emits only synthetic transactions to a loopback test DSN.
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"time"
+
+	"github.com/getsentry/sentry-go"
+)
+
+func main() {
+	raw := os.Getenv("SENTRY_DSN")
+	dsn, err := url.Parse(raw)
+	if err != nil || dsn.Scheme != "http" || dsn.Hostname() != "127.0.0.1" || dsn.Port() == "" || dsn.User == nil {
+		log.Fatal("a loopback test DSN is required")
+	}
+	client := &http.Client{Transport: &http.Transport{}, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	err = sentry.Init(sentry.ClientOptions{Dsn: raw, HTTPClient: client, EnableTracing: true, TracesSampleRate: 1, Environment: "reference-test",
+		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+			fmt.Println(event.EventID, event.Transaction, len(event.Spans))
+			return event
+		},
+	})
+	if err != nil {
+		log.Fatal("cannot initialize local SDK")
+	}
+	for i, name := range []string{"checkout", "checkout", "inventory"} {
+		tx := sentry.StartTransaction(context.Background(), name, sentry.WithOpName("task"))
+		tx.StartTime = time.Now().UTC().Truncate(time.Millisecond).Add(time.Duration(i-5) * time.Second)
+		tx.EndTime = tx.StartTime.Add(time.Duration(120-40*i) * time.Millisecond)
+		tx.Status = sentry.SpanStatusOK
+		if i == 1 {
+			tx.Status = sentry.SpanStatusInternalError
+		}
+		for n, op := range []string{"cache.get", "app.render"} {
+			span := tx.StartChild(op, sentry.WithDescription("fixture "+op))
+			span.StartTime = tx.StartTime.Add(time.Duration(10*n) * time.Millisecond)
+			span.EndTime = span.StartTime.Add(8 * time.Millisecond)
+			span.Finish()
+		}
+		tx.Finish()
+	}
+	if !sentry.Flush(15 * time.Second) {
+		log.Fatal("transaction flush timed out")
+	}
+}
