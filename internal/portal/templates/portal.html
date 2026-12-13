@@ -899,7 +899,7 @@
               <div>
                 <h1>{{if .ActiveOrganization}}{{.ActiveOrganization.Name}}{{else}}Projects{{end}}</h1>
                 {{if not .ActiveOrganization}}<p class="subtitle">Monitor application errors across your projects.</p>{{end}}
-                {{if .ActiveOrganization}}<p><a href="/{{.ActiveOrganization.Slug}}/logs">Logs</a> · <a href="/{{.ActiveOrganization.Slug}}/settings/members">Members</a> · <a href="/{{.ActiveOrganization.Slug}}/settings/teams">Teams</a> · <a href="/{{.ActiveOrganization.Slug}}/settings">Organization settings</a></p>{{end}}
+                {{if .ActiveOrganization}}<p><a href="/{{.ActiveOrganization.Slug}}/logs">Logs</a> · <a href="/{{.ActiveOrganization.Slug}}/performance/transaction-groups">Performance</a> · <a href="/{{.ActiveOrganization.Slug}}/settings/members">Members</a> · <a href="/{{.ActiveOrganization.Slug}}/settings/teams">Teams</a> · <a href="/{{.ActiveOrganization.Slug}}/settings">Organization settings</a></p>{{end}}
               </div>
             </div>
             {{if .SharedAccount}}
@@ -3200,4 +3200,57 @@
       </main>
     </body>
   </html>
+{{end}}
+
+{{define "performance"}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Performance · GoodSentry</title>
+    <link rel="stylesheet" href="/app.css">
+    <script defer src="/performance.js" integrity="{{.Integrity}}"></script>
+  </head>
+  <body>
+    <main class="content" data-org="{{.Organization.Slug}}" data-group="{{.Group}}">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow"><a href="/?organization={{.Organization.Slug | urlquery}}">{{.Organization.Name}}</a> / <a id="catalog" href="/{{.Organization.Slug}}/performance/transaction-groups">Performance</a></p>
+          <h1>{{if .Group}}Transaction details{{else}}Transaction groups{{end}}</h1>
+          <p class="subtitle" id="summary"></p>
+        </div>
+      </div>
+      <section class="card" aria-label="Transactions">
+        <form {{if .Group}}hidden{{else}}class="logs-search"{{end}} method="get">
+          <label for="search">Transaction</label>
+          <input type="search" id="search" name="query" placeholder="Search by name">
+          <label for="project">Project</label>
+          <select id="project" name="project">
+            <option value="">All projects</option>
+            {{range $id, $name := .Projects}}<option value="{{$id}}">{{$name}}</option>{{end}}
+          </select>
+          <label for="order">Sort by</label>
+          <select id="order" name="sort">
+            <option value="-avg_duration">Slowest first</option>
+            <option value="avg_duration">Fastest first</option>
+            <option value="-count">Most frequent</option>
+            <option value="-created">Newest first</option>
+          </select>
+          <button type="submit">Apply</button>
+        </form>
+        <p class="logs-status" role="status" id="status">Loading transactions…</p>
+        <div class="table-wrap" id="results"></div>
+        <nav class="logs-search" aria-label="Transaction pages" id="pages"></nav>
+      </section>
+      {{if .Group}}
+      <section class="card">
+        <h2 class="card-heading">Span breakdown</h2>
+        <p class="logs-status" role="status" id="span-status"></p>
+        <div class="table-wrap" id="spans"></div>
+      </section>
+      {{end}}
+    </main>
+  </body>
+</html>
 {{end}}

@@ -1,0 +1,11 @@
+# Abrir un grupo de transacciones en el navegador
+
+**Documentado.** Las [rutas de rendimiento](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/performance/routes.ts) ofrecen la lista en `/{organization}/performance/transaction-groups` y el detalle al añadir el ID. La página de organización de GoodSentry `f9fb33cf` carecía del enlace Performance.
+
+**Referencia observada el 13 de diciembre de 2026 UTC.** En Chromium 156.0.8078.4 con Playwright Core 1.56.1, GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) mostró checkout e inventory en performance-check. [Sentry Go 0.50.0](../reference/fixture/transaction/main.go) (árbol `849da1b8666817b04836713a401a7e6022a8872b`) envió los IDs `7254d3d13dcf41fab305b6233b33aa36` y `355c242c36b942548b4041b1d4e86bfc` para checkout. Con `?query=check` se localizó el grupo y se abrió con Enter. Mostró dos ejecuciones, un error, una media de 100 ms, P95 de 114 ms y el estado sin spans publicados.
+
+**Candidata verificada el mismo día.** GoodSentry #379 sobre `f9fb33cf` (`sha256:2fb48217da444b0d20c5c1dcb4c3524ce7d109a9ac6499e983e13b2e4b0b3e88`) abrió el grupo desde Performance en la organización. Se comprobaron orden ascendente por media, búsqueda, selección del proyecto, navegación anterior y siguiente con páginas de una fila, lista vacía y recuperación tras un 503 simulado en el navegador. El detalle mostró un error de dos (50 %), media de 100 ms y P95 de 114,08 ms. A 390 píxeles de ancho se verificó que el documento no desbordara la pantalla. Al volver a la lista se conservaron proyecto y búsqueda.
+
+El [recorrido en Chromium](transaction-browser.mjs) reabrió el enlace directo en los tres turnos. Tras la ejecución `7d787283abac4567bc6b48a6ce39ad5b` recibida por GoodSentry, la referencia mostró tres ejecuciones. La API confirmó una media de 106,67 ms. Se conservó una PostgreSQL 18.7, URL y DSN con un escritor por vez, sin DDL de la candidata ni cambios de esquema.
+
+Ejecutar `VERIFY_TRANSACTION_BROWSER=1 bash verify/replacement/transaction-groups.sh 10.147.109.0/24` con `PLAYWRIGHT_CORE_PATH` y `GOODSENTRY_TEST_CHROMIUM` apuntando a las instalaciones locales. Quedan por comprobar en el navegador el desglose con datos archivados y los demás filtros de la referencia.

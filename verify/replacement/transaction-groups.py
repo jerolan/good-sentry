@@ -20,7 +20,7 @@ client = Browser(origin)
 
 
 def setup():
-    owner, _ = reference_signup(origin, "performance-check@example.com")
+    owner, login = reference_signup(origin, "performance-check@example.com")
     org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Performance checks"})["slug"]
     owner.document(f"/api/0/organizations/{org}/teams/", 201, method="POST", payload={"slug": "ingest"})
     owner.document(f"/api/0/teams/{org}/ingest/projects/", 201, method="POST",
@@ -38,7 +38,7 @@ def setup():
     foreign = outsider.document("/api/0/api-tokens/", 201, method="POST", payload={
         "label": "Other owner", "scopes": ["event:read"]})["token"]
     org_id = owner.document("/api/0/organizations/")[0]["id"]
-    return {"org": org, "org_id": org_id, "foreign": {"Authorization": "Bearer " + foreign},
+    return {"login": login, "org": org, "org_id": org_id, "foreign": {"Authorization": "Bearer " + foreign},
             "limited": {"Authorization": "Bearer " + restricted}, "root": root, "headers": {"Authorization": "Bearer " + token},
             "keys": keys[0]["dsn"]}
 

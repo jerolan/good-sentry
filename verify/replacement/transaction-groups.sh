@@ -65,6 +65,8 @@ SQL
 source "$here/schema-check.sh"
 db_container="$db"
 check reference
+browser() { if [[ "${VERIFY_TRANSACTION_BROWSER:-}" == 1 ]]; then node "$here/transaction-browser.mjs" "$1" "$base" "$scratch/catalog.json"; fi; }
+browser reference
 if [[ "${VERIFY_SPAN_GROUPS:-}" != 1 && "${VERIFY_REPEATED_SPANS:-}" != 1 ]]; then storage 3; fi
 if [[ "${VERIFY_ARCHIVED_SPANS:-}" == 1 ]]; then
     # Publish only through the reference job, after the normal five-minute delay.
@@ -92,6 +94,7 @@ wait_for() {
     return 1
 }
 wait_for healthz 204
+browser candidate
 check candidate
 if [[ "${VERIFY_ARCHIVED_SPANS:-}" != 1 ]]; then storage 6; fi
 compose stop -t 30 candidate
@@ -99,6 +102,7 @@ test -z "$(compose ps -q candidate)"
 verify_cutover_schema
 compose up -d --no-deps web
 wait_for _health/ 200
+browser return
 check return
 if [[ "${VERIFY_ARCHIVED_SPANS:-}" != 1 ]]; then storage 9; fi
 test "$db" = "$(compose ps -q postgres)"

@@ -370,6 +370,16 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	organizationPages.Handle("GET "+organizationLogsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationLogs), false))
 	organizationPages.Handle("GET "+organizationLogsPortalPath+"/{$}", p.authenticate(http.HandlerFunc(p.showOrganizationLogs), false))
 	mux.HandleFunc("GET "+organizationLogsScriptPath, serveOrganizationLogsScript)
+	performance := p.authenticate(http.HandlerFunc(p.showPerformance), false)
+	for _, route := range []string{"/{organization}/performance", "/{organization}/performance/transaction-groups", "/{organization}/performance/transaction-groups/{group}"} {
+		organizationPages.Handle("GET "+route, performance)
+		organizationPages.Handle("GET "+route+"/{$}", performance)
+	}
+	mux.HandleFunc("GET /performance.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(performanceScript)
+	})
 	mux.HandleFunc("GET "+organizationLogListPath, p.organizationLogListAPI)
 	mux.HandleFunc("GET "+organizationLogStatsPath, p.organizationLogStatsAPI)
 	mux.HandleFunc("GET "+organizationLogResourcesPath, p.organizationLogResourcesAPI)
