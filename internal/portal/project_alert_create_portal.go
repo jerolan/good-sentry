@@ -15,11 +15,12 @@ const projectAlertEditPortalPath = "/projects/{project}/alerts/{alert}/edit"
 
 const projectAlertFormRuleSQL = organizationScopedViewerSQL + `
 SELECT a.name, a.quantity, a.timespan_minutes, a.uptime, a.environments,
-	EXISTS (SELECT 1 FROM alerts_alertrecipient r WHERE r.alert_id = a.id AND r.recipient_type = 'email'),
-	EXISTS (SELECT 1 FROM alerts_alertrecipient r WHERE r.alert_id = a.id AND (r.recipient_type <> 'email' OR r.url <> ''))
+	count(r.id), COALESCE(max(r.id), 0), COALESCE(max(r.recipient_type), ''), COALESCE(max(r.url), '')
 FROM alerts_projectalert a JOIN projects_project p ON p.id = a.project_id
 JOIN organization_scope o ON o.id = p.organization_id
+LEFT JOIN alerts_alertrecipient r ON r.alert_id = a.id
 WHERE $7::boolean AND o.viewer_allowed AND NOT p.is_deleted AND p.id = $9 AND a.id = $10
+GROUP BY a.id
 `
 
 const projectAlertCanWriteSQL = organizationScopedViewerSQL + `
@@ -46,6 +47,7 @@ type projectAlertFormPage struct {
 	Uptime       bool
 	Email        bool
 	WebhookURL   string
+	WebhookID    int64
 	Environments []alertEnvironmentChoice
 	CanDelete    bool
 	DeleteName   string
@@ -100,7 +102,7 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 			readError(w, r, "read rule for alert editing", err)
 			return
 		case unsupported:
-			http.Error(w, "This rule uses destinations outside the standard email form.", http.StatusUnprocessableEntity)
+			http.Error(w, "This form supports a single email or generic webhook recipient.", http.StatusUnprocessableEntity)
 			return
 		}
 	}
@@ -140,6 +142,11 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 		renderStatus(w, http.StatusUnprocessableEntity, "projectAlertForm", page)
 		return
 	}
+	if page.alertID != 0 && (r.PostForm.Has("webhook_url") != (page.WebhookID != 0) ||
+		positiveID(r.PostForm.Get("webhook_id")) != page.WebhookID) {
+		http.Error(w, "The alert recipient changed. Reopen the rule before saving.", http.StatusConflict)
+		return
+	}
 	page.Name = strings.TrimSpace(r.PostForm.Get("name"))
 	page.Events = r.PostForm.Has("events")
 	page.Quantity = r.PostForm.Get("quantity")
@@ -163,6 +170,9 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	input, message := page.input()
+	if message == "" && input.recipient.destination != nil && validatePublicTargetHost(ctx, input.recipient.destination.Hostname()) != nil {
+		message = "Enter a public webhook URL."
+	}
 	if message != "" {
 		page.Error = message
 		renderStatus(w, http.StatusUnprocessableEntity, "projectAlertForm", page)
@@ -175,7 +185,7 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 		saved, err = p.queryProjectAlertCreate(ctx, session, "", organization, selected.Slug, selected.ID, input, true)
 	} else {
 		changes := projectAlertChanges{
-			input: input, name: true, timespan: true, quantity: true, uptime: true, environments: true,
+			input: input, webhookID: page.WebhookID, name: true, timespan: true, quantity: true, uptime: true, environments: true,
 		}
 		saved, unsupported, err = p.queryProjectAlertEdit(ctx, session, "", organization,
 			selected.Slug, selected.ID, page.alertID, changes, true)
@@ -190,7 +200,7 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 	case !saved.roleAllowed:
 		http.Error(w, "You do not have permission to change alerts for this project.", http.StatusForbidden)
 	case unsupported:
-		http.Error(w, "This rule uses destinations outside the standard email form.", http.StatusUnprocessableEntity)
+		http.Error(w, "This form supports a single email or generic webhook recipient.", http.StatusUnprocessableEntity)
 	case len(saved.document) == 0:
 		http.NotFound(w, r)
 	default:
@@ -201,11 +211,25 @@ func (p *portal) projectAlertFormPortal(w http.ResponseWriter, r *http.Request) 
 func (p *portal) loadProjectAlertFormRule(ctx context.Context, session browserSession, page *projectAlertFormPage) ([]string, bool, error) {
 	var quantity, minutes *int16
 	var environments []string
-	var unsupported bool
+	var count int
+	var recipientID int64
+	var kind, destination string
 	err := p.db.QueryRow(ctx, projectAlertFormRuleSQL, session.accountID, session.passwordVersion[:], "",
 		projectWriteScopes, page.Project.OrganizationID, "", true, projectAlertWriteScopesByRole[:],
 		page.Project.ID, page.alertID,
-	).Scan(&page.Name, &quantity, &minutes, &page.Uptime, &environments, &page.Email, &unsupported)
+	).Scan(&page.Name, &quantity, &minutes, &page.Uptime, &environments, &count, &recipientID, &kind, &destination)
+	if err != nil {
+		return nil, false, err
+	}
+	// Only a single recipient can be represented without dropping other destinations.
+	page.Email = count == 1 && kind == "email" && destination == ""
+	if count == 1 && kind == "webhook" && destination != "" {
+		page.WebhookID = recipientID
+	}
+	if count != 0 && !page.Email && page.WebhookID == 0 {
+		return nil, true, nil
+	}
+	page.WebhookURL = destination
 	rule := projectAlertSetting{Name: page.Name, Uptime: page.Uptime}
 	if quantity != nil {
 		rule.Quantity = *quantity
@@ -221,11 +245,11 @@ func (p *portal) loadProjectAlertFormRule(ctx context.Context, session browserSe
 		page.Minutes = strconv.Itoa(int(*minutes))
 	}
 	page.Events = (quantity != nil && *quantity != 0) || (minutes != nil && *minutes != 0)
-	return environments, unsupported, err
+	return environments, false, nil
 }
 
 func (page projectAlertFormPage) AllowsWebhook() bool {
-	return page.alertID == 0
+	return page.alertID == 0 || page.WebhookID != 0
 }
 
 func (page projectAlertFormPage) Title() string {
@@ -260,6 +284,8 @@ func (page projectAlertFormPage) input() (projectAlertInput, string) {
 		name: page.Name, uptime: page.Uptime, environments: []string{},
 	}
 	switch {
+	case page.WebhookID != 0 && (page.WebhookURL == "" || page.Email):
+		return input, "Enter a webhook URL for this recipient."
 	case page.Email && page.WebhookURL != "":
 		return input, "Choose email or a single webhook recipient."
 	case page.Email:

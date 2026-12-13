@@ -26,7 +26,9 @@ const projectAlertReadTargetSQL = projectAlertTargetSQL + `)`
 
 const supportedProjectAlertRecipientsSQL = `
 SELECT CASE WHEN $2::boolean
-	THEN count(*) = 1 AND count(*) FILTER (WHERE recipient_type = 'webhook') = 1
+	THEN count(*) = 1 AND count(*) FILTER (
+		WHERE recipient_type = 'webhook' AND ($3::bigint = 0 OR id = $3)
+	) = 1
 	ELSE count(*) FILTER (WHERE recipient_type <> 'email' OR url <> '') = 0
 END
 FROM alerts_alertrecipient WHERE alert_id = $1
@@ -154,6 +156,7 @@ func projectAlertEditArgs(session browserSession, token, organization, projectSl
 }
 
 type projectAlertChanges struct {
+	webhookID                                      int64 // Browser edits must still target the recipient shown on the form.
 	input                                          projectAlertInput
 	name, timespan, quantity, uptime, environments bool
 }
@@ -177,7 +180,7 @@ func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSessi
 			return err
 		}
 		var supported bool
-		if err := tx.QueryRow(ctx, supportedProjectAlertRecipientsSQL, *target, recipient.kind == "webhook").Scan(&supported); err != nil {
+		if err := tx.QueryRow(ctx, supportedProjectAlertRecipientsSQL, *target, recipient.kind == "webhook", changes.webhookID).Scan(&supported); err != nil {
 			return err
 		}
 		if !supported {

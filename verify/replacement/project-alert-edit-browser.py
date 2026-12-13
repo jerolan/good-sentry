@@ -81,9 +81,17 @@ if phase == "reference":
     state["secondary"] = owner.document(collection, 201, method="POST", payload={
         "name": "Stored availability rule", "uptime": True, "quantity": 0, "timespanMinutes": 5,
     })
+    for key in ("reference_hook", "candidate_hook"):
+        state[key] = owner.document(collection, 201, method="POST", payload={
+            "name": f"Existing {key} rule", "timespanMinutes": 10, "quantity": 20,
+            "alertRecipients": [{"recipientType": "webhook", "url": f"https://webhook.invalid/{key}",
+                                 "tagsToAdd": ["release"]}],
+        })
+        assert state[key]["alertRecipients"][0]["tagsToAdd"] == ["release"]
     state["unsupported"] = owner.document(collection, 201, method="POST", payload={
-        "name": "Existing webhook rule",
-        "alertRecipients": [{"recipientType": "webhook", "url": "https://example.com/ordinary-alert-fixture"}],
+        "name": "Mixed recipients", "timespanMinutes": 10, "quantity": 20,
+        "alertRecipients": [{"recipientType": "webhook", "url": "https://webhook.invalid/other"},
+                            {"recipientType": "email"}],
     })
     state_path.write_text(json.dumps(state))
 else:
@@ -108,6 +116,12 @@ elif phase == "return":
     assert current_rule(secondary["id"]) == state["second_candidate"]
 assert current_rule(unsupported["id"]) == unsupported
 
+key = "reference_hook" if phase == "reference" else "candidate_hook"
+webhook = state[key]
+for hook in (state["reference_hook"], state["candidate_hook"]):
+    assert current_rule(hook["id"]) == hook
+state["webhook"] = webhook
+state_path.write_text(json.dumps(state))
 assert os.environ.get("PLAYWRIGHT_CORE_PATH")
 subprocess.run(["node", str(Path(__file__).with_name("project-alert-edit-browser.mjs")), phase, base, str(state_path)], check=True)
 
@@ -130,3 +144,19 @@ elif phase == "candidate":
     state["candidate"], state["second_candidate"] = current, current_secondary
     state_path.write_text(json.dumps(state))
     print("GoodSentry kept the existing email ID and tags, and saved an email on the second rule.")
+
+if phase in ("reference", "candidate"):
+    updated = current_rule(webhook["id"])
+    previous, = webhook["alertRecipients"]
+    recipient, = updated["alertRecipients"]
+    assert recipient["id"] != previous["id"]
+    assert updated == {**webhook, "alertRecipients": [
+        {**previous, "id": recipient["id"], "tagsToAdd": [], "url": f"https://webhook.invalid/{phase}"}
+    ]}
+    state[key] = updated
+    state_path.write_text(json.dumps(state))
+    print(f"{phase} API verified webhook rule {updated['id']}, recipient {previous['id']} -> {recipient['id']} and reset destination tags.")
+else:
+    assert current_rule(webhook["id"]) == webhook
+for hook in (state["reference_hook"], state["candidate_hook"]):
+    assert current_rule(hook["id"]) == hook

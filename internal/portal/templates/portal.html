@@ -3028,6 +3028,9 @@
                         {{if and $.CanWrite .Editable}}<a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/edit">{{.Label}}</a>
                         {{else if and $.CanWrite .CanTestWebhook}}<a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/webhook">{{.Label}}</a>
                         {{else}}{{.Label}}{{end}}
+                        {{if and $.CanWrite .CanTestWebhook}}
+                          <div><a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/edit">Edit webhook</a></div>
+                        {{end}}
                       </th>
                       <td>
                         {{if .EventThreshold}}<div>{{.Quantity}} {{if eq .Quantity 1}}event{{else}}events{{end}} in {{.Minutes}} {{if eq .Minutes 1}}minute{{else}}minutes{{end}}</div>{{end}}
@@ -3126,11 +3129,15 @@
             {{end}}
             <fieldset>
               <legend>Recipients</legend>
-              <label><input type="checkbox" name="email"{{if .Email}} checked{{end}}> Email project team members</label>
+              {{if .WebhookID}}
+                <input type="hidden" name="webhook_id" value="{{.WebhookID}}">
+              {{else}}
+                <label><input type="checkbox" name="email"{{if .Email}} checked{{end}}> Email project team members</label>
+              {{end}}
               {{if .AllowsWebhook}}
                 <label for="new-alert-webhook-url">Webhook URL</label>
                 <input id="new-alert-webhook-url" name="webhook_url" type="url" value="{{.WebhookURL}}" aria-describedby="new-alert-webhook-help">
-                <small id="new-alert-webhook-help">Clear the email option to use a webhook.</small>
+                <small id="new-alert-webhook-help">{{if .WebhookID}}Changing the URL replaces the recipient and clears its custom tags.{{else}}Clear the email option to use a webhook.{{end}}</small>
               {{end}}
             </fieldset>
             <div class="form-row project-settings-actions">
