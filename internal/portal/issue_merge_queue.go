@@ -197,18 +197,22 @@ func readIssueMergeTask(raw []byte, key string) (issueMergeTaskInput, int64, err
 	return task, task.Filters.Projects[0], nil
 }
 
-const queuedIssueProjectSQL = `
+const queuedIssueProjectPrefix = `
 WITH visible_project AS MATERIALIZED (
 	SELECT p.id, p.organization_id FROM projects_project p
 	JOIN organizations_ext_organization o ON o.id = p.organization_id
-	WHERE p.id = $1 AND NOT p.is_deleted AND NOT o.is_deleted AND o.slug = $2
+	WHERE `
+
+const queuedIssueProjectAccess = ` AND NOT p.is_deleted AND NOT o.is_deleted AND o.slug = $2
 		AND EXISTS (
 			SELECT 1 FROM organizations_ext_organizationuser member
 			JOIN users_user account ON account.id = member.user_id AND account.is_active
 			WHERE member.organization_id = o.id AND member.user_id = $3 AND member.role IN (0, 1, 2, 3)
 		)
-	FOR UPDATE OF p
+	ORDER BY p.id FOR UPDATE OF p
 )`
+
+const queuedIssueProjectSQL = queuedIssueProjectPrefix + "p.id = $1" + queuedIssueProjectAccess
 
 const issueMergeContinuationSQL = queuedIssueProjectSQL + `, merge_plan AS (
 	SELECT $1::bigint AS project_id, $4::bigint[] AS issue_ids, $7::smallint AS prior,

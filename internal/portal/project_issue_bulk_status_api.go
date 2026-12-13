@@ -231,7 +231,7 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		// The over-limit branch above never writes. Commit the first 50 and
 		// their continuation together, or roll back both.
 		overLimit = false
-		return startProjectResolution(ctx, tx, arguments, projectID, input.environments)
+		return startResolution(ctx, tx, startResolutionSQL, arguments, []int64{projectID}, input.environments)
 	})
 	switch {
 	case errors.Is(err, errResolutionTooLarge):

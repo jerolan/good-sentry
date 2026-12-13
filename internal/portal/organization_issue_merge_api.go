@@ -53,14 +53,24 @@ WHERE NOT p.is_deleted AND ($7::bigint[] IS NULL OR p.id = ANY($7::bigint[]))
 ))
 ORDER BY p.id FOR UPDATE OF p`
 
-var organizationIssueStatusSQL = organizationIssueAccessSQL + `,
+var organizationIssueVisibleProjectsSQL = organizationIssueAccessSQL + `,
 visible_project AS (
 	SELECT p.id, p.organization_id
 	FROM projects_project p JOIN visible_organization o ON o.id = p.organization_id
 	WHERE NOT p.is_deleted AND ($7::bigint[] IS NULL OR p.id = ANY($7::bigint[]))
-)` + issueBulkStatusChangeSQL + `
+)`
+
+var organizationIssueStatusSQL = organizationIssueVisibleProjectsSQL + issueBulkStatusChangeSQL + `
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM visible_organization), (SELECT over_limit FROM selection_size)`
+
+// Only queue a search when every condition survives the handoff.
+func (input issueBulkStatusInput) canQueueOrganizationResolution() bool {
+	search := input.search
+	return len(input.projects) > 0 && len(input.ids) == 0 && input.status == issueResolved &&
+		search.status != nil && *search.status == issueUnresolved && input.start == nil && input.end == nil &&
+		search.level == nil && search.text == "" && len(search.hasTags) == 0 && len(search.tagKeys) == 0
+}
 
 func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
@@ -90,8 +100,13 @@ func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request
 			if err != nil {
 				return err
 			}
-			return tx.QueryRow(ctx, organizationIssueStatusSQL, input.statusArgs(args, ids)...).
+			err = tx.QueryRow(ctx, organizationIssueStatusSQL, input.statusArgs(args, ids)...).
 				Scan(&authenticated, &allowed, &visible, &overLimit)
+			if err != nil || !overLimit || !input.canQueueOrganizationResolution() {
+				return err
+			}
+			overLimit = false
+			return startResolution(ctx, tx, startOrganizationResolutionSQL, args, ids, input.environments)
 		}
 		var projects []string
 		if err := tx.QueryRow(ctx, organizationIssueProjectsSQL, append(scope, input.ids)...).
@@ -116,6 +131,8 @@ func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request
 	})
 
 	switch {
+	case errors.Is(err, errResolutionTooLarge):
+		writeAPIError(w, http.StatusUnprocessableEntity, "Select fewer projects or environments.")
 	case errors.Is(err, errIssueMergePending):
 		writeAPIError(w, http.StatusConflict, "A merge is already finishing in this project.")
 	case err != nil:

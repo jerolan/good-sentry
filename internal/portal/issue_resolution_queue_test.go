@@ -26,6 +26,12 @@ func TestProjectResolutionScope(t *testing.T) {
 	if _, ok := readProjectResolution(encode(makeJob())); !ok {
 		t.Fatal("valid status continuation declined")
 	}
+	multi := makeJob()
+	multi.Filters.Projects = []int64{2, 1, 2}
+	if got, ok := readProjectResolution(encode(multi)); !ok || len(got.Filters.Projects) != 2 ||
+		got.Filters.Projects[0] != 1 || got.Filters.Projects[1] != 2 {
+		t.Fatal("lost the explicit project selection")
+	}
 	cases := map[string]func(*queuedProjectResolution){
 		"other action": func(j *queuedProjectResolution) { j.Update.Status = "ignored" },
 		"release": func(j *queuedProjectResolution) {
@@ -33,7 +39,8 @@ func TestProjectResolutionScope(t *testing.T) {
 			j.Update.Details = &d
 		},
 		"IDs":                 func(j *queuedProjectResolution) { j.Filters.IDs = []int64{1, 2} },
-		"multiple projects":   func(j *queuedProjectResolution) { j.Filters.Projects = []int64{1, 2} },
+		"missing projects":    func(j *queuedProjectResolution) { j.Filters.Projects = nil },
+		"invalid project":     func(j *queuedProjectResolution) { j.Filters.Projects = []int64{1, 0} },
 		"empty environments":  func(j *queuedProjectResolution) { j.Filters.Environments = []string{} },
 		"invalid environment": func(j *queuedProjectResolution) { j.Filters.Environments = []string{"qa\x00"} },
 		"query":               func(j *queuedProjectResolution) { j.Filters.Query = "is:unresolved has:color" },

@@ -16,6 +16,7 @@ assert phase in ("reference", "queue", "produce", "candidate", "return")
 path = Path(scratch) / "catalog.json"
 client = Browser(base)
 slug = "batch-status"
+multiple = os.environ.get("GOODSENTRY_TEST_STATUS_PROJECTS") == "1"
 filtered = os.environ.get("GOODSENTRY_TEST_STATUS_ENVIRONMENT") == "1"
 
 
@@ -35,7 +36,7 @@ def capture(state, label, environment="reference-test"):
 
 
 def statuses():
-    rows = client.document(state["root"] + "issues/?limit=100", headers=state["reader"])
+    rows = client.document(state["scope"] + "issues/?limit=100", headers=state["reader"])
     return {row["id"]: row["status"] for row in rows}
 
 
@@ -43,29 +44,46 @@ def initial_statuses():
     rows = dict.fromkeys(state["issues"], "unresolved")
     if filtered:
         rows[state["control"][0]] = "unresolved"
+    if multiple:
+        rows[state["outside"][0]] = "unresolved"
     return rows
+
+
+def create_project(name):
+    project = owner.document(f"/api/0/teams/{org}/triage/projects/", 201, method="POST",
+                             payload={"name": name, "slug": name, "platform": "go"})
+    root = f"/api/0/projects/{org}/{name}/"
+    keys = owner.document(root + "keys/")
+    if not keys:
+        keys = [owner.document(root + "keys/", 201, method="POST", payload={"name": "Local test"})]
+    return {"root": root, "project": str(project["id"]), "dsn": keys[0]["dsn"]["public"]}
 
 
 if phase == "reference":
     owner, _ = reference_signup(base, "batch-status-owner@example.com")
     org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Status checks"})["slug"]
     owner.document(f"/api/0/organizations/{org}/teams/", 201, method="POST", payload={"slug": "triage"})
-    owner.document(f"/api/0/teams/{org}/triage/projects/", 201, method="POST",
-                   payload={"name": slug, "slug": slug, "platform": "go"})
-    root = f"/api/0/projects/{org}/{slug}/"
-    keys = owner.document(root + "keys/")
-    if not keys:
-        keys = [owner.document(root + "keys/", 201, method="POST", payload={"name": "Local test"})]
-    state = {"root": root, "org": org, "dsn": keys[0]["dsn"]["public"]}
+    state = create_project(slug)
+    state["org"] = org
+    state["scope"] = f"/api/0/organizations/{org}/" if multiple else state["root"]
+    state["roots"] = {}
     for role, scope in [("reader", "event:read"), ("writer", "event:write")]:
         token = owner.document("/api/0/api-tokens/", 201, method="POST",
                                payload={"label": role, "scopes": [scope, "project:read"]})["token"]
         state[role] = {"Authorization": "Bearer " + token}
+    if multiple:
+        for key in ("other", "excluded"):
+            state[key] = create_project(slug + "-" + key)
+            state[key]["reader"] = state["reader"]
     issues = {}
     for i in range(51):
         if filtered and i == 1:
             state["control"] = capture(state, "keep-open", "qa")
-        key, identifier = capture(state, "batch-item-" + str(i))
+        if multiple and i == 1:
+            state["outside"] = capture(state["excluded"], "unselected-project")
+        project = state["other"] if multiple and i % 2 else state
+        key, identifier = capture(project, "batch-item-" + str(i))
+        state["roots"][key] = project["root"]
         issues[key] = identifier
     state["issues"] = issues
     print("Unique SDK issues", len(state["issues"]), flush=True)
@@ -75,13 +93,26 @@ if phase == "reference":
 else:
     state = json.loads(path.read_text())
     assert state["dsn"] == client.document(state["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
+    if multiple:
+        for key in ("other", "excluded"):
+            project = state[key]
+            assert project["dsn"] == client.document(project["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
     if phase == "produce":
         client.request(f"/api/0/organizations/{state['org']}/issues/?query=is:unresolved&environment=reference-test", 422,
                        method="PUT", payload={"status": "resolved"}, headers=state["writer"])
         assert statuses() == initial_statuses()
-        print("Organization rejected 51 matches without partial changes", flush=True)
-        for suffix, body in [("?environment=reference-test&start=now-1d", "resolved"), ("?query=is:unresolved+orchard", "resolved"), ("", "ignored")]:
-            client.request(state["root"] + "issues/" + suffix, 422, method="PUT",
+        print("Organization rejected unscoped large selection without partial changes", flush=True)
+        if multiple:
+            endpoint = state["scope"] + f"issues/?project={state['project']}&project={state['other']['project']}"
+            unsupported = [("&query=is:unresolved&start=now-1d", "resolved"),
+                           ("&query=is:unresolved+orchard", "resolved"),
+                           ("&query=is:unresolved", "ignored")]
+        else:
+            endpoint = state["root"] + "issues/"
+            unsupported = [("?environment=reference-test&start=now-1d", "resolved"),
+                           ("?query=is:unresolved+orchard", "resolved"), ("", "ignored")]
+        for suffix, body in unsupported:
+            client.request(endpoint + suffix, 422, method="PUT",
                            payload={"status": body}, headers=state["writer"])
             assert statuses() == initial_statuses()
         client.request(state["root"] + "issues/", 403, method="PUT",
@@ -89,7 +120,12 @@ else:
         assert statuses() == initial_statuses()
     if phase in ("queue", "produce"):
         query = "?environment=absent&environment=reference-test" if filtered else ""
-        response = client.document(state["root"] + "issues/" + query, method="PUT",
+        if multiple:
+            query = f"?project={state['project']}&project={state['other']['project']}&query=is:unresolved" + query.replace("?", "&")
+            client.request(state["scope"] + "issues/" + query, 403, method="PUT",
+                           payload={"status": "resolved"}, headers=state["reader"])
+            assert statuses() == initial_statuses()
+        response = client.document(state["scope"] + "issues/" + query, method="PUT",
                                    payload={"status": "resolved"}, headers=state["writer"])
         assert response["status"] == "resolved"
         rows = statuses()
@@ -99,7 +135,7 @@ else:
         pending, = [key for key, value in rows.items() if value == "unresolved" and key in state["issues"]]
         state["pending"] = pending
         reopened = next(key for key, value in rows.items() if value == "resolved")
-        client.document(state["root"] + "issues/?id=" + reopened, method="PUT",
+        client.document(state["roots"][reopened] + "issues/?id=" + reopened, method="PUT",
                         payload={"status": "unresolved"}, headers=state["writer"])
         rows[reopened] = "unresolved"
         assert statuses() == rows
@@ -120,6 +156,12 @@ else:
             detail = client.document(state["root"] + "events/" + control_id + "/", headers=state["reader"])
             assert detail["eventID"] == control_id and str(detail["groupID"]) == control
             print(phase, "retained excluded environment", control, control_id, flush=True)
+        if multiple:
+            outside, outside_id = state["outside"]
+            expected[outside] = "unresolved"
+            detail = client.document(state["excluded"]["root"] + "events/" + outside_id + "/", headers=state["reader"])
+            assert detail["eventID"] == outside_id and str(detail["groupID"]) == outside
+            print(phase, "retained excluded project", outside, outside_id, flush=True)
         expected[late] = "unresolved"
         expected[state["reopened"]] = "unresolved"
         for _ in range(20):
@@ -129,7 +171,7 @@ else:
         assert statuses() == expected, "unprocessed status continuation or wrong selection"
         for key in (state["pending"], state["reopened"], late):
             event_id = ident if key == late else state["issues"][key]
-            detail = client.document(state["root"] + "events/" + event_id + "/", headers=state["reader"])
+            detail = client.document(state["roots"].get(key, state["root"]) + "events/" + event_id + "/", headers=state["reader"])
             assert detail["eventID"] == event_id and str(detail["groupID"]) == key
         print(phase, "verified pending resolution, retained reopened issue", state["reopened"],
               "and later unresolved event", ident, flush=True)
