@@ -47,7 +47,12 @@ func parseTransaction(content []byte, headerID string) (*sdkTransaction, error) 
 	var item struct {
 		Contexts struct{ Trace struct{ Op string } }
 	}
-	if json.Unmarshal(content, &item) != nil || (item.Contexts.Trace.Op != "task" && item.Contexts.Trace.Op != "http.server") {
+	if json.Unmarshal(content, &item) != nil {
+		return nil, nil
+	}
+	switch item.Contexts.Trace.Op {
+	case "task", "http.server", "navigation", "pageload":
+	default:
 		return nil, nil
 	}
 	var transaction sdkTransaction

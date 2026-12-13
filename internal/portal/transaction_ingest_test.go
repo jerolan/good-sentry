@@ -38,7 +38,7 @@ func TestTaskEnvelope(t *testing.T) {
 	if _, err := parseEnvelope([]byte(header + body + "\n{\"type\":\"transaction\"}\n" + body)); err == nil {
 		t.Fatal("accepted duplicate task")
 	}
-	other, err := parseEnvelope([]byte(header + `{"contexts":{"trace":{"op":"navigation"}},"timestamp":1797177600.01}`))
+	other, err := parseEnvelope([]byte(header + `{"contexts":{"trace":{"op":"unrelated"}},"timestamp":1797177600.01}`))
 	if err != nil || other.Transaction != nil {
 		t.Fatal("unrelated SDK item should remain ignored")
 	}
@@ -67,5 +67,16 @@ func TestUnixTransactionEnvelope(t *testing.T) {
 	span := tx.Spans[0]
 	if span.Start.UnixMicro() != 1797177600125001 || span.End.Sub(span.Start.Time).Microseconds() != 8000 {
 		t.Fatal("unexpected span timing")
+	}
+}
+
+func TestBrowserTransactionEnvelope(t *testing.T) {
+	const header = "{}\n{\"type\":\"transaction\"}\n"
+	for _, op := range []string{"navigation", "pageload"} {
+		body := `{"event_id":"1234567890abcdef1234567890abcdef","transaction":"/catalog","contexts":{"trace":{"op":"` + op + `"}},"start_timestamp":1797177600.01,"timestamp":1797177600.070}`
+		captured, err := parseEnvelope([]byte(header + body))
+		if err != nil || captured.Transaction == nil || captured.Transaction.Contexts.Trace.Op != op {
+			t.Fatal("missing browser transaction", op, err)
+		}
 	}
 }

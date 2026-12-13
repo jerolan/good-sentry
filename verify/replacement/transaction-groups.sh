@@ -40,7 +40,7 @@ cleanup() {
         bash "$reference" stop "$run" >/dev/null 2>&1 || status=1
     fi
     docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-    rm -f -- "$scratch/start.log" "$scratch/catalog.json" "$scratch/fixture"
+    rm -f -- "$scratch/tracing.js" "$scratch/start.log" "$scratch/catalog.json" "$scratch/fixture"
     rmdir -- "$scratch"
     exit "$status"
 }

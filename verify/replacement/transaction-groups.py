@@ -107,6 +107,40 @@ def emit(total):
     return records
 
 
+if os.getenv("VERIFY_BROWSER_TIMING") == "1":
+    from urllib.request import urlopen
+    bundle = work / "tracing.js"
+    if phase == "reference":
+        with urlopen("https://browser.sentry-cdn.com/11.7.0/bundle.tracing.min.js", timeout=20) as response:
+            bundle.write_bytes(response.read(512000))
+    previous = state.get("operations", {})
+    assert {r["op"]: r for r in read(root)} == previous
+    script = Path(__file__).with_name("browser-timing.mjs")
+    sent = subprocess.check_output(["node", script, origin, bundle], text=True, timeout=30,
+                                   env={**os.environ, "SENTRY_DSN": dsn})
+    print(phase, "browser transactions", sent.strip(), flush=True)
+    step = {"reference": 1, "candidate": 2, "return": 3}[phase]
+    for _ in range(40):
+        groups = read(root)
+        if sum(r["count"] for r in groups) == step * 3:
+            break
+        time.sleep(0.5)
+    print(phase, "browser timing", groups, flush=True)
+    by_op = {r["op"]: r for r in groups}
+    assert len(groups) == 2
+    for op, count in (("pageload", step), ("navigation", step * 2)):
+        row = by_op[op]
+        assert row["project"] == project and row["transaction"] == "/catalog"
+        assert row["count"] == count and row["errorCount"] == 0 and row["avgDuration"] > 0
+        assert row["p50"] > 0 and row["p95"] >= row["p50"]
+        if op in previous:
+            assert previous[op]["id"] == row["id"]
+        assert read(root + str(row["id"]) + "/") == row
+    state["operations"] = by_op
+    catalog.write_text(json.dumps(state))
+    print(phase, "verified browser timing", flush=True)
+    sys.exit(0)
+
 if os.getenv("VERIFY_HTTP_TRANSACTIONS") == "1":
     previous = state.get("methods", {})
     assert {r["method"]: r for r in read(root)} == previous
