@@ -24,19 +24,12 @@ SELECT EXISTS (SELECT 1 FROM credential),
 const projectAlertWriteTargetSQL = projectAlertTargetSQL + ` FOR UPDATE OF a)`
 const projectAlertReadTargetSQL = projectAlertTargetSQL + `)`
 
-// REST replaces the whole list. The single-recipient form must still match
-// the type and identity it displayed before the rule was locked.
+// A browser form carries the complete ordered list it displayed. Recheck
+// those identities while holding the rule lock. REST replaces the list.
 const supportedProjectAlertRecipientsSQL = `
-SELECT CASE
-	WHEN NOT $4::boolean THEN count(*) FILTER (
-		WHERE recipient_type <> 'webhook' AND (recipient_type <> 'email' OR url <> '')
-	) = 0
-	WHEN $2::boolean
-	THEN count(*) = 1 AND count(*) FILTER (
-		WHERE recipient_type = 'webhook' AND ($3::bigint = 0 OR id = $3)
-	) = 1
-	ELSE count(*) FILTER (WHERE recipient_type <> 'email' OR url <> '') = 0
-END
+SELECT count(*) FILTER (
+	WHERE recipient_type <> 'webhook' AND (recipient_type <> 'email' OR url <> '')
+) = 0 AND ($2::bigint[] IS NULL OR COALESCE(array_agg(id::bigint ORDER BY id), '{}'::bigint[]) = $2)
 FROM alerts_alertrecipient WHERE alert_id = $1
 `
 
@@ -167,7 +160,7 @@ func projectAlertEditArgs(session browserSession, token, organization, projectSl
 }
 
 type projectAlertChanges struct {
-	webhookID                                      int64 // Browser edits must still target the recipient shown on the form.
+	recipientIDs                                   []int64
 	input                                          projectAlertInput
 	name, timespan, quantity, uptime, environments bool
 }
@@ -186,7 +179,7 @@ func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSessi
 			return err
 		}
 		var supported bool
-		if err := tx.QueryRow(ctx, supportedProjectAlertRecipientsSQL, *target, changes.input.hasWebhook(), changes.webhookID, projectID != 0).Scan(&supported); err != nil {
+		if err := tx.QueryRow(ctx, supportedProjectAlertRecipientsSQL, *target, changes.recipientIDs).Scan(&supported); err != nil {
 			return err
 		}
 		if !supported {

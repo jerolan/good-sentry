@@ -69,6 +69,22 @@ try {
     return input;
   }
 
+  async function groupEditor(page) {
+    const group = state.group;
+    if (pinned) {
+      await openEditor(page, group, group.name);
+      await page.getByRole("button", {name: /^Actions for /}).last().press("Enter");
+      await page.getByRole("menuitem", {name: "Edit", exact: true}).press("Enter");
+      return page.getByRole("dialog").getByLabel("Webhook URL", {exact: true});
+    }
+    const row = page.getByRole("row").filter({hasText: group.name});
+    await row.getByRole("link", {name: "Edit recipients", exact: true}).press("Enter");
+    await page.waitForURL(origin + editor(group));
+    assert.equal(await email(page).isChecked(), true);
+    assert.equal(await page.getByLabel("Webhook URL", {exact: true}).inputValue(), group.alertRecipients[0].url);
+    return page.getByLabel("Additional webhook URLs", {exact: true});
+  }
+
   step = "open project alerts as owner";
   const owner = await login("owner");
   await owner.goto(origin + alerts);
@@ -76,6 +92,9 @@ try {
     await owner.getByText("GoodSentry edited rule", { exact: true }).waitFor();
     await owner.getByText("GoodSentry edited availability", { exact: true }).waitFor();
     await owner.getByText(state.reference_hook.name, { exact: true }).waitFor();
+    const changed = await groupEditor(owner);
+    assert.equal(await changed.inputValue(), state.group.alertRecipients.at(-1).url);
+    await owner.goto(origin + alerts);
     await openWebhook(owner);
     console.log("Returning GlitchTip reopened the edited webhook URL and both edited email rules.");
   } else if (phase === "baseline") {
@@ -130,14 +149,32 @@ try {
       await save(owner).press("Enter");
       await owner.waitForURL(onList);
       await owner.getByText("GoodSentry edited availability", { exact: true }).waitFor();
-      step = "leave mixed recipients intact";
-      const mixed = owner.getByRole("row").filter({ hasText: state.unsupported.name });
-      assert.equal(await mixed.getByRole("link", { name: "Edit webhook" }).count(), 0);
-      assert.equal(await ruleLink(owner, state.unsupported.name).getAttribute("href"),
-        alerts + "/" + state.unsupported.id + "/webhook");
+      step = "leave chat recipients intact";
+      assert.equal(await ruleLink(owner, state.unsupported.name).count(), 0);
       const blocked = await owner.goto(origin + editor(state.unsupported));
       assert.equal(blocked.status(), 422);
       await owner.goto(origin + alerts);
+    }
+
+    step = "change only the second webhook in a mixed rule";
+    const groupInput = await groupEditor(owner);
+    assert.equal(await groupInput.inputValue(), state.group.alertRecipients.at(-1).url);
+    const staleGroup = pinned ? null : await owner.context().newPage();
+    if (staleGroup) await staleGroup.goto(origin + editor(state.group));
+    await groupInput.fill("https://webhook.invalid/group-" + phase);
+    if (pinned) {
+      const groupDialog = owner.getByRole("dialog");
+      await groupDialog.getByRole("button", {name: /Save Changes/i}).press("Enter");
+      await groupDialog.waitFor({state: "hidden"});
+    }
+    await save(owner).press("Enter");
+    await owner.waitForURL(onList);
+    if (staleGroup) {
+      const response = staleGroup.waitForResponse(r => r.request().method() === "POST" && r.url() === origin + editor(state.group));
+      await save(staleGroup).press("Enter");
+      assert.equal((await response).status(), 409);
+      await staleGroup.close();
+      console.log("The obsolete group form did not overwrite the new destination.");
     }
 
     step = "cancel an edited webhook URL";
@@ -199,6 +236,8 @@ try {
     assert.equal(await ruleLink(member, savedName).count(), 0);
     if (!pinned) {
       assert.equal(await member.getByRole("link", { name: "Edit webhook" }).count(), 0);
+      assert.equal(await member.getByRole("link", { name: "Edit recipients" }).count(), 0);
+      assert.equal((await member.goto(origin + editor(state.group))).status(), 403);
       assert.equal((await member.goto(origin + editor(state.webhook))).status(), 403);
       const outsider = await login("outsider");
       assert.equal((await outsider.goto(origin + editor(state.webhook))).status(), 404);

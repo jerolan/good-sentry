@@ -88,9 +88,18 @@ if phase == "reference":
                                  "tagsToAdd": ["release"]}],
         })
         assert state[key]["alertRecipients"][0]["tagsToAdd"] == ["release"]
+    for key in ("reference_group", "candidate_group"):
+        state[key] = owner.document(collection, 201, method="POST", payload={
+            "name": f"Existing {key}", "timespanMinutes": 10, "quantity": 20,
+            "alertRecipients": [
+                {"recipientType": "webhook", "url": "https://webhook.invalid/stable", "tagsToAdd": ["release"]},
+                {"recipientType": "email", "tagsToAdd": ["environment"]},
+                {"recipientType": "webhook", "url": "https://webhook.invalid/old", "tagsToAdd": ["environment"]},
+            ],
+        })
     state["unsupported"] = owner.document(collection, 201, method="POST", payload={
-        "name": "Mixed recipients", "timespanMinutes": 10, "quantity": 20,
-        "alertRecipients": [{"recipientType": "webhook", "url": "https://webhook.invalid/other"},
+        "name": "Chat recipients", "timespanMinutes": 10, "quantity": 20,
+        "alertRecipients": [{"recipientType": "slack", "url": "https://webhook.invalid/other"},
                             {"recipientType": "email"}],
     })
     state_path.write_text(json.dumps(state))
@@ -120,11 +129,29 @@ key = "reference_hook" if phase == "reference" else "candidate_hook"
 webhook = state[key]
 for hook in (state["reference_hook"], state["candidate_hook"]):
     assert current_rule(hook["id"]) == hook
+group_key = "reference_group" if phase == "reference" else "candidate_group"
+for label in ("reference_group", "candidate_group"):
+    assert current_rule(state[label]["id"]) == state[label]
+state["group"] = state[group_key]
 state["webhook"] = webhook
 state_path.write_text(json.dumps(state))
 assert os.environ.get("PLAYWRIGHT_CORE_PATH")
 subprocess.run(["node", str(Path(__file__).with_name("project-alert-edit-browser.mjs")), phase, base, str(state_path)], check=True)
 
+if phase in ("reference", "candidate"):
+    before = state[group_key]
+    first, email, old = before["alertRecipients"]
+    updated = current_rule(before["id"])
+    new = updated["alertRecipients"][-1]
+    assert old["id"] != new["id"]
+    assert updated == {**before, "alertRecipients": [first, email, {
+        **old, "id": new["id"], "url": f"https://webhook.invalid/group-{phase}", "tagsToAdd": [],
+    }]}
+    print(f"{phase} retained group recipients {first['id']}, {email['id']} and replaced {old['id']} with {new['id']}.")
+    state[group_key] = updated
+    state_path.write_text(json.dumps(state))
+else:
+    assert current_rule(state[group_key]["id"]) == state[group_key]
 assert rules(state["other"], state["foreign"], state["other_reader"]) == []
 assert current_rule(unsupported["id"]) == unsupported
 if phase == "reference":

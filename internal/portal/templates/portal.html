@@ -3030,6 +3030,8 @@
                         {{else}}{{.Label}}{{end}}
                         {{if and $.CanWrite .CanEditWebhook}}
                           <div><a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/edit">Edit webhook</a></div>
+                        {{else if and $.CanWrite .CanEditGroup}}
+                          <div><a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/edit">Edit recipients</a></div>
                         {{end}}
                       </th>
                       <td>
@@ -3135,15 +3137,14 @@
             {{end}}
             <fieldset>
               <legend>Recipients</legend>
-              {{if .WebhookID}}
-                <input type="hidden" name="webhook_id" value="{{.WebhookID}}">
-              {{else}}
+              {{range .RecipientFields}}<input type="hidden" name="recipient_id" value="{{.}}">{{end}}
+              {{if not .WebhookID}}
                 <label><input type="checkbox" name="email"{{if .Email}} checked{{end}}> Email project team members</label>
               {{end}}
               {{if .AllowsWebhook}}
                 <label for="new-alert-webhook-url">Webhook URL</label>
                 <input id="new-alert-webhook-url" name="webhook_url" type="url" value="{{.WebhookURL}}" aria-describedby="new-alert-webhook-help">
-                <small id="new-alert-webhook-help">{{if .WebhookID}}Changing the URL replaces the recipient and clears its custom tags.{{else}}You can receive both email and webhook alerts.{{end}}</small>
+                <small id="new-alert-webhook-help">{{if .Group}}Remove a URL to remove that recipient. Changing a URL clears its custom tags.{{else if .WebhookID}}Changing the URL replaces the recipient and clears its custom tags.{{else}}You can receive both email and webhook alerts.{{end}}</small>
                 {{if not .WebhookID}}
                   <label for="new-alert-more-webhooks">Additional webhook URLs</label>
                   <textarea id="new-alert-more-webhooks" rows="2" name="additional_webhooks" spellcheck="false" aria-describedby="new-alert-more-help">{{.AdditionalWebhooks}}</textarea>

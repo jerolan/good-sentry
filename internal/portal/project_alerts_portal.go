@@ -42,6 +42,18 @@ func (rule projectAlertSetting) CanTestWebhook() bool {
 	return slices.Contains(rule.Recipients, "webhook")
 }
 
+func (rule projectAlertSetting) CanEditGroup() bool {
+	if len(rule.Recipients) < 2 {
+		return false
+	}
+	for _, kind := range rule.Recipients {
+		if kind != "email" && kind != "webhook" {
+			return false
+		}
+	}
+	return true
+}
+
 func (rule projectAlertSetting) CanEditWebhook() bool {
 	return len(rule.Recipients) == 1 && rule.Recipients[0] == "webhook"
 }
