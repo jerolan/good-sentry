@@ -55,19 +55,54 @@ def read(path):
     return client.document(path, headers=headers)
 
 
+def emit_unix(total):
+    from http.client import HTTPConnection
+    from uuid import uuid4
+
+    key = urlsplit(dsn).username
+    assert key
+    for index, method in enumerate(["GET", "POST", "GET" if total == 3 else "PUT"]):
+        event_id = uuid4().hex
+        start = int(time.time()) - 5 + index + 0.125
+        trace = uuid4().hex
+        event = {
+            "event_id": event_id, "transaction": "/items/{id}", "type": "transaction",
+            "request": {"method": method, "url": "http://127.0.0.1/items/42"},
+            "start_timestamp": start, "timestamp": start + (120 - 40 * index) / 1000,
+            "contexts": {"trace": {"op": "http.server", "trace_id": trace, "span_id": uuid4().hex[:16],
+                                   "status": "internal_error" if index == 1 else "ok"}},
+            "spans": [{"op": op, "description": "fixture " + op, "trace_id": trace, "span_id": uuid4().hex[:16],
+                       "start_timestamp": start + n / 100, "timestamp": start + n / 100 + 0.008}
+                      for n, op in enumerate(("cache.get", "app.render"))],
+        }
+        data = b"\n".join(json.dumps(part).encode() for part in ({"event_id": event_id}, {"type": "transaction"}, event))
+        connection = HTTPConnection("127.0.0.1", urlsplit(origin).port, timeout=10)
+        try:
+            connection.request("POST", f"/api/{project}/envelope/", data, {
+                "Content-Type": "application/x-sentry-envelope", "X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={key}"})
+            response = connection.getresponse()
+            print(phase, "Unix transaction", method, event_id, response.status, flush=True)
+            assert response.status in (200, 202)
+        finally:
+            connection.close()
+
+
 def emit(total):
-    output = subprocess.check_output([os.environ["GOODSENTRY_TRANSACTION_SDK"]], text=True, timeout=25,
-                                     env={**os.environ, "SENTRY_DSN": dsn,
-                                          "GOODSENTRY_TRANSACTION_VARIANT": "initial" if total == 3 else "continue"})
-    print(phase, "SDK transactions", output.splitlines(), flush=True)
+    if os.getenv("VERIFY_UNIX_TRANSACTIONS") == "1":
+        emit_unix(total)
+    else:
+        output = subprocess.check_output([os.environ["GOODSENTRY_TRANSACTION_SDK"]], text=True, timeout=25,
+                                         env={**os.environ, "SENTRY_DSN": dsn,
+                                              "GOODSENTRY_TRANSACTION_VARIANT": "initial" if total == 3 else "continue"})
+        print(phase, "SDK transactions", output.splitlines(), flush=True)
+        expected_counts = [9, 8, 7] if total == 3 and os.getenv("VERIFY_REPEATED_SPANS") == "1" else [2, 2, 2]
+        assert [int(line.split()[-1]) for line in output.splitlines()] == expected_counts
     for _ in range(60):
         records = read(root)
         if sum(row["count"] for row in records) == total and all(
                 row["p50"] is not None and row["p95"] is not None for row in records):
             break
         time.sleep(0.5)
-    expected_counts = [9, 8, 7] if total == 3 and os.getenv("VERIFY_REPEATED_SPANS") == "1" else [2, 2, 2]
-    assert [int(line.split()[-1]) for line in output.splitlines()] == expected_counts
     assert sum(r["count"] for r in records) == total, (phase, records)
     return records
 

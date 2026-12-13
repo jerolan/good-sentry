@@ -1,0 +1,9 @@
+# Segundos Unix en transacciones HTTP
+
+**Documentado.** El [esquema de la referencia](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/event_ingest/schema.py#L412) describe los tiempos de transacción y span. Para comprobar la representación numérica se usaron [sobres sintéticos](transaction-groups.py) (blob `716480836e5c51e3e879ba20982f2dd006d210f8`) sin SDK, enviados a `/api/1/envelope/`. En `dce67bd5` la primera solicitud con segundos fraccionarios devolvió 400.
+
+**Referencia observada el 13 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) aceptó dos GET y un POST de performance-check con tiempos Unix y dos spans por sobre. Los eventos `bdb97782a0d14606bfa77fe13c314194`, `5052fffcec2142a789ddee77c99877c5` y `8e3627ee149d4af3872bb5b8165bbebe` produjeron dos grupos con media de 80 ms.
+
+**Candidata verificada el mismo día.** GoodSentry #387 sobre `dce67bd5` (`sha256:da07a5a9c6184f30114f13c747fd1efb61ba044c54326ed0d6909151dc860263`) aceptó GET `9da64fcc00824510a3d5e6df13e2d119`, POST `b097469fe42b4925897a7d1a18e3331b` y PUT `1e0f437a72df42a19d780dcc7319814e`. La API autenticada mostró tres GET, dos POST y un PUT. Al volver, la referencia leyó los tres grupos sin cambios y continuó hasta cuatro GET, tres POST y dos PUT con medias de 100, 80 y 40 ms. Se conservaron PostgreSQL 18.7, URL y DSN, un escritor por turno y el esquema sin DDL.
+
+Ejecutar `VERIFY_HTTP_TRANSACTIONS=1 VERIFY_UNIX_TRANSACTIONS=1 bash verify/replacement/transaction-groups.sh 10.147.109.0/24`. La [prueba de lectura del sobre](../../internal/portal/transaction_ingest_test.go) verifica segundos enteros, precisión de microsegundos y un span de 8 ms. El ensayo HTTP comprueba las métricas de transacciones. No cubre la publicación de estos spans en el archivo ni el uso de milisegundos desde el inicio de la época Unix.

@@ -6,29 +6,44 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
+type transactionTime struct{ time.Time }
+
+func (stamp *transactionTime) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || data[0] == '"' || string(data) == "null" {
+		return stamp.Time.UnmarshalJSON(data)
+	}
+	seconds, err := strconv.ParseFloat(string(data), 64)
+	if err != nil || math.IsNaN(seconds) || math.Abs(seconds) > 20_000_000_000 {
+		return errInvalidEnvelope
+	}
+	stamp.Time = time.UnixMicro(int64(math.Round(seconds * 1e6))).UTC()
+	return nil
+}
+
 type sdkTransaction struct {
-	ID       string    `json:"event_id"`
-	Name     string    `json:"transaction"`
-	Start    time.Time `json:"start_timestamp"`
-	End      time.Time `json:"timestamp"`
+	ID       string          `json:"event_id"`
+	Name     string          `json:"transaction"`
+	Start    transactionTime `json:"start_timestamp"`
+	End      transactionTime `json:"timestamp"`
 	Contexts struct{ Trace struct{ Op, Status string } }
 	Request  struct{ Method string }
 	Spans    []struct {
-		ID              string    `json:"span_id"`
-		Start           time.Time `json:"start_timestamp"`
-		End             time.Time `json:"timestamp"`
+		ID              string          `json:"span_id"`
+		Start           transactionTime `json:"start_timestamp"`
+		End             transactionTime `json:"timestamp"`
 		Op, Description string
 	}
 }
 
 func parseTransaction(content []byte, headerID string) (*sdkTransaction, error) {
-	// Other SDK operations can use a different timestamp format.
+	// Ignore unsupported operations before decoding their payloads.
 	var item struct {
 		Contexts struct{ Trace struct{ Op string } }
 	}
@@ -40,7 +55,7 @@ func parseTransaction(content []byte, headerID string) (*sdkTransaction, error) 
 		return nil, errInvalidEnvelope
 	}
 	transaction.ID = strings.ToLower(transaction.ID)
-	if !validEventID(transaction.ID) || (headerID != "" && !strings.EqualFold(headerID, transaction.ID)) || transaction.Name == "" || transaction.Start.IsZero() || transaction.End.Before(transaction.Start) {
+	if !validEventID(transaction.ID) || (headerID != "" && !strings.EqualFold(headerID, transaction.ID)) || transaction.Name == "" || transaction.Start.IsZero() || transaction.End.Before(transaction.Start.Time) {
 		return nil, errInvalidEnvelope
 	}
 	return &transaction, nil
@@ -109,7 +124,7 @@ func (s *postgresStore) saveTransaction(ctx context.Context, projectID int64, tr
 		if len(bins) != 50 {
 			return errors.New("unexpected transaction histogram length")
 		}
-		ms := float64(transaction.End.Sub(transaction.Start)) / float64(time.Millisecond)
+		ms := float64(transaction.End.Sub(transaction.Start.Time)) / float64(time.Millisecond)
 		bins[durationBin(ms)]++
 		count++
 		mean += (ms - mean) / float64(count)
@@ -136,7 +151,7 @@ func (s *postgresStore) saveTransaction(ctx context.Context, projectID int64, tr
 		}
 		var batch pgx.Batch
 		for _, span := range transaction.Spans {
-			if len(span.ID) != 16 || span.Start.IsZero() || span.End.Before(span.Start) {
+			if len(span.ID) != 16 || span.Start.IsZero() || span.End.Before(span.Start.Time) {
 				continue
 			}
 			if _, err := hex.DecodeString(span.ID); err != nil {
@@ -144,8 +159,8 @@ func (s *postgresStore) saveTransaction(ctx context.Context, projectID int64, tr
 			}
 			batch.Queue(`INSERT INTO performance_spanstaging
  (id,organization_id,project_id,duration,timestamp,transaction_name,span_id,transaction_id,op,description)
- VALUES (uuidv7(),$1,$2,$3,$4,$5,$6,$7,$8,$9)`, org, projectID, float64(span.End.Sub(span.Start))/float64(time.Millisecond),
-				span.Start, name, span.ID, transaction.ID, clean("op", span.Op, 255), clean("description", span.Description, 500))
+ VALUES (uuidv7(),$1,$2,$3,$4,$5,$6,$7,$8,$9)`, org, projectID, float64(span.End.Sub(span.Start.Time))/float64(time.Millisecond),
+				span.Start.Time, name, span.ID, transaction.ID, clean("op", span.Op, 255), clean("description", span.Description, 500))
 		}
 		if batch.Len() == 0 {
 			return nil

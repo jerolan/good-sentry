@@ -29,7 +29,7 @@ func TestTaskEnvelope(t *testing.T) {
 	const header = "{}\n{\"type\":\"transaction\"}\n"
 	const body = `{"event_id":"1234567890abcdef1234567890abcdef","transaction":"example","contexts":{"trace":{"op":"task"}},"start_timestamp":"2026-12-13T00:00:00Z","timestamp":"2026-12-13T00:00:00.080Z"}`
 	captured, err := parseEnvelope([]byte(header + body))
-	if err != nil || captured.Transaction == nil || captured.Transaction.Name != "example" || captured.Transaction.End.Sub(captured.Transaction.Start).Milliseconds() != 80 {
+	if err != nil || captured.Transaction == nil || captured.Transaction.Name != "example" || captured.Transaction.End.Sub(captured.Transaction.Start.Time).Milliseconds() != 80 {
 		t.Fatal("missing task")
 	}
 	if _, err := parseTransaction([]byte(body), "00000000000000000000000000000000"); err == nil {
@@ -50,5 +50,22 @@ func TestHTTPTransactionEnvelope(t *testing.T) {
 	captured, err := parseEnvelope([]byte(header + body))
 	if err != nil || captured.Transaction == nil || captured.Transaction.Name != "/items/{id}" || captured.Transaction.Request.Method != "GET" || captured.Transaction.Contexts.Trace.Op != "http.server" {
 		t.Fatal("missing HTTP transaction", err)
+	}
+}
+
+func TestUnixTransactionEnvelope(t *testing.T) {
+	const header = "{}\n{\"type\":\"transaction\"}\n"
+	const body = `{"event_id":"1234567890abcdef1234567890abcdef","transaction":"/items/{id}","contexts":{"trace":{"op":"http.server"}},"start_timestamp":1797177600,"timestamp":1797177600.120,"spans":[{"start_timestamp":1797177600.125001,"timestamp":1797177600.133001}]}`
+	captured, err := parseEnvelope([]byte(header + body))
+	if err != nil || captured.Transaction == nil {
+		t.Fatal("missing numeric transaction", err)
+	}
+	tx := captured.Transaction
+	if tx.Start.Unix() != 1797177600 || tx.End.Sub(tx.Start.Time).Microseconds() != 120000 || len(tx.Spans) != 1 {
+		t.Fatal("unexpected transaction timing")
+	}
+	span := tx.Spans[0]
+	if span.Start.UnixMicro() != 1797177600125001 || span.End.Sub(span.Start.Time).Microseconds() != 8000 {
+		t.Fatal("unexpected span timing")
 	}
 }
