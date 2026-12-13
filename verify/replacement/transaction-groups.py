@@ -94,6 +94,31 @@ for row in records:
 if os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
     for row in records:
         path = root + str(row["id"]) + "/spans/"
+        if os.getenv("VERIFY_TRANSACTION_TREND") == "1":
+            trend_path = path.removesuffix("spans/") + "trend/"
+            trend = read(trend_path)
+            print(phase, row["transaction"], "trend", trend, flush=True)
+            if phase == "reference":
+                assert trend == []
+            if phase == "published":
+                assert len(trend) == (2 if row["transaction"] == "checkout" else 1)
+                dates = [point["date"] for point in trend]
+                assert dates == sorted(set(dates))
+                for point in trend:
+                    assert point["date"].endswith("T00:00:00")
+                    assert point == {"date": point["date"], "count": 2, "transactionCount": 2,
+                                     "avgDuration": 8, "totalTime": 16}
+                state.setdefault("trends", {})[row["transaction"]] = trend
+                catalog.write_text(json.dumps(state))
+            if phase in ("candidate","return"):
+                assert trend == state["trends"].get(row["transaction"], [])
+            assert read(trend_path + "?end=2000-01-01T00:00:00Z") == []
+            assert read(trend_path + "?start=now-1d") == trend[-1:]
+            assert read(trend_path + "?start=now-1h") == []
+            assert read(trend_path.replace(root, numeric)) == trend
+            client.request(trend_path, 401)
+            client.request(trend_path, 403, headers=state["limited"])
+            assert client.document(trend_path, headers=state["foreign"]) == []
         spans = read(path)
         print(phase, row["transaction"], "spans", spans, flush=True)
         count = {"checkout": 2, "inventory": 1}.get(row["transaction"], 0)
@@ -102,11 +127,14 @@ if os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
                     for op in ("app.render", "cache.get")] if count and phase != "reference" else []
         assert sorted(spans, key=lambda item: item["op"]) == expected
         assert read(path + "?end=2000-01-01T00:00:00Z") == []
-        assert sorted(read(path + "?start=now-1d"), key=lambda item: item["op"]) == expected
+        assert sorted(read(path + "?start=now-3d"), key=lambda item: item["op"]) == expected
         client.request(path, 401)
         client.request(path, 403, headers=state["limited"])
         assert client.document(path, headers=state["foreign"]) == []
     assert read(root + "999999/spans/") == []
+    if os.getenv("VERIFY_TRANSACTION_TREND") == "1":
+        assert read(root + "999999/trend/") == []
+        print(phase, "verified daily trends", flush=True)
     print(phase, "verified span breakdown", flush=True)
     if phase == "published":
         sys.exit(0)

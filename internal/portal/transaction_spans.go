@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/parquet-go/parquet-go"
@@ -34,7 +35,7 @@ type spanBreakdown struct {
 
 var spanSchema = parquet.SchemaOf(archivedSpan{})
 
-func (p *portal) transactionSpansAPI(w http.ResponseWriter, r *http.Request) {
+func (p *portal) transactionAnalyticsAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if token == "" && session.accountID <= 0 {
@@ -70,7 +71,12 @@ func (p *portal) transactionSpansAPI(w http.ResponseWriter, r *http.Request) {
 	case !allowed:
 		writeAPIError(w, http.StatusForbidden, projectEventScopeError)
 	default:
-		groups, err := p.logArchive.transactionSpans(r.Context(), org, name, *start, *end)
+		var groups any
+		if strings.HasSuffix(r.URL.Path, "/trend/") {
+			groups, err = p.logArchive.transactionTrend(r.Context(), org, name, *start, *end)
+		} else {
+			groups, err = p.logArchive.transactionSpans(r.Context(), org, name, *start, *end)
+		}
 		if err != nil {
 			readError(w, r, "read transaction spans", err)
 			return
@@ -125,32 +131,57 @@ func (archive *logArchive) transactionSpans(ctx context.Context, org int64, name
 
 func (reader archiveReader) visitSpans(org int64, start, end time.Time, visit func(archivedSpan) error) error {
 	base := filepath.Join("cold_storage", "performance_spans", "org_"+strconv.FormatInt(org, 10))
-	days, err := fs.ReadDir(reader.root.FS(), base)
-	if err != nil {
-		return err
-	}
 	from, to := start.UnixMicro(), end.UnixMicro()
-	for _, entry := range days {
-		day, err := time.Parse("20060102", entry.Name())
-		if !entry.IsDir() || err != nil || !day.Before(end) || !day.AddDate(0, 0, 1).After(start) {
-			continue
+	return reader.visitPerformanceDays(base, start, end, func(path string, day time.Time) error {
+		accept := func(row archivedSpan) (bool, error) {
+			if int64(row.OrganizationID) != org || row.Timestamp < from || row.Timestamp >= to {
+				return false, nil
+			}
+			return false, visit(row)
 		}
-		// Each hour has either one compacted file or a directory of chunks.
+		// Prefer the daily file if compaction has already published it.
+		_, err := readArchiveFile(reader, path+".parquet", spanSchema, accept)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 		for h := 0; h < 24; h++ {
 			hour := day.Add(time.Duration(h) * time.Hour)
 			if !hour.Before(end) || !hour.Add(time.Hour).After(start) {
 				continue
 			}
-			dir := filepath.Join(base, entry.Name(), hour.Format("15"))
-			err := readArchiveDay(reader, dir, spanSchema, func(row archivedSpan) (bool, error) {
-				if int64(row.OrganizationID) != org || row.Timestamp < from || row.Timestamp >= to {
-					return false, nil
-				}
-				return false, visit(row)
-			})
-			if err != nil {
+			if err := readArchiveDay(reader, filepath.Join(path, hour.Format("15")), spanSchema, accept); err != nil {
 				return err
 			}
+		}
+		return nil
+	})
+}
+
+func (reader archiveReader) visitPerformanceDays(base string, start, end time.Time, visit func(string, time.Time) error) error {
+	entries, err := fs.ReadDir(reader.root.FS(), base)
+	if err != nil {
+		return err
+	}
+	var previous string
+	for _, entry := range entries {
+		if err := reader.ctx.Err(); err != nil {
+			return err
+		}
+		name := entry.Name()
+		if !entry.IsDir() {
+			var ok bool
+			name, ok = strings.CutSuffix(name, ".parquet")
+			if !ok {
+				continue
+			}
+		}
+		day, err := time.Parse("20060102", name)
+		if err != nil || name == previous || !day.Before(end) || !day.AddDate(0, 0, 1).After(start) {
+			continue
+		}
+		previous = name
+		if err := visit(filepath.Join(base, name), day); err != nil {
+			return err
 		}
 	}
 	return nil

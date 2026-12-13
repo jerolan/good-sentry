@@ -73,6 +73,10 @@ if [[ "${VERIFY_ARCHIVED_SPANS:-}" == 1 ]]; then
     compose exec -T web ./manage.py shell -c 'from asgiref.sync import async_to_sync
 from apps.performance.promotion import promote_spans
 print("Published spans", async_to_sync(promote_spans)())'
+    if [[ "${VERIFY_TRANSACTION_TREND:-}" == 1 ]]; then
+        compose exec -T web ./manage.py shell -c 'from apps.performance.promotion import compact_span_chunks
+print("Compacted chunks", compact_span_chunks())'
+    fi
     compose exec -T web find /code/uploads/goodsentry-archive -name '*.parquet'
     check published
 fi

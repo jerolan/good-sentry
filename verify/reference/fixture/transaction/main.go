@@ -36,6 +36,12 @@ func main() {
 	for i, name := range names {
 		tx := sentry.StartTransaction(context.Background(), name, sentry.WithOpName("task"))
 		tx.StartTime = time.Now().UTC().Truncate(time.Millisecond).Add(time.Duration(i-5) * time.Second)
+		if os.Getenv("VERIFY_TRANSACTION_TREND") == "1" && os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "initial" {
+			tx.StartTime = time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+			if i == 0 {
+				tx.StartTime = tx.StartTime.Add(-24 * time.Hour)
+			}
+		}
 		tx.EndTime = tx.StartTime.Add(time.Duration(120-40*i) * time.Millisecond)
 		tx.Status = sentry.SpanStatusOK
 		if i == 1 {
