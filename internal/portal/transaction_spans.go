@@ -1,0 +1,157 @@
+package portal
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/http"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/parquet-go/parquet-go"
+)
+
+type archivedSpan struct {
+	OrganizationID int32   `parquet:"organization_id"`
+	Name           string  `parquet:"transaction_name"`
+	Op             string  `parquet:"op"`
+	Description    string  `parquet:"description"`
+	Duration       float64 `parquet:"duration"`
+	Timestamp      int64   `parquet:"timestamp,timestamp(microsecond)"`
+}
+
+type spanBreakdown struct {
+	Op          string  `json:"op"`
+	Description string  `json:"description"`
+	Count       int     `json:"count"`
+	Average     float64 `json:"avgDuration"`
+	P95         float64 `json:"p95Duration"`
+	Total       float64 `json:"totalTime"`
+}
+
+var spanSchema = parquet.SchemaOf(archivedSpan{})
+
+func (p *portal) transactionSpansAPI(w http.ResponseWriter, r *http.Request) {
+	setAPIHeaders(w)
+	session, token := p.accountAPICredentials(r)
+	if token == "" && session.accountID <= 0 {
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	id, slug := parseOrganizationSelector(r.PathValue("organization"))
+	now := time.Now().UTC()
+	params := r.URL.Query()
+	start, okStart := parseIssueDateBound(params, "start", now)
+	end, okEnd := parseIssueDateBound(params, "end", now)
+	if start == nil {
+		v := now.AddDate(0, 0, -7)
+		start = &v
+	}
+	if end == nil {
+		end = &now
+	}
+	var authenticated, allowed bool
+	var org int64
+	var name string
+	err := p.db.QueryRow(r.Context(), transactionScopeSQL+`
+ SELECT EXISTS(SELECT 1 FROM credential), EXISTS(SELECT 1 FROM credential WHERE allowed),
+ COALESCE((SELECT organization_id FROM matched),0), COALESCE((SELECT transaction FROM matched),'')`,
+		session.accountID, session.passwordVersion[:], token, eventScopes, id, slug, positiveID(r.PathValue("group")), nil, nil, nil, "").Scan(&authenticated, &allowed, &org, &name)
+	switch {
+	case err != nil:
+		readError(w, r, "locate transaction spans", err)
+	case !authenticated:
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
+	case !okStart || !okEnd:
+		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid span range.")
+	case !allowed:
+		writeAPIError(w, http.StatusForbidden, projectEventScopeError)
+	default:
+		groups, err := p.logArchive.transactionSpans(r.Context(), org, name, *start, *end)
+		if err != nil {
+			readError(w, r, "read transaction spans", err)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(groups)
+	}
+}
+
+func (archive *logArchive) transactionSpans(ctx context.Context, org int64, name string, start, end time.Time) ([]spanBreakdown, error) {
+	result := []spanBreakdown{}
+	if archive == nil || org == 0 || !start.Before(end) {
+		return result, nil
+	}
+	type key struct{ op, description string }
+	samples := make(map[key][]float64)
+	err := archive.read(ctx, func(reader archiveReader) error {
+		return reader.visitSpans(org, start, end, func(row archivedSpan) error {
+			if row.Name == name {
+				k := key{row.Op, row.Description}
+				samples[k] = append(samples[k], row.Duration)
+			}
+			return nil
+		})
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for k, values := range samples {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var total float64
+		for _, ms := range values {
+			total += ms
+		}
+		sort.Float64s(values)
+		n := len(values)
+		result = append(result, spanBreakdown{k.op, k.description, n, total / float64(n), values[n-1-n/20], total})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		a, b := result[i], result[j]
+		if a.Total != b.Total {
+			return a.Total > b.Total
+		}
+		if a.Op != b.Op {
+			return a.Op < b.Op
+		}
+		return a.Description < b.Description
+	})
+	return result[:min(len(result), 50)], nil
+}
+
+func (reader archiveReader) visitSpans(org int64, start, end time.Time, visit func(archivedSpan) error) error {
+	base := filepath.Join("cold_storage", "performance_spans", "org_"+strconv.FormatInt(org, 10))
+	days, err := fs.ReadDir(reader.root.FS(), base)
+	if err != nil {
+		return err
+	}
+	from, to := start.UnixMicro(), end.UnixMicro()
+	for _, entry := range days {
+		day, err := time.Parse("20060102", entry.Name())
+		if !entry.IsDir() || err != nil || !day.Before(end) || !day.AddDate(0, 0, 1).After(start) {
+			continue
+		}
+		// Each hour has either one compacted file or a directory of chunks.
+		for h := 0; h < 24; h++ {
+			hour := day.Add(time.Duration(h) * time.Hour)
+			if !hour.Before(end) || !hour.Add(time.Hour).After(start) {
+				continue
+			}
+			dir := filepath.Join(base, entry.Name(), hour.Format("15"))
+			err := readArchiveDay(reader, dir, spanSchema, func(row archivedSpan) (bool, error) {
+				if int64(row.OrganizationID) != org || row.Timestamp < from || row.Timestamp >= to {
+					return false, nil
+				}
+				return false, visit(row)
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

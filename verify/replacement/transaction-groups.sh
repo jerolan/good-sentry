@@ -4,6 +4,10 @@ umask 077
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.."
 [[ $# -le 1 ]] || { echo "Usage: $0 [PRIVATE_SUBNET]" >&2; exit 2; }
+if [[ "${VERIFY_ARCHIVED_SPANS:-}" == 1 ]]; then
+    export GLITCHTIP_ENABLE_DUCKDB=True
+    export GLITCHTIP_COLD_STORAGE_DIR=/code/uploads/goodsentry-archive
+fi
 run=""
 scratch="$(mktemp -d /tmp/goodsentry-transaction-groups.XXXXXXXX)"
 export GOODSENTRY_TRANSACTION_SDK="$scratch/fixture"
@@ -62,6 +66,16 @@ source "$here/schema-check.sh"
 db_container="$db"
 check reference
 storage 3
+if [[ "${VERIFY_ARCHIVED_SPANS:-}" == 1 ]]; then
+    # Publish only through the reference job, after the normal five-minute delay.
+    echo "Waiting for span publication eligibility"
+    sleep 305
+    compose exec -T web ./manage.py shell -c 'from asgiref.sync import async_to_sync
+from apps.performance.promotion import promote_spans
+print("Published spans", async_to_sync(promote_spans)())'
+    compose exec -T web find /code/uploads/goodsentry-archive -name '*.parquet'
+    check published
+fi
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
 record_cutover_schema
@@ -75,13 +89,13 @@ wait_for() {
 }
 wait_for healthz 204
 check candidate
-storage 6
+if [[ "${VERIFY_ARCHIVED_SPANS:-}" != 1 ]]; then storage 6; fi
 compose stop -t 30 candidate
 test -z "$(compose ps -q candidate)"
 verify_cutover_schema
 compose up -d --no-deps web
 wait_for _health/ 200
 check return
-storage 9
+if [[ "${VERIFY_ARCHIVED_SPANS:-}" != 1 ]]; then storage 9; fi
 test "$db" = "$(compose ps -q postgres)"
 printf 'Transaction groups verified using one PostgreSQL container, public URL and SDK DSN.\n'

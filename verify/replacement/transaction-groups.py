@@ -12,7 +12,7 @@ from urllib.request import Request
 from session_check import Browser, reference_signup
 
 phase, origin, work = sys.argv[1:]
-assert phase in ("reference", "candidate", "return")
+assert phase in ("reference", "published", "candidate", "return")
 assert urlsplit(origin).hostname == "127.0.0.1" and origin.startswith("http://127.0.0.1:")
 work = Path(work)
 catalog = work / "catalog.json"
@@ -91,6 +91,26 @@ assert read(numeric) == records
 for row in records:
     for prefix in (root, numeric):
         assert read(prefix + str(row["id"]) + "/") == row
+if os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
+    for row in records:
+        path = root + str(row["id"]) + "/spans/"
+        spans = read(path)
+        print(phase, row["transaction"], "spans", spans, flush=True)
+        count = {"checkout": 2, "inventory": 1}.get(row["transaction"], 0)
+        expected = [{"op": op, "description": "fixture " + op, "count": count,
+                     "avgDuration": 8, "p95Duration": 8, "totalTime": 8 * count}
+                    for op in ("app.render", "cache.get")] if count and phase != "reference" else []
+        assert sorted(spans, key=lambda item: item["op"]) == expected
+        assert read(path + "?end=2000-01-01T00:00:00Z") == []
+        assert sorted(read(path + "?start=now-1d"), key=lambda item: item["op"]) == expected
+        client.request(path, 401)
+        client.request(path, 403, headers=state["limited"])
+        assert client.document(path, headers=state["foreign"]) == []
+    assert read(root + "999999/spans/") == []
+    print(phase, "verified span breakdown", flush=True)
+    if phase == "published":
+        sys.exit(0)
+
 if phase != "return":
     for suffix, expected in [
         ("?sort=avg_duration", records[::-1]), ("?sort=count", records[::-1]),
