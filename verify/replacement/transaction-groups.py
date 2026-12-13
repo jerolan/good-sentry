@@ -196,9 +196,17 @@ elif os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
             trend_path = path.removesuffix("spans/") + "trend/"
             trend = read(trend_path)
             print(phase, row["transaction"], "trend", trend, flush=True)
-            if phase == "reference":
+            rollup = os.getenv("VERIFY_SPAN_ROLLUP") == "1"
+            if phase == "reference" or (rollup and phase == "published"):
                 assert trend == []
-            if phase == "published":
+            if phase == ("candidate" if rollup else "published"):
+                if rollup:
+                    for _ in range(75):
+                        trend = read(trend_path)
+                        if len(trend) == (2 if row["transaction"] == "checkout" else 1):
+                            break
+                        time.sleep(1)
+                    print(phase, row["transaction"], "consolidated", trend, flush=True)
                 assert len(trend) == (2 if row["transaction"] == "checkout" else 1)
                 dates = [point["date"] for point in trend]
                 assert dates == sorted(set(dates))

@@ -4,6 +4,9 @@ umask 077
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.."
 [[ $# -le 1 ]] || { echo "Usage: $0 [PRIVATE_SUBNET]" >&2; exit 2; }
+if [[ "${VERIFY_SPAN_ROLLUP:-}" == 1 ]]; then
+    export VERIFY_ARCHIVED_SPANS=1 VERIFY_TRANSACTION_TREND=1
+fi
 if [[ "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
     export VERIFY_ARCHIVED_SPANS=1
     export VERIFY_SEALED_HOUR="$(date -u -d '2 hours ago' +%Y-%m-%dT%H:00:00Z)"
@@ -23,7 +26,7 @@ export CANDIDATE_IMAGE="goodsentry-transaction-groups:${scratch##*.}"
 reference="$PWD/verify/reference/reference.sh"
 compose() {
     local files=(-f verify/reference/compose.yaml -f verify/replacement/compose.yaml)
-    if [[ "${VERIFY_SPAN_PUBLICATION:-}" == 1 || "${VERIFY_LATE_SPANS:-}" == 1 ]]; then files+=(-f verify/replacement/span-publication.yaml); fi
+    if [[ "${VERIFY_SPAN_PUBLICATION:-}" == 1 || "${VERIFY_LATE_SPANS:-}" == 1 || "${VERIFY_SPAN_ROLLUP:-}" == 1 ]]; then files+=(-f verify/replacement/span-publication.yaml); fi
     if [[ -f "$run/network.yaml" ]]; then files+=(-f "$run/network.yaml"); fi
     local name="goodsentry-ref-${run##*.}"
     env -u REFERENCE_PORT -u REFERENCE_SECRET_KEY -u REFERENCE_DATABASE_PASSWORD \
@@ -80,7 +83,7 @@ if [[ "${VERIFY_ARCHIVED_SPANS:-}" == 1 ]]; then
     compose exec -T web ./manage.py shell -c 'from asgiref.sync import async_to_sync
 from apps.performance.promotion import promote_spans
 print("Published spans", async_to_sync(promote_spans)())'
-    if [[ "${VERIFY_TRANSACTION_TREND:-}" == 1 || "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
+    if [[ "${VERIFY_SPAN_ROLLUP:-}" != 1 && ( "${VERIFY_TRANSACTION_TREND:-}" == 1 || "${VERIFY_LATE_SPANS:-}" == 1 ) ]]; then
         compose exec -T web ./manage.py shell -c 'from apps.performance.promotion import compact_span_chunks
 print("Compacted chunks", compact_span_chunks())'
     fi
@@ -99,6 +102,10 @@ if [[ "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
     before="$(sealed_files)"
     test -n "$before"
     compose exec -T --user 0 web sh -c 'find /code/uploads/goodsentry-archive/cold_storage/performance_spans -type d -exec chown 65532:65532 {} +'
+fi
+if [[ "${VERIFY_SPAN_ROLLUP:-}" == 1 ]]; then
+    test -z "$(sealed_files)"
+    compose exec -T --user 0 web sh -c 'find /code/uploads/goodsentry-archive/cold_storage -type d -exec chown 65532:65532 {} +'
 fi
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
@@ -143,6 +150,10 @@ wait_for _health/ 200
 if [[ "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
     test "$(sealed_files)" = "$before"
     echo "Original compacted archive unchanged"
+fi
+if [[ "${VERIFY_SPAN_ROLLUP:-}" == 1 ]]; then
+    test "$(sealed_files | wc -l)" = 2
+    echo "Candidate sealed two hours"
 fi
 browser return
 check return

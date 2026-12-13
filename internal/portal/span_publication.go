@@ -41,9 +41,16 @@ type pendingSpan struct {
 func RunSpanPublication(ctx context.Context, db *pgxpool.Pool, directory string) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	var nextCompaction time.Time
 	for {
 		if err := publishSpanPage(ctx, db, directory); err != nil && ctx.Err() == nil {
 			log.Print("Span archive publication failed. Pending rows retained.")
+		}
+		if now := time.Now().UTC(); !now.Before(nextCompaction) {
+			if err := compactSpanHours(ctx, directory, now); err != nil && ctx.Err() == nil && !errors.Is(err, os.ErrNotExist) {
+				log.Print("Span compaction did not finish. Original files retained.")
+			}
+			nextCompaction = now.Add(time.Minute)
 		}
 		select {
 		case <-ctx.Done():
@@ -189,7 +196,7 @@ func publishSpanChunk(root *os.Root, batch []pendingSpan) (int, error) {
 	return n, nil
 }
 
-func writeSpanFile(root *os.Root, directory, path string, data []spanFileRow) error {
+func writeSpanFile[T any](root *os.Root, directory, path string, data []T) error {
 	tmp := filepath.Join(directory, "."+uuid.NewString()+".tmp")
 	file, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
@@ -197,7 +204,7 @@ func writeSpanFile(root *os.Root, directory, path string, data []spanFileRow) er
 	}
 	defer root.Remove(tmp)
 	defer file.Close()
-	writer := parquet.NewGenericWriter[spanFileRow](file, parquet.Compression(&parquetzstd.Codec{Concurrency: 1}))
+	writer := parquet.NewGenericWriter[T](file, parquet.Compression(&parquetzstd.Codec{Concurrency: 1}))
 	n, err := writer.Write(data)
 	if err := errors.Join(err, writer.Close()); err != nil {
 		return err

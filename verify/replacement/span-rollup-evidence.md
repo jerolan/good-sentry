@@ -1,0 +1,11 @@
+# Generar resúmenes horarios tras el relevo
+
+**Documentado.** La [consolidación de la referencia](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/performance/promotion.py#L627) publica datos horarios y resúmenes para la [tendencia](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/performance/api.py#L217). El ensayo de lectura de #376 utilizaba resúmenes generados previamente por GlitchTip. Al dejar solo los fragmentos, `2c062cec` devolvió una tendencia vacía tras 75 consultas.
+
+**Referencia observada el 13 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) publicó seis spans de performance-check. [Sentry Go 0.50.0](../reference/fixture/transaction/main.go) (blob `366ab65ae032f63f5042aff95d2423b19fca8998`) envió checkout `7d4d562daf55463092c9ac7bfdc43121` y `4782aedea4d3494194e182186a5ed109`, e inventory `fb3510a1152245479b39e2b3affe5bd4`. Se comprobaron el desglose y la ausencia de archivos consolidados y de puntos de tendencia antes de detener la referencia.
+
+**Candidata verificada el mismo día.** GoodSentry #384 sobre `2c062cec` (`sha256:0f1fd807eb9e9ff0cdfead1adf523ff9f8bc40afe612526240a49f912cb50b11`) consolidó dos horas en su proceso normal. Checkout mostró un punto el 12 y otro el 13. Inventory mostró uno el 13. Cada punto tenía dos spans, contador de transacciones de 2, media de 8 ms y suma de 16 ms. Al volver, la referencia leyó los mismos tres puntos y los seis spans. Se conservaron la base PostgreSQL 18.7, el volumen, el DSN y la URL con un escritor por vez y sin DDL adicional.
+
+Ejecutar `VERIFY_SPAN_ROLLUP=1 bash verify/replacement/transaction-groups.sh 10.147.109.0/24`. El [cliente REST](transaction-groups.py) comprueba las fechas, tiempos y permisos. La [prueba Go](../../internal/portal/span_rollup_test.go) verifica el margen de veinte minutos después de la hora, tres fragmentos de distintas duraciones, dos IDs distintos y la recuperación de un resumen ausente sin duplicar datos.
+
+Los fragmentos originales se conservan. El ensayo cubre archivos locales pequeños. La consolidación omite una hora si supera 100 000 filas o 32 MiB de texto. Quedan pendientes horas de mayor volumen, la consolidación diaria y la retirada conforme a retención.
