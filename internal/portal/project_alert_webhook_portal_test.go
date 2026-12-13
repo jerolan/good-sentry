@@ -50,8 +50,13 @@ func TestProjectAlertWebhookBrowserFixture(t *testing.T) {
 		}
 		prefixes = append(prefixes, prefix)
 	}
+	limits, err := ParseIngestLimits(os.Getenv("DATA_UPLOAD_MAX_MEMORY_SIZE"), os.Getenv("GOODSENTRY_MAX_UNZIPPED_PAYLOAD_SIZE"))
+	if err != nil {
+		t.Fatal("could not configure the fixture SDK intake")
+	}
 	app := &portal{
 		db: db, publicURL: *publicURL, sessions: newSessionRegistry(), alertWebhookClient: client,
+		ingestLimits:   limits,
 		loginTransport: LoginTransport{ProxyCIDRs: prefixes},
 	}
 	server := &http.Server{
@@ -60,6 +65,9 @@ func TestProjectAlertWebhookBrowserFixture(t *testing.T) {
 	}
 	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if os.Getenv("GOODSENTRY_LOCAL_ALERT_FIXTURE_MODE") == "automatic" {
+		go runProjectAlertWorker(ctx, db, *publicURL, client)
+	}
 	go func() {
 		<-ctx.Done()
 		wait, cancel := context.WithTimeout(context.Background(), 8*time.Second)

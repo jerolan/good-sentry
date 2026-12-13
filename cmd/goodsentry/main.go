@@ -181,6 +181,7 @@ func run(ctx context.Context, args []string) error {
 	ensureSharedPartitions(partitionCtx, db)
 	go maintainSharedPartitions(partitionCtx, db)
 	go portal.RunIssueMergeWorker(partitionCtx, db)
+	go portal.RunProjectAlertWorker(partitionCtx, db, *publicURL)
 	if envBool("GOODSENTRY_ENABLE_UPTIME", true) {
 		go monitorOverdueHeartbeats(partitionCtx, db)
 		if activeHTTP != nil {

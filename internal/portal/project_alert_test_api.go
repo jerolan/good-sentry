@@ -29,7 +29,7 @@ destinations AS (
 	FROM alerts_alertrecipient ar JOIN selected_rule r ON r.id = ar.alert_id
 	WHERE $11::bigint IS NULL OR ar.id = $11
 ),
-latest_issue AS (
+visible_issue AS (
 	SELECT i.id, i.title, i.culprit, observed.level,
 		r.organization_slug, r.organization_id
 	FROM issue_events_issue i
@@ -39,11 +39,7 @@ latest_issue AS (
 	ORDER BY i.id DESC LIMIT 1
 ),
 issue_tags AS (
-	SELECT DISTINCT ON (k.key) k.key, v.value
-	FROM latest_issue i
-	JOIN issue_events_issuetag t ON t.issue_id = i.id AND t.organization_id = i.organization_id
-	JOIN issue_events_tagkey k ON k.id = t.tag_key_id
-	JOIN issue_events_tagvalue v ON v.id = t.tag_value_id
+	` + projectAlertIssueTagValuesSQL + `
 	WHERE k.key = ANY($12::text[]) OR k.key = ANY((SELECT tags_to_add::text[] FROM destinations LIMIT 1)::text[])
 	ORDER BY k.key, t.date DESC, t.count DESC, v.value
 )
@@ -52,12 +48,20 @@ SELECT ` + projectAlertWriteAccessFieldsSQL + `,
 	(
 		SELECT jsonb_build_object('id', id, 'title', title, 'culprit', culprit, 'level', level,
 			'organization', organization_slug, 'tags', COALESCE((SELECT jsonb_object_agg(key, value) FROM issue_tags), '{}'::jsonb))
-		FROM latest_issue
+		FROM visible_issue
 	),
 	COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('kind', kind, 'url', url, 'tags', tags_to_add) ORDER BY id)
 		FROM destinations
 	), '[]'::jsonb)
+`
+
+const projectAlertIssueTagValuesSQL = `
+	SELECT DISTINCT ON (k.key) k.key, v.value
+	FROM visible_issue i
+	JOIN issue_events_issuetag t ON t.issue_id = i.id AND t.organization_id = i.organization_id
+	JOIN issue_events_tagkey k ON k.id = t.tag_key_id
+	JOIN issue_events_tagvalue v ON v.id = t.tag_value_id
 `
 
 type projectAlertTestDestination struct {
@@ -224,24 +228,29 @@ func projectAlertWebhookMessage(publicURL url.URL, projectName string, requested
 }
 
 func (p *portal) sendProjectAlertTest(ctx context.Context, target string, message projectAlertTestMessage) projectAlertTestResult {
-	payload, _ := json.Marshal(message)
-
-	destination := normalizeProjectAlertWebhookURL(target)
-	failed := "The webhook test request could not be sent."
-	result := projectAlertTestResult{RecipientType: "webhook", Status: "error", Message: &failed}
-	if destination == nil {
-		return result
+	// The public test reports submission once the recipient responds.
+	if sendProjectAlertWebhook(ctx, p.alertWebhookClient, target, message) {
+		return projectAlertTestResult{RecipientType: "webhook", Status: "sent"}
 	}
+	failed := "The webhook test request could not be sent."
+	return projectAlertTestResult{RecipientType: "webhook", Status: "error", Message: &failed}
+}
+
+func sendProjectAlertWebhook(ctx context.Context, client *http.Client, target string, message projectAlertTestMessage) bool {
+	destination := normalizeProjectAlertWebhookURL(target)
+	if destination == nil {
+		return false
+	}
+	payload, _ := json.Marshal(message)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, destination.String(), bytes.NewReader(payload))
 	if err != nil {
-		return result
+		return false
 	}
 	request.Header.Set("Content-Type", "application/json")
-	reply, err := p.alertWebhookClient.Do(request)
+	reply, err := client.Do(request)
 	if err != nil {
-		return result
+		return false
 	}
 	_ = reply.Body.Close()
-	// The public test reports submission once the recipient responds.
-	return projectAlertTestResult{RecipientType: "webhook", Status: "sent"}
+	return true
 }

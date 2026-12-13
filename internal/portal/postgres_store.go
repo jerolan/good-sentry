@@ -39,7 +39,9 @@ func CheckExistingSchema(ctx context.Context, db *pgxpool.Pool) error {
 				('projects_project', ARRAY['id', 'organization_id', 'slug', 'is_deleted', 'scrub_config']),
 				('issue_events_issueindex', ARRAY['status']),
 				('alerts_projectalert', ARRAY['id', 'project_id', 'created', 'name', 'quantity', 'timespan_minutes', 'uptime', 'environments']),
-				('alerts_alertrecipient', ARRAY['id', 'alert_id', 'recipient_type', 'url', 'config', 'tags_to_add'])
+				('alerts_alertrecipient', ARRAY['id', 'alert_id', 'recipient_type', 'url', 'config', 'tags_to_add']),
+				('alerts_notification', ARRAY['id', 'project_alert_id', 'created', 'is_sent']),
+				('alerts_notification_issues', ARRAY['notification_id', 'issue_id'])
 		)
 		SELECT NOT EXISTS (
 			SELECT 1 FROM required_columns r, unnest(r.columns) AS expected(name)
