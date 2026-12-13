@@ -9,6 +9,13 @@ run=""
 fixture_override=""
 export GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD="${GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD:-1}"
 [[ "$GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD" =~ ^[12]$ ]]
+response="${GOODSENTRY_AUTOMATIC_ALERT_RESPONSE:-204}"
+case "$response" in
+  204) receiver_path=/accepted ;;
+  503) receiver_path=/unavailable ;;
+  *) exit 2 ;;
+esac
+export GOODSENTRY_AUTOMATIC_ALERT_RESPONSE="$response"
 export REFERENCE_ENABLE_SIGNUP=True
 export REPLACEMENT_ACCOUNT_EMAIL_URL=
 export REPLACEMENT_SMTP_FIXTURE="$here/smtp_fixture.py"
@@ -72,15 +79,16 @@ history() {
     WHERE n.project_alert_id=$rule ORDER BY n.id, i.issue_id"
 }
 validate_reference_receipt() {
-  python3 - "$base" "$scratch" <<'PY'
+  python3 - "$base" "$scratch" "$receiver_path" "$response" <<'PY'
 import json
 from pathlib import Path
 import sys
 base, path = sys.argv[1], Path(sys.argv[2])
+receiver_path, status = sys.argv[3:]
 state = json.loads((path / "catalog.json").read_text())
 receipt, = [json.loads(line) for line in (path / "receipts.jsonl").read_text().splitlines()]
 attachment, = receipt["payload"]["attachments"]
-assert receipt["path"] == "/accepted"
+assert receipt["path"] == receiver_path and receipt["status"] == int(status)
 assert attachment["title"] == state["old"]["title"]
 assert attachment["title_link"] == f"{base}/{state['org']}/issues/{state['old']['id']}"
 assert "local-alert-evaluation" in [field["value"] for field in attachment["fields"]]
@@ -107,6 +115,8 @@ for attempt in {1..60}; do
   sleep 2
 done
 validate_reference_receipt
+echo "Reference receiver selected HTTP $response."
+check after-response
 check duplicate
 sleep 65
 receipts | cmp "$scratch/receipts.jsonl" -
@@ -212,21 +222,24 @@ else
   validate_history old protected protected_peer new
 fi
 receipts >"$scratch/observed.jsonl"
-python3 - "$base" "$scratch" <<'PYRECEIVER'
+python3 - "$base" "$scratch" "$receiver_path" "$response" <<'PYRECEIVER'
 import json
 from pathlib import Path
 import sys
 base, path = sys.argv[1], Path(sys.argv[2])
+receiver_path, status = sys.argv[3:]
 state = json.loads((path / "catalog.json").read_text())
 previous, newest = [json.loads(line) for line in (path / "observed.jsonl").read_text().splitlines()]
 assert previous == json.loads((path / "receipts.jsonl").read_text().strip())
-assert newest["path"] == "/accepted" and newest["payload"]["text"] == "GoodSentry Alert"
+assert newest["path"] == receiver_path and newest["status"] == int(status) and newest["payload"]["text"] == "GoodSentry Alert"
 attachment, = newest["payload"]["attachments"]
 assert attachment["title"] == state["new"]["title"]
 assert attachment["title_link"] == f"{base}/{state['org']}/issues/{state['new']['id']}"
 assert "local-alert-evaluation" in [field["value"] for field in attachment["fields"]]
 print("The controlled receiver captured exactly one automatic candidate notification with the original issue URL.")
 PYRECEIVER
+echo "Candidate receiver selected HTTP $response."
+check after-response
 compose stop -t 30 candidate
 test -z "$(compose ps -q candidate)"
 fixture_override=""

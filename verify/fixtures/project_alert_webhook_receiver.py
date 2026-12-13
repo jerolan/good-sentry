@@ -16,9 +16,10 @@ class Receiver(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         payload = json.loads(self.rfile.read(length))
+        status = 204 if self.path == "/accepted" else 503
         with receipts.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"path": self.path, "payload": payload}) + "\n")
-        self.send_response(204 if self.path == "/accepted" else 503)
+            stream.write(json.dumps({"path": self.path, "payload": payload, "status": status}) + "\n")
+        self.send_response(status)
         self.end_headers()
 
     def log_message(self, *args):

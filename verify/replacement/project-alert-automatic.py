@@ -16,6 +16,7 @@ browser = Browser(base)
 environment = "local-alert-evaluation"
 threshold = int(os.environ["GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD"])
 assert threshold in (1, 2)
+receiver_path = {204: "/accepted", 503: "/unavailable"}[int(os.environ["GOODSENTRY_AUTOMATIC_ALERT_RESPONSE"])]
 
 
 def collection(state, name):
@@ -67,7 +68,7 @@ if phase == "reference":
     state["rule"] = owner.document(collection(state, "alerts"), 201, method="POST", payload={
         "name": "Automatically deliver one matching issue", "quantity": threshold, "timespanMinutes": 10,
         "environments": [environment],
-        "alertRecipients": [{"recipientType": "webhook", "url": "http://alert-receiver:8090/accepted"}],
+        "alertRecipients": [{"recipientType": "webhook", "url": f"http://alert-receiver:8090{receiver_path}"}],
     })
     state["excluded"] = ingest(state, "alternate" if threshold == 1 else "", "other-environment")
     state["old"] = ingest(state, "", environment)
@@ -123,6 +124,10 @@ else:
         state["threshold_new"] = ingest(state, "", environment, "automatic-webhook-replacement")
         assert state["threshold_new"]["id"] == state["new"]["id"]
         assert state["threshold_new"]["event"] != state["new"]["event"]
+    elif phase == "after-response":
+        record = state.get("new", state["old"])
+        assert read_issue(state, record["event"]) == record
+        print(f"Authenticated API retained SDK occurrence {record['event']} in issue {record['id']} after receiver response.")
     elif phase == "return":
         for label in ("excluded", "protected", "protected_peer", "new", "threshold_new", "threshold_peer", "threshold_candidate_peer"):
             if label in state:
