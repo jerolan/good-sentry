@@ -59,6 +59,39 @@ def create_project(name):
     return {"root": root, "project": str(project["id"]), "dsn": keys[0]["dsn"]["public"]}
 
 
+def verify_results():
+    expected = dict.fromkeys(state["issues"], "resolved")
+    expected[state["control"][0]] = "unresolved"
+    expected[state["ignored"][0]] = "ignored"
+    for _ in range(40):
+        if statuses() == expected:
+            break
+        time.sleep(0.5)
+    assert statuses() == expected, "filtered browser operation changed the wrong rows"
+    for key, ident in [state["control"], state["ignored"], *list(state["issues"].items())[::50]]:
+        item = client.document(state["root"] + "events/" + ident + "/", headers=state["reader"])
+        assert item["eventID"] == ident and str(item["groupID"]) == key
+    print(phase, "verified 51 resolved and retained qa and ignored", state["control"][1], state["ignored"][1],
+          "first and last", list(state["issues"].values())[::50], flush=True)
+
+
+def resolve_results():
+    if phase in ("reference", "produce"):
+        subprocess.run(["node", str(Path(__file__).with_name("issue-results-browser.mjs")),
+                        phase, base, str(path)], check=True)
+    verify_results()
+    if phase == "reference":
+        ids = list(state["issues"])
+        for index in range(0, len(ids), 25):
+            client.document(state["root"] + "issues/?id=" + "&id=".join(ids[index:index+25]),
+                            method="PUT", payload={"status": "unresolved"}, headers=state["writer"])
+        assert statuses() == initial_statuses() | {state["ignored"][0]: "ignored"}
+
+
+page_resolution = os.environ.get("GOODSENTRY_TEST_RESOLVE_PAGE") == "1"
+if page_resolution:
+    assert filtered and not multiple and phase != "queue"
+
 if phase == "reference":
     owner, login = reference_signup(base, "batch-status-owner@example.com")
     org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Status checks"})["slug"]
@@ -91,7 +124,14 @@ if phase == "reference":
     print("Unique SDK issues", len(state["issues"]), flush=True)
     assert len(state["issues"]) == 51
     assert statuses() == initial_statuses()
+    if page_resolution:
+        state["login"] = login
+        state["ignored"] = capture(state, "already-ignored")
+        client.document(state["root"] + "issues/?id=" + state["ignored"][0],
+                        method="PUT", payload={"status": "ignored"}, headers=state["writer"])
     path.write_text(json.dumps(state))
+    if page_resolution:
+        resolve_results()
 else:
     state = json.loads(path.read_text())
     assert state["dsn"] == client.document(state["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
@@ -99,6 +139,9 @@ else:
         for key in ("other", "excluded"):
             project = state[key]
             assert project["dsn"] == client.document(project["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
+    if page_resolution:
+        resolve_results()
+        sys.exit(0)
     if phase == "produce" and "login" in state:
         assert not multiple and not filtered
         subprocess.run(["node", str(Path(__file__).with_name("issue-page-selection-limit.mjs")),

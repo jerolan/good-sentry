@@ -25,7 +25,7 @@ try {
   const rows = page.locator("input[name=id]");
   const actions = page.locator("[data-set-status], [data-open-merge], [data-open-delete]");
   await all.press("Space");
-  await page.getByText("51 of 51 visible issues selected. Select at most 50 to continue.", { exact: true }).waitFor();
+  await page.getByText("51 of 51 visible issues selected. Standard actions are limited to 50 issues.", { exact: true }).waitFor();
   assert.equal(await actions.count(), 5);
   assert.equal(await actions.and(page.locator(":enabled")).count(), 0);
   await rows.first().press("Space");

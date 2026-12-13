@@ -1125,6 +1125,19 @@
                     <button type="button" data-open-delete disabled>Delete selected</button>
                   </div>
                   <p role="status" data-selection-count class="muted"></p>
+                  {{if and (gt (len .Issues) .SelectionLimit) (eq .Status "unresolved") (not .Query) (not .Tag.Key)}}
+                  <button type="button" data-resolve-results data-environment="{{.Environment}}" hidden>Resolve all matching issues</button>
+                  <dialog data-results-dialog aria-labelledby="resolve-results-heading">
+                    <h3 id="resolve-results-heading">Resolve all matching issues?</h3>
+                    <p>Resolve every open issue in {{.Project.Slug}} {{if .Environment}}for environment <strong>{{.Environment}}</strong>{{else}}across all environments{{end}} that matches when you confirm. The list currently shows {{len .Issues}}.</p>
+                    <p role="status" data-results-progress hidden>Updating issues in batches…</p>
+                    <p role="alert" hidden></p>
+                    <form method="dialog" class="form-row">
+                      <button type="submit" autofocus>Cancel</button>
+                      <button type="button" data-confirm-results>Resolve all</button>
+                    </form>
+                  </dialog>
+                  {{end}}
                   <p role="alert" data-bulk-status-error hidden></p>
                   <div data-issue-trends="/api/0/organizations/{{.Project.OrganizationID}}/issues-stats/" role="group" aria-label="Trend period" hidden>
                     <strong>Trend period</strong>

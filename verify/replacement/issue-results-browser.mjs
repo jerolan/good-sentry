@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE_PATH);
+const [phase, origin, path] = process.argv.slice(2);
+const state = JSON.parse(await readFile(path, "utf8"));
+const candidate = phase === "produce";
+const dsn = new URL(state.dsn);
+assert.equal(origin, "http://127.0.0.1:" + dsn.port);
+assert.equal(dsn.hostname, "127.0.0.1");
+const browser = await chromium.launch({
+  executablePath: process.env.GOODSENTRY_TEST_CHROMIUM,
+  args: ["--no-sandbox", "--disable-background-networking"],
+});
+try {
+  const page = await browser.newPage({ viewport: { width: 1560, height: 960 } });
+  page.setDefaultTimeout(12000);
+  await page.goto(origin + "/login");
+  await page.locator(candidate ? "input[name=identity]" : "input[type=email]").fill(state.login.email);
+  await page.locator("input[type=password]").fill(state.login.password);
+  await page.getByRole("button", { name: /^(log in|login|sign in)$/i }).click();
+  await page.waitForURL(url => url.pathname !== "/login");
+  const button = name => page.getByRole("button", { name, exact: true });
+  const route = candidate ? "/projects/" + state.project + "?status=unresolved" :
+    "/" + state.org + "/issues?project=" + state.project + "&query=is:unresolved";
+  const filtered = origin + route + "&environment=reference-test";
+  const puts = [];
+  page.on("request", r => { if (r.method() === "PUT" && new URL(r.url()).pathname.endsWith("/issues/")) puts.push(r); });
+  if (candidate) {
+    await page.goto(filtered + "&query=orchard");
+    assert.equal(await page.locator("tbody input[name=id]").count(), 51);
+    assert.equal(await page.locator("[data-resolve-results]").count(), 0);
+  }
+  await page.goto(filtered);
+  await page.locator("tbody input[type=checkbox]").first().waitFor();
+  const all = candidate ? page.getByRole("checkbox", { name: "Select all visible issues" }) :
+    page.locator('[data-cy="selectAll"] input');
+  await all.press("Space");
+  await page.locator("tbody input:checked").first().waitFor();
+  console.log("Visible page size", await page.locator("tbody input:checked").count());
+  const select = candidate ? button("Resolve all matching issues") : page.locator('[data-cy="bulkUpdateProject"]');
+  await select.click();
+  if (candidate) {
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText(/reference-test/).waitFor();
+    await button("Cancel").click();
+    assert.ok(await all.isChecked());
+  } else {
+    await button("Undo").click();
+    if (!await all.isChecked()) await all.press("Space");
+  }
+  assert.equal(puts.length, 0);
+  await select.click();
+  if (candidate) {
+    await page.route("**/issues/?*", route => route.fulfill({ status: 503, json: { detail: "Try again" } }), { times: 1 });
+    await button("Resolve all").click();
+    await page.getByRole("dialog").getByText("Try again", { exact: true }).waitFor();
+    assert.equal(puts.length, 1);
+    puts.length = 0;
+    await button("Cancel").click();
+    await page.locator("#issue-environment").selectOption("qa");
+    await select.click();
+    await page.getByRole("dialog").getByText(/reference-test/).waitFor();
+    console.log("Retry kept the applied environment after HTTP 503 and an unsaved filter edit.");
+  }
+  const response = page.waitForResponse(r => r.request().method() === "PUT" && new URL(r.url()).pathname.endsWith("/issues/"));
+  await button(candidate ? "Resolve all" : "Mark resolved").click();
+  const result = await response;
+  assert.equal(result.status(), 200);
+  assert.equal(puts.length, 1);
+  const params = new URL(result.url()).searchParams;
+  assert.deepEqual(params.getAll("id"), []);
+  assert.deepEqual(params.getAll("environment"), ["reference-test"]);
+  assert.equal(puts[0].postDataJSON().status, "resolved");
+  if (candidate) {
+    assert.equal(params.get("status"), "unresolved");
+    await page.getByText("No issues", { exact: false }).first().waitFor();
+  } else {
+    assert.equal(params.get("query"), "is:unresolved");
+    assert.equal(params.get("project"), state.project);
+  }
+  console.log(phase, "cancelled then submitted one filtered resolution without issue IDs");
+} finally {
+  await browser.close();
+}

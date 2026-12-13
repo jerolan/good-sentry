@@ -3,6 +3,7 @@
   const choices = [...list.querySelectorAll("input[name=id]")];
   const selectVisible = list.querySelector("[data-select-visible]");
   const selectionCount = list.querySelector("[data-selection-count]");
+  const resolveResults = list.querySelector("[data-resolve-results]");
   const statusButtons = [...list.querySelectorAll("[data-set-status]")];
   const statusError = list.querySelector("[data-bulk-status-error]");
   const mergeButton = list.querySelector("[data-open-merge]");
@@ -20,7 +21,11 @@
     selectVisible.disabled = busy;
     for (const choice of choices) choice.disabled = busy;
     const summary = `${count} of ${choices.length} visible issues selected`;
-    selectionCount.textContent = count > limit ? `${summary}. Select at most ${limit} to continue.` : summary;
+    if (resolveResults) {
+      resolveResults.hidden = !selectVisible.checked;
+      resolveResults.disabled = busy;
+    }
+    selectionCount.textContent = count > limit ? `${summary}. Standard actions are limited to ${limit} issues.` : summary;
     for (const button of statusButtons) {
       button.disabled = busy || count < 1 || count > limit;
     }
@@ -34,7 +39,7 @@
   window.addEventListener("pageshow", updateSelection);
   updateSelection();
 
-  async function updateIssues(path, ids, changes, error, failureMessage, method = "PUT") {
+  async function updateIssues(path, ids, changes, error, failureMessage, method = "PUT", afterSuccess = null) {
     const endpoint = new URL(path, window.location.origin);
     for (const id of ids) endpoint.searchParams.append("id", id);
 
@@ -44,10 +49,12 @@
     try {
       const response = await fetch(endpoint, {
         method,
+        signal: AbortSignal.timeout(30000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(changes),
       });
       if (response.ok) {
+        if (afterSuccess) await afterSuccess(endpoint);
         window.location.reload();
         return;
       }
@@ -67,6 +74,49 @@
       if (busy || ids.length < 1 || ids.length > limit) return;
       void updateIssues(list.dataset.bulkStatusEndpoint, ids, { status: button.dataset.setStatus },
         statusError, "Could not change the status of the selected issues.");
+    });
+  }
+
+  if (resolveResults) {
+    const dialog = list.querySelector("[data-results-dialog]");
+    const confirm = dialog.querySelector("[data-confirm-results]");
+    const cancel = dialog.querySelector("[type=submit]");
+    const progress = dialog.querySelector("[data-results-progress]");
+    const error = dialog.querySelector("[role=alert]");
+    async function waitForResolution(endpoint) {
+      // New arrivals can keep the list nonempty. Always reload after a brief wait.
+      endpoint.searchParams.delete("status");
+      endpoint.searchParams.set("query", "is:unresolved");
+      endpoint.searchParams.set("limit", "1");
+      const signal = AbortSignal.timeout(6000);
+      for (let attempt = 0; attempt < 10 && !signal.aborted; attempt++) {
+        await new Promise(done => setTimeout(done, 500));
+        const remaining = await fetch(endpoint, { signal }).catch(() => null);
+        if (!remaining?.ok || !(await remaining.json().catch(() => [])).length) break;
+      }
+    }
+    resolveResults.addEventListener("click", () => {
+      error.hidden = true;
+      dialog.showModal();
+    });
+    dialog.addEventListener("cancel", event => {
+      if (busy) event.preventDefault();
+    });
+    confirm.addEventListener("click", async () => {
+      if (busy || !selectVisible.checked) return;
+      // Only send the filters that produced the list, never unsaved form edits.
+      const endpoint = new URL(list.dataset.bulkStatusEndpoint, window.location.origin);
+      endpoint.searchParams.set("status", "unresolved");
+      const environment = resolveResults.dataset.environment;
+      if (environment) endpoint.searchParams.set("environment", environment);
+      confirm.disabled = cancel.disabled = true;
+      progress.hidden = false;
+      await updateIssues(endpoint, [], { status: "resolved" }, error, "Could not resolve these issues.",
+        "PUT", waitForResolution);
+      if (!busy) {
+        confirm.disabled = cancel.disabled = false;
+        progress.hidden = true;
+      }
     });
   }
 
