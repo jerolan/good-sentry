@@ -18,7 +18,7 @@ def generic(row, app):
     assert "disposable-alert-receiver" in attachment["text"]
 
 
-def with_issue(row, app, issue, fixture):
+def with_issue(row, app, issue, fixture, *, independent=False):
     data = row["payload"]
     assert set(data) == {"attachments", "text"}
     assert data["text"] == f"{app} Alert"
@@ -36,17 +36,36 @@ def with_issue(row, app, issue, fixture):
         ],
         "mrkdown_in": ["text"],
     }
+    if independent:
+        expected["fields"][-1] = {"title": "Independent_tag", "value": "omitted", "short": False}
     if issue["culprit"]:
         expected["text"] = issue["culprit"]
     assert attachment == expected, attachment
 
 
-requests = ["/accepted", "/unavailable", "/accepted"]
+batch_paths = ["/unavailable", "/accepted", "/accepted"]
+requests = ["/accepted", "/unavailable", "/accepted"] + batch_paths
 if phase in ("candidate", "return"):
-    requests += ["/accepted", "/unavailable", "/accepted"]
+    requests += ["/accepted", "/unavailable", "/accepted"] + batch_paths
 if phase == "return":
-    requests.append("/accepted")
+    requests += ["/accepted"] + batch_paths
 assert [row["path"] for row in rows] == requests
+def check_batch(batch, app, issue, label):
+    assert [entry["status"] for entry in batch] == [503, 204, 204]
+    with_issue(batch[0], app, issue, label)
+    with_issue(batch[1], app, issue, label, independent=True)
+    assert batch[1] == batch[2]
+
+
+check_batch(rows[3:6], "GlitchTip", selected["original"], "reference")
+if phase in ("candidate", "return"):
+    check_batch(rows[9:12], "GoodSentry", selected["replacement"], selected["observedLabel"])
+if phase == "return":
+    check_batch(rows[13:16], "GlitchTip", selected["replacement"], selected["observedLabel"])
+    for before, after in zip(rows[9:12], rows[13:16], strict=True):
+        assert before["payload"]["attachments"] == after["payload"]["attachments"]
+    print("Matched per-recipient webhook attachments after HTTP 503, skipped email and HTTP 204.")
+rows = rows[:3] + rows[6:9] + rows[12:13]
 generic(rows[0], "GlitchTip")
 generic(rows[1], "GlitchTip")
 with_issue(rows[2], "GlitchTip", selected["original"], "reference")

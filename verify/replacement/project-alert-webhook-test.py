@@ -96,6 +96,27 @@ def issue_endpoint(state):
     return endpoint(state["org"], rule, rule["alertRecipients"][0]["id"], selected["slug"])
 
 
+def test_batch(state, *, protected=False):
+    selected = state["withIssue"]
+    batch = selected["batch"]
+    path = endpoint(state["org"], batch, slug=selected["slug"])
+    browser.request(path, 403, headers=state["reader"], method="POST")
+    browser.request(path, 404, headers=state["outside"], method="POST")
+    results = browser.document(path, headers=state["writer"], method="POST")
+    assert [result["recipientType"] for result in results] == ["webhook", "email", "webhook"]
+    assert results[1] == {"recipientType": "email", "status": "skipped", "message": None}
+    for result in (results[0], results[2]):
+        if protected:
+            assert result["status"] == "error" and result["message"]
+        else:
+            assert result["status"] == "sent" and result["message"] is None
+    last = batch["alertRecipients"][-1]["id"]
+    assert browser.document(path + f"?recipient_id={last}", headers=state["writer"], method="POST") == [results[2]]
+    other = selected["rule"]["alertRecipients"][0]["id"]
+    assert browser.document(path + f"?recipient_id={other}", headers=state["writer"], method="POST") == []
+    print(f"{phase} checked the whole saved rule, skipped email and selected only its last webhook.")
+
+
 if phase == "reference":
     owner, _ = reference_signup(base, "alert-receiver-owner@example.com")
     outsider, _ = reference_signup(base, "alert-receiver-outside@example.com")
@@ -134,12 +155,21 @@ if phase == "reference":
         "recipientType": "webhook", "url": "http://alert-receiver:8090/accepted",
         "tagsToAdd": ["fixture_tag", "environment", "unreported_tag"],
     }, selected["slug"])
+    selected["batch"] = owner.document(collection(org, slug=selected["slug"]), 201, method="POST", payload={
+        "name": "Two generic destinations and email", "quantity": 100,
+        "alertRecipients": [
+            {"recipientType": "webhook", "url": "http://alert-receiver:8090/unavailable", "tagsToAdd": ["fixture_tag"]},
+            {"recipientType": "email"},
+            {"recipientType": "webhook", "url": "http://alert-receiver:8090/accepted", "tagsToAdd": ["independent_tag"]},
+        ],
+    })
     state["withIssue"] = selected
     browser.request(endpoint(org, ok, slug=selected["slug"]), 404,
                     headers=state["writer"], method="POST")
     assert browser.document(issue_endpoint(state), headers=state["writer"], method="POST") == [
         {"recipientType": "webhook", "status": "sent", "message": None},
     ]
+    test_batch(state)
     state_file.write_text(json.dumps(state))
     print("Pinned reference attempted both authorized generic requests, reported sent for receiver HTTP 204 and 503, and skipped email.")
 elif phase in ("protected", "return"):
@@ -149,7 +179,7 @@ elif phase in ("protected", "return"):
     assert rules == [state["email"], state["fail"], state["ok"]]
     selected = state["withIssue"]
     assert dsn(state, selected["slug"]) == selected["dsn"]
-    assert browser.document(collection(state["org"], slug=selected["slug"]), headers=state["reader"]) == [selected["rule"]]
+    assert browser.document(collection(state["org"], slug=selected["slug"]), headers=state["reader"]) == [selected["batch"], selected["rule"]]
     assert read_issue(state, selected, selected["original"]["event"]) == selected["original"]
     if phase == "protected":
         result, = browser.document(endpoint(state["org"], state["ok"]),
@@ -159,6 +189,7 @@ elif phase in ("protected", "return"):
         assert issue_result["recipientType"] == "webhook" and issue_result["status"] == "error" and issue_result["message"]
         selected["replacement"] = emit_issue(state, selected, "search", "replacement")
         assert selected["replacement"]["id"] > selected["original"]["id"]
+        test_batch(state, protected=True)
         # Keep the original single-value case as the default smoke test.
         cases = {
             "single": ([], "replacement"),
@@ -186,4 +217,5 @@ elif phase in ("protected", "return"):
         assert browser.document(issue_endpoint(state), headers=state["writer"], method="POST") == [
             {"recipientType": "webhook", "status": "sent", "message": None},
         ]
+        test_batch(state)
         print("Returning GlitchTip found the same saved rules and DSN after both manual delivery tests.")

@@ -62,8 +62,9 @@ func TestProjectAlertWebhookReplacementFixture(t *testing.T) {
 		Unavailable  replacementAlertTestRule `json:"fail"`
 		Email        replacementAlertTestRule `json:"email"`
 		WithIssue    struct {
-			Slug string                   `json:"slug"`
-			Rule replacementAlertTestRule `json:"rule"`
+			Slug  string                   `json:"slug"`
+			Rule  replacementAlertTestRule `json:"rule"`
+			Batch replacementAlertTestRule `json:"batch"`
 		} `json:"withIssue"`
 	}
 	if err := json.NewDecoder(os.Stdin).Decode(&fixture); err != nil || len(fixture.Success.Recipients) != 1 ||
@@ -125,4 +126,26 @@ func TestProjectAlertWebhookReplacementFixture(t *testing.T) {
 	request(fixture.Outsider, issuePath, http.StatusNotFound)
 	request(fixture.Writer, pathFor(fixture.WithIssue.Slug, fixture.Success, nil), http.StatusNotFound)
 	assertResult(request(fixture.Writer, issuePath, http.StatusOK), "webhook", "sent")
+	batch := fixture.WithIssue.Batch
+	if len(batch.Recipients) != 3 {
+		t.Fatal("expected a mixed rule with three destinations")
+	}
+	batchPath := pathFor(fixture.WithIssue.Slug, batch, nil)
+	request(fixture.Reader, batchPath, http.StatusForbidden)
+	request(fixture.Outsider, batchPath, http.StatusNotFound)
+	reply := request(fixture.Writer, batchPath, http.StatusOK)
+	var results []projectAlertTestResult
+	if err := json.NewDecoder(reply.Body).Decode(&results); err != nil || len(results) != 3 {
+		t.Fatal("expected one test result per destination")
+	}
+	for i, kind := range []string{"webhook", "email", "webhook"} {
+		want := "sent"
+		if kind == "email" {
+			want = "skipped"
+		}
+		if results[i].RecipientType != kind || results[i].Status != want || results[i].Message != nil {
+			t.Fatalf("unexpected result at index %d", i)
+		}
+	}
+	assertResult(request(fixture.Writer, pathFor(fixture.WithIssue.Slug, batch, &batch.Recipients[2].ID), http.StatusOK), "webhook", "sent")
 }

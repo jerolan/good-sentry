@@ -32,11 +32,11 @@ destinations AS (
 visible_issue AS (
 	SELECT i.id, i.title, i.culprit, observed.level,
 		r.organization_slug, r.organization_id,
-		$12::text[] || (SELECT tags_to_add::text[] FROM destinations LIMIT 1) AS tag_keys
+		$12::text[] || ARRAY(SELECT unnest(tags_to_add::text[]) FROM destinations WHERE kind = 'webhook') AS tag_keys
 	FROM issue_events_issue i
 	JOIN selected_rule r ON r.project_id = i.project_id
 	JOIN issue_events_issueindex observed ON observed.issue_id = i.id AND observed.organization_id = r.organization_id
-	WHERE NOT i.is_deleted AND (SELECT count(*) = 1 AND bool_and(kind = 'webhook') FROM destinations)
+	WHERE NOT i.is_deleted AND EXISTS (SELECT 1 FROM destinations WHERE kind = 'webhook')
 	ORDER BY i.id DESC LIMIT 1
 ),
 ` + projectAlertIssueTagValuesSQL + `
@@ -183,21 +183,25 @@ func (p *portal) testProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	results := make([]projectAlertTestResult, 0, 1)
-	switch {
-	case len(recipients) == 0:
-	case len(recipients) > 1:
-		writeAPIError(w, http.StatusUnprocessableEntity, "Select one recipient to test.")
-		return
-	case recipients[0].Kind == "email":
-		results = append(results, projectAlertTestResult{RecipientType: "email", Status: "skipped"})
-	case recipients[0].Kind == "webhook":
-		destination := recipients[0]
+	// Reject unsupported lists before sending to any of their destinations.
+	for _, destination := range recipients {
+		if destination.Kind != "email" && destination.Kind != "webhook" {
+			writeAPIError(w, http.StatusUnprocessableEntity, "A test is available for a generic webhook.")
+			return
+		}
+	}
+
+	// Reserve time for writing the response if several receivers are slow.
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	results := make([]projectAlertTestResult, 0, len(recipients))
+	for _, destination := range recipients {
+		if destination.Kind == "email" {
+			results = append(results, projectAlertTestResult{RecipientType: "email", Status: "skipped"})
+			continue
+		}
 		message := projectAlertWebhookMessage(p.publicURL, *projectName, destination.Tags, issue)
-		results = append(results, p.sendProjectAlertTest(r.Context(), destination.URL, message))
-	default:
-		writeAPIError(w, http.StatusUnprocessableEntity, "A test is available for a generic webhook.")
-		return
+		results = append(results, p.sendProjectAlertTest(ctx, destination.URL, message))
 	}
 	_ = json.NewEncoder(w).Encode(results)
 }
