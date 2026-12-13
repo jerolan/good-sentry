@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -90,6 +91,24 @@ func durationQuantile(bins []int32, percentile int64) float64 {
 	return 0
 }
 
+var spanPathID = regexp.MustCompile(`(?i)^(?:[0-9]+|[0-9a-f]{32,}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$`)
+
+func spanDescription(op, description string) string {
+	if !strings.HasPrefix(op, "http") {
+		return description
+	}
+	if end := strings.IndexAny(description, "?#"); end >= 0 {
+		description = description[:end]
+	}
+	parts := strings.Split(description, "/")
+	for i := 1; i < len(parts); i++ {
+		if spanPathID.MatchString(parts[i]) {
+			parts[i] = "%s"
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 func (s *postgresStore) saveTransaction(ctx context.Context, projectID int64, transaction *sdkTransaction, archive bool) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var org int64
@@ -165,7 +184,7 @@ func (s *postgresStore) saveTransaction(ctx context.Context, projectID int64, tr
 			batch.Queue(`INSERT INTO performance_spanstaging
  (id,organization_id,project_id,duration,timestamp,transaction_name,span_id,transaction_id,op,description)
  VALUES (uuidv7(),$1,$2,$3,$4,$5,$6,$7,$8,$9)`, org, projectID, float64(span.End.Sub(span.Start.Time))/float64(time.Millisecond),
-				span.Start.Time, name, span.ID, transaction.ID, clean("op", span.Op, 255), clean("description", span.Description, 500))
+				span.Start.Time, name, span.ID, transaction.ID, clean("op", span.Op, 255), clean("description", spanDescription(span.Op, span.Description), 500))
 		}
 		if batch.Len() == 0 {
 			return nil

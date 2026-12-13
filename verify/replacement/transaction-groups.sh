@@ -68,6 +68,14 @@ FROM performance_spanstaging;
 SQL
 )
     echo "Hourly count and staged spans, transactions and valid spans $result"
+    if [[ "${VERIFY_SPAN_PATHS:-}" == 1 ]]; then
+        test "$result" = "$1|$((2*expected))|$expected|$expected"
+        local normalized
+        normalized=$(compose exec -T postgres psql -XqAt -U postgres -d postgres -c "SELECT count(*) FROM performance_spanstaging WHERE op='http.client' AND duration=8 AND description='/catalog/%s/items'")
+        echo "Normalized HTTP paths $normalized of $expected"
+        test "$normalized" = "$expected"
+        return
+    fi
     test "$result" = "$1|$((2*expected))|$expected|$((2*expected))"
 }
 source "$here/schema-check.sh"

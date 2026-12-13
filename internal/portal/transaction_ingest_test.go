@@ -80,3 +80,20 @@ func TestBrowserTransactionEnvelope(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPSpanDescription(t *testing.T) {
+	for input, want := range map[string]string{
+		"/catalog/42/12/items?sort=id#items":                                    "/catalog/%s/%s/items",
+		"GET https://api.example.test/v1/fe87f609-d912-4A52-86bf-ecc51a7cb62e/": "GET https://api.example.test/v1/%s/",
+		"/project/abcdef0123456789ABCDEF0123456789#detail":                      "/project/%s",
+		"/project/abc123/2026-12/42a":                                           "/project/abc123/2026-12/42a",
+		"/items?sort=price":                                                     "/items",
+	} {
+		if got := spanDescription("http.client", input); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+	if got := spanDescription("cache.get", "item/42?key"); got != "item/42?key" {
+		t.Fatal(got)
+	}
+}
