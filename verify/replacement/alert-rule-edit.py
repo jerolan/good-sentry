@@ -98,6 +98,42 @@ def edit_webhook(rule, label, state, member):
     return updated
 
 
+def edit_batch(rule, state, member):
+    collection = route(state["org"]["slug"])
+    path = route(state["org"]["id"], f"alerts/{rule['id']}")
+    kept, email, removed = rule["alertRecipients"]
+    equivalent = {"recipientType": "webhook", "url": "HTTPS://Alerts.Example:443/keep"}
+    added = {"recipientType": "webhook", "url": "https://alerts.example/new", "tagsToAdd": ["release"]}
+    payload = {"name": f"Edited group {phase}", "alertRecipients": [equivalent, added, {"recipientType": "email"}]}
+    for key, status in (("reader", 403), ("outside", 404)):
+        browser.request(path, status, method="PUT", headers=state[key], payload=payload)
+    member.request(path, 403, method="PUT", payload=payload)
+    browser.request(path, 422, method="PUT", headers=state["writer"],
+                    payload={**payload, "alertRecipients": [equivalent, {**added, "url": "missing scheme"}]})
+    assert selected(collection, state["reader"], rule["id"]) == rule
+    result = update(path, payload, state["writer"])
+    by_url = {r["url"]: r for r in result["alertRecipients"]}
+    assert by_url[kept["url"]] == kept and by_url[""] == email
+    new = by_url[added["url"]]
+    assert new["id"] not in (removed["id"], kept["id"], email["id"])
+    assert new == {**added, "id": new["id"], "config": {}}
+    assert result == {**rule, "name": payload["name"], "alertRecipients": [kept, email, new]}
+    assert update(path, payload, state["writer"]) == result
+    changed = {**equivalent, "tagsToAdd": ["environment", "release"]}
+    pair = update(path, {"alertRecipients": [changed, added]}, state["admin"])
+    assert pair == {**result, "alertRecipients": [{**kept, "tagsToAdd": changed["tagsToAdd"]}, new]}
+    print(f"{phase} retained recipient {kept['id']}, replaced {removed['id']} with {new['id']} and removed email {email['id']}.")
+    return pair
+
+
+def clear_webhooks(rule, state):
+    path = route(state["org"]["slug"], f"alerts/{rule['id']}")
+    result = update(path, {"name": "Cleared by omission"}, state["writer"])
+    assert result == {**rule, "name": "Cleared by omission", "alertRecipients": []}
+    print(f"{phase} cleared the webhook list when recipients were omitted.")
+    return result
+
+
 if phase == "reference":
     owner, login = reference_signup(base, "alert-edit-owner@example.com")
     outsider, _ = reference_signup(base, "alert-edit-outsider@example.com")
@@ -121,7 +157,7 @@ if phase == "reference":
     second = create(owner, collection, {**full_payload, "name": "Omitted recipients"})
     other_rule = create(outsider, route(other["slug"]), {"name": "Separate organization"})
     third = create(owner, collection, {"name": "Separate recipient", "alertRecipients": [
-        {"recipientType": "webhook", "url": "https://example.com/ordinary-alert-fixture"}]})
+        {"recipientType": "slack", "url": "https://alerts.example/ordinary-alert-fixture"}]})
     first_path = route(org["id"], f"alerts/{first['id']}")
     second_path = route(org["slug"], f"alerts/{second['id']}")
     member.request(first_path, 403, method="PUT", payload={"name": "Denied for role"})
@@ -146,6 +182,15 @@ if phase == "reference":
     initial_webhook = create(owner, collection, {**original_webhook, "name": "Webhook for GoodSentry"})
     reference_webhook = create(owner, collection, {**original_webhook, "name": "Webhook to edit in reference"})
     state["webhook_rules"] = [initial_webhook, edit_webhook(reference_webhook, "reference", state, member)]
+    batch = {"name": "Webhook group", "alertRecipients": [
+        {"recipientType": "webhook", "url": "https://alerts.example/keep", "tagsToAdd": ["environment"]},
+        {"recipientType": "email", "tagsToAdd": ["release"]},
+        {"recipientType": "webhook", "url": "https://alerts.example/replace"},
+    ]}
+    state["batch"] = create(owner, collection, batch)
+    state["clear"] = create(owner, collection, original_webhook)
+    state["reference_batch"] = edit_batch(create(owner, collection, batch), state, member)
+    state["reference_clear"] = clear_webhooks(create(owner, collection, original_webhook), state)
     print("Pinned GlitchTip kept the webhook recipient ID at the same normalized URL and replaced it when the URL changed.")
     print("Pinned alert update retained field and recipient identity and cleared omitted recipients.")
     state_path.write_text(json.dumps(state))
@@ -175,7 +220,7 @@ else:
         member.request(first_path, 403, method="PUT", payload={"name": "Denied for role"})
         different_project = first_path.replace(f"/{project}/", "/missing-project/")
         browser.request(different_project, 404, method="PUT", headers=state["writer"], payload={"name": "Missing"})
-        browser.request(third_path, 422, method="PUT", headers=state["writer"], payload={"name": "Preserve webhook"})
+        browser.request(third_path, 422, method="PUT", headers=state["writer"], payload={"name": "Preserve chat destination"})
         assert selected(collection, state["reader"], third["id"]) == third
 
         after = update(first_path, {"name": "GoodSentry edit", "timespan_minutes": None,
@@ -198,6 +243,8 @@ else:
         assert selected(collection, state["reader"], reference_webhook["id"]) == reference_webhook
         changed_webhook = edit_webhook(webhook, "candidate", state, member)
         state["candidate"] = [restored, next_second, third, reference_webhook, changed_webhook]
+        state["candidate"].extend([state["reference_batch"], state["reference_clear"],
+                                   edit_batch(state["batch"], state, member), clear_webhooks(state["clear"], state)])
         print("GoodSentry kept the same-URL webhook recipient and replaced only the changed destination.")
         assert all(selected(collection, state["reader"], rule["id"]) == rule for rule in state["candidate"])
         state_path.write_text(json.dumps(state))

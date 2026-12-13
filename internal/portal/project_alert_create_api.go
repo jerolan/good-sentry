@@ -83,7 +83,7 @@ func (p *portal) createProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	input, valid := readProjectAlertInput(readAPIFields(w, r, 64<<10))
 	ctx := r.Context()
 	organization, slug := r.PathValue("organization"), r.PathValue("project")
-	if valid && slices.ContainsFunc(input.recipients, func(r projectAlertRecipientInput) bool { return r.destination != nil }) {
+	if valid && input.hasWebhook() {
 		// Authorize the project before resolving a request-supplied hostname.
 		// The subsequent write repeats the same checks.
 		var access scopedOrganizationResult
@@ -145,14 +145,8 @@ func projectAlertCreateArgs(session browserSession, token, organization, slug st
 func (p *portal) queryProjectAlertCreate(ctx context.Context, session browserSession, token, organization,
 	projectSlug string, projectID int64, input projectAlertInput, valid bool,
 ) (scopedOrganizationResult, error) {
-	recipients := make([]projectAlertTestDestination, 0, len(input.recipients))
-	for _, recipient := range input.recipients {
-		recipients = append(recipients, projectAlertTestDestination{
-			Kind: recipient.kind, URL: recipient.target(), Tags: recipient.tags,
-		})
-	}
 	args := projectAlertCreateArgs(session, token, organization, projectSlug, projectID, valid)
-	args = append(args, input.name, input.timespan, input.quantity, input.uptime, input.environments, recipients)
+	args = append(args, input.name, input.timespan, input.quantity, input.uptime, input.environments, input.recipientRows())
 	var result scopedOrganizationResult
 	err := p.db.QueryRow(ctx, projectAlertCreateSQL, args...).
 		Scan(&result.authenticated, &result.scoped, &result.viewerRole, &result.roleAllowed, &result.document)
@@ -270,11 +264,25 @@ func (input projectAlertInput) publicDestinations(ctx context.Context) bool {
 	return true
 }
 
-func (input projectAlertInput) singleRecipient() projectAlertRecipientInput {
-	if len(input.recipients) == 1 {
-		return input.recipients[0]
+func (input projectAlertInput) hasWebhook() bool {
+	return slices.ContainsFunc(input.recipients, func(r projectAlertRecipientInput) bool { return r.destination != nil })
+}
+
+type projectAlertRecipientRow struct {
+	Kind         string   `json:"kind"`
+	URL          string   `json:"url"`
+	Tags         []string `json:"tags"`
+	TagsProvided bool     `json:"tags_provided"`
+}
+
+func (input projectAlertInput) recipientRows() []projectAlertRecipientRow {
+	rows := make([]projectAlertRecipientRow, 0, len(input.recipients))
+	for _, recipient := range input.recipients {
+		rows = append(rows, projectAlertRecipientRow{
+			Kind: recipient.kind, URL: recipient.target(), Tags: recipient.tags, TagsProvided: recipient.tagsProvided,
+		})
 	}
-	return projectAlertRecipientInput{}
+	return rows
 }
 
 func readProjectAlertRecipients(raw json.RawMessage) ([]projectAlertRecipientInput, bool) {

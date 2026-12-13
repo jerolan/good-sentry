@@ -24,8 +24,14 @@ SELECT EXISTS (SELECT 1 FROM credential),
 const projectAlertWriteTargetSQL = projectAlertTargetSQL + ` FOR UPDATE OF a)`
 const projectAlertReadTargetSQL = projectAlertTargetSQL + `)`
 
+// REST replaces the whole list. The single-recipient form must still match
+// the type and identity it displayed before the rule was locked.
 const supportedProjectAlertRecipientsSQL = `
-SELECT CASE WHEN $2::boolean
+SELECT CASE
+	WHEN NOT $4::boolean THEN count(*) FILTER (
+		WHERE recipient_type <> 'webhook' AND (recipient_type <> 'email' OR url <> '')
+	) = 0
+	WHEN $2::boolean
 	THEN count(*) = 1 AND count(*) FILTER (
 		WHERE recipient_type = 'webhook' AND ($3::bigint = 0 OR id = $3)
 	) = 1
@@ -35,7 +41,11 @@ FROM alerts_alertrecipient WHERE alert_id = $1
 `
 
 const projectAlertEditSQL = `
-WITH edited AS (
+WITH incoming AS (
+	SELECT * FROM ROWS FROM (jsonb_to_recordset($9::jsonb) AS (
+		kind text, url text, tags varchar[], tags_provided boolean
+	)) WITH ORDINALITY
+), edited AS (
 	UPDATE alerts_projectalert SET
 		name = COALESCE($2, name),
 		timespan_minutes = CASE WHEN $3::boolean THEN $4::smallint ELSE timespan_minutes END,
@@ -47,22 +57,23 @@ WITH edited AS (
 ),
 saved_recipient AS (
 	INSERT INTO alerts_alertrecipient (alert_id, recipient_type, url, config, tags_to_add)
-	SELECT id, $9::text, $10, '{}'::jsonb, $11::varchar[]
-	FROM edited WHERE $9 <> ''
+	SELECT a.id, r.kind, r.url, '{}'::jsonb, r.tags
+	FROM edited a CROSS JOIN incoming r ORDER BY r.ordinality
 	ON CONFLICT (alert_id, recipient_type, url) DO UPDATE
-	SET tags_to_add = CASE WHEN $12::boolean THEN EXCLUDED.tags_to_add ELSE alerts_alertrecipient.tags_to_add END
+	SET tags_to_add = CASE WHEN EXISTS (
+		SELECT 1 FROM incoming i WHERE i.kind = EXCLUDED.recipient_type AND i.url = EXCLUDED.url AND i.tags_provided
+	) THEN EXCLUDED.tags_to_add ELSE alerts_alertrecipient.tags_to_add END
 	RETURNING *
 ),
 removed_recipient AS (
 	DELETE FROM alerts_alertrecipient r USING edited
-	WHERE r.alert_id = edited.id AND (
-		($9 = '' AND r.recipient_type = 'email' AND r.url = '')
-		OR ($9 = 'webhook' AND r.recipient_type = 'webhook' AND r.url <> $10)
+	WHERE r.alert_id = edited.id AND NOT EXISTS (
+		SELECT 1 FROM incoming i WHERE i.kind = r.recipient_type AND i.url = r.url
 	)
 )
 SELECT jsonb_build_object(` + projectAlertRuleFieldsSQL + `,
 	'alertRecipients', COALESCE((
-		SELECT jsonb_agg(jsonb_build_object(` + projectAlertRecipientFieldsSQL + `))
+		SELECT jsonb_agg(jsonb_build_object(` + projectAlertRecipientFieldsSQL + `) ORDER BY recipient.id)
 		FROM saved_recipient recipient
 	), '[]'::jsonb)
 ) FROM edited a
@@ -86,7 +97,6 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := readAPIFields(w, r, 64<<10)
 	input, valid := readProjectAlertInput(fields)
-	valid = valid && len(input.recipients) <= 1
 	changes := projectAlertChanges{
 		input: input, name: fields["name"] != nil,
 		timespan: projectAlertField(fields, "timespanMinutes", "timespan_minutes") != nil,
@@ -95,7 +105,7 @@ func (p *portal) editProjectAlertAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	organization, projectSlug := r.PathValue("organization"), r.PathValue("project")
-	if valid && input.singleRecipient().destination != nil {
+	if valid && input.hasWebhook() {
 		// Authorize this exact existing rule before resolving the hostname.
 		// The transaction rechecks access and locks the rule before editing it.
 		args := projectAlertEditArgs(session, token, organization, projectSlug, 0, alertID, true)
@@ -131,7 +141,7 @@ func writeProjectAlertEditRejection(w http.ResponseWriter, result scopedOrganiza
 	case !result.authenticated:
 		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 	case !valid || unsupported:
-		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid standard email rule or an existing rule with one updated generic webhook.")
+		writeAPIError(w, http.StatusUnprocessableEntity, "Expected a valid rule with standard email or generic webhook recipients.")
 	case !result.scoped:
 		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of "+
 			projectAlertWriteScopeNames+"; your token grants none of them.")
@@ -166,8 +176,6 @@ func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSessi
 	projectSlug string, projectID, alertID int64, changes projectAlertChanges, valid bool,
 ) (scopedOrganizationResult, bool, error) {
 	args := projectAlertEditArgs(session, token, organization, projectSlug, projectID, alertID, valid)
-	recipient := changes.input.singleRecipient()
-	destination := recipient.target()
 	var result scopedOrganizationResult
 	var unsupported bool
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
@@ -178,7 +186,7 @@ func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSessi
 			return err
 		}
 		var supported bool
-		if err := tx.QueryRow(ctx, supportedProjectAlertRecipientsSQL, *target, recipient.kind == "webhook", changes.webhookID).Scan(&supported); err != nil {
+		if err := tx.QueryRow(ctx, supportedProjectAlertRecipientsSQL, *target, changes.input.hasWebhook(), changes.webhookID, projectID != 0).Scan(&supported); err != nil {
 			return err
 		}
 		if !supported {
@@ -201,7 +209,7 @@ func (p *portal) queryProjectAlertEdit(ctx context.Context, session browserSessi
 		return tx.QueryRow(ctx, projectAlertEditSQL, *target, name,
 			changes.timespan, changes.input.timespan,
 			changes.quantity, changes.input.quantity, uptime, environments,
-			recipient.kind, destination, recipient.tags, recipient.tagsProvided,
+			changes.input.recipientRows(),
 		).Scan(&result.document)
 	})
 	return result, unsupported, err
