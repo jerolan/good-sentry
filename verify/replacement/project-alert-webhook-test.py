@@ -159,10 +159,30 @@ elif phase in ("protected", "return"):
         assert issue_result["recipientType"] == "webhook" and issue_result["status"] == "error" and issue_result["message"]
         selected["replacement"] = emit_issue(state, selected, "search", "replacement")
         assert selected["replacement"]["id"] > selected["original"]["id"]
+        # Keep the original single-value case as the default smoke test.
+        cases = {
+            "single": ([], "replacement"),
+            "first": (["second", "replacement"], "second"),
+            "reverse": (["older", "replacement"], "older"),
+            "repeat": (["aardvark", "replacement", "replacement"], "aardvark"),
+            "twice": (["second", "second"], "second"),
+            "triple": (["another", "third", "replacement", "another"], "third"),
+            "back": (["second", "replacement", "second"], "second"),
+        }
+        labels, selected["observedLabel"] = cases[os.getenv("GOODSENTRY_WEBHOOK_TAG_CASE", "single")]
+        selected["extra"] = []
+        for label in labels:
+            extra = emit_issue(state, selected, "search", label)
+            assert extra["id"] == selected["replacement"]["id"]
+            selected["extra"].append(extra)
+            print(f"Additional SDK event {extra['event']} with {label} on issue {extra['id']}.")
+        events = [selected["replacement"], *selected["extra"]]
+        assert len(set(item["event"] for item in events)) == len(events)
         state_file.write_text(json.dumps(state))
         print("The ordinary candidate transport denied the private fixture destination.")
     else:
-        assert read_issue(state, selected, selected["replacement"]["event"]) == selected["replacement"]
+        for event in [selected["replacement"], *selected["extra"]]:
+            assert read_issue(state, selected, event["event"]) == event
         assert browser.document(issue_endpoint(state), headers=state["writer"], method="POST") == [
             {"recipientType": "webhook", "status": "sent", "message": None},
         ]

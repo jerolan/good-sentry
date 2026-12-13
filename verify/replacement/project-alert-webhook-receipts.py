@@ -53,11 +53,13 @@ with_issue(rows[2], "GlitchTip", selected["original"], "reference")
 if phase in ("candidate", "return"):
     generic(rows[3], "GoodSentry")
     generic(rows[4], "GoodSentry")
-    with_issue(rows[5], "GoodSentry", selected["replacement"], "replacement")
+    with_issue(rows[5], "GoodSentry", selected["replacement"], selected["observedLabel"])
     if phase == "candidate":
         print("The local receiver recorded exactly one HTTP 204 and one HTTP 503 test with compatible payload fields.")
 if phase == "return":
-    with_issue(rows[6], "GlitchTip", selected["replacement"], "replacement")
+    with_issue(rows[6], "GlitchTip", selected["replacement"], selected["observedLabel"])
+    assert rows[5]["payload"]["attachments"] == rows[6]["payload"]["attachments"]
+    print(f"Identical webhook attachments for {len(selected['extra']) + 1} SDK events, label {selected['observedLabel']}.")
 print(f"Local receiver verified {phase} manual webhooks, with the latest issue in the selected project and requested fields.")
 observed = selected["original" if phase == "reference" else "replacement"]
 print(f"Scoped manual webhook SDK occurrence in {phase}: {observed['event']}, issue {observed['id']}.")

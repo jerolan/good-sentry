@@ -31,23 +31,20 @@ destinations AS (
 ),
 visible_issue AS (
 	SELECT i.id, i.title, i.culprit, observed.level,
-		r.organization_slug, r.organization_id
+		r.organization_slug, r.organization_id,
+		$12::text[] || (SELECT tags_to_add::text[] FROM destinations LIMIT 1) AS tag_keys
 	FROM issue_events_issue i
 	JOIN selected_rule r ON r.project_id = i.project_id
 	JOIN issue_events_issueindex observed ON observed.issue_id = i.id AND observed.organization_id = r.organization_id
 	WHERE NOT i.is_deleted AND (SELECT count(*) = 1 AND bool_and(kind = 'webhook') FROM destinations)
 	ORDER BY i.id DESC LIMIT 1
 ),
-issue_tags AS (
-	` + projectAlertIssueTagValuesSQL + `
-	WHERE k.key = ANY($12::text[]) OR k.key = ANY((SELECT tags_to_add::text[] FROM destinations LIMIT 1)::text[])
-	ORDER BY k.key, t.date DESC, t.count DESC, v.value
-)
+` + projectAlertIssueTagValuesSQL + `
 SELECT ` + projectAlertWriteAccessFieldsSQL + `,
 	(SELECT name FROM selected_rule),
 	(
 		SELECT jsonb_build_object('id', id, 'title', title, 'culprit', culprit, 'level', level,
-			'organization', organization_slug, 'tags', COALESCE((SELECT jsonb_object_agg(key, value) FROM issue_tags), '{}'::jsonb))
+			'organization', organization_slug, 'tags', COALESCE((SELECT labels FROM issue_tags), '{}'::jsonb))
 		FROM visible_issue
 	),
 	COALESCE((
@@ -56,12 +53,37 @@ SELECT ` + projectAlertWriteAccessFieldsSQL + `,
 	), '[]'::jsonb)
 `
 
+// On the latest day for each key, choose the most recently introduced
+// value on this issue. Repeating a value does not promote it.
+// Only look up events for ambiguous keys. Aggregates can outlive the events.
 const projectAlertIssueTagValuesSQL = `
-	SELECT DISTINCT ON (k.key) k.key, v.value
-	FROM visible_issue i
-	JOIN issue_events_issuetag t ON t.issue_id = i.id AND t.organization_id = i.organization_id
-	JOIN issue_events_tagkey k ON k.id = t.tag_key_id
-	JOIN issue_events_tagvalue v ON v.id = t.tag_value_id
+	tag_candidates AS (
+		SELECT k.key, v.value, t.date, i.id, i.organization_id,
+			max(t.date) OVER (PARTITION BY k.key) AS last_day,
+			count(*) OVER (PARTITION BY k.key, t.date) AS choices
+		FROM visible_issue i
+		JOIN issue_events_issuetag t ON t.issue_id = i.id AND t.organization_id = i.organization_id
+		JOIN issue_events_tagkey k ON k.id = t.tag_key_id
+		JOIN issue_events_tagvalue v ON v.id = t.tag_value_id
+		WHERE k.key = ANY(i.tag_keys)
+	), ambiguous_keys AS (
+		SELECT DISTINCT id, organization_id, date, key
+		FROM tag_candidates WHERE date = last_day AND choices > 1
+	), first_occurrences AS (
+		SELECT a.key, e.tags->>a.key AS value, min(e.id::text COLLATE "C") AS first_id
+		FROM ambiguous_keys a
+		JOIN issue_events_issueevent e ON e.issue_id = a.id AND e.organization_id = a.organization_id
+			AND e.timestamp >= a.date AND e.timestamp < a.date + interval '24 hours'
+		GROUP BY a.key, e.tags->>a.key
+	), selected_tags AS (
+		SELECT DISTINCT ON (c.key) c.key, c.value
+		FROM tag_candidates c
+		LEFT JOIN first_occurrences f ON f.key = c.key AND f.value = c.value
+		WHERE c.date = c.last_day
+		ORDER BY c.key, f.first_id DESC NULLS LAST, c.value
+	), issue_tags AS (
+		SELECT jsonb_object_agg(key, value) AS labels FROM selected_tags
+	)
 `
 
 type projectAlertTestDestination struct {

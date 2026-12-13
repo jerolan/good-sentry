@@ -87,7 +87,6 @@ history() {
 validate_reference_receipt() {
   python3 - "$base" "$scratch" "$receiver_path" "$response" <<'PY'
 import json
-import os
 from pathlib import Path
 import sys
 base, path = sys.argv[1], Path(sys.argv[2])
@@ -99,10 +98,9 @@ assert receipt["path"] == receiver_path and receipt["status"] == int(status)
 assert attachment["title"] == state["old"]["title"]
 assert attachment["title_link"] == f"{base}/{state['org']}/issues/{state['old']['id']}"
 environment, = [field["value"] for field in attachment["fields"] if field["title"] == "Environment"]
-assert environment in ("local-alert-evaluation", "other-environment")
+expected = "other-environment" if "expired" in state else "local-alert-evaluation"
+assert environment == expected
 print(f"Reference attachment environment: {environment}.")
-if os.environ["GOODSENTRY_AUTOMATIC_ALERT_EXPIRY"] != "enabled":
-    assert environment == "local-alert-evaluation"
 ident, sent, issue = (path / "notifications.tsv").read_text().strip().split("|")
 assert int(ident) > 0 and sent == "t" and int(issue) == state["old"]["id"]
 print(f"Pinned reference delivered and persisted notification {ident} for issue {issue}.")
@@ -246,7 +244,12 @@ assert newest["path"] == receiver_path and newest["status"] == int(status) and n
 attachment, = newest["payload"]["attachments"]
 assert attachment["title"] == state["new"]["title"]
 assert attachment["title_link"] == f"{base}/{state['org']}/issues/{state['new']['id']}"
-assert "local-alert-evaluation" in [field["value"] for field in attachment["fields"]]
+def environment_of(message):
+    value, = [field["value"] for field in message["fields"] if field["title"] == "Environment"]
+    return value
+reference, = previous["payload"]["attachments"]
+assert environment_of(attachment) == environment_of(reference)
+print(f"Matching automatic attachment environment: {environment_of(attachment)}.")
 print("The controlled receiver captured exactly one automatic candidate notification with the original issue URL.")
 PYRECEIVER
 echo "Candidate receiver selected HTTP $response."

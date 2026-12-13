@@ -80,11 +80,8 @@ const projectAlertAutomaticIssuesSQL = `
 `
 
 const projectAlertAutomaticTagsSQL = `
-	WITH visible_issue AS (SELECT $1::bigint AS id, $2::bigint AS organization_id)
-` + projectAlertIssueTagValuesSQL + `
-	WHERE k.key = ANY($3::text[])
-	ORDER BY k.key, t.date DESC, t.count DESC, v.value
-`
+	WITH visible_issue AS (SELECT $1::bigint AS id, $2::bigint AS organization_id, $3::text[] AS tag_keys),
+` + projectAlertIssueTagValuesSQL + `SELECT labels FROM issue_tags`
 
 // RunProjectAlertWorker evaluates event-frequency rules for generic webhooks in the shared database.
 func RunProjectAlertWorker(ctx context.Context, db *pgxpool.Pool, publicURL url.URL) {
@@ -187,7 +184,7 @@ func projectAlertNotificationMessage(ctx context.Context, tx pgx.Tx, publicURL u
 	}
 	var total int64
 	issues, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (projectAlertTestIssue, error) {
-		issue := projectAlertTestIssue{Organization: orgSlug, Tags: make(map[string]string)}
+		issue := projectAlertTestIssue{Organization: orgSlug}
 		err := row.Scan(&issue.ID, &issue.Title, &issue.Culprit, &issue.Level, &total)
 		return issue, err
 	})
@@ -198,15 +195,7 @@ func projectAlertNotificationMessage(ctx context.Context, tx pgx.Tx, publicURL u
 	message := projectAlertTestMessage{}
 	tagKeys := slices.Concat(projectAlertStandardTags, requestedTags)
 	for _, issue := range issues {
-		rows, err := tx.Query(ctx, projectAlertAutomaticTagsSQL, issue.ID, orgID, tagKeys)
-		if err != nil {
-			return projectAlertTestMessage{}, err
-		}
-		var key, value string
-		if _, err := pgx.ForEachRow(rows, []any{&key, &value}, func() error {
-			issue.Tags[key] = value
-			return nil
-		}); err != nil {
+		if err := tx.QueryRow(ctx, projectAlertAutomaticTagsSQL, issue.ID, orgID, tagKeys).Scan(&issue.Tags); err != nil {
 			return projectAlertTestMessage{}, err
 		}
 		issueMessage := projectAlertWebhookMessage(publicURL, projectName, requestedTags, &issue)

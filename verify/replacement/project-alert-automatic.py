@@ -111,13 +111,15 @@ else:
             assert state["threshold_baseline"]["id"] == state["new"]["id"]
             assert state["threshold_baseline"]["event"] != state["new"]["event"]
     elif phase == "protected":
+        # Match the reference issue's environment sequence, including its expired seed.
+        if threshold == 2:
+            state["excluded_protected"] = ingest(state, "search", "other-environment")
         state["protected"] = ingest(state, "search", environment)
         assert state["protected"]["id"] not in (state["old"]["id"], state["excluded"]["id"])
         if threshold == 1:
             state["protected_peer"] = ingest(state, "", environment, "automatic-webhook-protected-peer")
             assert state["protected_peer"]["id"] not in (state["old"]["id"], state["excluded"]["id"], state["protected"]["id"])
         else:
-            state["excluded_protected"] = ingest(state, "search", "other-environment")
             assert state["excluded_protected"]["id"] == state["protected"]["id"]
             state["threshold_candidate_peer"] = ingest(state, "", environment, "automatic-threshold-peer")
             assert state["threshold_candidate_peer"]["id"] not in (state["old"]["id"], state["protected"]["id"],
@@ -128,12 +130,14 @@ else:
         assert state["threshold_protected"]["event"] != state["protected"]["event"]
 
     elif phase == "receiver":
+        # Match the reference issue's environment sequence, including its expired seed.
+        if threshold == 2:
+            state["excluded_new"] = ingest(state, "", "other-environment", "automatic-webhook-replacement")
         state["new"] = ingest(state, "", environment, "automatic-webhook-replacement")
         previous_issues = {record["id"] for key, record in state.items()
                            if key in ("old", "excluded", "protected", "protected_peer")}
         assert state["new"]["id"] not in previous_issues
         if threshold == 2:
-            state["excluded_new"] = ingest(state, "", "other-environment", "automatic-webhook-replacement")
             assert state["excluded_new"]["id"] == state["new"]["id"]
     elif phase == "threshold-receiver":
         state["threshold_new"] = ingest(state, "", environment, "automatic-webhook-replacement")
