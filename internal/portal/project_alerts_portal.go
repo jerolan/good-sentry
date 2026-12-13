@@ -2,6 +2,7 @@ package portal
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -38,6 +39,10 @@ type projectAlertSetting struct {
 }
 
 func (rule projectAlertSetting) CanTestWebhook() bool {
+	return slices.Contains(rule.Recipients, "webhook")
+}
+
+func (rule projectAlertSetting) CanEditWebhook() bool {
 	return len(rule.Recipients) == 1 && rule.Recipients[0] == "webhook"
 }
 

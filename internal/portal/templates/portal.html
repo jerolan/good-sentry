@@ -3028,7 +3028,7 @@
                         {{if and $.CanWrite .Editable}}<a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/edit">{{.Label}}</a>
                         {{else if and $.CanWrite .CanTestWebhook}}<a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/webhook">{{.Label}}</a>
                         {{else}}{{.Label}}{{end}}
-                        {{if and $.CanWrite .CanTestWebhook}}
+                        {{if and $.CanWrite .CanEditWebhook}}
                           <div><a href="/projects/{{$.Project.ID}}/alerts/{{.ID}}/edit">Edit webhook</a></div>
                         {{end}}
                       </th>
@@ -3074,7 +3074,13 @@
         <section class="card" aria-labelledby="saved-webhook-name">
           <h2 id="saved-webhook-name">{{.Name}}</h2>
           <form id="project-alert-webhook-test" action="{{.TestURL}}" method="post">
-            <button type="submit">Send test</button>
+            {{if gt (len .Choices) 1}}
+              <label for="webhook-recipient">Webhook</label>
+              <select id="webhook-recipient" name="recipient_id" required>
+                {{range .Choices}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
+              </select>
+            {{end}}
+            <button type="submit" disabled>Send test</button>
           </form>
           <p id="project-alert-webhook-status" role="status" aria-atomic="true"></p>
         </section>

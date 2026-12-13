@@ -131,7 +131,10 @@ try {
       await owner.waitForURL(onList);
       await owner.getByText("GoodSentry edited availability", { exact: true }).waitFor();
       step = "leave mixed recipients intact";
-      assert.equal(await ruleLink(owner, state.unsupported.name).count(), 0);
+      const mixed = owner.getByRole("row").filter({ hasText: state.unsupported.name });
+      assert.equal(await mixed.getByRole("link", { name: "Edit webhook" }).count(), 0);
+      assert.equal(await ruleLink(owner, state.unsupported.name).getAttribute("href"),
+        alerts + "/" + state.unsupported.id + "/webhook");
       const blocked = await owner.goto(origin + editor(state.unsupported));
       assert.equal(blocked.status(), 422);
       await owner.goto(origin + alerts);

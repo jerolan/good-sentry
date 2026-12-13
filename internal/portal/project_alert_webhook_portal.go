@@ -10,15 +10,26 @@ import (
 const projectAlertWebhookPortalPath = "/projects/{project}/alerts/{alert}/webhook"
 
 const projectAlertWebhookPortalSQL = `
-SELECT a.name, COALESCE(a.quantity, 0), COALESCE(a.timespan_minutes, 0), a.uptime, r.id
+SELECT a.name, COALESCE(a.quantity, 0), COALESCE(a.timespan_minutes, 0), a.uptime,
+	jsonb_agg(jsonb_build_object('id', r.id, 'url', r.url) ORDER BY r.id)
 FROM alerts_projectalert a
 JOIN alerts_alertrecipient r ON r.alert_id = a.id
 WHERE a.project_id = $1 AND a.id = $2 AND r.recipient_type = 'webhook'
-	AND NOT EXISTS (
-		SELECT 1 FROM alerts_alertrecipient other
-		WHERE other.alert_id = a.id AND other.id <> r.id
-	)
+GROUP BY a.id
 `
+
+type projectAlertWebhookChoice struct {
+	ID  int64  `json:"id"`
+	URL string `json:"url"`
+}
+
+// A stored path or query can contain a secret. Identify a receiver by host and ID.
+func (choice projectAlertWebhookChoice) Label() string {
+	if target, err := url.Parse(choice.URL); err == nil && target.Host != "" {
+		return fmt.Sprintf("%s · #%d", target.Host, choice.ID)
+	}
+	return fmt.Sprintf("Webhook #%d", choice.ID)
+}
 
 //go:embed templates/project-alert-webhook.js
 var projectAlertWebhookScript []byte
@@ -47,13 +58,19 @@ func (p *portal) projectAlertWebhookPortal(w http.ResponseWriter, r *http.Reques
 	}
 	alert := positiveID(r.PathValue("alert"))
 	var rule projectAlertSetting
-	var recipient int64
-	if err := p.db.QueryRow(ctx, projectAlertWebhookPortalSQL, selected.ID, alert).Scan(&rule.Name, &rule.Quantity, &rule.Minutes, &rule.Uptime, &recipient); err != nil {
+	var choices []projectAlertWebhookChoice
+	if err := p.db.QueryRow(ctx, projectAlertWebhookPortalSQL, selected.ID, alert).Scan(&rule.Name, &rule.Quantity, &rule.Minutes, &rule.Uptime, &choices); err != nil {
 		readError(w, r, "read saved webhook for test", err)
 		return
 	}
-	testURL := fmt.Sprintf("/api/0/projects/%d/%s/alerts/%d/test/?recipient_id=%d",
-		selected.OrganizationID, url.PathEscape(selected.Slug), alert, recipient)
+	testURL := fmt.Sprintf("/api/0/projects/%d/%s/alerts/%d/test/",
+		selected.OrganizationID, url.PathEscape(selected.Slug), alert)
+	if len(choices) == 1 {
+		testURL += fmt.Sprintf("?recipient_id=%d", choices[0].ID)
+	} else {
+		// A form submission without the picker script must never select every recipient.
+		testURL += "?recipient_id=0"
+	}
 	integrity := setPortalScriptPolicy(w, projectAlertWebhookScript)
 	const csp = "Content-Security-Policy"
 	w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'")
@@ -61,6 +78,7 @@ func (p *portal) projectAlertWebhookPortal(w http.ResponseWriter, r *http.Reques
 		Project   project
 		Name      string
 		TestURL   string
+		Choices   []projectAlertWebhookChoice
 		Integrity string
-	}{selected, rule.Label(), testURL, integrity})
+	}{selected, rule.Label(), testURL, choices, integrity})
 }

@@ -51,10 +51,14 @@ if phase == "reference":
     if not owner.document(collection(state, "keys")):
         owner.document(collection(state, "keys"), 201, method="POST", payload={"name": "Browser webhook test"})
     state["dsn"] = dsn(state)
+    recipients = [{"recipientType": "webhook", "url": "http://alert-receiver:8090/accepted"}]
+    if os.environ.get("GOODSENTRY_TEST_WEBHOOK_GROUP") == "enabled":
+        recipients = [{"recipientType": "webhook", "url": "http://alert-receiver:8090/unavailable"},
+                      {"recipientType": "email"}, *recipients]
     state["rule"] = owner.document(collection(state), 201, method="POST", payload={
-        "name": "Saved browser webhook", "alertRecipients": [{"recipientType": "webhook",
-                                                            "url": "http://alert-receiver:8090/accepted"}],
+        "name": "Saved browser webhook", "alertRecipients": recipients,
     })
+    assert [item["url"] for item in state["rule"]["alertRecipients"]] == [item.get("url", "") for item in recipients]
     state["email"] = owner.document(collection(state), 201, method="POST", payload={
         "name": "Retained email rule", "alertRecipients": [{"recipientType": "email"}],
     })

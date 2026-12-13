@@ -8,7 +8,8 @@ const state = JSON.parse(await readFile(statePath, "utf8"));
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE_PATH);
 const pinned = phase === "reference" || phase === "return";
 const name = state.rule.name;
-const recipient = state.rule.alertRecipients[0];
+const recipient = state.rule.alertRecipients.at(-1);
+const group = state.rule.alertRecipients.length > 1;
 const targetProject = pinned ? `/${state.org.slug}/settings/projects/${state.project.slug}` : `/projects/${state.project.id}`;
 const alerts = pinned ? targetProject + "?tab=alerts" : targetProject + "/alerts";
 const candidateWebhook = `${alerts}/${state.rule.id}/webhook`;
@@ -68,7 +69,8 @@ try {
     const send = pinned ? owner.getByRole("menuitem", { name: "Send test", exact: true }) :
       owner.getByRole("button", { name: "Send test", exact: true });
     if (pinned) {
-      const actions = owner.getByRole("button", { name: /^Actions for / });
+      const menus = owner.getByRole("button", { name: /^Actions for / });
+      const actions = menus.last();
       await actions.press("Enter");
       await send.waitFor();
       await owner.keyboard.press("Escape");
@@ -82,6 +84,13 @@ try {
     }
     if (!pinned) {
       await owner.getByRole("heading", { name: "Test webhook", exact: true }).waitFor();
+      if (group) {
+        const picker = owner.getByRole("combobox", { name: "Webhook", exact: true });
+        assert.equal(await picker.locator("option").count(), 2);
+        assert.equal(await picker.inputValue(), String(state.rule.alertRecipients[0].id));
+        const body = await owner.locator("body").innerText();
+        assert.ok(!body.includes("/unavailable") && !body.includes("/accepted"));
+      }
       const document = await owner.request.get(origin + candidateWebhook);
       const script = await owner.request.get(origin + "/project-alert-webhook.js");
       const digest = "sha256-" + createHash("sha256").update(await script.body()).digest("base64");
@@ -95,11 +104,29 @@ try {
       await owner.getByRole("link", { name: "Alerts", exact: true }).press("Enter");
       await owner.waitForURL(origin + alerts);
       assert.equal(tests, 0);
+      if (group) {
+        step = "keep a missing script from submitting to every webhook";
+        await owner.route("**/project-alert-webhook.js", route => route.abort());
+        await ruleLink.press("Enter");
+        await owner.waitForURL(origin + candidateWebhook);
+        assert.equal(await send.isDisabled(), true);
+        const action = await owner.locator("#project-alert-webhook-test").getAttribute("action");
+        assert.equal(new URL(action, origin).searchParams.get("recipient_id"), "0");
+        await owner.unroute("**/project-alert-webhook.js");
+        await owner.goto(origin + alerts);
+        assert.equal(tests, 0);
+      }
       await ruleLink.press("Enter");
       await owner.waitForURL(origin + candidateWebhook);
     }
     if (phase !== "return") {
       step = "send one test to the exact saved recipient";
+      if (!pinned && group) {
+        const picker = owner.getByRole("combobox", { name: "Webhook", exact: true });
+        await picker.press("End");
+        assert.equal(await picker.inputValue(), String(recipient.id));
+        assert.equal(tests, 0);
+      }
       const waiting = owner.waitForResponse(response => isTest(response.request()));
       await send.press("Enter");
       const response = await waiting;
@@ -116,7 +143,12 @@ try {
         await owner.waitForFunction(text => document.querySelector('[role="status"]').textContent.startsWith(text), expected);
       }
       assert.equal(result[0].status, sent ? "sent" : "error");
+      if (!pinned && group) {
+        await owner.getByRole("combobox", { name: "Webhook", exact: true }).press("Home");
+        assert.equal(await owner.getByRole("status").textContent(), "");
+      }
       assert.equal(tests, 1);
+      console.log(`${phase} selected webhook ${recipient.id} from ${state.rule.alertRecipients.length} saved destinations.`);
       console.log(`${phase} Chromium posted one test to the saved webhook recipient and showed its result.`);
     }
   }
