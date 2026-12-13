@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 )
 
 type archivedSpan struct {
+	ProjectID      int32   `parquet:"project_id"`
 	OrganizationID int32   `parquet:"organization_id"`
 	Name           string  `parquet:"transaction_name"`
 	Op             string  `parquet:"op"`
@@ -86,6 +88,10 @@ func (p *portal) transactionAnalyticsAPI(w http.ResponseWriter, r *http.Request)
 }
 
 func (archive *logArchive) transactionSpans(ctx context.Context, org int64, name string, start, end time.Time) ([]spanBreakdown, error) {
+	return archive.spanGroups(ctx, org, start, end, spanGroupQuery{name: &name, order: "-total_time", limit: 50})
+}
+
+func (archive *logArchive) spanGroups(ctx context.Context, org int64, start, end time.Time, query spanGroupQuery) ([]spanBreakdown, error) {
 	result := []spanBreakdown{}
 	if archive == nil || org == 0 || !start.Before(end) {
 		return result, nil
@@ -94,7 +100,7 @@ func (archive *logArchive) transactionSpans(ctx context.Context, org int64, name
 	samples := make(map[key][]float64)
 	err := archive.read(ctx, func(reader archiveReader) error {
 		return reader.visitSpans(org, start, end, func(row archivedSpan) error {
-			if row.Name == name {
+			if query.matches(row) {
 				k := key{row.Op, row.Description}
 				samples[k] = append(samples[k], row.Duration)
 			}
@@ -116,17 +122,31 @@ func (archive *logArchive) transactionSpans(ctx context.Context, org int64, name
 		n := len(values)
 		result = append(result, spanBreakdown{k.op, k.description, n, total / float64(n), values[n-1-n/20], total})
 	}
+	desc := strings.HasPrefix(query.order, "-")
+	metric := func(group spanBreakdown) float64 {
+		switch strings.TrimPrefix(query.order, "-") {
+		case "count":
+			return float64(group.Count)
+		case "avg_duration":
+			return group.Average
+		default:
+			return group.Total
+		}
+	}
 	sort.Slice(result, func(i, j int) bool {
 		a, b := result[i], result[j]
-		if a.Total != b.Total {
-			return a.Total > b.Total
+		if x, y := metric(a), metric(b); x != y {
+			if desc {
+				return x > y
+			}
+			return x < y
 		}
 		if a.Op != b.Op {
 			return a.Op < b.Op
 		}
 		return a.Description < b.Description
 	})
-	return result[:min(len(result), 50)], nil
+	return result[:min(len(result), query.limit)], nil
 }
 
 func (reader archiveReader) visitSpans(org int64, start, end time.Time, visit func(archivedSpan) error) error {
@@ -185,4 +205,15 @@ func (reader archiveReader) visitPerformanceDays(base string, start, end time.Ti
 		}
 	}
 	return nil
+}
+
+type spanGroupQuery struct {
+	name          *string
+	projects      []int64
+	prefix, order string
+	limit         int
+}
+
+func (q spanGroupQuery) matches(row archivedSpan) bool {
+	return (q.name == nil || row.Name == *q.name) && strings.HasPrefix(row.Op, q.prefix) && (len(q.projects) == 0 || slices.Contains(q.projects, int64(row.ProjectID)))
 }

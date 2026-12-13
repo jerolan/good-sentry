@@ -91,7 +91,38 @@ assert read(numeric) == records
 for row in records:
     for prefix in (root, numeric):
         assert read(prefix + str(row["id"]) + "/") == row
-if os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
+if os.getenv("VERIFY_SPAN_GROUPS") == "1":
+    groups_path = root.replace("transaction-groups/", "span-groups/")
+    groups = read(groups_path)
+    print(phase, "organization span groups", groups, flush=True)
+    if phase == "reference":
+        assert groups == []
+    else:
+        cache = {"op": "cache.get", "description": "fixture cache.get", "count": 4,
+                 "avgDuration": 8, "p95Duration": 8, "totalTime": 32}
+        render = {"op": "app.render", "description": "fixture app.render", "count": 2,
+                  "avgDuration": 11, "p95Duration": 12, "totalTime": 22}
+        assert groups == [cache, render]
+        for suffix, expected in [
+            ("?op=cache", [cache]), ("?op=app.", [render]), ("?op=missing", []),
+            ("?project=0", []), (f"?project=0&project={project}", groups),
+            ("?end=2000-01-01T00:00:00Z", []), ("?start=now-1d", groups),
+            ("?limit=1", [cache]), ("?limit=0", []),
+            ("?sort=total_time", groups[::-1]), ("?sort=-total_time", groups),
+            ("?sort=avg_duration", groups), ("?sort=-avg_duration", groups[::-1]),
+            ("?sort=count", groups[::-1]), ("?sort=-count", groups),
+        ]:
+            assert read(groups_path + suffix) == expected, (phase, suffix)
+        assert read(groups_path.replace(state["org"], str(state["org_id"]))) == groups
+        client.request(groups_path, 401)
+        client.request(groups_path, 403, headers=state["limited"])
+        assert client.document(groups_path, headers=state["foreign"]) == []
+        for suffix in ("?sort=invalid", "?project=bad", "?limit=abc"):
+            client.request(groups_path + suffix, 422, headers=headers)
+        print(phase, "verified organization span groups", flush=True)
+        if phase == "published":
+            sys.exit(0)
+elif os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
     for row in records:
         path = root + str(row["id"]) + "/spans/"
         if os.getenv("VERIFY_TRANSACTION_TREND") == "1":

@@ -355,6 +355,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.HandleFunc("GET "+projectIssueBulkStatusPath, p.projectIssueListAPI)
 	mux.HandleFunc("GET "+organizationIssueListPath, p.organizationIssueListAPI)
 	mux.HandleFunc("GET /api/0/organizations/{organization}/issues-stats/{$}", p.organizationIssueStatsAPI)
+	mux.HandleFunc("GET /api/0/organizations/{organization}/span-groups/{$}", p.organizationSpanGroupsAPI)
 	mux.HandleFunc("GET "+transactionGroupsPath+"{$}", p.transactionGroupAPI)
 	mux.HandleFunc("GET "+transactionGroupsPath+"{group}/{$}", p.transactionGroupAPI)
 	mux.HandleFunc("GET "+transactionGroupsPath+"{group}/spans/{$}", p.transactionAnalyticsAPI)

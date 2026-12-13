@@ -48,9 +48,18 @@ func main() {
 			tx.Status = sentry.SpanStatusInternalError
 		}
 		for n, op := range []string{"cache.get", "app.render"} {
+			ms := 8
+			if os.Getenv("VERIFY_SPAN_GROUPS") == "1" && os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "initial" {
+				if i == 2 {
+					op = "cache.get"
+				}
+				if op == "app.render" {
+					ms = 10 + 2*i
+				}
+			}
 			span := tx.StartChild(op, sentry.WithDescription("fixture "+op))
 			span.StartTime = tx.StartTime.Add(time.Duration(10*n) * time.Millisecond)
-			span.EndTime = span.StartTime.Add(8 * time.Millisecond)
+			span.EndTime = span.StartTime.Add(time.Duration(ms) * time.Millisecond)
 			span.Finish()
 		}
 		tx.Finish()

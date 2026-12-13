@@ -65,7 +65,7 @@ SQL
 source "$here/schema-check.sh"
 db_container="$db"
 check reference
-storage 3
+if [[ "${VERIFY_SPAN_GROUPS:-}" != 1 ]]; then storage 3; fi
 if [[ "${VERIFY_ARCHIVED_SPANS:-}" == 1 ]]; then
     # Publish only through the reference job, after the normal five-minute delay.
     echo "Waiting for span publication eligibility"
