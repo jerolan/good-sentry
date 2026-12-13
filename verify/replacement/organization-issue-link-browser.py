@@ -15,6 +15,7 @@ assert origin.scheme == "http" and origin.hostname == "127.0.0.1" and origin.por
 path = Path(scratch) / "catalog.json"
 browser = Browser(base)
 project_slug = "notification-link-project"
+cross_hour = os.environ.get("GOODSENTRY_TEST_CROSS_HOUR") == "1"
 
 
 def setup(actor, label, requested_slug):
@@ -87,6 +88,17 @@ def trends(state, expected):
             assert all(stamp % size == 0 and value > 0 for stamp, value in series)
         results[period] = by_id
     print(phase, "checked issue trends for both windows", expected, flush=True)
+    if cross_hour and phase != "reference" and expected[group] > 1:
+        hours = results["24h"][group]["stats"]["24h"]
+        days = results["14d"][group]["stats"]["14d"]
+        assert len(hours) == 2 and hours[1][0] == hours[0][0] + 3600, hours
+        assert [value for _, value in hours] == [1, expected[group] - 1]
+        daily = {}
+        for stamp, count in hours:
+            day = stamp - stamp % 86400
+            daily[day] = daily.get(day, 0) + count
+        assert days == [[day, total] for day, total in sorted(daily.items())], days
+        print(phase, "observed consecutive hours", hours, "and days", days, flush=True)
     return results
 
 
@@ -150,3 +162,10 @@ else:
 
 check_trends()
 check_browser()
+
+# Optional real-time replay, with no change to SDK timestamps or database records.
+if phase == "reference" and cross_hour:
+    start = state["before"]["24h"][state["original"]["issue"]]["stats"]["24h"][0][0]
+    delay = max(0, start + 3602 - time.time())
+    print("Waiting for next UTC hour before changing writer", round(delay), flush=True)
+    time.sleep(delay)

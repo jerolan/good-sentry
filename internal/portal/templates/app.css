@@ -1052,3 +1052,46 @@ dd {
 .status-page-monitor strong {
   overflow-wrap: anywhere;
 }
+
+[data-issue-trends]:not([hidden]) {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:12px;
+  margin:12px 0
+}
+[data-issue-trends] label {
+  display:inline-flex;
+  gap:4px;
+  align-items:center;
+  cursor:pointer
+}
+[data-issue-trends] input {
+  width:auto;
+  margin:0;
+  accent-color:#078875
+}
+[data-trend-id] summary {
+  font-size:12px;
+  font-weight:600;
+  cursor:pointer
+}
+[data-trend-id] summary:focus-visible {
+  outline:3px solid #41a89b;
+  outline-offset:3px
+}
+[data-trend-id] svg {
+  display:block;
+  width:168px;
+  height:32px;
+  margin-top:6px;
+  fill:#078875
+}
+[data-trend-id] ul {
+  list-style:none;
+  padding:0;
+  margin-bottom:0;
+  font-size:12px;
+  line-height:1.6;
+  font-variant-numeric:tabular-nums
+}

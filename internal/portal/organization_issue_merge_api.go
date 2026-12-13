@@ -12,7 +12,12 @@ import (
 const organizationIssueMergeScriptPath = "/organization-issue-merge.js"
 
 //go:embed templates/organization-issue-merge.js
-var organizationIssueMergeScript []byte
+var issueSelectionScript string
+
+//go:embed templates/issue-trends.js
+var issueTrendScript string
+
+var organizationIssueMergeScript = []byte(issueSelectionScript + "\n" + issueTrendScript)
 
 var organizationIssueMergeProjectsSQL = organizationAPICredentialSQL + `,
 visible_organization AS (

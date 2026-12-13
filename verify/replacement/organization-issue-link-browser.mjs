@@ -42,6 +42,73 @@ try {
   }
   console.log(phase + " read the same hourly and daily issue statistics with the signed-in session.");
   const originalLink = publicLink(state.org, state.original.issue);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(origin + (isCandidate ? "/projects/" + state.project : "/" + state.org + "/issues"));
+  const row = id => page.getByRole("row").filter({
+    has: page.locator(`a[href$="/${id}"], a[href*="/${id}?"]`),
+  });
+  const first = row(state.original.issue);
+  await first.waitFor();
+  await page.getByText("Trend", { exact: true }).waitFor();
+  const selected = first.getByRole("checkbox");
+  await selected.click();
+  for (const [step, period] of ["24h", "14d", "24h"].entries()) {
+    const toggle = page.getByText(period, { exact: true }).first();
+    await toggle.waitFor();
+    if (step > 0) await toggle.click();
+    const expected = (state.after ?? state.before)[period];
+    for (const [id, document] of Object.entries(expected)) {
+      const points = document.stats[period];
+      if (isCandidate) {
+        const cell = row(id).locator("[data-trend-id]");
+        const count = Number(document.count);
+        const label = count + (count === 1 ? " event" : " events") + " · " + period;
+        const summary = cell.locator("summary").filter({ hasText: label });
+        await summary.waitFor();
+        assert.equal(await cell.locator("rect").count(), period === "24h" ? 24 : 14);
+        await summary.press("Enter");
+        await cell.locator("li").first().waitFor();
+        for (const [stamp, value] of points) {
+          const date = new Date(stamp * 1000);
+          const when = period === "14d" ? date.toISOString().slice(0, 10) + " UTC" :
+            new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric",
+              minute: "numeric", timeZoneName: "short" }).format(date);
+          const detail = when + " · " + value + (value === 1 ? " event" : " events");
+          await cell.locator("ul").getByText(detail, { exact: true }).first().waitFor();
+          assert.ok((await cell.locator("rect title").allTextContents()).includes(detail));
+        }
+        await summary.press("Enter");
+      } else {
+        for (const [stamp, value] of points) {
+          await row(id).locator(`gt-issue-chart [role=img][aria-label="${stamp * 1000} ${value}"]`).waitFor();
+        }
+      }
+    }
+    assert.ok(await selected.isChecked());
+    console.log(phase, period, "verified chart buckets and retained selection", Object.keys(expected));
+  }
+  if (isCandidate) {
+    await page.route("**/issues-stats/**", route => route.fulfill({ status: 503 }), { times: 1 });
+    await page.getByText("14d", { exact: true }).first().click();
+    await page.getByText("Could not load trends.", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Retry trends" }).click();
+    await first.locator("summary").filter({ hasText: "14d" }).waitFor();
+    assert.ok(await selected.isChecked());
+    console.log("Candidate recovered from a failed chart request without losing selection.");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const daily = page.getByRole("radio", { name: "14d" });
+    await daily.press("ArrowLeft");
+    const summary = first.locator("summary").filter({ hasText: "24h" });
+    await summary.waitFor();
+    await summary.press("Enter");
+    await first.locator("li").first().waitFor();
+    assert.ok(await selected.isChecked());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    assert.ok(await first.locator("svg").evaluate(svg => svg.getBoundingClientRect().width >= 150));
+    await summary.press("Enter");
+    await page.setViewportSize({ width: 1600, height: 900 });
+    console.log("Keyboard period toggle and detail passed at 390px with selection retained.");
+  }
   for (const [key, event] of Object.entries({ original: state.original, replacement: state.replacement })) {
     if (!event) continue;
     const original = publicLink(state.org, event.issue);

@@ -1125,6 +1125,13 @@
                     <button type="button" data-open-delete disabled>Delete selected</button>
                   </div>
                   <p role="alert" data-bulk-status-error hidden></p>
+                  <div data-issue-trends="/api/0/organizations/{{.Project.OrganizationID}}/issues-stats/" role="group" aria-label="Trend period" hidden>
+                    <strong>Trend period</strong>
+                    <label><input type="radio" name="trend-period" value="24h" checked>24h</label>
+                    <label><input type="radio" name="trend-period" value="14d">14d</label>
+                    <span role="status"></span>
+                    <button type="button" hidden>Retry trends</button>
+                  </div>
                   <dialog data-delete-dialog aria-labelledby="confirm-issue-deletion">
                     <h3 id="confirm-issue-deletion">Delete selected issues?</h3>
                     <p data-delete-summary></p>
@@ -1153,6 +1160,7 @@
                       <tr>
                         {{if .BulkStatusEndpoint}}<th scope="col">Select</th>{{end}}
                         <th scope="col">Issue</th>
+                        {{if .BulkStatusEndpoint}}<th scope="col" data-trend-heading hidden>Trend</th>{{end}}
                         <th scope="col">Events</th>
                         <th scope="col">Status</th>
                       </tr>
@@ -1168,6 +1176,7 @@
                             <a class="table-link" href="/projects/{{$projectID}}/issues/{{.ID}}">{{.Title}}</a>
                             {{if .ShortID}}<small class="event-id">{{.ShortID}}</small>{{end}}
                         </td>
+                          {{if $.BulkStatusEndpoint}}<td data-trend-id="{{.ID}}" hidden></td>{{end}}
                           <td>{{.Count}}</td>
                           <td>{{.Status.Label}}</td>
                         </tr>
