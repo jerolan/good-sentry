@@ -4,9 +4,6 @@ umask 077
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.."
 [[ $# -le 1 ]] || exit 2
-scratch="$(mktemp -d /tmp/goodsentry-automatic-alert.XXXXXXXX)"
-run=""
-fixture_override=""
 export GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD="${GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD:-1}"
 [[ "$GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD" =~ ^[12]$ ]]
 response="${GOODSENTRY_AUTOMATIC_ALERT_RESPONSE:-204}"
@@ -16,6 +13,15 @@ case "$response" in
   *) exit 2 ;;
 esac
 export GOODSENTRY_AUTOMATIC_ALERT_RESPONSE="$response"
+export GOODSENTRY_AUTOMATIC_ALERT_EXPIRY="${GOODSENTRY_AUTOMATIC_ALERT_EXPIRY:-disabled}"
+case "$GOODSENTRY_AUTOMATIC_ALERT_EXPIRY" in
+  enabled) export GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD=2 ;;
+  disabled) ;;
+  *) exit 2 ;;
+esac
+scratch="$(mktemp -d /tmp/goodsentry-automatic-alert.XXXXXXXX)"
+run=""
+fixture_override=""
 export REFERENCE_ENABLE_SIGNUP=True
 export REPLACEMENT_ACCOUNT_EMAIL_URL=
 export REPLACEMENT_SMTP_FIXTURE="$here/smtp_fixture.py"
@@ -81,6 +87,7 @@ history() {
 validate_reference_receipt() {
   python3 - "$base" "$scratch" "$receiver_path" "$response" <<'PY'
 import json
+import os
 from pathlib import Path
 import sys
 base, path = sys.argv[1], Path(sys.argv[2])
@@ -91,7 +98,11 @@ attachment, = receipt["payload"]["attachments"]
 assert receipt["path"] == receiver_path and receipt["status"] == int(status)
 assert attachment["title"] == state["old"]["title"]
 assert attachment["title_link"] == f"{base}/{state['org']}/issues/{state['old']['id']}"
-assert "local-alert-evaluation" in [field["value"] for field in attachment["fields"]]
+environment, = [field["value"] for field in attachment["fields"] if field["title"] == "Environment"]
+assert environment in ("local-alert-evaluation", "other-environment")
+print(f"Reference attachment environment: {environment}.")
+if os.environ["GOODSENTRY_AUTOMATIC_ALERT_EXPIRY"] != "enabled":
+    assert environment == "local-alert-evaluation"
 ident, sent, issue = (path / "notifications.tsv").read_text().strip().split("|")
 assert int(ident) > 0 and sent == "t" and int(issue) == state["old"]["id"]
 print(f"Pinned reference delivered and persisted notification {ident} for issue {issue}.")

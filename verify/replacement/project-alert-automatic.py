@@ -16,6 +16,8 @@ browser = Browser(base)
 environment = "local-alert-evaluation"
 threshold = int(os.environ["GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD"])
 assert threshold in (1, 2)
+expiry = os.environ["GOODSENTRY_AUTOMATIC_ALERT_EXPIRY"] == "enabled"
+window = 3 if expiry else 10
 receiver_path = {204: "/accepted", 503: "/unavailable"}[int(os.environ["GOODSENTRY_AUTOMATIC_ALERT_RESPONSE"])]
 
 
@@ -66,10 +68,23 @@ if phase == "reference":
         owner.document(collection(state, "keys"), 201, method="POST", payload={"name": "Automatic notification proof"})
     state["dsn"] = dsn(state)
     state["rule"] = owner.document(collection(state, "alerts"), 201, method="POST", payload={
-        "name": "Automatically deliver one matching issue", "quantity": threshold, "timespanMinutes": 10,
+        "name": "Automatically deliver one matching issue", "quantity": threshold, "timespanMinutes": window,
         "environments": [environment],
         "alertRecipients": [{"recipientType": "webhook", "url": f"http://alert-receiver:8090{receiver_path}"}],
     })
+    assert state["rule"]["timespanMinutes"] == window and state["rule"]["quantity"] == threshold
+    if expiry:
+        # Seed each issue once before the window. No database or clock adjustments.
+        state["expired"] = {
+            "old": ingest(state, "", environment),
+            "protected": ingest(state, "search", environment),
+            "new": ingest(state, "", environment, "automatic-webhook-replacement"),
+        }
+        assert len({record["id"] for record in state["expired"].values()}) == 3
+        start = time.monotonic()
+        print(f"Waiting for the three matching SDK events to leave the {window}-minute window.", flush=True)
+        time.sleep(window * 60 + 5)
+        assert time.monotonic() - start > window * 60
     state["excluded"] = ingest(state, "alternate" if threshold == 1 else "", "other-environment")
     state["old"] = ingest(state, "", environment)
     assert (state["excluded"]["id"] == state["old"]["id"]) == (threshold == 2)
@@ -133,6 +148,20 @@ else:
             if label in state:
                 assert read_issue(state, state[label]["event"]) == state[label]
 
+
+if expiry:
+    for label, expired in state["expired"].items():
+        if label not in state:
+            continue
+        current = state[label]
+        assert expired["id"] == current["id"] and expired["event"] != current["event"]
+        if phase == "return":
+            assert read_issue(state, expired["event"]) == expired
+            assert read_issue(state, current["event"]) == current
+            second = state[{"old": "threshold_reference", "protected": "threshold_protected", "new": "threshold_new"}[label]]
+            assert second["event"] != expired["event"]
+            assert read_issue(state, second["event"]) == second
+            print(f"Retained {label} issue {expired['id']}: expired {expired['event']}, recent {current['event']} and {second['event']}.")
 
 state_file.write_text(json.dumps(state))
 for label in ("excluded", "old", "threshold_reference", "threshold_baseline", "protected", "protected_peer", "threshold_protected", "new", "threshold_new"):
