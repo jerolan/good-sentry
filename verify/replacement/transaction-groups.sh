@@ -152,8 +152,13 @@ if [[ "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
     echo "Original compacted archive unchanged"
 fi
 if [[ "${VERIFY_SPAN_ROLLUP:-}" == 1 ]]; then
-    test "$(sealed_files | wc -l)" = 2
+    test "$(sealed_files | grep -Ec '/[0-9]{8}/[0-9]{2}\.parquet$')" = 2
     echo "Candidate sealed two hours"
+    for prefix in performance_spans performance_spans_rollup; do
+        files=$(compose exec -T web find "/code/uploads/goodsentry-archive/cold_storage/$prefix" -type f -name '*.parquet')
+        echo "$files" | grep -E '/org_[0-9]+/[0-9]{8}\.parquet$'
+        echo "Candidate sealed a day for $prefix"
+    done
 fi
 browser return
 check return

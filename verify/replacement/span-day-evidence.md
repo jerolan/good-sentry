@@ -1,0 +1,11 @@
+# Cierre diario del archivo de rendimiento
+
+**Documentado.** La [referencia fijada](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/performance/promotion.py#L770) consolida los archivos de spans y resúmenes tras el margen de cierre del día UTC. Con la prueba ampliada, `4553ccff` publicó las dos horas pero faltó el archivo del día.
+
+**Referencia observada el 13 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) publicó seis spans del proyecto performance-check en fragmentos, sin puntos de tendencia. [Sentry Go 0.50.0](../reference/fixture/transaction/main.go) (blob `366ab65ae032f63f5042aff95d2423b19fca8998`) envió checkout `0564dd9b1fee4a47865a2ea70411f6c7` y `2c0507216c72406c9746039b58c7462b`, e inventory `d62e0bf156bf496f9292917eb63c168b`.
+
+**Candidata verificada el mismo día.** GoodSentry #385 sobre `4553ccff` (`sha256:af2f99fbb550200071d765b9e419277bb967aa843a7e89a7a8245bf439187d16`) generó dos horas y publicó `org_1/20261212.parquet` tanto en `performance_spans` como en `performance_spans_rollup`. Los archivos horarios seguían presentes. El [cliente REST](transaction-groups.py) verificó los seis spans y tres puntos de tendencia en GoodSentry y al volver a GlitchTip. Checkout mostró el 12 y el 13, inventory solo el 13. Cada punto conservó dos spans, `transactionCount` de 2, media de 8 ms y total de 16 ms. Se usaron el mismo PostgreSQL 18.7, volumen, URL y DSN, con un escritor por vez. El esquema y las migraciones quedaron intactos.
+
+Ejecutar `VERIFY_SPAN_ROLLUP=1 bash verify/replacement/transaction-groups.sh 10.147.109.0/24`. La [prueba Go](../../internal/portal/span_day_test.go) cubre dos horas de un mismo día, el margen de veinte minutos, recuperación de cada archivo diario, repetición, resumen truncado y fragmento antiguo.
+
+El cierre conserva los originales. Requiere horas emparejadas, hasta 100 000 spans y 32 MiB de texto combinado por día. Si hay fragmentos adicionales directamente en la carpeta de fecha, se aplaza el cierre para que sigan visibles. Quedan pendientes su consolidación, los volúmenes mayores y la retirada por retención.

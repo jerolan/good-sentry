@@ -85,16 +85,20 @@ func compactSpanHours(ctx context.Context, directory string, now time.Time) erro
 			org := filepath.Join(base, entry.Name())
 			err = reader.visitPerformanceDays(org, time.Time{}, now, func(dayPath string, day time.Time) error {
 				summaryDir := filepath.Join("cold_storage", "performance_spans_rollup", entry.Name(), day.Format("20060102"))
-				if _, err := reader.root.Lstat(dayPath + ".parquet"); !errors.Is(err, os.ErrNotExist) {
+				rawDone, err := reader.dayExists(dayPath)
+				if err != nil {
 					return err
 				}
-				if _, err := reader.root.Lstat(summaryDir + ".parquet"); !errors.Is(err, os.ErrNotExist) {
+				summaryDone, err := reader.dayExists(summaryDir)
+				if err != nil || rawDone && summaryDone {
 					return err
 				}
 				files, err := fs.ReadDir(reader.root.FS(), dayPath)
 				if err != nil {
 					return err
 				}
+				var hours []time.Time
+				var failed error
 				seen := make(map[string]bool)
 				for _, file := range files {
 					if err := reader.ctx.Err(); err != nil {
@@ -117,12 +121,19 @@ func compactSpanHours(ctx context.Context, directory string, now time.Time) erro
 					if !now.After(hour.Add(80 * time.Minute)) {
 						continue
 					}
+					hours = append(hours, hour)
+					if rawDone || summaryDone {
+						continue
+					}
 					err = reader.compactHour(int32(id), hour, filepath.Join(dayPath, h), summaryDir)
-					if err != nil && first == nil {
-						first = err
+					if err != nil {
+						failed = err
 					}
 				}
-				return nil
+				if failed != nil || len(hours) == 0 || !now.After(day.Add(24*time.Hour+20*time.Minute)) {
+					return failed
+				}
+				return reader.compactDay(int32(id), hours, dayPath, summaryDir, rawDone, summaryDone)
 			})
 			if err != nil && first == nil {
 				first = err
