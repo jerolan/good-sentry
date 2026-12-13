@@ -36,6 +36,6 @@ WHERE p.relname IN ('uptime_monitorcheck', 'uptime_uptimecheckhourlystatistic')
     AND c.relname = p.relname || '_' || to_char(date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '7 days', 'YYYYMMDD');
 SQLUPTIMEPARTITIONS
 )"
-  [[ "$attached" == t ]]
+  [[ "$attached" == t ]] || return 1
   echo "GoodSentry attached the previous weekly heartbeat check and statistics ranges."
 }

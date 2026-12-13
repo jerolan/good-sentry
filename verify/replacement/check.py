@@ -4925,6 +4925,10 @@ def verify_log_policy_on_return(state):
 
 def verify_candidate_log_envelope(state):
     trace = uuid4()
+    # Both records must fit in the current UTC partition on a fresh DB.
+    now = time.time()
+    if now % 86400 < 3:
+        time.sleep(3 - now % 86400)
     timestamp = int(time.time()) - 1 + 0.120
     body = "GoodSentry candidate structured batch"
     service, environment, host = "replacement-candidate-worker", "replacement-logs", "candidate-local"
@@ -4962,15 +4966,20 @@ def verify_candidate_log_envelope(state):
     print("GoodSentry captured the structured SDK log envelope and returned both newly stored records.")
 
 
-def verify_candidate_prior_day_log(state):
+def verify_candidate_window_log(state, *, previous_day=False):
     now = datetime.now(timezone.utc)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     until_rollover = (midnight + timedelta(days=1) - now).total_seconds()
     if until_rollover < 5:
         time.sleep(until_rollover + 0.1)
         midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    when = midnight - timedelta(milliseconds=750)
-    body = "Synthetic GoodSentry log before yesterday's UTC rollover"
+    if previous_day:
+        when = midnight - timedelta(milliseconds=750)
+        body = "Synthetic GoodSentry log before the UTC rollover"
+    else:
+        when = datetime.now(timezone.utc)
+        when = when.replace(microsecond=when.microsecond // 1000 * 1000)
+        body = "Synthetic GoodSentry log in the current UTC range"
     resource = "daily-partition-fixture"
     payload = json.dumps({"items": [{
         "timestamp": when.timestamp(), "level": "warn", "body": body,
@@ -4986,8 +4995,8 @@ def verify_candidate_prior_day_log(state):
     assert datetime.fromisoformat(found["timestamp"].replace("Z", "+00:00")) == when
     assert client.document(root + found["id"] + "/", headers=reader) == found
     state["written_logs"].append(found)
-    state["prior_day_log"] = found
-    print("GoodSentry captured a prior-UTC-day log in its maintained shared range.")
+    state["window_log"] = found
+    print("GoodSentry captured the time-filter log with its exact timestamp and detail.")
 
 
 def verify_organization_log_stats(state, *, candidate):
@@ -5057,7 +5066,7 @@ def verify_organization_log_stats(state, *, candidate):
                     and (not environment_buckets or bucket(row["environment"]) in environment_buckets)
                     and (level is None or row["level"] == level)]
         assert client.document(root + "?" + urlencode(query, doseq=True), headers=reader) == expected(selected)
-    prior = state["prior_day_log"]
+    prior = state["window_log"]
     hour = datetime.fromisoformat(prior["timestamp"].replace("Z", "+00:00")).replace(minute=0, second=0, microsecond=0)
     selected_filter = {"project": first_project, "service": prior["service"],
                        "environment": prior["environment"], "level": prior["level"]}
@@ -5078,12 +5087,12 @@ def verify_organization_log_stats(state, *, candidate):
         print("Returning GlitchTip returned the same date-window hourly log statistics.")
 
 
-def verify_prior_day_log_on_return(state):
+def verify_window_log_on_return(state):
     root = f"/api/0/organizations/{state['org']}/logs/"
     project = int(state["projects"][project_slug])
     reader = release_bearer(state["token"])
     client = session_check.Browser(base)
-    row = state["prior_day_log"]
+    row = state["window_log"]
     assert client.document(root + row["id"] + "/", headers=reader) == row
     filters = {"project": project, "service": row["service"], "environment": row["environment"], "level": "warn"}
     hourly = client.document(root + "stats/?" + urlencode(filters), headers=reader)
@@ -5091,7 +5100,7 @@ def verify_prior_day_log_on_return(state):
     hour = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).replace(minute=0, second=0, microsecond=0)
     interval, = hourly["intervals"]
     assert datetime.fromisoformat(interval.replace("Z", "+00:00")) == hour
-    print("Returning GlitchTip read the prior-UTC-day log and its hourly count from the shared range.")
+    print("Returning GlitchTip read the time-filter log and its hourly count from the shared range.")
 
 
 def verify_log_envelope_on_return(state):
@@ -5240,7 +5249,7 @@ def verify_hot_log_list(state, *, candidate):
     if candidate:
         print("GoodSentry filtered stored log records by exact service, environment and host.")
     else:
-        for written in (state["written_logs"][0], state["prior_day_log"]):
+        for written in (state["written_logs"][0], state["window_log"]):
             query = urlencode({"project": selected, "level": "warning",
                                **{resource: written[resource] for resource in ("service", "environment", "host")}},
                               doseq=True)
@@ -10928,7 +10937,25 @@ def verify_browser_logs_shell(state):
 
 
 state_path = scratch / "state.json"
-if phase == "reference":
+if phase == "maintenance-seed":
+    state = seed_state()
+    state["written_logs"] = []
+    state_path.write_text(json.dumps(state))
+elif phase == "maintenance-ready":
+    wait_for("/healthz", 204)
+elif phase == "maintenance-write":
+    state = json.loads(state_path.read_text())
+    verify_candidate_window_log(state, previous_day=True)
+    state_path.write_text(json.dumps(state))
+    print("The hourly worker made the preceding UTC day writable.")
+elif phase == "maintenance-return":
+    wait_for("/_health/", 200)
+    state = json.loads(state_path.read_text())
+    verify_window_log_on_return(state)
+    keys = json.loads(request(f"/api/0/projects/{state['org']}/{project_slug}/keys/", headers=release_bearer(state["token"])))
+    assert keys[0]["dsn"]["public"] == state["dsn"]
+    print("Returning reference read the prior-day log on the original database, URL and DSN.")
+elif phase == "reference":
     state = seed_state()
     state["password_recovery"] = seed_password_recovery()
     state["existing_organization_invite"] = seed_existing_organization_invite()
@@ -11156,7 +11183,7 @@ elif phase == "candidate":
     verify_hot_log_detail(state, candidate=True)
     verify_hot_log_list(state, candidate=True)
     verify_candidate_log_envelope(state)
-    verify_candidate_prior_day_log(state)
+    verify_candidate_window_log(state)
     check_log_policy(state, "candidate")
     check_otlp_sdk_logs(state, "candidate")
     capture_otlp_json_logs(state, "candidate")
@@ -11428,7 +11455,7 @@ elif phase == "return":
     verify_hot_log_detail(state, candidate=False)
     verify_hot_log_list(state, candidate=False)
     verify_log_envelope_on_return(state)
-    verify_prior_day_log_on_return(state)
+    verify_window_log_on_return(state)
     verify_log_policy_on_return(state)
     verify_otlp_sdk_logs_on_return(state)
     verify_organization_log_stats(state, candidate=False)

@@ -4,7 +4,12 @@ umask 077
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd -- "$here/../.." && pwd)"
 reference="$root/verify/reference/reference.sh"
-[[ $# -le 1 ]] || { echo "Usage: $0 [PRIVATE_SUBNET]" >&2; exit 2; }
+maintenance=false
+if [[ "${1:-}" == --partition-maintenance ]]; then
+  maintenance=true
+  shift
+fi
+[[ $# -le 1 ]] || { echo "Usage: $0 [--partition-maintenance] [PRIVATE_SUBNET]" >&2; exit 2; }
 
 scratch="$(mktemp -d /tmp/goodsentry-replacement.XXXXXXXXXXXX)"
 run=""
@@ -100,6 +105,46 @@ export GOODSENTRY_OTLP_LOG_FIXTURE="$scratch/otlp-logs"
 (cd "$root" && GOWORK=off go build -mod=readonly -trimpath -o "$GOODSENTRY_OTLP_LOG_FIXTURE" ./verify/fixtures/otlp-logs)
 db_container="$(compose ps -q postgres)"
 [[ -n "$db_container" ]]
+
+check() {
+  python3 -B "$here/check.py" "$1" "$url" "$run" "$scratch"
+}
+
+source "$here/schema-check.sh"
+source "$here/heartbeat-checkin-storage.sh"
+if "$maintenance"; then
+  check maintenance-seed
+  compose stop -t 30 web
+  record_cutover_schema
+  start_candidate
+  check maintenance-ready
+  verify_cutover_schema
+  echo "Waiting for the first hourly partition maintenance cycle."
+  sleep 3600
+  for attempt in {1..60}; do
+    if (verify_heartbeat_partitions) >/dev/null; then break; fi
+    sleep 2
+  done
+  verify_heartbeat_partitions
+  previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
+SELECT EXISTS (
+    SELECT 1
+    FROM pg_inherits
+    WHERE inhparent = 'projects_logprojecthourlystatistic'::regclass
+      AND inhrelid = to_regclass('projects_logprojecthourlystatistic_' ||
+          to_char(date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '7 days', 'YYYYMMDD'))
+);
+SQLLOGWEEK
+)"
+  [[ "$previous_week_attached" == t ]]
+  echo "GoodSentry attached the previous weekly log statistics range before the return."
+  check maintenance-write
+  stop_candidate
+  [[ "$(compose ps -q postgres)" == "$db_container" ]]
+  compose up -d --no-deps web
+  check maintenance-return
+  exit 0
+fi
 
 openssl rand -hex 24 > "$scratch/mfa-password"
 openssl rand -hex 24 > "$scratch/deploy-member-password"
@@ -203,14 +248,9 @@ DebugSymbolBundle.objects.create(organization=catalog, release=protected_release
 """)
 PYSETUP
 
-check() {
-  python3 -B "$here/check.py" "$1" "$url" "$run" "$scratch"
-}
-
 check reference
 python3 -B "$here/heartbeat-detail.py" seed "$url" "$scratch/heartbeat-detail.json"
 python3 -B "$here/heartbeat-create.py" reference "$url" "$scratch/heartbeat-create.json" "$scratch/fixture"
-source "$here/heartbeat-checkin-storage.sh"
 python3 -B "$here/heartbeat-checkin.py" reference "$url" "$scratch/heartbeat-checkin.json"
 verify_heartbeat_storage 2 1
 python3 -B "$here/heartbeat-overdue.py" reference "$url" "$scratch/heartbeat-overdue.json"
@@ -262,6 +302,7 @@ stop_active_http_target
 compose stop -t 30 web
 [[ -z "$(compose ps -q web)" ]]
 compose up -d --wait --no-deps smtp
+record_cutover_schema
 start_candidate
 start_active_http_target candidate
 check candidate
@@ -269,7 +310,6 @@ python3 -B "$here/heartbeat-detail.py" candidate "$url" "$scratch/heartbeat-deta
 python3 -B "$here/heartbeat-create.py" candidate "$url" "$scratch/heartbeat-create.json" "$scratch/fixture"
 python3 -B "$here/heartbeat-checkin.py" candidate "$url" "$scratch/heartbeat-checkin.json"
 verify_heartbeat_storage 6 2
-verify_heartbeat_partitions
 python3 -B "$here/heartbeat-overdue.py" candidate "$url" "$scratch/heartbeat-overdue.json"
 python3 -B "$here/status-page-read.py" candidate "$url" "$scratch/status-page-read.json" "$run"
 python3 -B "$here/status-page-create.py" candidate "$url" "$scratch/status-page-create.json"
@@ -299,21 +339,10 @@ python3 -B "$here/alert-rule-create.py" candidate "$url" "$alert_create"
 python3 -B "$here/alert-rule-edit.py" candidate "$url" "$alert_edit"
 python3 -B "$here/project-alert-delete.py" candidate "$url" "$alert_delete"
 verify_project_alert_delete_history '0|0|0|0|0,0|0|0|0|0,0|0|0|0|0,1|1|1|1|1'
-previous_week_attached="$(compose exec -T postgres psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQLLOGWEEK'
-SELECT EXISTS (
-    SELECT 1
-    FROM pg_inherits
-    WHERE inhparent = 'projects_logprojecthourlystatistic'::regclass
-      AND inhrelid = to_regclass('projects_logprojecthourlystatistic_' ||
-          to_char(date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '7 days', 'YYYYMMDD'))
-);
-SQLLOGWEEK
-)"
-[[ "$previous_week_attached" == t ]]
-echo "GoodSentry attached the previous weekly log statistics range before the return."
 verify_tcp_port_target candidate candidate "$scratch/tcp-port.json" "$scratch/ping-to-get.json"
 stop_active_http_target
 stop_candidate
+verify_cutover_schema
 compose up -d --no-deps web
 start_monitor_checks_target
 start_active_http_target web

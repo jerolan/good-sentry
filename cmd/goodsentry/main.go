@@ -178,7 +178,6 @@ func run(ctx context.Context, args []string) error {
 	}
 	partitionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	ensureSharedPartitions(partitionCtx, db)
 	go maintainSharedPartitions(partitionCtx, db)
 	go portal.RunIssueMergeWorker(partitionCtx, db)
 	go portal.RunProjectAlertWorker(partitionCtx, db, *publicURL)
