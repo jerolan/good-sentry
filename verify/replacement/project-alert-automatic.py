@@ -18,6 +18,7 @@ threshold = int(os.environ["GOODSENTRY_AUTOMATIC_ALERT_THRESHOLD"])
 assert threshold in (1, 2)
 expiry = os.environ["GOODSENTRY_AUTOMATIC_ALERT_EXPIRY"] == "enabled"
 window = 3 if expiry else 10
+batch = os.environ["GOODSENTRY_AUTOMATIC_ALERT_BATCH"] == "enabled"
 receiver_path = {204: "/accepted", 503: "/unavailable"}[int(os.environ["GOODSENTRY_AUTOMATIC_ALERT_RESPONSE"])]
 
 
@@ -49,6 +50,7 @@ def ingest(state, variant, env, text=""):
         **os.environ, "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_VARIANT": variant,
         "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1", "SENTRY_ENVIRONMENT": env,
         "GOODSENTRY_FIXTURE_TEXT_PROBE": text,
+        "GOODSENTRY_FIXTURE_TAGS": json.dumps({"primary_tag": "alpha", "secondary_tag": "beta"}) if batch else "",
     }).strip()
     return read_issue(state, event_id)
 
@@ -67,10 +69,16 @@ if phase == "reference":
     if not owner.document(collection(state, "keys")):
         owner.document(collection(state, "keys"), 201, method="POST", payload={"name": "Automatic notification proof"})
     state["dsn"] = dsn(state)
+    recipients = [{"recipientType": "webhook", "url": f"http://alert-receiver:8090{receiver_path}"}]
+    if batch:
+        recipients = [
+            {"recipientType": "webhook", "url": "http://alert-receiver:8090/unavailable", "tagsToAdd": ["primary_tag"]},
+            {"recipientType": "webhook", "url": "http://alert-receiver:8090/accepted", "tagsToAdd": ["secondary_tag"]},
+        ]
     state["rule"] = owner.document(collection(state, "alerts"), 201, method="POST", payload={
         "name": "Automatically deliver one matching issue", "quantity": threshold, "timespanMinutes": window,
         "environments": [environment],
-        "alertRecipients": [{"recipientType": "webhook", "url": f"http://alert-receiver:8090{receiver_path}"}],
+        "alertRecipients": recipients,
     })
     assert state["rule"]["timespanMinutes"] == window and state["rule"]["quantity"] == threshold
     if expiry:

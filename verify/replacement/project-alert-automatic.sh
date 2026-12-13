@@ -19,6 +19,11 @@ case "$GOODSENTRY_AUTOMATIC_ALERT_EXPIRY" in
   disabled) ;;
   *) exit 2 ;;
 esac
+export GOODSENTRY_AUTOMATIC_ALERT_BATCH="${GOODSENTRY_AUTOMATIC_ALERT_BATCH:-disabled}"
+[[ "$GOODSENTRY_AUTOMATIC_ALERT_BATCH" =~ ^(enabled|disabled)$ ]]
+if [[ "$GOODSENTRY_AUTOMATIC_ALERT_BATCH" == enabled ]]; then
+  [[ "$response" == 204 ]]
+fi
 scratch="$(mktemp -d /tmp/goodsentry-automatic-alert.XXXXXXXX)"
 run=""
 fixture_override=""
@@ -84,27 +89,8 @@ history() {
     FROM alerts_notification n JOIN alerts_notification_issues i ON i.notification_id=n.id
     WHERE n.project_alert_id=$rule ORDER BY n.id, i.issue_id"
 }
-validate_reference_receipt() {
-  python3 - "$base" "$scratch" "$receiver_path" "$response" <<'PY'
-import json
-from pathlib import Path
-import sys
-base, path = sys.argv[1], Path(sys.argv[2])
-receiver_path, status = sys.argv[3:]
-state = json.loads((path / "catalog.json").read_text())
-receipt, = [json.loads(line) for line in (path / "receipts.jsonl").read_text().splitlines()]
-attachment, = receipt["payload"]["attachments"]
-assert receipt["path"] == receiver_path and receipt["status"] == int(status)
-assert attachment["title"] == state["old"]["title"]
-assert attachment["title_link"] == f"{base}/{state['org']}/issues/{state['old']['id']}"
-environment, = [field["value"] for field in attachment["fields"] if field["title"] == "Environment"]
-expected = "other-environment" if "expired" in state else "local-alert-evaluation"
-assert environment == expected
-print(f"Reference attachment environment: {environment}.")
-ident, sent, issue = (path / "notifications.tsv").read_text().strip().split("|")
-assert int(ident) > 0 and sent == "t" and int(issue) == state["old"]["id"]
-print(f"Pinned reference delivered and persisted notification {ident} for issue {issue}.")
-PY
+validate_receipts() {
+  python3 -B "$here/project-alert-automatic-receipts.py" "$1" "$base" "$scratch" "$receiver_path" "$response"
 }
 
 compose up -d --no-deps alert-receiver web
@@ -123,7 +109,7 @@ for attempt in {1..60}; do
   if [[ -s "$scratch/receipts.jsonl" && "$(cat "$scratch/notifications.tsv")" =~ ^[0-9]+\|t\|[0-9]+$ ]]; then break; fi
   sleep 2
 done
-validate_reference_receipt
+validate_receipts reference
 echo "Reference receiver selected HTTP $response."
 check after-response
 check duplicate
@@ -231,27 +217,7 @@ else
   validate_history old protected protected_peer new
 fi
 receipts >"$scratch/observed.jsonl"
-python3 - "$base" "$scratch" "$receiver_path" "$response" <<'PYRECEIVER'
-import json
-from pathlib import Path
-import sys
-base, path = sys.argv[1], Path(sys.argv[2])
-receiver_path, status = sys.argv[3:]
-state = json.loads((path / "catalog.json").read_text())
-previous, newest = [json.loads(line) for line in (path / "observed.jsonl").read_text().splitlines()]
-assert previous == json.loads((path / "receipts.jsonl").read_text().strip())
-assert newest["path"] == receiver_path and newest["status"] == int(status) and newest["payload"]["text"] == "GoodSentry Alert"
-attachment, = newest["payload"]["attachments"]
-assert attachment["title"] == state["new"]["title"]
-assert attachment["title_link"] == f"{base}/{state['org']}/issues/{state['new']['id']}"
-def environment_of(message):
-    value, = [field["value"] for field in message["fields"] if field["title"] == "Environment"]
-    return value
-reference, = previous["payload"]["attachments"]
-assert environment_of(attachment) == environment_of(reference)
-print(f"Matching automatic attachment environment: {environment_of(attachment)}.")
-print("The controlled receiver captured exactly one automatic candidate notification with the original issue URL.")
-PYRECEIVER
+validate_receipts candidate
 echo "Candidate receiver selected HTTP $response."
 check after-response
 compose stop -t 30 candidate

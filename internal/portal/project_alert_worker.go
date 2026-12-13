@@ -17,13 +17,19 @@ import (
 const projectAlertWorkerInterval = time.Minute
 const projectAlertAttachmentLimit = 3
 
+// Process a rule once, and only when every destination is supported.
+// A mixed rule must remain pending for a service that can deliver all of it.
+const allProjectAlertRecipientsAreWebhooksSQL = `
+	(SELECT bool_and(r.recipient_type = 'webhook')
+	 FROM alerts_alertrecipient r WHERE r.alert_id = a.id)
+`
+
 const projectAlertAutomaticScopeSQL = `
 	FROM alerts_projectalert a
 	JOIN projects_project p ON p.id = a.project_id AND NOT p.is_deleted
 	JOIN organizations_ext_organization o ON o.id = p.organization_id AND NOT o.is_deleted
-	JOIN alerts_alertrecipient r ON r.alert_id = a.id AND r.recipient_type = 'webhook'
 	WHERE a.quantity > 0 AND a.timespan_minutes > 0
-		AND NOT EXISTS (SELECT 1 FROM alerts_alertrecipient other WHERE other.alert_id = a.id AND other.id <> r.id)
+		AND ` + allProjectAlertRecipientsAreWebhooksSQL + `
 `
 
 const projectAlertAutomaticRulesSQL = "SELECT a.id " + projectAlertAutomaticScopeSQL + " ORDER BY a.id"
@@ -55,14 +61,15 @@ const projectAlertAutomaticCreateSQL = `
 `
 
 const projectAlertAutomaticPendingSQL = `
-	SELECT n.id, p.id, p.name, r.url, r.tags_to_add, o.id, o.slug
+	SELECT n.id, p.id, p.name, o.id, o.slug,
+		(SELECT jsonb_agg(jsonb_build_object('url', r.url, 'tags', r.tags_to_add) ORDER BY r.id)
+		 FROM alerts_alertrecipient r WHERE r.alert_id = a.id)
 	FROM alerts_notification n
 	JOIN alerts_projectalert a ON a.id = n.project_alert_id
 	JOIN projects_project p ON p.id = a.project_id AND NOT p.is_deleted
 	JOIN organizations_ext_organization o ON o.id = p.organization_id AND NOT o.is_deleted
-	JOIN alerts_alertrecipient r ON r.alert_id = a.id AND r.recipient_type = 'webhook'
 	WHERE NOT n.is_sent AND a.id = $1 AND a.quantity > 0 AND a.timespan_minutes > 0
-		AND NOT EXISTS (SELECT 1 FROM alerts_alertrecipient other WHERE other.alert_id = a.id AND other.id <> r.id)
+		AND ` + allProjectAlertRecipientsAreWebhooksSQL + `
 		AND NOT EXISTS (
 			SELECT 1 FROM alerts_notification_issues link JOIN issue_events_issue i ON i.id = link.issue_id
 			WHERE link.notification_id = n.id AND (i.project_id <> p.id OR i.type <> $2)
@@ -149,9 +156,9 @@ func deliverProjectAlert(ctx context.Context, db *pgxpool.Pool, publicURL url.UR
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var notificationID, projectID, orgID int64
 		var projectName, orgSlug string
-		var recipient projectAlertTestDestination
+		var recipients []projectAlertTestDestination
 		err := tx.QueryRow(ctx, projectAlertAutomaticPendingSQL, ruleID, issueKindError).Scan(
-			&notificationID, &projectID, &projectName, &recipient.URL, &recipient.Tags, &orgID, &orgSlug)
+			&notificationID, &projectID, &projectName, &orgID, &orgSlug, &recipients)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -159,15 +166,26 @@ func deliverProjectAlert(ctx context.Context, db *pgxpool.Pool, publicURL url.UR
 			return err
 		}
 
-		message, err := projectAlertNotificationMessage(ctx, tx, publicURL, notificationID, projectID, orgID, projectName, orgSlug, recipient.Tags)
+		keys := slices.Clone(projectAlertStandardTags)
+		for _, recipient := range recipients {
+			keys = append(keys, recipient.Tags...)
+		}
+		issues, total, err := projectAlertNotificationIssues(ctx, tx, notificationID, projectID, orgID, orgSlug, keys)
 		if err != nil {
 			return err
 		}
-		if len(message.Attachments) > 0 && !sendProjectAlertWebhook(ctx, client, recipient.URL, message) && ctx.Err() == nil {
-			slog.WarnContext(ctx, "project alert webhook request did not receive a response", "rule_id", ruleID, "notification_id", notificationID)
-		}
-		if err := ctx.Err(); err != nil {
-			return err
+		for _, recipient := range recipients {
+			if len(issues) == 0 {
+				break
+			}
+			message := projectAlertNotificationMessage(publicURL, projectName, recipient.Tags, issues, total)
+			sent := sendProjectAlertWebhook(ctx, client, recipient.URL, message)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if !sent {
+				slog.WarnContext(ctx, "project alert webhook request did not receive a response", "rule_id", ruleID, "notification_id", notificationID)
+			}
 		}
 		// Existing notifications record that the delivery attempt finished.
 		_, err = tx.Exec(ctx, "UPDATE alerts_notification SET is_sent = true WHERE id = $1", notificationID)
@@ -175,12 +193,12 @@ func deliverProjectAlert(ctx context.Context, db *pgxpool.Pool, publicURL url.UR
 	})
 }
 
-func projectAlertNotificationMessage(ctx context.Context, tx pgx.Tx, publicURL url.URL,
-	notificationID, projectID, orgID int64, projectName, orgSlug string, requestedTags []string,
-) (projectAlertTestMessage, error) {
+func projectAlertNotificationIssues(ctx context.Context, tx pgx.Tx, notificationID, projectID, orgID int64,
+	orgSlug string, tagKeys []string,
+) ([]projectAlertTestIssue, int64, error) {
 	rows, err := tx.Query(ctx, projectAlertAutomaticIssuesSQL, notificationID, projectID, orgID, issueKindError, projectAlertAttachmentLimit)
 	if err != nil {
-		return projectAlertTestMessage{}, err
+		return nil, 0, err
 	}
 	var total int64
 	issues, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (projectAlertTestIssue, error) {
@@ -189,15 +207,23 @@ func projectAlertNotificationMessage(ctx context.Context, tx pgx.Tx, publicURL u
 		return issue, err
 	})
 	if err != nil {
-		return projectAlertTestMessage{}, err
+		return nil, 0, err
 	}
 
-	message := projectAlertTestMessage{}
-	tagKeys := slices.Concat(projectAlertStandardTags, requestedTags)
-	for _, issue := range issues {
+	for i := range issues {
+		issue := &issues[i]
 		if err := tx.QueryRow(ctx, projectAlertAutomaticTagsSQL, issue.ID, orgID, tagKeys).Scan(&issue.Tags); err != nil {
-			return projectAlertTestMessage{}, err
+			return nil, 0, err
 		}
+	}
+	return issues, total, nil
+}
+
+func projectAlertNotificationMessage(publicURL url.URL, projectName string, requestedTags []string,
+	issues []projectAlertTestIssue, total int64,
+) projectAlertTestMessage {
+	message := projectAlertTestMessage{}
+	for _, issue := range issues {
 		issueMessage := projectAlertWebhookMessage(publicURL, projectName, requestedTags, &issue)
 		message.Text = issueMessage.Text
 		message.Attachments = append(message.Attachments, issueMessage.Attachments...)
@@ -205,5 +231,5 @@ func projectAlertNotificationMessage(ctx context.Context, tx pgx.Tx, publicURL u
 	if total > 1 {
 		message.Text += fmt.Sprintf(" (%d issues)", total)
 	}
-	return message, nil
+	return message
 }
