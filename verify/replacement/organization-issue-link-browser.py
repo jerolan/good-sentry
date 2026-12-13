@@ -129,6 +129,36 @@ def check_trends():
         print("Returning SDK event", returned["id"])
 
 
+def check_quoted_search(state):
+    from urllib.parse import urlencode
+
+    all_issues = {state["original"]["issue"]: 1}
+    distinct = {}
+    if phase != "reference":
+        all_issues[state["original"]["issue"]] = 2 if phase == "candidate" else 3
+        distinct[state["replacement"]["issue"]] = 1
+        all_issues.update(distinct)
+    for endpoint in (f"/api/0/projects/{state['org']}/{state['project_slug']}/issues/",
+                     f"/api/0/organizations/{state['org']}/issues/"):
+        cases = (
+            ('"synthetic backend"', all_issues),
+            ('"backend synthetic"', all_issues),
+            ('"synthetic exception"', all_issues),
+            ('"backend missing"', {}),
+            ('is:unresolved "synthetic backend"', all_issues),
+            ('is:resolved "synthetic backend"', {}),
+            ('"synthetic" backend', all_issues),
+            ('"synthetic backend" is:unresolved', {}),
+            ('"distinct synthetic"', distinct),
+            ('"reference distinct"', distinct),
+        )
+        for query, expected in cases:
+            result = browser.document(endpoint + "?" + urlencode({"query": query}), headers=state["headers"])
+            assert len(result) == len(expected), (phase, query, len(result))
+            assert {row["id"]: int(row["count"]) for row in result} == expected, (phase, query)
+        print(phase, "verified quoted search", endpoint.split("/")[3], all_issues, flush=True)
+
+
 def check_browser():
     subprocess.run(["node", str(Path(__file__).with_name("organization-issue-link-browser.mjs")), phase, base, str(path)], check=True)
 
@@ -161,6 +191,7 @@ else:
         assert event(state, state["replacement"]["id"]) == state["replacement"]
 
 check_trends()
+check_quoted_search(state)
 check_browser()
 
 # Optional real-time replay, with no change to SDK timestamps or database records.

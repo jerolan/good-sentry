@@ -217,7 +217,9 @@ func parseIssueListQuery(raw string) (issueListQuery, bool) {
 		return query, true
 	}
 	query.text = strings.Join(strings.Fields(remaining), " ")
-	if strings.ContainsAny(query.text, "\"'\\") {
+	// Double quotes keep the index's all-word matching. Preserve the delimiters
+	// so an empty quoted search cannot become an unfiltered list.
+	if strings.ContainsAny(query.text, "'\\") || strings.Count(query.text, `"`)%2 != 0 {
 		return issueListQuery{}, false
 	}
 	if _, directID := parseUUIDCatalogPosition(query.text); directID {
