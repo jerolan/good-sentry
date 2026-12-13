@@ -20,8 +20,13 @@ func main() {
 		log.Fatal("a loopback test DSN is required")
 	}
 	client := &http.Client{Transport: &http.Transport{}, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	web := os.Getenv("VERIFY_HTTP_TRANSACTIONS") == "1"
+	method := ""
 	err = sentry.Init(sentry.ClientOptions{Dsn: raw, HTTPClient: client, EnableTracing: true, TracesSampleRate: 1, Environment: "reference-test",
 		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+			if web {
+				event.Request = &sentry.Request{Method: method, URL: "http://127.0.0.1/items/42"}
+			}
 			fmt.Println(event.EventID, event.Transaction, len(event.Spans))
 			return event
 		},
@@ -34,7 +39,16 @@ func main() {
 		names = []string{"checkout", "fulfillment", "fulfillment"}
 	}
 	for i, name := range names {
-		tx := sentry.StartTransaction(context.Background(), name, sentry.WithOpName("task"))
+		op := "task"
+		if web {
+			name = "/items/{id}"
+			op = "http.server"
+			method = []string{"GET", "POST", "GET"}[i]
+			if i == 2 && os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "continue" {
+				method = "PUT"
+			}
+		}
+		tx := sentry.StartTransaction(context.Background(), name, sentry.WithOpName(op))
 		tx.StartTime = time.Now().UTC().Truncate(time.Millisecond).Add(time.Duration(i-5) * time.Second)
 		if os.Getenv("VERIFY_TRANSACTION_TREND") == "1" && os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "initial" {
 			tx.StartTime = time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)

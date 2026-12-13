@@ -72,6 +72,34 @@ def emit(total):
     return records
 
 
+if os.getenv("VERIFY_HTTP_TRANSACTIONS") == "1":
+    previous = state.get("methods", {})
+    assert {r["method"]: r for r in read(root)} == previous
+    step = {"reference": 0, "candidate": 1, "return": 2}[phase]
+    groups = emit(3 * (step + 1))
+    print(phase, "HTTP groups", groups, flush=True)
+    methods = {r["method"]: r for r in groups}
+    expected = {"GET": (2 + step, (160 + step * 120) / (2 + step), 0), "POST": (1 + step, 80, 1 + step)}
+    if step:
+        expected["PUT"] = (step, 40, 0)
+    assert len(groups) == len(expected) and methods.keys() == expected.keys()
+    assert len(set(r["id"] for r in groups)) == len(groups)
+    for method, (count, mean, failed) in expected.items():
+        row = methods[method]
+        assert row["project"] == project and row["transaction"] == "/items/{id}" and row["op"] == "http.server"
+        assert row["count"] == count and row["errorCount"] == failed and math.isclose(row["avgDuration"], mean, abs_tol=0.01)
+        if method in previous:
+            assert row["id"] == previous[method]["id"]
+        detail = root + str(row["id"]) + "/"
+        assert read(detail) == row
+        client.request(detail, 401)
+        client.request(detail, 403, headers=state["limited"])
+    assert client.document(root, headers=state["foreign"]) == []
+    state["methods"] = methods
+    catalog.write_text(json.dumps(state))
+    print(phase, "verified HTTP methods", flush=True)
+    sys.exit(0)
+
 if phase == "reference":
     assert read(root) == []
     records = emit(3)

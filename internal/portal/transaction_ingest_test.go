@@ -29,17 +29,26 @@ func TestTaskEnvelope(t *testing.T) {
 	const header = "{}\n{\"type\":\"transaction\"}\n"
 	const body = `{"event_id":"1234567890abcdef1234567890abcdef","transaction":"example","contexts":{"trace":{"op":"task"}},"start_timestamp":"2026-12-13T00:00:00Z","timestamp":"2026-12-13T00:00:00.080Z"}`
 	captured, err := parseEnvelope([]byte(header + body))
-	if err != nil || captured.Task == nil || captured.Task.Name != "example" || captured.Task.End.Sub(captured.Task.Start).Milliseconds() != 80 {
+	if err != nil || captured.Transaction == nil || captured.Transaction.Name != "example" || captured.Transaction.End.Sub(captured.Transaction.Start).Milliseconds() != 80 {
 		t.Fatal("missing task")
 	}
-	if _, err := parseTask([]byte(body), "00000000000000000000000000000000"); err == nil {
+	if _, err := parseTransaction([]byte(body), "00000000000000000000000000000000"); err == nil {
 		t.Fatal("accepted mismatched ID")
 	}
 	if _, err := parseEnvelope([]byte(header + body + "\n{\"type\":\"transaction\"}\n" + body)); err == nil {
 		t.Fatal("accepted duplicate task")
 	}
 	other, err := parseEnvelope([]byte(header + `{"contexts":{"trace":{"op":"navigation"}},"timestamp":1797177600.01}`))
-	if err != nil || other.Task != nil {
+	if err != nil || other.Transaction != nil {
 		t.Fatal("unrelated SDK item should remain ignored")
+	}
+}
+
+func TestHTTPTransactionEnvelope(t *testing.T) {
+	const header = "{}\n{\"type\":\"transaction\"}\n"
+	const body = `{"event_id":"1234567890abcdef1234567890abcdef","transaction":"/items/{id}","request":{"method":"GET"},"contexts":{"trace":{"op":"http.server"}},"start_timestamp":"2026-12-13T00:00:00Z","timestamp":"2026-12-13T00:00:00.080Z"}`
+	captured, err := parseEnvelope([]byte(header + body))
+	if err != nil || captured.Transaction == nil || captured.Transaction.Name != "/items/{id}" || captured.Transaction.Request.Method != "GET" || captured.Transaction.Contexts.Trace.Op != "http.server" {
+		t.Fatal("missing HTTP transaction", err)
 	}
 }

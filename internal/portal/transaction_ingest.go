@@ -12,12 +12,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-type taskTransaction struct {
+type sdkTransaction struct {
 	ID       string    `json:"event_id"`
 	Name     string    `json:"transaction"`
 	Start    time.Time `json:"start_timestamp"`
 	End      time.Time `json:"timestamp"`
-	Contexts struct{ Trace struct{ Status string } }
+	Contexts struct{ Trace struct{ Op, Status string } }
+	Request  struct{ Method string }
 	Spans    []struct {
 		ID              string    `json:"span_id"`
 		Start           time.Time `json:"start_timestamp"`
@@ -26,23 +27,23 @@ type taskTransaction struct {
 	}
 }
 
-func parseTask(content []byte, headerID string) (*taskTransaction, error) {
+func parseTransaction(content []byte, headerID string) (*sdkTransaction, error) {
 	// Other SDK operations can use a different timestamp format.
 	var item struct {
 		Contexts struct{ Trace struct{ Op string } }
 	}
-	if json.Unmarshal(content, &item) != nil || item.Contexts.Trace.Op != "task" {
+	if json.Unmarshal(content, &item) != nil || (item.Contexts.Trace.Op != "task" && item.Contexts.Trace.Op != "http.server") {
 		return nil, nil
 	}
-	var task taskTransaction
-	if json.Unmarshal(content, &task) != nil {
+	var transaction sdkTransaction
+	if json.Unmarshal(content, &transaction) != nil {
 		return nil, errInvalidEnvelope
 	}
-	task.ID = strings.ToLower(task.ID)
-	if !validEventID(task.ID) || (headerID != "" && !strings.EqualFold(headerID, task.ID)) || task.Name == "" || task.Start.IsZero() || task.End.Before(task.Start) {
+	transaction.ID = strings.ToLower(transaction.ID)
+	if !validEventID(transaction.ID) || (headerID != "" && !strings.EqualFold(headerID, transaction.ID)) || transaction.Name == "" || transaction.Start.IsZero() || transaction.End.Before(transaction.Start) {
 		return nil, errInvalidEnvelope
 	}
-	return &task, nil
+	return &transaction, nil
 }
 
 // The stored distribution has 50 logarithmic intervals from 1 ms to 60 s.
@@ -69,7 +70,7 @@ func durationQuantile(bins []int32, percentile int64) float64 {
 	return 0
 }
 
-func (s *postgresStore) saveTask(ctx context.Context, projectID int64, task *taskTransaction, archive bool) error {
+func (s *postgresStore) saveTransaction(ctx context.Context, projectID int64, transaction *sdkTransaction, archive bool) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var org int64
 		var config json.RawMessage
@@ -90,13 +91,15 @@ func (s *postgresStore) saveTask(ctx context.Context, projectID int64, task *tas
 		clean := func(field, value string, limit int) string {
 			return truncateText(policy.scrubStringField(field, strings.ReplaceAll(value, "\x00", "")), limit)
 		}
-		name := clean("transaction", task.Name, 1024)
+		name := clean("transaction", transaction.Name, 1024)
+		op := transaction.Contexts.Trace.Op
+		method := clean("method", transaction.Request.Method, 255)
 		var count, failed int64
 		var mean float64
 		var bins []int32
 		err = tx.QueryRow(ctx, `SELECT count,error_count,avg_duration,duration_histogram
  FROM performance_transactiongroup WHERE organization_id=$1 AND project_id=$2
- AND transaction=$3 AND op='task' AND method='' FOR UPDATE`, org, projectID, name).Scan(&count, &failed, &mean, &bins)
+ AND transaction=$3 AND op=$4 AND method=$5 FOR UPDATE`, org, projectID, name, op, method).Scan(&count, &failed, &mean, &bins)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -106,22 +109,22 @@ func (s *postgresStore) saveTask(ctx context.Context, projectID int64, task *tas
 		if len(bins) != 50 {
 			return errors.New("unexpected transaction histogram length")
 		}
-		ms := float64(task.End.Sub(task.Start)) / float64(time.Millisecond)
+		ms := float64(transaction.End.Sub(transaction.Start)) / float64(time.Millisecond)
 		bins[durationBin(ms)]++
 		count++
 		mean += (ms - mean) / float64(count)
-		switch task.Contexts.Trace.Status {
+		switch transaction.Contexts.Trace.Status {
 		case "internal_error", "unavailable", "deadline_exceeded", "unimplemented", "permission_denied", "unauthenticated", "resource_exhausted", "data_loss", "aborted", "failed_precondition", "out_of_range", "unknown":
 			failed++
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO performance_transactiongroup
  (organization_id,project_id,transaction,op,method,first_seen,last_seen,count,error_count,avg_duration,duration_histogram,p50,p95)
- VALUES ($1,$2,$3,'task','',now(),now(),$4,$5,$6,$7,$8,$9)
+ VALUES ($1,$2,$3,$10,$11,now(),now(),$4,$5,$6,$7,$8,$9)
  ON CONFLICT (transaction,project_id,op,method,organization_id) DO UPDATE SET
  last_seen=GREATEST(performance_transactiongroup.last_seen,excluded.last_seen),
  count=excluded.count,error_count=excluded.error_count,avg_duration=excluded.avg_duration,
  duration_histogram=excluded.duration_histogram,p50=excluded.p50,p95=excluded.p95`,
-			org, projectID, name, count, failed, mean, bins, durationQuantile(bins, 50), durationQuantile(bins, 95))
+			org, projectID, name, count, failed, mean, bins, durationQuantile(bins, 50), durationQuantile(bins, 95), op, method)
 		if err != nil {
 			return err
 		}
@@ -132,7 +135,7 @@ func (s *postgresStore) saveTask(ctx context.Context, projectID int64, task *tas
 			return err
 		}
 		var batch pgx.Batch
-		for _, span := range task.Spans {
+		for _, span := range transaction.Spans {
 			if len(span.ID) != 16 || span.Start.IsZero() || span.End.Before(span.Start) {
 				continue
 			}
@@ -142,7 +145,7 @@ func (s *postgresStore) saveTask(ctx context.Context, projectID int64, task *tas
 			batch.Queue(`INSERT INTO performance_spanstaging
  (id,organization_id,project_id,duration,timestamp,transaction_name,span_id,transaction_id,op,description)
  VALUES (uuidv7(),$1,$2,$3,$4,$5,$6,$7,$8,$9)`, org, projectID, float64(span.End.Sub(span.Start))/float64(time.Millisecond),
-				span.Start, name, span.ID, task.ID, clean("op", span.Op, 255), clean("description", span.Description, 500))
+				span.Start, name, span.ID, transaction.ID, clean("op", span.Op, 255), clean("description", span.Description, 500))
 		}
 		if batch.Len() == 0 {
 			return nil

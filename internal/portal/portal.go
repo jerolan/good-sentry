@@ -960,7 +960,7 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case err != nil:
 		http.Error(w, err.Error(), invalidPayload)
-	case captured.Task == nil && captured.Event.ID == "" && len(captured.Reports) == 0:
+	case captured.Transaction == nil && captured.Event.ID == "" && len(captured.Reports) == 0:
 		if p.sharedAccounts != nil && len(captured.Logs) != 0 {
 			saved, err := p.sharedAccounts.saveStructuredLogEnvelope(r.Context(), projectID, captured.Logs)
 			if err != nil {
@@ -975,12 +975,12 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		if captured.Task != nil && p.sharedAccounts != nil {
-			if err := p.sharedAccounts.saveTask(r.Context(), projectID, captured.Task, p.logArchive != nil); err != nil {
+		if captured.Transaction != nil && p.sharedAccounts != nil {
+			if err := p.sharedAccounts.saveTransaction(r.Context(), projectID, captured.Transaction, p.logArchive != nil); err != nil {
 				readError(w, r, "save transaction", err)
 				return
 			}
-			captured.ID = captured.Task.ID
+			captured.ID = captured.Transaction.ID
 		}
 		occurrence := captured.Event
 		var issueID int64
@@ -997,7 +997,7 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 				return
 			}
 		}
-		if (occurrence.ID != "" || captured.Task != nil) && p.sharedAccounts != nil && !p.otlpLogs.Disabled && len(captured.Logs) > 0 {
+		if (occurrence.ID != "" || captured.Transaction != nil) && p.sharedAccounts != nil && !p.otlpLogs.Disabled && len(captured.Logs) > 0 {
 			if _, err := p.sharedAccounts.saveStructuredLogEnvelope(r.Context(), projectID, captured.Logs); err != nil {
 				readError(w, r, "save structured logs from event envelope", err)
 				return
