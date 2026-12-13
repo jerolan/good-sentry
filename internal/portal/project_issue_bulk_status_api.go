@@ -212,15 +212,17 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 				input.search.tagKeys, input.search.tagValues, input.search.level)...).
 			Scan(&authenticated, &allowed, &visible, &overLimit)
 		if err != nil || !overLimit || input.status != issueResolved || input.prior == nil ||
-			*input.prior != issueUnresolved || input.hasQuery || input.environments != nil || input.start != nil || input.end != nil {
+			*input.prior != issueUnresolved || input.hasQuery || input.start != nil || input.end != nil {
 			return err
 		}
 		// The over-limit branch above never writes. Commit the first 50 and
 		// their continuation together, or roll back both.
 		overLimit = false
-		return startProjectResolution(ctx, tx, arguments, projectID)
+		return startProjectResolution(ctx, tx, arguments, projectID, input.environments)
 	})
 	switch {
+	case errors.Is(err, errResolutionTooLarge):
+		writeAPIError(w, http.StatusUnprocessableEntity, "Select fewer environments or provide issue IDs.")
 	case errors.Is(err, errIssueMergePending):
 		writeAPIError(w, http.StatusConflict, "A merge is already finishing in this project.")
 	case err != nil:

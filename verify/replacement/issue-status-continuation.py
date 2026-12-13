@@ -16,11 +16,12 @@ assert phase in ("reference", "queue", "produce", "candidate", "return")
 path = Path(scratch) / "catalog.json"
 client = Browser(base)
 slug = "batch-status"
+filtered = os.environ.get("GOODSENTRY_TEST_STATUS_ENVIRONMENT") == "1"
 
 
-def capture(state, label):
+def capture(state, label, environment="reference-test"):
     event_id = subprocess.check_output([os.environ["GOODSENTRY_STATUS_SDK"]], text=True, timeout=20, env={
-        **os.environ, "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_TEXT_PROBE": label,
+        **os.environ, "SENTRY_ENVIRONMENT": environment, "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_TEXT_PROBE": label,
         "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1",
     }).strip()
     for _ in range(80):
@@ -38,6 +39,13 @@ def statuses():
     return {row["id"]: row["status"] for row in rows}
 
 
+def initial_statuses():
+    rows = dict.fromkeys(state["issues"], "unresolved")
+    if filtered:
+        rows[state["control"][0]] = "unresolved"
+    return rows
+
+
 if phase == "reference":
     owner, _ = reference_signup(base, "batch-status-owner@example.com")
     org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Status checks"})["slug"]
@@ -53,31 +61,38 @@ if phase == "reference":
         token = owner.document("/api/0/api-tokens/", 201, method="POST",
                                payload={"label": role, "scopes": [scope, "project:read"]})["token"]
         state[role] = {"Authorization": "Bearer " + token}
-    state["issues"] = dict(capture(state, "batch-item-" + str(i)) for i in range(51))
+    issues = {}
+    for i in range(51):
+        if filtered and i == 1:
+            state["control"] = capture(state, "keep-open", "qa")
+        key, identifier = capture(state, "batch-item-" + str(i))
+        issues[key] = identifier
+    state["issues"] = issues
     print("Unique SDK issues", len(state["issues"]), flush=True)
     assert len(state["issues"]) == 51
-    assert statuses() == dict.fromkeys(state["issues"], "unresolved")
+    assert statuses() == initial_statuses()
     path.write_text(json.dumps(state))
 else:
     state = json.loads(path.read_text())
     assert state["dsn"] == client.document(state["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
     if phase == "produce":
-        for suffix, body in [("?environment=reference-test", "resolved"), ("?query=is:unresolved+orchard", "resolved"), ("", "ignored")]:
+        for suffix, body in [("?environment=reference-test&start=now-1d", "resolved"), ("?query=is:unresolved+orchard", "resolved"), ("", "ignored")]:
             client.request(state["root"] + "issues/" + suffix, 422, method="PUT",
                            payload={"status": body}, headers=state["writer"])
-            assert statuses() == dict.fromkeys(state["issues"], "unresolved")
+            assert statuses() == initial_statuses()
         client.request(state["root"] + "issues/", 403, method="PUT",
                        payload={"status": "resolved"}, headers=state["reader"])
-        assert statuses() == dict.fromkeys(state["issues"], "unresolved")
+        assert statuses() == initial_statuses()
     if phase in ("queue", "produce"):
-        response = client.document(state["root"] + "issues/", method="PUT",
+        query = "?environment=absent&environment=reference-test" if filtered else ""
+        response = client.document(state["root"] + "issues/" + query, method="PUT",
                                    payload={"status": "resolved"}, headers=state["writer"])
         assert response["status"] == "resolved"
         rows = statuses()
         assert list(rows.values()).count("resolved") == 50
         print("50 resolved and 1 pending", flush=True)
-        assert set(rows) == state["issues"].keys()
-        pending, = [key for key, value in rows.items() if value == "unresolved"]
+        assert set(rows) == initial_statuses().keys()
+        pending, = [key for key, value in rows.items() if value == "unresolved" and key in state["issues"]]
         state["pending"] = pending
         reopened = next(key for key, value in rows.items() if value == "resolved")
         client.document(state["root"] + "issues/?id=" + reopened, method="PUT",
@@ -95,6 +110,12 @@ else:
             path.write_text(json.dumps(state))
         late, ident = state["late"]
         expected = dict.fromkeys(state["issues"], "resolved")
+        if filtered:
+            control, control_id = state["control"]
+            expected[control] = "unresolved"
+            detail = client.document(state["root"] + "events/" + control_id + "/", headers=state["reader"])
+            assert detail["eventID"] == control_id and str(detail["groupID"]) == control
+            print(phase, "retained excluded environment", control, control_id, flush=True)
         expected[late] = "unresolved"
         expected[state["reopened"]] = "unresolved"
         for _ in range(20):

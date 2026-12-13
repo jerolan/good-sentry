@@ -4,11 +4,31 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+var errResolutionTooLarge = errors.New("resolution exceeds queue reader size")
+
+const maxResolutionBytes = 4096
+
+// Both the initial batch and its continuation must select the same
+// environments, even when the excluded issue is below the maximum ID.
+func resolutionEnvironmentSQL(parameter int) string {
+	return fmt.Sprintf(`
+	AND ($%[1]d::text[] IS NULL OR EXISTS (
+		SELECT 1
+		FROM issue_events_issuetag tag
+		JOIN issue_events_tagkey k ON k.id = tag.tag_key_id
+		JOIN issue_events_tagvalue v ON v.id = tag.tag_value_id
+		WHERE tag.issue_id = i.id AND tag.organization_id = p.organization_id
+			AND k.key = 'environment' AND v.value = ANY($%[1]d::text[])
+	))`, parameter)
+}
 
 // A project-wide resolve freezes the upper issue ID at submission. The first
 // batch must stay excluded even if a later occurrence has reopened an issue.
@@ -51,7 +71,7 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 	f, u := task.Filters, task.Update
 	if task.Organization == "" || task.UserID <= 0 || task.MaxID <= 0 ||
 		len(f.Projects) != 1 || f.Projects[0] <= 0 || f.IDs != nil || f.Query != "is:unresolved" ||
-		f.Start != nil || f.End != nil || f.Environments != nil || u.Status != "resolved" ||
+		f.Start != nil || f.End != nil || (f.Environments != nil && len(f.Environments) == 0) || !validIssueEnvironmentFilters(f.Environments) || u.Status != "resolved" ||
 		u.Details != nil || u.Merge != nil || u.Assignee != nil || len(task.Excluded) != projectStatusSelectionLimit {
 		return task, false
 	}
@@ -60,13 +80,13 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 		len(slices.Compact(task.Excluded)) == projectStatusSelectionLimit
 }
 
-const resolvePendingIssuesSQL = queuedIssueProjectSQL + `,
+var resolvePendingIssuesSQL = queuedIssueProjectSQL + `,
 pending AS (
 	SELECT i.id, p.organization_id
 	FROM visible_project p
 	JOIN issue_events_issue i ON i.project_id = p.id AND NOT i.is_deleted
 	JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
-	WHERE i.id <= $4 AND i.id <> ALL($5::bigint[]) AND x.status = $6
+	WHERE i.id <= $4 AND i.id <> ALL($5::bigint[]) AND x.status = $6` + resolutionEnvironmentSQL(9) + `
 	ORDER BY i.id LIMIT $8
 ), changed AS (
 	UPDATE issue_events_issueindex x SET status = $7 FROM pending
@@ -79,7 +99,7 @@ func continueProjectResolution(ctx context.Context, tx pgx.Tx, id string, task q
 	var visible bool
 	var changed int
 	err := tx.QueryRow(ctx, resolvePendingIssuesSQL, task.Filters.Projects[0], task.Organization, task.UserID,
-		task.MaxID, task.Excluded, issueUnresolved, issueResolved, projectStatusSelectionLimit).Scan(&visible, &changed)
+		task.MaxID, task.Excluded, issueUnresolved, issueResolved, projectStatusSelectionLimit, task.Filters.Environments).Scan(&visible, &changed)
 	if err != nil || !visible || changed == projectStatusSelectionLimit {
 		return err
 	}
@@ -94,7 +114,7 @@ batch AS (
 	SELECT i.id, p.organization_id FROM visible_project p
 	JOIN issue_events_issue i ON i.project_id = p.id AND NOT i.is_deleted
 	JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
-	WHERE p.id = $8 AND x.status = $9
+	WHERE p.id = $8 AND x.status = $9` + resolutionEnvironmentSQL(12) + `
 	ORDER BY i.id DESC LIMIT $10
 ), changed AS (
 	UPDATE issue_events_issueindex x SET status = $11
@@ -108,9 +128,9 @@ JOIN organizations_ext_organization o ON o.id = p.organization_id
 JOIN credential c ON c.allowed
 WHERE p.id = $8`
 
-func startProjectResolution(ctx context.Context, tx pgx.Tx, args []any, projectID int64) error {
+func startProjectResolution(ctx context.Context, tx pgx.Tx, args []any, projectID int64, environments []string) error {
 	var task queuedProjectResolution
-	err := tx.QueryRow(ctx, startResolutionSQL, append(args, projectID, issueUnresolved, projectStatusSelectionLimit, issueResolved)...).
+	err := tx.QueryRow(ctx, startResolutionSQL, append(args, projectID, issueUnresolved, projectStatusSelectionLimit, issueResolved, environments)...).
 		Scan(&task.Organization, &task.UserID, &task.Excluded)
 	if err != nil || len(task.Excluded) < projectStatusSelectionLimit {
 		return err
@@ -118,6 +138,7 @@ func startProjectResolution(ctx context.Context, tx pgx.Tx, args []any, projectI
 	task.MaxID = task.Excluded[0]
 	task.Filters.Projects = []int64{projectID}
 	task.Filters.Query = "is:unresolved"
+	task.Filters.Environments = environments
 	task.Update.Status = issueResolved.Code()
 	now := time.Now().UTC()
 	// Preserve the function-first envelope used by the queue reader.
@@ -134,6 +155,9 @@ func startProjectResolution(ctx context.Context, tx pgx.Tx, args []any, projectI
 	data, err := json.Marshal(job)
 	if err != nil {
 		return err
+	}
+	if len(data) > maxResolutionBytes {
+		return errResolutionTooLarge
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO db_queuedtask (id, queue, data, status, created_at, priority)
