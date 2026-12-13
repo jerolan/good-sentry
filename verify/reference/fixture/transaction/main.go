@@ -29,7 +29,11 @@ func main() {
 	if err != nil {
 		log.Fatal("cannot initialize local SDK")
 	}
-	for i, name := range []string{"checkout", "checkout", "inventory"} {
+	names := []string{"checkout", "checkout", "inventory"}
+	if os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "continue" {
+		names = []string{"checkout", "fulfillment", "fulfillment"}
+	}
+	for i, name := range names {
 		tx := sentry.StartTransaction(context.Background(), name, sentry.WithOpName("task"))
 		tx.StartTime = time.Now().UTC().Truncate(time.Millisecond).Add(time.Duration(i-5) * time.Second)
 		tx.EndTime = tx.StartTime.Add(time.Duration(120-40*i) * time.Millisecond)

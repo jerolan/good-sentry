@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -54,19 +55,26 @@ def read(path):
     return client.document(path, headers=headers)
 
 
-if phase == "reference":
-    assert read(root) == []
+def emit(total):
     output = subprocess.check_output([os.environ["GOODSENTRY_TRANSACTION_SDK"]], text=True, timeout=25,
-                                     env={**os.environ, "SENTRY_DSN": dsn})
+                                     env={**os.environ, "SENTRY_DSN": dsn,
+                                          "GOODSENTRY_TRANSACTION_VARIANT": "initial" if total == 3 else "continue"})
     print(phase, "SDK transactions", output.splitlines(), flush=True)
     for _ in range(60):
         records = read(root)
-        if len(records) == 2 and sum(row["count"] for row in records) == 3:
+        if sum(row["count"] for row in records) == total:
             break
         time.sleep(0.5)
+    assert len(output.splitlines()) == 3 and all(line.endswith(" 2") for line in output.splitlines())
+    assert sum(r["count"] for r in records) == total, (phase, records)
+    return records
+
+
+if phase == "reference":
+    assert read(root) == []
+    records = emit(3)
     print("Observed groups", records, flush=True)
     assert len(records) == 2
-    assert len(output.splitlines()) == 3 and all(line.endswith(" 2") for line in output.splitlines())
     assert [(r["transaction"], r["count"], r["avgDuration"], r["errorCount"], r["errorRate"]) for r in records] == [
         ("checkout", 2, 100, 1, 50), ("inventory", 1, 40, 0, 0)]
     assert all(r["project"] == project and r["op"] == "task" for r in records)
@@ -83,49 +91,74 @@ assert read(numeric) == records
 for row in records:
     for prefix in (root, numeric):
         assert read(prefix + str(row["id"]) + "/") == row
-for suffix, expected in [
-    ("?sort=avg_duration", records[::-1]), ("?sort=count", records[::-1]),
-    ("?sort=-count", records), ("?sort=-avg_duration", records),
-    ("?query=CHECK", records[:1]), ("?query=missing", []),
-    ("?project=0", []), (f"?project=0&project={project}", records),
-    ("?start=now-1d", records), ("?end=2000-01-01T00:00:00Z", []),
-]:
-    assert read(root + suffix) == expected, (phase, suffix)
-for order in ("created", "-created"):
-    ordered = read(root + "?sort=" + order)
-    assert sorted(ordered, key=lambda r: r["id"]) == sorted(records, key=lambda r: r["id"])
-for path in (root, root + str(records[0]["id"]) + "/"):
-    client.request(path, 401)
-    client.request(path, 403, headers=state["limited"])
-    other = path.replace(state["org"], "other-organization")
-    if path == root:
-        assert read(other) == []
-        assert client.document(path, headers=state["foreign"]) == []
-    else:
-        client.request(other, 404, headers=headers)
-        client.request(path, 404, headers=state["foreign"])
-client.request(root + "999999/", 404, headers=headers)
-client.request(root + "?sort=bad", 422, headers=headers)
-client.request(root + "?project=bad", 422, headers=headers)
+if phase != "return":
+    for suffix, expected in [
+        ("?sort=avg_duration", records[::-1]), ("?sort=count", records[::-1]),
+        ("?sort=-count", records), ("?sort=-avg_duration", records),
+        ("?query=CHECK", records[:1]), ("?query=missing", []),
+        ("?project=0", []), (f"?project=0&project={project}", records),
+        ("?start=now-1d", records), ("?end=2000-01-01T00:00:00Z", []),
+    ]:
+        assert read(root + suffix) == expected, (phase, suffix)
+    for order in ("created", "-created"):
+        ordered = read(root + "?sort=" + order)
+        assert sorted(ordered, key=lambda r: r["id"]) == sorted(records, key=lambda r: r["id"])
+    for path in (root, root + str(records[0]["id"]) + "/"):
+        client.request(path, 401)
+        client.request(path, 403, headers=state["limited"])
+        other = path.replace(state["org"], "other-organization")
+        if path == root:
+            assert read(other) == []
+            assert client.document(path, headers=state["foreign"]) == []
+        else:
+            client.request(other, 404, headers=headers)
+            client.request(path, 404, headers=state["foreign"])
+    client.request(root + "999999/", 404, headers=headers)
+    client.request(root + "?sort=bad", 422, headers=headers)
+    client.request(root + "?project=bad", 422, headers=headers)
 
 
-def page(uri, relation):
-    assert uri.startswith(origin + root)
-    with client.opener.open(Request(uri, headers=headers), timeout=5) as response:
-        assert response.headers["X-Hits"] == "2"
-        link = response.headers["Link"]
-        url = re.search(r'<([^>]+)>; rel="' + relation + r'"', link)
-        assert url
-        return json.load(response), url[1]
+    def page(uri, relation):
+        assert uri.startswith(origin + root)
+        with client.opener.open(Request(uri, headers=headers), timeout=5) as response:
+            assert response.headers["X-Hits"] == "2"
+            link = response.headers["Link"]
+            url = re.search(r'<([^>]+)>; rel="' + relation + r'"', link)
+            assert url
+            return json.load(response), url[1]
 
 
-for order in ("-avg_duration", "-count"):
-    first, next_url = page(origin + root + "?limit=1&sort=" + order, "next")
-    second, prior = page(next_url, "previous")
-    assert first == records[:1] and second == records[1:]
-    assert read(prior.removeprefix(origin)) == first
-    if order in state:
-        assert read(state[order].removeprefix(origin)) == second
-    state[order] = next_url
-catalog.write_text(json.dumps(state))
-print(phase, "verified complete transaction documents, filters, permissions and pagination", flush=True)
+    for order in ("-avg_duration", "-count"):
+        first, next_url = page(origin + root + "?limit=1&sort=" + order, "next")
+        second, prior = page(next_url, "previous")
+        assert first == records[:1] and second == records[1:]
+        assert read(prior.removeprefix(origin)) == first
+        if order in state:
+            assert read(state[order].removeprefix(origin)) == second
+        state[order] = next_url
+    catalog.write_text(json.dumps(state))
+    print(phase, "verified complete transaction documents, filters, permissions and pagination", flush=True)
+
+if phase != "reference":
+    returned = phase == "return"
+    previous = {row["transaction"]: row for row in records}
+    records = emit(9 if returned else 6)
+    current = {row["transaction"]: row for row in records}
+    assert len(records) == 3 and current["inventory"] == previous["inventory"]
+    for name, old in previous.items():
+        assert current[name]["id"] == old["id"] and current[name]["firstSeen"] == old["firstSeen"]
+    low, medium, high = 37.96759705027372, 73.46867149807107, 114.08491857558582
+    for name, count, errors, rate, avg, median, tail in [
+        ("checkout", 4 if returned else 3, 1, 25 if returned else 33.33, 110 if returned else 320 / 3, high, high),
+        ("fulfillment", 4 if returned else 2, 2 if returned else 1, 50, 60, low, medium),
+    ]:
+        row = current[name]
+        print(phase, name, row, flush=True)
+        assert row["project"] == project and row["op"] == "task" and row["method"] == ""
+        assert (row["count"], row["errorCount"], row["errorRate"]) == (count, errors, rate)
+        for field, value in [("avgDuration", avg), ("p50", median), ("p95", tail)]:
+            assert math.isclose(row[field], value), (field, row[field], value)
+        assert read(root + str(row["id"]) + "/") == row
+    state["records"] = records
+    catalog.write_text(json.dumps(state))
+    print(phase, "verified continued transaction aggregates", flush=True)

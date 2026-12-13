@@ -184,6 +184,7 @@ func envelopeReadError(err error) error {
 }
 
 type envelopeCapture struct {
+	Task    *taskTransaction
 	ID      string
 	Event   event
 	Reports []userReport
@@ -231,6 +232,15 @@ func parseEnvelope(payload []byte) (envelopeCapture, error) {
 			}
 		}
 		switch item.Type {
+		case "transaction":
+			if captured.Task != nil || captured.Event.ID != "" {
+				return envelopeCapture{}, errInvalidEnvelope
+			}
+			task, err := parseTask(content, header.ID)
+			if err != nil {
+				return envelopeCapture{}, err
+			}
+			captured.Task = task
 		case "feedback", "user_report":
 			report, err := parseUserReport(item.Type, content)
 			if err != nil {
@@ -240,7 +250,7 @@ func parseEnvelope(payload []byte) (envelopeCapture, error) {
 		case "log":
 			captured.Logs = append(captured.Logs, content)
 		case "event":
-			if captured.Event.ID != "" {
+			if captured.Task != nil || captured.Event.ID != "" {
 				return envelopeCapture{}, errInvalidEnvelope
 			}
 			occurrence, err := parseEvent(content, envelopeTransport)

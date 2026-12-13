@@ -44,9 +44,27 @@ base="$(bash "$reference" info "$run")"
 db="$(compose ps -q postgres)"
 test -n "$db"
 check() { python3 -B "$here/transaction-groups.py" "$1" "$base" "$scratch"; }
+storage() {
+    local expected=0
+    if [[ "${GLITCHTIP_ENABLE_DUCKDB:-False}" == True ]]; then expected=$1; fi
+    local result
+    result=$(compose exec -T postgres psql -XqAt -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+SELECT (SELECT sum(count) FROM projects_transactioneventprojecthourlystatistic),
+       count(*), count(DISTINCT transaction_id), count(DISTINCT span_id) FILTER
+       (WHERE duration=8 AND op IN ('app.render','cache.get') AND description='fixture ' || op)
+FROM performance_spanstaging;
+SQL
+)
+    echo "Hourly count and staged spans, transactions and valid spans $result"
+    test "$result" = "$1|$((2*expected))|$expected|$((2*expected))"
+}
+source "$here/schema-check.sh"
+db_container="$db"
 check reference
+storage 3
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
+record_cutover_schema
 compose up -d --no-deps candidate
 wait_for() {
     for n in $(seq 1 40); do
@@ -57,10 +75,13 @@ wait_for() {
 }
 wait_for healthz 204
 check candidate
+storage 6
 compose stop -t 30 candidate
 test -z "$(compose ps -q candidate)"
+verify_cutover_schema
 compose up -d --no-deps web
 wait_for _health/ 200
 check return
+storage 9
 test "$db" = "$(compose ps -q postgres)"
 printf 'Transaction groups verified using one PostgreSQL container, public URL and SDK DSN.\n'
