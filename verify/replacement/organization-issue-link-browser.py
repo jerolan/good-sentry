@@ -242,10 +242,14 @@ def check_selection(state, entering):
                     payload={"status": "ignored"}, headers=state["headers"])
     control = "unresolved" if alternate else None
     if phase == "candidate":
-        for invalid in ("start=unknown", "end=", "start=now&start=now-1d", "environment=stage&id="):
+        for invalid in ("start=unknown", "end=", "start=now&start=now-1d", "environment=stage&id=",
+                        "query=color:blue&query=color:red", "query=is:unknown", "query=team:%22partial",
+                        "status=ignored&query=is:unresolved"):
             browser.request(endpoint + "?" + invalid, 422, method="PUT",
                             payload={"status": "ignored"}, headers=state["writer"])
         browser.request(endpoint + "?environment=stage&id=" + original + "&id=" + alternate, 422,
+                        method="PUT", payload={"merge": 1}, headers=state["writer"])
+        browser.request(endpoint + "?query=color:blue&id=" + original + "&id=" + alternate, 422,
                         method="PUT", payload={"merge": 1}, headers=state["writer"])
     verify("unresolved", control)
     change("resolved", environment="absent")
@@ -255,6 +259,28 @@ def check_selection(state, entering):
     change("resolved", environment="stage", start="2099-01-01T00:00:00Z")
     verify("unresolved", control)
     ids = [original, alternate] if alternate else [original]
+    browser.request(endpoint + "?query=color%3Ablue", 403, method="PUT",
+                    payload={"status": "ignored"}, headers=state["headers"])
+    change("resolved", query="level:warning synthetic")
+    verify("unresolved", control)
+    change("ignored", query='is:unresolved level:error has:region color:blue team:"fixture team" synthetic')
+    verify("ignored", control)
+    change("resolved", status="unresolved", query="color:blue")
+    verify("ignored", control)
+    change("resolved", query='color:blue "backend synthetic"')
+    verify("resolved", control)
+    change("unresolved", query="is:resolved color:blue")
+    verify("unresolved", control)
+    if alternate:
+        change("ignored", query="color:blue color:green", environment="qa")
+        verify("unresolved", "unresolved")
+        change("resolved", query="distinct", id=original)
+        verify("unresolved", "unresolved")
+        change("ignored", query="color:red distin*", id=ids)
+        verify("unresolved", "ignored")
+        change("unresolved", query="is:ignored region:south")
+        verify("unresolved", "unresolved")
+    print(phase, "verified bulk status selection by text, severity, status and tags", flush=True)
     change("ignored", id=ids, environment=["absent", "stage"], start="now-1d", end="now")
     verify("ignored", control)
     if alternate:

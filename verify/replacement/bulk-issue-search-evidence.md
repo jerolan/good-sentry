@@ -1,0 +1,13 @@
+# Seleccionar issues por búsqueda en un cambio de estado
+
+**Contrato documentado.** El [PUT del proyecto](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/issue_events/api/issues.py#L509) aplica filtros de issues. Una consulta explícita sin IDs puede seleccionar también estados distintos del abierto. Las comprobaciones amplían la [selección por entorno y fecha](bulk-issue-environment-evidence.md).
+
+**Referencia observada.** El 13 de diciembre de 2026 UTC, GlitchTip 7.0.0 para Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) recibió `f253192b42ab44508c881d2ccc7c92ae` en notification-link-project. La búsqueda `level:warning synthetic` conservó el error sin cambios. Con estado abierto, nivel error, presencia de una clave, dos etiquetas y texto, el issue pasó a ignorado. Una búsqueda por texto y color pudo resolverlo desde ese estado. GoodSentry en `5fc17a55` devolvió HTTP 422 en la primera búsqueda válida.
+
+**Candidato verificado.** La imagen `sha256:0f77b43170492c30e499c414c03e2ab56b7a1f288398eaef5af7fcc526e29c65` recibió otra incidencia (`9c20ec3d5c914935a2c964725b891fda`) y una repetición (`724857f754fa4d62b8ea12dc1d38ddab`). La [prueba](organization-issue-link-browser.py) leyó cada estado por ID después de las operaciones. Ni seleccionar el ID equivocado ni combinar etiquetas con el otro entorno cambió el estado. Con ambos IDs, la búsqueda por color y comodín modificó solo el segundo issue. Al volver, la referencia recibió `4fc3310fd01d4d80ba246fa019af12eb` y confirmó los mismos resultados.
+
+El [ensayo](organization-issue-link-browser.sh) usó Sentry Go 0.50.0 (árbol `936c46ee5209eb33c73a9a730a73882c95cdeeea`), Chromium 156, Playwright Core 1.56.1 y una sola PostgreSQL 18.7 con la misma URL y DSN y un escritor por vez. Una credencial de lectura recibió 403. La candidata rechazó consultas duplicadas, estado desconocido, comillas de etiqueta incompletas, estados de origen ambiguos y una fusión con búsqueda.
+
+El [ensayo de 51 coincidencias](issue-status-continuation.sh) con `--self` confirmó que la selección con `query=is:unresolved orchard` recibió 422 sin cambios parciales. El proyecto sí completó la resolución sin filtros y conservó la reapertura y la nueva captura. Queda pendiente la continuación de consultas filtradas de más de 50 coincidencias.
+
+El [reemplazo completo](replacement.sh) pasó con la imagen `sha256:409b7b6c70216d46d9e8973d979d56f5d462e8df9e828fbc1ce12d033e7583ff` y la huella de esquema e historial de migraciones `305331a9de78d666e340aaa7070b540d85dc4066dcb96f5856bb1f3c7bc6ea83` intacta. No hubo DDL adicional en el corte local.

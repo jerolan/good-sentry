@@ -27,7 +27,7 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 	), 0)
 `
 
-var projectIssueBulkStatusChangeSQL = projectEventAccessSQL + `,
+var projectIssueBulkStatusChangeSQL = projectEventAccessSQL + ", " + requestedIssueTagsSQL(17) + `,
 selected AS MATERIALIZED (
 	SELECT issue.id, project.organization_id
 	FROM issue_events_issue issue
@@ -37,6 +37,8 @@ selected AS MATERIALIZED (
 	WHERE project.id = $8 AND NOT issue.is_deleted
 		AND ($9::bigint[] IS NULL OR issue.id = ANY($9::bigint[]))
 		AND ($11::smallint IS NULL OR observed.status = $11)
+		AND ($20::smallint IS NULL OR observed.level = $20)
+` + issueTagAndTextSQL + `
 		AND ($13::timestamptz IS NULL OR issue.first_seen >= $13)
 		AND ($14::timestamptz IS NULL OR issue.first_seen <= $14)
 		AND ($15::text[] IS NULL OR EXISTS (
@@ -68,6 +70,8 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 `
 
 type projectIssueBulkStatusInput struct {
+	search       issueListQuery
+	hasQuery     bool
 	ids          []int64
 	environments []string
 	start, end   *time.Time
@@ -85,7 +89,7 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 	}
 	values := query["id"]
 	for key := range query {
-		if key != "id" && key != "status" && key != "environment" && key != "start" && key != "end" {
+		if key != "id" && key != "status" && key != "environment" && key != "start" && key != "end" && key != "query" {
 			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity,
 				errorText: "Unsupported issue selection filter."}
 		}
@@ -109,10 +113,15 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 	if !validStart || !validEnd || len(query["start"]) > 1 || len(query["end"]) > 1 || !validIssueEnvironmentFilters(environments) {
 		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid first-seen interval or environment."}
 	}
-	input := projectIssueBulkStatusInput{ids: ids, start: start, end: end, environments: environments}
+	raw := strings.TrimSpace(query.Get("query"))
+	search, valid := parseIssueListQuery(raw)
+	if !valid || len(query["query"]) > 1 || search.status != nil && query.Has("status") {
+		return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue selection query."}
+	}
+	input := projectIssueBulkStatusInput{ids: ids, start: start, end: end, environments: environments, search: search, hasQuery: raw != ""}
 	if len(fields) == 1 && fields["merge"] != nil {
-		if start != nil || end != nil || len(environments) != 0 {
-			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Date and environment filters require a status change."}
+		if start != nil || end != nil || len(environments) != 0 || query.Has("query") {
+			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Search, date and environment filters require a status change."}
 		}
 		if len(ids) > projectStatusSelectionLimit {
 			return projectIssueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Select at most 50 issues to merge."}
@@ -134,14 +143,14 @@ func readProjectIssueBulkStatus(w http.ResponseWriter, r *http.Request) projectI
 		}
 		input.status = status
 	}
-	var prior *issueStatus
+	prior := search.status
 	if selected := query["status"]; len(selected) > 0 {
 		filter, valid := parseBulkIssueStatus(selected[len(selected)-1])
 		if !valid {
 			return projectIssueBulkStatusInput{errorCode: http.StatusBadRequest, errorText: "Invalid status filter."}
 		}
 		prior = &filter
-	} else if len(ids) == 0 {
+	} else if len(ids) == 0 && !input.hasQuery {
 		unresolved := issueUnresolved
 		prior = &unresolved
 	}
@@ -199,10 +208,11 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		// Bound the writes for an implicit selection while holding that lock.
 		err := tx.QueryRow(ctx, projectIssueBulkStatusChangeSQL,
 			append(arguments, projectID, input.ids, input.status, input.prior, projectStatusSelectionLimit,
-				input.start, input.end, input.environments)...).
+				input.start, input.end, input.environments, input.search.text, input.search.hasTags,
+				input.search.tagKeys, input.search.tagValues, input.search.level)...).
 			Scan(&authenticated, &allowed, &visible, &overLimit)
 		if err != nil || !overLimit || input.status != issueResolved || input.prior == nil ||
-			*input.prior != issueUnresolved || input.environments != nil || input.start != nil || input.end != nil {
+			*input.prior != issueUnresolved || input.hasQuery || input.environments != nil || input.start != nil || input.end != nil {
 			return err
 		}
 		// The over-limit branch above never writes. Commit the first 50 and

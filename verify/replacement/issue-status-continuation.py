@@ -62,7 +62,7 @@ else:
     state = json.loads(path.read_text())
     assert state["dsn"] == client.document(state["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
     if phase == "produce":
-        for suffix, body in [("?environment=reference-test", "resolved"), ("", "ignored")]:
+        for suffix, body in [("?environment=reference-test", "resolved"), ("?query=is:unresolved+orchard", "resolved"), ("", "ignored")]:
             client.request(state["root"] + "issues/" + suffix, 422, method="PUT",
                            payload={"status": body}, headers=state["writer"])
             assert statuses() == dict.fromkeys(state["issues"], "unresolved")
