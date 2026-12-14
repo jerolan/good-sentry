@@ -19,3 +19,16 @@ func eventFrameSearchText(title string, frames []frame) string {
 	}
 	return strings.Join(parts, " ")
 }
+
+// Use the scrubbed SDK transaction, not a fallback derived from a URL or stack.
+func (item event) issueSearchText(title string) string {
+	text := eventFrameSearchText(title, item.Frames)
+	if item.Grouping.locationField != "transaction" || item.Grouping.Location == "" {
+		return text
+	}
+	transaction := []rune(item.Grouping.Location)
+	if len(transaction) > 250 {
+		transaction = transaction[:250]
+	}
+	return text + " " + string(transaction)
+}

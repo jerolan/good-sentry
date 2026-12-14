@@ -416,7 +416,7 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 	}
 	_ = json.Unmarshal(rawLocation, &location)
 	var locationField string
-	if legacyPython && location != "" {
+	if location != "" && (legacyPython || locationKey == "transaction") {
 		locationField = locationKey
 	}
 	var goDefault bool

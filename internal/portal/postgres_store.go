@@ -400,7 +400,7 @@ func (s *postgresStore) saveEvent(ctx context.Context, projectID int64, item eve
 		if err != nil {
 			return err
 		}
-		searchText := eventFrameSearchText(issueAttributes.title, item.Frames)
+		searchText := item.issueSearchText(issueAttributes.title)
 		_, err = tx.Exec(ctx, `
 			WITH refreshed AS (
 				INSERT INTO issue_events_issueindex (issue_id, organization_id, last_seen, fts_document, level, last_release_id)

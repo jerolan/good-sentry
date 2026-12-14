@@ -41,6 +41,7 @@ def send(state, variant=""):
         tags = {"color": "blue", "region": "north", "team": "fixture team"}
     return subprocess.check_output([os.environ["GOODSENTRY_ISSUE_LINK_SDK"]], text=True, env={
         **os.environ, "GOODSENTRY_FIXTURE_TAGS": json.dumps(tags),
+        "GOODSENTRY_FIXTURE_TRANSACTION": "apricot dispatch" if variant == "alternate" else "juniper checkout",
         "SENTRY_ENVIRONMENT": "qa" if variant == "alternate" else "stage",
         "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_VARIANT": variant,
         "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1",
@@ -141,14 +142,20 @@ def check_quoted_search(state):
     from urllib.parse import urlencode
 
     all_issues = {state["original"]["issue"]: 1}
+    original = all_issues.copy()
     distinct = {}
     if phase != "reference":
         all_issues[state["original"]["issue"]] = 2 if phase == "candidate" else 3
         distinct[state["replacement"]["issue"]] = 1
+        original = all_issues.copy()
         all_issues.update(distinct)
     for endpoint in (f"/api/0/projects/{state['org']}/{state['project_slug']}/issues/",
                      f"/api/0/organizations/{state['org']}/issues/"):
         cases = (
+            ("juniper", original),
+            ("is:unresolved juniper checkout", original),
+            ("apricot dispatch", distinct),
+            ("juniper apricot", {}),
             ('"synthetic backend"', all_issues),
             ('"backend synthetic"', all_issues),
             ('"synthetic exception"', all_issues),
@@ -164,7 +171,7 @@ def check_quoted_search(state):
             result = browser.document(endpoint + "?" + urlencode({"query": query}), headers=state["headers"])
             assert len(result) == len(expected), (phase, query, len(result))
             assert {row["id"]: int(row["count"]) for row in result} == expected, (phase, query)
-        print(phase, "verified quoted search", endpoint.split("/")[3], all_issues, flush=True)
+        print(phase, "verified transaction and quoted search", endpoint.split("/")[3], all_issues, flush=True)
 
 
 def check_tag_combinations(state):
