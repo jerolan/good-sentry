@@ -224,7 +224,7 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 		err := tx.QueryRow(ctx, projectIssueBulkStatusChangeSQL,
 			input.statusArgs(arguments, []int64{projectID})...).
 			Scan(&authenticated, &allowed, &visible, &overLimit)
-		if err != nil || !overLimit || input.status != issueResolved || input.prior == nil ||
+		if err != nil || !overLimit || !input.status.canCloseOpenIssues() || input.prior == nil ||
 			*input.prior != issueUnresolved {
 			return err
 		}

@@ -27,6 +27,12 @@ func TestProjectResolutionScope(t *testing.T) {
 	if _, ok := readProjectResolution(encode(makeJob())); !ok {
 		t.Fatal("valid status continuation declined")
 	}
+	ignore := makeJob()
+	ignore.Update.Status = "ignored"
+	ignore.Update.Release = json.RawMessage("null")
+	if got, ok := readProjectResolution(encode(ignore)); !ok || got.target != issueIgnored {
+		t.Fatal("lost ignore continuation")
+	}
 	textJob := makeJob()
 	textJob.Filters.Query = "is:unresolved pears"
 	if got, ok := readProjectResolution(encode(textJob)); !ok || got.Filters.Query != textJob.Filters.Query {
@@ -57,7 +63,8 @@ func TestProjectResolutionScope(t *testing.T) {
 		t.Fatal("lost the explicit project selection")
 	}
 	cases := map[string]func(*queuedProjectResolution){
-		"other action": func(j *queuedProjectResolution) { j.Update.Status = "ignored" },
+		"release binding": func(j *queuedProjectResolution) { j.Update.Status = "ignored"; j.Update.Release = json.RawMessage("3") },
+		"other action":    func(j *queuedProjectResolution) { j.Update.Status = "unresolved" },
 		"release": func(j *queuedProjectResolution) {
 			d := json.RawMessage(`{"in_release":"future"}`)
 			j.Update.Details = &d

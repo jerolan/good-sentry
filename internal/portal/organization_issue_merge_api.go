@@ -64,10 +64,10 @@ var organizationIssueStatusSQL = organizationIssueVisibleProjectsSQL + issueBulk
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM visible_organization), (SELECT over_limit FROM selection_size)`
 
-// Restrict background resolution to open issues in explicitly selected projects.
+// Restrict background status changes to open issues in explicitly selected projects.
 func (input issueBulkStatusInput) canQueueOrganizationResolution() bool {
 	search := input.search
-	return len(input.projects) > 0 && len(input.ids) == 0 && input.status == issueResolved &&
+	return len(input.projects) > 0 && len(input.ids) == 0 && input.status.canCloseOpenIssues() &&
 		search.status != nil && *search.status == issueUnresolved
 }
 

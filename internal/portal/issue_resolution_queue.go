@@ -33,6 +33,7 @@ func resolutionEnvironmentSQL(parameter int) string {
 // A resolution across selected projects freezes the upper issue ID at submission. The first
 // batch must stay excluded even if a later occurrence has reopened an issue.
 type queuedProjectResolution struct {
+	target       issueStatus
 	search       issueListQuery
 	Organization string  `json:"organization_slug"`
 	UserID       int64   `json:"user_id"`
@@ -47,6 +48,7 @@ type queuedProjectResolution struct {
 		Environments []string   `json:"environment"`
 	} `json:"filter_params"`
 	Update struct {
+		Release  json.RawMessage  `json:"resolved_in_release_id,omitempty"`
 		Status   string           `json:"status"`
 		Details  *json.RawMessage `json:"status_details"`
 		Merge    *int64           `json:"merge"`
@@ -87,9 +89,17 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 		return task, false
 	}
 	task.search = search
+	task.target, valid = parseIssueStatus(u.Status)
+	if !valid || !task.target.canCloseOpenIssues() {
+		return task, false
+	}
+	// Ignoring clears the release binding. Leave other release changes to their handler.
+	if len(u.Release) != 0 && (task.target != issueIgnored || string(u.Release) != "null") {
+		return task, false
+	}
 	if task.Organization == "" || task.UserID <= 0 || task.MaxID <= 0 ||
 		len(f.Projects) == 0 || slices.Min(f.Projects) <= 0 || f.IDs != nil ||
-		(f.Environments != nil && len(f.Environments) == 0) || !validIssueEnvironmentFilters(f.Environments) || u.Status != "resolved" ||
+		(f.Environments != nil && len(f.Environments) == 0) || !validIssueEnvironmentFilters(f.Environments) ||
 		u.Details != nil || u.Merge != nil || u.Assignee != nil || len(task.Excluded) != projectStatusSelectionLimit {
 		return task, false
 	}
@@ -101,6 +111,18 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 }
 
 const queuedResolutionProjectsSQL = queuedIssueProjectPrefix + "p.id = ANY($1::bigint[])" + queuedIssueProjectAccess
+
+func (status issueStatus) canCloseOpenIssues() bool {
+	return status == issueResolved || status == issueIgnored
+}
+
+func clearIgnoredReleaseSQL(parameter int) string {
+	return fmt.Sprintf(`), cleared AS (
+	UPDATE issue_events_issue issue SET resolved_in_release_id = NULL
+	FROM changed WHERE changed.issue_id = issue.id AND $%d::smallint = %d
+		AND issue.resolved_in_release_id IS NOT NULL
+`, parameter, issueIgnored)
+}
 
 var resolvePendingIssuesSQL = queuedResolutionProjectsSQL + ", " + requestedIssueTagsSQL(11) + `,
 pending AS (
@@ -115,14 +137,14 @@ pending AS (
 	UPDATE issue_events_issueindex x SET status = $7 FROM pending
 	WHERE x.issue_id = pending.id AND x.organization_id = pending.organization_id AND x.status = $6
 	RETURNING x.issue_id
-)
+` + clearIgnoredReleaseSQL(7) + `)
 SELECT (SELECT count(*) FROM visible_project) = cardinality($1::bigint[]), count(*) FROM changed`
 
 func continueProjectResolution(ctx context.Context, tx pgx.Tx, id string, task queuedProjectResolution) error {
 	var visible bool
 	var changed int
 	args := []any{task.Filters.Projects, task.Organization, task.UserID,
-		task.MaxID, task.Excluded, issueUnresolved, issueResolved, projectStatusSelectionLimit, task.Filters.Environments}
+		task.MaxID, task.Excluded, issueUnresolved, task.target, projectStatusSelectionLimit, task.Filters.Environments}
 	err := tx.QueryRow(ctx, resolvePendingIssuesSQL, task.search.appendResolutionFilters(args, task.Filters.Start, task.Filters.End)...).Scan(&visible, &changed)
 	if err != nil || !visible || changed == projectStatusSelectionLimit {
 		return err
@@ -145,7 +167,7 @@ batch AS (
 	FROM batch b
 	WHERE x.issue_id = b.id AND x.organization_id = b.organization_id AND x.status = $9
 	RETURNING x.issue_id
-)
+` + clearIgnoredReleaseSQL(11) + `)
 SELECT o.slug, c.user_id, ARRAY(SELECT issue_id FROM changed ORDER BY issue_id DESC)
 FROM visible_project p
 JOIN organizations_ext_organization o ON o.id = p.organization_id
@@ -157,7 +179,7 @@ var startOrganizationResolutionSQL = organizationIssueVisibleProjectsSQL + first
 
 func startResolution(ctx context.Context, tx pgx.Tx, statement string, args []any, projects []int64, input issueBulkStatusInput) error {
 	var task queuedProjectResolution
-	args = append(args, projects, issueUnresolved, projectStatusSelectionLimit, issueResolved, input.environments)
+	args = append(args, projects, issueUnresolved, projectStatusSelectionLimit, input.status, input.environments)
 	err := tx.QueryRow(ctx, statement, input.search.appendResolutionFilters(args, input.start, input.end)...).
 		Scan(&task.Organization, &task.UserID, &task.Excluded)
 	if err != nil || len(task.Excluded) < projectStatusSelectionLimit {
@@ -175,7 +197,10 @@ func startResolution(ctx context.Context, tx pgx.Tx, statement string, args []an
 	// A relative window must keep the instants selected by the original request.
 	task.Filters.Start, task.Filters.End = input.start, input.end
 	task.Filters.Environments = input.environments
-	task.Update.Status = issueResolved.Code()
+	task.Update.Status = input.status.Code()
+	if input.status == issueIgnored {
+		task.Update.Release = json.RawMessage("null")
+	}
 	now := time.Now().UTC()
 	// Preserve the function-first envelope used by the queue reader.
 	job := struct {
