@@ -409,8 +409,18 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	artifacts := func(w http.ResponseWriter, r *http.Request) {
 		shared.releaseArtifactCatalogAPI(w, r, p.publicURL)
 	}
-	mux.HandleFunc("GET /api/0/organizations/{organization}/releases/{version}/files/{$}", artifacts)
-	mux.HandleFunc("GET /api/0/projects/{organization}/{project}/releases/{version}/files/{$}", artifacts)
+	for _, files := range []string{
+		"/api/0/organizations/{organization}/releases/{version}/files/",
+		"/api/0/projects/{organization}/{project}/releases/{version}/files/",
+	} {
+		mux.HandleFunc("GET "+files+"{$}", artifacts)
+		mux.HandleFunc("GET "+files+"{artifact}/{$}", artifacts)
+		mux.HandleFunc("POST "+files+"{$}", func(w http.ResponseWriter, r *http.Request) {
+			setAPIHeaders(w)
+			w.Header().Set("Allow", "GET")
+			writeAPIError(w, http.StatusMethodNotAllowed, "Use the artifact bundle upload endpoint.")
+		})
+	}
 	deployPath := "/api/0/organizations/{organization}/releases/{version}/deploys"
 	for _, path := range []string{deployPath, deployPath + "/{$}"} {
 		mux.HandleFunc("GET "+path, shared.releaseDeploymentAPI)

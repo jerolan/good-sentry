@@ -2,6 +2,7 @@
 from argparse import ArgumentParser
 import json
 import os
+import sys
 from pathlib import Path
 import subprocess
 import time
@@ -92,3 +93,33 @@ listing = subprocess.check_output(
 for name in expected_names:
     assert name in listing and name + ".map" in listing
 print(json.dumps({"phase": args.phase, "artifacts": rows}, sort_keys=True))
+
+def verify_response(route, status, expected=None, authenticated=True):
+    try:
+        response = opener.open(Request(args.origin + route, headers=headers if authenticated else {}), timeout=5)
+    except HTTPError as error:
+        response = error
+    with response:
+        assert response.code == status, (route, response.code, status)
+        if expected is not None:
+            assert json.load(response) == expected, route
+
+
+if os.environ.get("GOODSENTRY_TEST_ARTIFACT_DETAIL") == "1":
+    for item in rows:
+        detail = path + item["id"] + "/"
+        org_detail = detail.replace("/projects/", "/organizations/").replace("/synthetic-backend/", "/")
+        verify_response(detail, 200, item)
+        verify_response(org_detail + "?project_slug=" + project, 200, item)
+    verify_response(org_detail, 422)
+    verify_response(org_detail + "?project_slug=control", 404)
+    verify_response(detail.replace("/synthetic-backend/", "/control/"), 404)
+    verify_response(detail, 401, authenticated=False)
+    print("Verified artifact details", version, len(rows), file=sys.stderr)
+    result = subprocess.run(
+        [args.cli, "releases", "files", version, "upload", str(args.work / "browser/dist/app.min.js.map"), "~/app.min.js.map"],
+        text=True, env=cli_env, timeout=30, capture_output=True,
+    )
+    assert result.returncode != 0 and "http status: 405" in result.stderr.lower(), (result.returncode, "expected 405")
+    assert artifacts() == rows
+    print("CLI individual upload returned 405", file=sys.stderr)

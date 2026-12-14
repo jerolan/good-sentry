@@ -11,6 +11,7 @@ export PYTHONPATH="$PWD/verify/replacement:$PWD/verify/fixtures"
 export REFERENCE_ENABLE_SIGNUP=True REPLACEMENT_ACCOUNT_EMAIL_URL=
 export REPLACEMENT_SMTP_FIXTURE="$PWD/verify/replacement/smtp_fixture.py"
 export GOODSENTRY_TEST_LARGE_BUNDLE=1
+export GOODSENTRY_TEST_ARTIFACT_DETAIL=1
 scratch=$(mktemp -d)
 export CANDIDATE_IMAGE="goodsentry-large-map:${scratch##*.}"
 run=""

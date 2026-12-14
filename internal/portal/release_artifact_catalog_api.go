@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -14,6 +15,7 @@ const releaseArtifactRows = apiCredentialSQL + `,
 		FROM sourcecode_debugsymbolbundle b
 		JOIN (` + releaseAPIReachable + ` AND r.version = $6) release
 			ON release.id = b.release_id AND release.organization_id = b.organization_id
+		WHERE ($12::bigint IS NULL OR b.id = $12)
 	), page AS (
 		SELECT b.* FROM artifacts b
 		WHERE ($8::timestamptz IS NULL AND ($7::timestamptz IS NULL OR b.created < $7))
@@ -46,7 +48,22 @@ func (s *postgresStore) releaseArtifactCatalogAPI(w http.ResponseWriter, r *http
 	}
 	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
 	project, version := r.PathValue("project"), r.PathValue("version")
-	limit, cursor, valid := catalogQuery(r.URL.Query())
+	var artifactID *int64
+	missingProject := false
+	params := r.URL.Query()
+	if rawID := r.PathValue("artifact"); rawID != "" {
+		id, err := strconv.ParseInt(rawID, 10, 64)
+		if project == "" {
+			project = params.Get("project_slug")
+			missingProject = !params.Has("project_slug")
+		}
+		if err != nil || id <= 0 || project == "" {
+			id = 0
+		}
+		artifactID = &id
+		params = nil
+	}
+	limit, cursor, valid := catalogQuery(params)
 	if !valid || strings.ContainsAny(project, "/\x00") || strings.ContainsRune(version, '/') || !validReleaseMetadata(version) {
 		orgID, slug, project, version = 0, "", "", ""
 	}
@@ -63,7 +80,7 @@ func (s *postgresStore) releaseArtifactCatalogAPI(w http.ResponseWriter, r *http
 	var hits int
 	var rows []datedCatalogItem
 	err := s.db.QueryRow(r.Context(), statement, token, releaseScope, orgID, slug, project, version,
-		cursor.Position, cursor.Keyset.Position, cursor.Keyset.ID, offset, limit+1,
+		cursor.Position, cursor.Keyset.Position, cursor.Keyset.ID, offset, limit+1, artifactID,
 	).Scan(&authenticated, &allowed, &hits, &rows)
 	switch {
 	case err != nil:
@@ -73,6 +90,14 @@ func (s *postgresStore) releaseArtifactCatalogAPI(w http.ResponseWriter, r *http
 		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 	case !allowed:
 		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of ['project:releases']; your token grants none of them.")
+	case missingProject:
+		writeAPIError(w, http.StatusUnprocessableEntity, "Specify project_slug.")
+	case artifactID != nil:
+		if len(rows) == 0 {
+			writeAPIError(w, http.StatusNotFound, "File not found.")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(rows[0].Document)
 	case !valid:
 		writeAPIError(w, http.StatusUnprocessableEntity, "Invalid catalog cursor or limit.")
 	default:
