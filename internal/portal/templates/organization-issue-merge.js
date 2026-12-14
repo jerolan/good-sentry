@@ -79,6 +79,7 @@
 
   if (resultButtons.length) {
     const dialog = list.querySelector("[data-results-dialog]");
+    const { prior, environment, query } = dialog.dataset;
     const confirm = dialog.querySelector("[data-confirm-results]");
     const cancel = dialog.querySelector("[type=submit]");
     const progress = dialog.querySelector("[data-results-progress]");
@@ -86,8 +87,7 @@
     async function waitForStatusUpdate(endpoint) {
       // New arrivals can keep the list nonempty. Always reload after a brief wait.
       endpoint.searchParams.delete("status");
-      const search = endpoint.searchParams.get("query");
-      endpoint.searchParams.set("query", search ? "is:unresolved " + search : "is:unresolved");
+      endpoint.searchParams.set("query", ["is:" + prior, query].filter(Boolean).join(" "));
       endpoint.searchParams.set("limit", "1");
       const signal = AbortSignal.timeout(6000);
       for (let attempt = 0; attempt < 10 && !signal.aborted; attempt++) {
@@ -99,7 +99,7 @@
     for (const button of resultButtons) {
       button.addEventListener("click", () => {
         const status = button.dataset.resultsStatus;
-        const action = status === "ignored" ? "Ignore" : "Resolve";
+        const action = { ignored: "Ignore", resolved: "Resolve", unresolved: "Reopen" }[status];
         for (const label of dialog.querySelectorAll("[data-results-action]")) label.textContent = action;
         confirm.textContent = action + " all";
         confirm.value = status;
@@ -114,8 +114,7 @@
       if (busy || !selectVisible.checked) return;
       // Only send the filters that produced the list, never unsaved form edits.
       const endpoint = new URL(list.dataset.bulkStatusEndpoint, window.location.origin);
-      endpoint.searchParams.set("status", "unresolved");
-      const { environment, query } = dialog.dataset;
+      endpoint.searchParams.set("status", prior);
       if (query) endpoint.searchParams.set("query", query);
       if (environment) endpoint.searchParams.set("environment", environment);
       confirm.disabled = cancel.disabled = true;

@@ -5,9 +5,11 @@ import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE_PATH);
 const [phase, origin, path] = process.argv.slice(2);
 const state = JSON.parse(await readFile(path, "utf8"));
+const source = process.env.GOODSENTRY_TEST_REOPEN_FROM || "unresolved";
+const reopening = source !== "unresolved";
 const ignoring = process.env.GOODSENTRY_TEST_STATUS_IGNORE === "1";
-const action = ignoring ? "Ignore" : "Resolve";
-const target = ignoring ? "ignored" : "resolved";
+const action = reopening ? "Reopen" : ignoring ? "Ignore" : "Resolve";
+const target = reopening ? "unresolved" : ignoring ? "ignored" : "resolved";
 const candidate = phase === "produce";
 const dsn = new URL(state.dsn);
 assert.equal(origin, "http://127.0.0.1:" + dsn.port);
@@ -25,8 +27,8 @@ try {
   await page.getByRole("button", { name: /^(log in|login|sign in)$/i }).click();
   await page.waitForURL(url => url.pathname !== "/login");
   const button = name => page.getByRole("button", { name, exact: true });
-  const route = candidate ? "/projects/" + state.project + "?status=unresolved" :
-    "/" + state.org + "/issues?project=" + state.project + "&query=is:unresolved";
+  const route = candidate ? "/projects/" + state.project + "?status=" + source :
+    "/" + state.org + "/issues?project=" + state.project + "&query=is:" + source;
   const text = process.env.GOODSENTRY_TEST_RESULTS_TEXT === "1" ? "pears" : "";
   const tagged = process.env.GOODSENTRY_TEST_RESULTS_TAG === "1";
   const tag = tagged ? (candidate ? "&tag_key=color&tag_value=green" : "+color:green") : "";
@@ -45,6 +47,7 @@ try {
   if (candidate) {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("heading", { name: action + " all matching issues?", exact: true }).waitFor();
+    if (reopening) await dialog.getByText(source, { exact: true }).waitFor();
     await dialog.getByText(/reference-test/).waitFor();
     if (tagged) await dialog.getByText("color: green", {exact:true}).waitFor();
     if (text) await dialog.getByText(text, {exact:true}).waitFor();
@@ -80,11 +83,11 @@ try {
   assert.deepEqual(params.getAll("environment"), ["reference-test"]);
   assert.equal(puts[0].postDataJSON().status, target);
   if (candidate) {
-    assert.equal(params.get("status"), "unresolved");
+    assert.equal(params.get("status"), source);
     assert.equal(params.get("query"), tagged ? ('color:"green" ' + text).trim() : text || null);
     await page.getByText("No issues", { exact: false }).first().waitFor();
   } else {
-    assert.equal(params.get("query"), ["is:unresolved", tagged && "color:green", text].filter(Boolean).join(" "));
+    assert.equal(params.get("query"), ["is:" + source, tagged && "color:green", text].filter(Boolean).join(" "));
     assert.equal(params.get("project"), state.project);
   }
   console.log(phase, "cancelled then submitted one filtered update without issue IDs", target);

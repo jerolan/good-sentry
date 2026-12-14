@@ -1125,12 +1125,16 @@
                     <button type="button" data-open-delete disabled>Delete selected</button>
                   </div>
                   <p role="status" data-selection-count class="muted"></p>
-                  {{if and (gt (len .Issues) .SelectionLimit) (eq .Status "unresolved") .CanResolveResults}}
+                  {{if and (gt (len .Issues) .SelectionLimit) (eq .Status "unresolved" "ignored" "resolved") .CanUpdateResults}}
+                  {{if eq .Status "unresolved"}}
                   <button type="button" data-results-status="resolved" hidden>Resolve all matching issues</button>
                   <button type="button" data-results-status="ignored" hidden>Ignore all matching issues</button>
-                  <dialog data-results-dialog data-query="{{.ResultsQuery}}" data-environment="{{.Environment}}" aria-labelledby="results-heading">
+                  {{else}}
+                  <button type="button" data-results-status="unresolved" hidden>Reopen all matching issues</button>
+                  {{end}}
+                  <dialog data-results-dialog data-prior="{{.Status}}" data-query="{{.ResultsQuery}}" data-environment="{{.Environment}}" aria-labelledby="results-heading">
                     <h3 id="results-heading"><span data-results-action>Resolve</span> all matching issues?</h3>
-                    <p><span data-results-action>Resolve</span> every open issue in {{.Project.Slug}} {{if .Environment}}for environment <strong>{{.Environment}}</strong>{{else}}across all environments{{end}} that matches when you confirm. {{if .Tag.Key}}Tag <strong>{{.Tag.Key}}: {{.Tag.Value}}</strong>. {{end}}{{if .Query}}Search for <strong>{{.Query}}</strong>. {{end}}The list currently shows {{len .Issues}}.</p>
+                    <p><span data-results-action>Resolve</span> every {{if eq .Status "unresolved"}}open{{else}}<strong>{{.Status}}</strong>{{end}} issue in {{.Project.Slug}} {{if .Environment}}for environment <strong>{{.Environment}}</strong>{{else}}across all environments{{end}} that matches when you confirm. {{if .Tag.Key}}Tag <strong>{{.Tag.Key}}: {{.Tag.Value}}</strong>. {{end}}{{if .Query}}Search for <strong>{{.Query}}</strong>. {{end}}The list currently shows {{len .Issues}}.</p>
                     <p role="status" data-results-progress hidden>Updating issues in batches…</p>
                     <p role="alert" hidden></p>
                     <form method="dialog" class="form-row">

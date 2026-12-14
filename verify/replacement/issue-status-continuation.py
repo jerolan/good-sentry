@@ -22,7 +22,7 @@ source = os.environ.get("GOODSENTRY_TEST_REOPEN_FROM", "unresolved")
 assert source in ("resolved", "ignored", "unresolved")
 if source != "unresolved":
     target = "unresolved"
-prior_control = "resolved" if target == "ignored" else "ignored"
+prior_control = "resolved" if "ignored" in (source, target) else "ignored"
 multiple = os.environ.get("GOODSENTRY_TEST_STATUS_PROJECTS") == "1"
 results_tag = os.environ.get("GOODSENTRY_TEST_RESULTS_TAG") == "1"
 results_text = os.environ.get("GOODSENTRY_TEST_RESULTS_TEXT") == "1"
@@ -111,12 +111,12 @@ def create_project(name):
 
 def verify_results():
     expected = dict.fromkeys(state["issues"], target)
-    expected[state["control"][0]] = "unresolved"
+    expected[state["control"][0]] = source
     expected[state["closed"][0]] = prior_control
     if results_tag:
-        expected[state["other_tag"][0]] = "unresolved"
+        expected[state["other_tag"][0]] = source
     if results_text:
-        expected[state["nonmatch"][0]] = "unresolved"
+        expected[state["nonmatch"][0]] = source
     for _ in range(40):
         if statuses() == expected:
             break
@@ -145,7 +145,7 @@ def update_results():
         ids = list(state["issues"])
         for index in range(0, len(ids), 25):
             client.document(state["root"] + "issues/?id=" + "&id=".join(ids[index:index+25]),
-                            method="PUT", payload={"status": "unresolved"}, headers=state["writer"])
+                            method="PUT", payload={"status": source}, headers=state["writer"])
         assert statuses() == initial_statuses() | {state["closed"][0]: prior_control}
 
 
@@ -214,14 +214,14 @@ if phase == "reference":
     print("Unique SDK issues", len(state["issues"]), flush=True)
     assert len(state["issues"]) == 51
     if source != "unresolved":
-        assert filtered and not page_resolution
+        assert filtered
         # Prepare the same prior status even for the environment and project controls.
         for root in set(state["roots"].values()):
             ids = [key for key, route in state["roots"].items() if route == root]
             for offset in range(0, len(ids), 25):
                 client.document(root + "issues/?id=" + "&id=".join(ids[offset:offset+25]),
                                 method="PUT", payload={"status": source}, headers=state["writer"])
-        controls = [(state["root"], state["control"][0])]
+        controls = [(state["root"], state[key][0]) for key in ("control", "nonmatch", "other_tag") if key in state]
         if multiple:
             controls.append((state["excluded"]["root"], state["outside"][0]))
         for root, key in controls:

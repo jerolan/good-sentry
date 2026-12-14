@@ -756,7 +756,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 			mergeEndpoint = "/api/0/organizations/" + organization + "/issues/"
 		}
 	}
-	resultsQuery, canResolve := issueResultsQuery(query, tag)
+	resultsQuery, canUpdate := issueResultsQuery(query, tag)
 	render(w, "project", struct {
 		Project               project
 		Keys                  []projectKeyView
@@ -776,8 +776,8 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		IssueActionsIntegrity string
 		SelectionLimit        int
 		ResultsQuery          string
-		CanResolveResults     bool
-	}{selectedProject, keyViews, canEditProject, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, resultsQuery, canResolve})
+		CanUpdateResults      bool
+	}{selectedProject, keyViews, canEditProject, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, resultsQuery, canUpdate})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
