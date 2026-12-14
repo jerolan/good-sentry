@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 import json
 import re
+import sys
 import time
 
 from chromium import dump_dom
@@ -92,6 +93,11 @@ for event_id in ids:
     frame, = [frame for frame in frames if (frame["filename"] or "").endswith(("app.min.js", "src/original.ts")) or (frame["absPath"] or "").endswith(("app.min.js", "src/original.ts"))]
 
     assert frame["filename"].endswith("src/original.ts") and frame["lineNo"] == 4 and frame["colNo"] == 9, frames
+    mapped, = [row for row in exception["stacktrace"]["frames"] if row.get("filename") == frame["filename"]]
+    lines = mapped.get("context")
+    expected = (work / "browser/src/original.ts").read_text().splitlines()
+    assert lines == [[i, text] for i, text in enumerate(expected, 1)], (phase, event_id, lines)
+    print(phase, "verified source context", event_id, len(lines), file=sys.stderr)
     raw_frame, = [item for item in exception["raw_stacktrace"]["frames"] if item.get("abs_path", item.get("filename", "")).endswith("/app.min.js")]
     assert raw_frame["lineno"] == 3 and raw_frame["colno"] == 59, raw_frame
     assert frame["function"] == "sourceMapFailure", (phase, event_id, frame["function"])

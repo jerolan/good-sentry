@@ -1,0 +1,11 @@
+# Leer el contexto TypeScript en el detalle REST
+
+**Documentado.** El [procesador JavaScript fijado](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/event_ingest/javascript_event_processor.py#L198) incluye la línea de origen y líneas contiguas. En `2f5b9704`, el marco de `9d13c7b8c3354b9abeb438af0a77854d` contenía la ubicación correcta y una lista de contexto vacía.
+
+**Referencia observada el 14 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) recibió `60221bc77f674291a8d80e1cc5d67ed4` en `synthetic-backend` con Chromium 156 y Sentry Browser 11.7.0 (`sha256:a4a58750ed3cc8294182d70fd1681214bc98c84be0d91107318d57d0273240ee`). El [detalle autenticado](source-map-event.py) mostró seis líneas numeradas de `../src/original.ts`, incluida la tercera en blanco y la excepción en la cuarta.
+
+**Candidata verificada el mismo día.** GoodSentry #429 sobre `2f5b9704` (`sha256:1a9788ec504269b992d3d63246eb222d15e236fa8baa9c57e1b5cf6a575887a7`) obtuvo el mismo contexto de los eventos `f48ae23ade21491a9034527f5818f207` y `7bb5206cbe3647ada8f5861afe8e8440` con los mapas anterior y nuevo. La referencia recibió `f4bbf550fd8249a386c3eb6e48a49a89` al volver. Las ocho lecturas de los cuatro eventos coincidieron línea por línea con el archivo correspondiente.
+
+Ejecutar `bash verify/replacement/source-map-large.sh 10.147.109.0/24` según la [receta de carga](large-bundle-evidence.md) con esbuild 0.25.11, Sentry CLI 2.58.2 y el generador de `2f5b9704`. La referencia inicializó PostgreSQL 18.7 (`sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328`) y comprobó las migraciones. Se mantuvieron base, volumen de archivos, URL y DSN, con un escritor por turno y sin DDL adicional. La ejecución local usó tmpfs para temporales y caché de compilación, PostgreSQL y el volumen de archivos.
+
+GoodSentry procesa hasta ocho marcos resueltos por evento con un máximo de cinco líneas por lado y 8192 bytes de texto por fragmento. Las [pruebas Go](../../internal/portal/source_context_test.go) verifican la ventana de líneas, el descarte del texto excesivo y la depuración de los tres campos antes de guardar. La prueba REST no acredita la presentación visual del código.

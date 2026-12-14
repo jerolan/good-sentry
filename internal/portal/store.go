@@ -99,6 +99,7 @@ func (item event) Causes() []sentryException {
 }
 
 type frame struct {
+	source   *sourceExcerpt
 	Function string `json:"function"`
 	Filename string `json:"filename"`
 	Line     int    `json:"lineno"`

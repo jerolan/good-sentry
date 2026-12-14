@@ -77,6 +77,7 @@ func (s *postgresStore) resolveBrowserSourceMaps(ctx context.Context, projectID 
 
 	maps := make(map[uuid.UUID]*sourcemap.Consumer, maxBrowserSourceMaps)
 	var resolved []frame
+	remainingExcerpts := 8
 	for i, generated := range item.Frames {
 		if ctx.Err() != nil {
 			break
@@ -106,6 +107,10 @@ func (s *postgresStore) resolveBrowserSourceMaps(ctx context.Context, projectID 
 		}
 		resolved[i].Filename, resolved[i].Line, resolved[i].Column = file, line, column
 		resolved[i].AbsPath = codeFile
+		if remainingExcerpts > 0 {
+			resolved[i].source = sourceContext(consumer.SourceContent(file), line)
+			remainingExcerpts--
+		}
 		if function != "" {
 			resolved[i].Function = function
 		}
