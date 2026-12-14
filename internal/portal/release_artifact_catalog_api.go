@@ -110,3 +110,44 @@ func (s *postgresStore) releaseArtifactCatalogAPI(w http.ResponseWriter, r *http
 		_ = json.NewEncoder(w).Encode(documents)
 	}
 }
+
+// Remove only the association. Files and blobs may be shared by other releases.
+const removeReleaseArtifact = releaseAPIVisible + `, removed AS (
+	DELETE FROM sourcecode_debugsymbolbundle bundle USING visible_release release
+	WHERE bundle.id = $7 AND bundle.release_id = release.id
+		AND bundle.organization_id = release.organization_id
+	RETURNING bundle.id
+)
+SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
+	EXISTS (SELECT 1 FROM removed)`
+
+func (s *postgresStore) removeReleaseArtifactAPI(w http.ResponseWriter, r *http.Request) {
+	setAPIHeaders(w)
+	token := requestAPIToken(r)
+	if token == "" {
+		writeAPIError(w, http.StatusForbidden, "Permission denied.")
+		return
+	}
+	orgID, slug := parseOrganizationSelector(r.PathValue("organization"))
+	project, version := r.PathValue("project"), r.PathValue("version")
+	id, err := strconv.ParseInt(r.PathValue("artifact"), 10, 64)
+	if err != nil || id <= 0 || strings.ContainsAny(project, "/\x00") || strings.ContainsRune(version, '/') || !validReleaseMetadata(version) {
+		writeAPIError(w, http.StatusNotFound, "File not found.")
+		return
+	}
+	var authenticated, allowed, removed bool
+	err = s.db.QueryRow(r.Context(), removeReleaseArtifact, token, releaseScope, orgID, slug, project, version, id).Scan(&authenticated, &allowed, &removed)
+	switch {
+	case err != nil:
+		slog.ErrorContext(r.Context(), "remove release file association", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "Internal server error")
+	case !authenticated:
+		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
+	case !allowed:
+		writeAPIError(w, http.StatusForbidden, "Permission denied. This endpoint requires one of ['project:releases']; your token grants none of them.")
+	case !removed:
+		writeAPIError(w, http.StatusNotFound, "File not found.")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}

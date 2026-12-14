@@ -415,6 +415,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	} {
 		mux.HandleFunc("GET "+files+"{$}", artifacts)
 		mux.HandleFunc("GET "+files+"{artifact}/{$}", artifacts)
+		mux.HandleFunc("DELETE "+files+"{artifact}/{$}", shared.removeReleaseArtifactAPI)
 		mux.HandleFunc("POST "+files+"{$}", func(w http.ResponseWriter, r *http.Request) {
 			setAPIHeaders(w)
 			w.Header().Set("Allow", "GET")

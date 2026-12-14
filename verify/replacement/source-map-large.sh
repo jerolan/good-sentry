@@ -71,15 +71,17 @@ client.document(f"/api/0/projects/{org}/synthetic-backend/releases/", 201, metho
 dsn = client.document(f"/api/0/projects/{org}/synthetic-backend/keys/")[0]["dsn"]["public"]
 token = client.document("/api/0/api-tokens/", 201, method="POST", payload={
     "label":"Release fixture", "scopes":["event:read","project:read","project:releases","team:read","org:read"]})["token"]
+reader = client.document("/api/0/api-tokens/", 201, method="POST", payload={
+    "label":"Read only", "scopes":["project:read"]})["token"]
 state = Path(folder) / "sdk.json"
-state.write_text(json.dumps(dict(org=org, dsn=dsn, token=token, login=login)))
+state.write_text(json.dumps(dict(org=org, dsn=dsn, token=token, login=login, reader=reader)))
 for side in ("reference","candidate"):
     (Path(folder)/side/"sdk.json").symlink_to(state)
 PY
 catalog() {
     local asset=asset assets=()
     if [[ $1 == candidate ]]; then asset=companion; fi
-    for i in {0..5}; do assets+=(--asset "$asset-$i.js"); done
+    for ((i=${3:-0}; i<6; i++)); do assets+=(--asset "$asset-$i.js"); done
     python3 -B "$here/source-map-bundle-upload.py" "$2" "$scratch/$1" "$base" "$cli" --release "large-$1" "${assets[@]}" > "$scratch/artifacts.json"
     python3 -c 'import json,sys; result=json.load(sys.stdin); print(result["phase"], len(result["artifacts"]), "artifact pairs")' < "$scratch/artifacts.json"
 }
@@ -95,7 +97,21 @@ wait_for() {
     done
     return 1
 }
+remove_pair() {
+    python3 -B "$here/source-map-remove.py" "$scratch/$1" "$base" "large-$1"
+}
 catalog reference upload
+# A repeated upload can still be assembling after the first catalog is visible.
+for _ in {1..60}; do
+    pending=$(compose exec -T postgres psql -XAt -U postgres -d postgres -c "
+        SELECT count(*) FROM db_queuedtask
+        WHERE position(convert_to('apps.files.tasks.assemble_artifacts_task','UTF8') in data) > 0")
+    echo "Pending reference assemblies $pending"
+    [[ $pending == 0 ]] && break
+    sleep 1
+done
+test "$pending" = 0
+remove_pair reference
 event reference reference
 node "$here/source-map-view.mjs" reference "$base" "$scratch"
 compose exec -T -u root web chgrp 65532 /code/uploads/file_blobs
@@ -106,9 +122,10 @@ source "$here/schema-check.sh"
 record_cutover_schema
 compose up -d --no-deps candidate
 wait_for healthz 204
-catalog reference readback
+catalog reference readback 2
 event reference candidate
 catalog candidate upload
+remove_pair candidate
 event candidate candidate
 node "$here/source-map-view.mjs" candidate "$base" "$scratch"
 compose logs --no-log-prefix candidate | grep -F 'artifact bundle assembled'
@@ -117,8 +134,8 @@ test -z "$(compose ps -q candidate)"
 verify_cutover_schema
 compose up -d --no-deps web
 wait_for _health/ 200
-catalog reference readback
-catalog candidate readback
+catalog reference readback 2
+catalog candidate readback 2
 event candidate reference
 event candidate return
 event reference return
