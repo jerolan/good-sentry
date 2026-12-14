@@ -107,6 +107,24 @@ print("Published spans", async_to_sync(promote_spans)())'
         compose exec -T web ./manage.py shell -c 'from apps.performance.promotion import compact_span_chunks
 print("Compacted chunks", compact_span_chunks())'
     fi
+    if [[ "${VERIFY_FLAT_SPANS:-}" == 1 ]]; then
+        # Prepare historical layout in the disposable fixture before either
+        # service reads the archive. The handover uses the unchanged volume.
+        compose exec -T --user 0 web python - <<'PYFIX'
+from pathlib import Path
+archive = Path("/code/uploads/goodsentry-archive/cold_storage/performance_spans")
+first, second = sorted(archive.glob("org_*/????????"))
+chunks = list(first.glob("??/chunk_*.parquet"))
+assert chunks and list(second.glob("??/chunk_*.parquet"))
+for chunk in chunks:
+    target = first / chunk.name
+    assert not target.exists()
+    chunk.rename(target)
+for hour in first.glob("??"):
+    hour.rmdir()
+print("Historical fragments", len(chunks), first.name)
+PYFIX
+    fi
     compose exec -T web find /code/uploads/goodsentry-archive -name '*.parquet'
     check published
     browser published
@@ -173,13 +191,18 @@ if [[ "${VERIFY_LATE_SPANS:-}" == 1 ]]; then
     echo "Original compacted archive unchanged"
 fi
 if [[ "${VERIFY_SPAN_ROLLUP:-}" == 1 ]]; then
-    test "$(sealed_files | grep -Ec '/[0-9]{8}/[0-9]{2}\.parquet$')" = 2
-    echo "Candidate sealed two hours"
-    for prefix in performance_spans performance_spans_rollup; do
-        files=$(compose exec -T web find "/code/uploads/goodsentry-archive/cold_storage/$prefix" -type f -name '*.parquet')
-        echo "$files" | grep -E '/org_[0-9]+/[0-9]{8}\.parquet$'
-        echo "Candidate sealed a day for $prefix"
-    done
+    if [[ "${VERIFY_FLAT_SPANS:-}" == 1 ]]; then
+        sealed_files | grep -E '/org_[0-9]+/[0-9]{8}\.parquet$'
+        echo "Candidate sealed historical spans"
+    else
+        test "$(sealed_files | grep -Ec '/[0-9]{8}/[0-9]{2}\.parquet$')" = 2
+        echo "Candidate sealed two hours"
+        for prefix in performance_spans performance_spans_rollup; do
+            files=$(compose exec -T web find "/code/uploads/goodsentry-archive/cold_storage/$prefix" -type f -name '*.parquet')
+            echo "$files" | grep -E '/org_[0-9]+/[0-9]{8}\.parquet$'
+            echo "Candidate sealed a day for $prefix"
+        done
+    fi
 fi
 browser return
 check return

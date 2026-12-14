@@ -85,3 +85,63 @@ func TestSpanDay(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoricalSpanFragments(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		dir := t.TempDir()
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		day := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+		path := filepath.Join("cold_storage", "performance_spans", "org_4", "20261211")
+		if err := root.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+		chunk := filepath.Join(path, "chunk_previous.parquet")
+		row := spanFileRow{OrganizationID: 4, ProjectID: 5, Transaction: "checkout", TransactionID: uuid.NewString(), SpanID: uuid.NewString(), Duration: 9, Timestamp: day.Add(time.Hour).UnixMicro()}
+		if err := writeSpanFile(root, path, chunk, []spanFileRow{row}); err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if mixed {
+			row.SpanID = uuid.NewString()
+			row.Timestamp = day.Add(2 * time.Hour).UnixMicro()
+			if _, err := publishSpanChunk(root, []pendingSpan{{ID: uuid.New(), Row: row}}); err != nil {
+				t.Fatal(err)
+			}
+			want++
+		}
+		archive := logArchive{root: dir, slots: make(chan struct{}, 1)}
+		ctx := context.Background()
+		for pass := 0; pass < 3; pass++ {
+			if pass > 0 {
+				if err := compactSpanHours(ctx, dir, day.Add(25*time.Hour)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			count := 0
+			err := archive.read(ctx, func(reader archiveReader) error {
+				return reader.visitSpans(4, day, day.Add(24*time.Hour), func(span archivedSpan) error { count++; return nil })
+			})
+			if err != nil || count != want {
+				t.Fatalf("pass %d mixed %v count %d: %v", pass, mixed, count, err)
+			}
+		}
+		if _, err := root.Stat(chunk); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := parquet.ReadFile[spanFileRow](filepath.Join(dir, path+".parquet"))
+		if err != nil || len(rows) != want {
+			t.Fatal(rows, err)
+		}
+		totals, err := parquet.ReadFile[hourlySpan](filepath.Join(dir, "cold_storage", "performance_spans_rollup", "org_4", "20261211.parquet"))
+		if mixed && (err != nil || len(totals) != 1 || totals[0].Count != 1) {
+			t.Fatal(totals, err)
+		}
+		if !mixed && !os.IsNotExist(err) {
+			t.Fatal("unexpected historical summary", err)
+		}
+	}
+}

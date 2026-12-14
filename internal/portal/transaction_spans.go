@@ -165,6 +165,17 @@ func (reader archiveReader) visitSpans(org int64, start, end time.Time, visit fu
 		if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+		entries, err := fs.ReadDir(reader.root.FS(), path)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if historicalSpanChunk(entry.Name()) {
+				if _, err := readArchiveFile(reader, filepath.Join(path, entry.Name()), spanSchema, accept); err != nil {
+					return err
+				}
+			}
+		}
 		for h := 0; h < 24; h++ {
 			hour := day.Add(time.Duration(h) * time.Hour)
 			if !hour.Before(end) || !hour.Add(time.Hour).After(start) {

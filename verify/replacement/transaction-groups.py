@@ -406,11 +406,11 @@ elif os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
                 if rollup:
                     for _ in range(75):
                         trend = read(trend_path)
-                        if len(trend) == (2 if row["transaction"] == "checkout" else 1):
+                        if len(trend) == (2 if row["transaction"] == "checkout" and os.getenv("VERIFY_FLAT_SPANS") != "1" else 1):
                             break
                         time.sleep(1)
                     print(phase, row["transaction"], "consolidated", trend, flush=True)
-                assert len(trend) == (2 if row["transaction"] == "checkout" else 1)
+                assert len(trend) == (2 if row["transaction"] == "checkout" and os.getenv("VERIFY_FLAT_SPANS") != "1" else 1)
                 dates = [point["date"] for point in trend]
                 assert dates == sorted(set(dates))
                 for point in trend:

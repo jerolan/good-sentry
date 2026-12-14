@@ -130,10 +130,10 @@ func compactSpanHours(ctx context.Context, directory string, now time.Time) erro
 						failed = err
 					}
 				}
-				if failed != nil || len(hours) == 0 || !now.After(day.Add(24*time.Hour+20*time.Minute)) {
+				if failed != nil || (len(hours) == 0 && rawDone) || !now.After(day.Add(24*time.Hour+20*time.Minute)) {
 					return failed
 				}
-				return reader.compactDay(int32(id), hours, dayPath, summaryDir, rawDone, summaryDone)
+				return reader.compactDay(int32(id), day, hours, dayPath, summaryDir, rawDone, summaryDone)
 			})
 			if err != nil && first == nil {
 				first = err
