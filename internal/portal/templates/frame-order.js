@@ -1,6 +1,18 @@
 (() => {
-  const button = document.querySelector("[data-frame-order]");
-  const stacks = [...document.querySelectorAll("ol[data-stack-frames]")].filter(list => list.children.length > 1);
+  const section = document.querySelector("[data-exception]");
+  if (!section) return;
+  const format = section.querySelector("[data-stack-format]");
+  const plain = section.querySelector("pre");
+  const detail = section.querySelector("[data-stack-detail]");
+  format.addEventListener("click", () => {
+    plain.hidden = !plain.hidden;
+    detail.hidden = !plain.hidden;
+    format.textContent = plain.hidden ? "Raw" : "Full";
+  });
+  format.hidden = false;
+
+  const button = section.querySelector("[data-frame-order]");
+  const stacks = [...section.querySelectorAll("ol[data-stack-frames]")].filter(list => list.children.length > 1);
   if (!button || !stacks.length) return;
 
   let recentFirst = false;

@@ -3273,17 +3273,23 @@
 {{end}}
 
 {{define "exception-chain"}}
-  <button type="button" data-frame-order hidden>Reverse call order</button>
-  {{range .Causes}}
-    <h3>{{if .Type}}{{.Type}}{{else}}Exception{{end}}</h3>
-    {{with .Value}}<p>{{.}}</p>{{end}}
-    {{template "exception-frames" .Stacktrace.Frames}}
-  {{end}}
-  {{if .Causes}}
-    <h3>{{if .Type}}{{.Type}}{{else}}Exception{{end}}</h3>
-    {{with .Message}}<p>{{.}}</p>{{end}}
-  {{end}}
-  {{template "exception-frames" .Frames}}
+  <div data-exception>
+    <button type="button" data-stack-format hidden>Raw</button>
+    <pre class="stack-text" hidden>{{.StackText}}</pre>
+    <div data-stack-detail>
+      <button type="button" data-frame-order hidden>Reverse call order</button>
+      {{range .Causes}}
+        <h3>{{if .Type}}{{.Type}}{{else}}Exception{{end}}</h3>
+        {{with .Value}}<p>{{.}}</p>{{end}}
+        {{template "exception-frames" .Stacktrace.Frames}}
+      {{end}}
+      {{if .Causes}}
+        <h3>{{if .Type}}{{.Type}}{{else}}Exception{{end}}</h3>
+        {{with .Message}}<p>{{.}}</p>{{end}}
+      {{end}}
+      {{template "exception-frames" .Frames}}
+    </div>
+  </div>
 {{end}}
 
 {{define "exception-frames"}}

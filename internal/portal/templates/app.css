@@ -411,6 +411,11 @@ dd {
 .message {
   white-space:pre-wrap
 }
+.stack-text {
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  user-select:text
+}
 .frames {
   list-style:none;
   margin:0;
