@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -96,7 +97,7 @@ func (s *postgresStore) resolveBrowserSourceMaps(ctx context.Context, projectID 
 		if consumer == nil {
 			continue
 		}
-		file, line, column, ok := sourceMapPosition(consumer, generated.Line, generated.Column)
+		file, function, line, column, ok := sourceMapPosition(consumer, generated.Line, generated.Column)
 		if !ok {
 			continue
 		}
@@ -105,6 +106,9 @@ func (s *postgresStore) resolveBrowserSourceMaps(ctx context.Context, projectID 
 		}
 		resolved[i].Filename, resolved[i].Line, resolved[i].Column = file, line, column
 		resolved[i].AbsPath = codeFile
+		if function != "" {
+			resolved[i].Function = function
+		}
 	}
 	return resolved
 }
@@ -162,14 +166,18 @@ func parseBrowserSourceMap(data []byte) (consumer *sourcemap.Consumer) {
 	return consumer
 }
 
-func sourceMapPosition(consumer *sourcemap.Consumer, line, column int) (file string, originalLine, originalColumn int, ok bool) {
+func sourceMapPosition(consumer *sourcemap.Consumer, line, column int) (file, function string, originalLine, originalColumn int, ok bool) {
 	defer func() {
 		if recover() != nil {
 			ok = false
 		}
 	}()
 	file, _, originalLine, originalColumn, ok = consumer.Source(line, column-1)
-	return file, originalLine, originalColumn + 1, ok && file != "" && originalLine > 0 && originalColumn >= 0
+	if !ok || file == "" || originalLine < 1 || originalColumn < 0 {
+		return "", "", 0, 0, false
+	}
+	function = originalFunctionName(consumer.SourceContent(file), originalLine)
+	return file, function, originalLine, originalColumn + 1, true
 }
 
 func clearSourceMapPositions(frames []frame) {
@@ -177,4 +185,38 @@ func clearSourceMapPositions(frames []frame) {
 		frames[i].Column = 0
 		frames[i].AbsPath = ""
 	}
+}
+
+var namedFunctionDeclaration = regexp.MustCompile(`^[ \t]*(?:export[ \t]+(?:default[ \t]+)?)?(?:async[ \t]+)?function[ \t]+([A-Za-z_$][A-Za-z0-9_$]*)[ \t]*\([^(){}]*\)[ \t]*(?::[ \t]*[A-Za-z_$][A-Za-z0-9_$]*)?[ \t]*$`)
+
+// The name at a throw site may describe a local variable. Only use a
+// simple enclosing declaration from embedded source, never a nearby token.
+func originalFunctionName(source string, line int) string {
+	if line < 1 || source == "" || line > len(source) {
+		return ""
+	}
+	start := 0
+	for n := 1; n < line; n++ {
+		next := strings.IndexByte(source[start:], '\n')
+		if next < 0 {
+			return ""
+		}
+		start += next + 1
+	}
+	current, _, _ := strings.Cut(source[start:], "\n")
+	prefix := source[:start]
+	open := strings.LastIndexAny(prefix, "{}")
+	if open < 0 || prefix[open] != '{' || strings.ContainsAny(current, "{}") {
+		return ""
+	}
+	body := source[open+1 : start+len(current)]
+	if strings.Contains(body, "=>") || strings.Contains(body, "/*") || strings.ContainsRune(body, '`') {
+		return ""
+	}
+	header := prefix[strings.LastIndexByte(prefix[:open], '\n')+1 : open]
+	match := namedFunctionDeclaration.FindStringSubmatch(header)
+	if match == nil {
+		return ""
+	}
+	return match[1]
 }

@@ -94,6 +94,8 @@ for event_id in ids:
     assert frame["filename"].endswith("src/original.ts") and frame["lineNo"] == 4 and frame["colNo"] == 9, frames
     raw_frame, = [item for item in exception["raw_stacktrace"]["frames"] if item.get("abs_path", item.get("filename", "")).endswith("/app.min.js")]
     assert raw_frame["lineno"] == 3 and raw_frame["colno"] == 59, raw_frame
+    assert frame["function"] == "sourceMapFailure", (phase, event_id, frame["function"])
+    assert raw_frame["function"] == "e", (phase, event_id, raw_frame["function"])
     try:
         get(endpoint.replace("/synthetic-backend/", "/control/"))
     except HTTPError as error:
