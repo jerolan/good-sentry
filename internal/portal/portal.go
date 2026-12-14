@@ -648,11 +648,24 @@ func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }
 
-// The project page treats its search box as plain text. Only offer
-// resolution across pages when the API will apply the identical search.
-func canResolveIssueResults(text string) bool {
-	search, ok := parseIssueListQuery(text)
-	return ok && search.text == text
+// The page treats the search box as plain text and tags as exact values.
+// Only offer a bulk change if the API will interpret both filters identically.
+func issueResultsQuery(text string, tag issueTagFilter) (string, bool) {
+	raw := text
+	if tag.Key != "" {
+		raw = tag.Key + `:"` + tag.Value + `"`
+		if text != "" {
+			raw += " " + text
+		}
+	}
+	parsed, ok := parseIssueListQuery(raw)
+	if !ok || parsed.text != text || parsed.level != nil || parsed.status != nil || len(parsed.hasTags) != 0 {
+		return "", false
+	}
+	if tag.Key != "" && (len(parsed.tagKeys) != 1 || parsed.tagKeys[0] != tag.Key || parsed.tagValues[0] != tag.Value) {
+		return "", false
+	}
+	return raw, true
 }
 
 func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
@@ -743,6 +756,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 			mergeEndpoint = "/api/0/organizations/" + organization + "/issues/"
 		}
 	}
+	resultsQuery, canResolve := issueResultsQuery(query, tag)
 	render(w, "project", struct {
 		Project               project
 		Keys                  []projectKeyView
@@ -761,8 +775,9 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		MergeEndpoint         string
 		IssueActionsIntegrity string
 		SelectionLimit        int
+		ResultsQuery          string
 		CanResolveResults     bool
-	}{selectedProject, keyViews, canEditProject, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, canResolveIssueResults(query)})
+	}{selectedProject, keyViews, canEditProject, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, resultsQuery, canResolve})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

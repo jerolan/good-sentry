@@ -25,7 +25,9 @@ try {
   const route = candidate ? "/projects/" + state.project + "?status=unresolved" :
     "/" + state.org + "/issues?project=" + state.project + "&query=is:unresolved";
   const text = process.env.GOODSENTRY_TEST_RESULTS_TEXT === "1" ? "pears" : "";
-  const filtered = origin + route + (text ? (candidate ? "&query=" : "+") + text : "") + "&environment=reference-test";
+  const tagged = process.env.GOODSENTRY_TEST_RESULTS_TAG === "1";
+  const tag = tagged ? (candidate ? "&tag_key=color&tag_value=green" : "+color:green") : "";
+  const filtered = origin + route + tag + (text ? (candidate ? "&query=" : "+") + text : "") + "&environment=reference-test";
   const puts = [];
   page.on("request", r => { if (r.method() === "PUT" && new URL(r.url()).pathname.endsWith("/issues/")) puts.push(r); });
   await page.goto(filtered);
@@ -40,6 +42,7 @@ try {
   if (candidate) {
     const dialog = page.getByRole("dialog");
     await dialog.getByText(/reference-test/).waitFor();
+    if (tagged) await dialog.getByText("color: green", {exact:true}).waitFor();
     if (text) await dialog.getByText(text, {exact:true}).waitFor();
     await button("Cancel").click();
     assert.ok(await all.isChecked());
@@ -74,10 +77,10 @@ try {
   assert.equal(puts[0].postDataJSON().status, "resolved");
   if (candidate) {
     assert.equal(params.get("status"), "unresolved");
-    assert.equal(params.get("query"), text || null);
+    assert.equal(params.get("query"), tagged ? ('color:"green" ' + text).trim() : text || null);
     await page.getByText("No issues", { exact: false }).first().waitFor();
   } else {
-    assert.equal(params.get("query"), text ? "is:unresolved " + text : "is:unresolved");
+    assert.equal(params.get("query"), ["is:unresolved", tagged && "color:green", text].filter(Boolean).join(" "));
     assert.equal(params.get("project"), state.project);
   }
   console.log(phase, "cancelled then submitted one filtered resolution without issue IDs");

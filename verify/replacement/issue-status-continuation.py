@@ -18,6 +18,7 @@ path = Path(scratch) / "catalog.json"
 client = Browser(base)
 slug = "batch-status"
 multiple = os.environ.get("GOODSENTRY_TEST_STATUS_PROJECTS") == "1"
+results_tag = os.environ.get("GOODSENTRY_TEST_RESULTS_TAG") == "1"
 results_text = os.environ.get("GOODSENTRY_TEST_RESULTS_TEXT") == "1"
 date_search = os.environ.get("GOODSENTRY_TEST_STATUS_DATES") == "1"
 tag_search = os.environ.get("GOODSENTRY_TEST_STATUS_TAGS") == "1"
@@ -49,6 +50,8 @@ def selection():
 
 def capture(state, label, environment="reference-test", *, tags=None, warning=False):
     options = {}
+    if results_tag:
+        options["GOODSENTRY_FIXTURE_TAGS"] = json.dumps(tags if tags is not None else {"color": "green"})
     if tag_search:
         options["GOODSENTRY_FIXTURE_TAGS"] = json.dumps(tags if tags is not None else {"fruit": "pear", "color": "green"})
         options["GOODSENTRY_FIXTURE_WARNING"] = "1" if warning else "0"
@@ -75,6 +78,8 @@ def initial_statuses():
     rows = dict.fromkeys(state["issues"], "unresolved")
     if filtered or text_search:
         rows[state["control"][0]] = "unresolved"
+    if results_tag:
+        rows[state["other_tag"][0]] = "unresolved"
     if results_text:
         rows[state["nonmatch"][0]] = "unresolved"
     if date_search:
@@ -100,6 +105,8 @@ def verify_results():
     expected = dict.fromkeys(state["issues"], "resolved")
     expected[state["control"][0]] = "unresolved"
     expected[state["ignored"][0]] = "ignored"
+    if results_tag:
+        expected[state["other_tag"][0]] = "unresolved"
     if results_text:
         expected[state["nonmatch"][0]] = "unresolved"
     for _ in range(40):
@@ -108,6 +115,9 @@ def verify_results():
         time.sleep(0.5)
     assert statuses() == expected, "filtered browser operation changed the wrong rows"
     controls = [state["control"], state["ignored"]]
+    if results_tag:
+        controls.append(state["other_tag"])
+        print(phase, "kept different tag", state["other_tag"][1], flush=True)
     if results_text:
         controls.append(state["nonmatch"])
         print(phase, "kept nonmatching event", state["nonmatch"][1], flush=True)
@@ -169,6 +179,9 @@ if phase == "reference":
                 capture(state, "pears missing", tags={"color": "green"}),
                 capture(state, "pears warning", warning=True),
             ])
+        if results_tag and i == 1:
+            assert page_resolution
+            state["other_tag"] = capture(state, prefix + "red", tags={"color": "red"})
         if filtered and i == 1:
             state["control"] = capture(state, prefix + "keep-open", "qa")
         if multiple and i == 1:
