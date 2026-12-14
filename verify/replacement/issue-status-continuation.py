@@ -24,10 +24,26 @@ text_search = tag_search or os.environ.get("GOODSENTRY_TEST_STATUS_TEXT") == "1"
 filtered = os.environ.get("GOODSENTRY_TEST_STATUS_ENVIRONMENT") == "1"
 
 
-if date_search:
-    assert not multiple and not filtered and not text_search
-if text_search:
-    assert not multiple and not filtered
+if date_search or text_search:
+    assert not filtered
+
+
+def selection():
+    params = []
+    if multiple:
+        params.extend([("project", state["project"]), ("project", state["other"]["project"])])
+    if filtered:
+        params.extend([("environment", "absent"), ("environment", "reference-test")])
+    if multiple or text_search:
+        query = "is:unresolved"
+        if tag_search:
+            query += " level:error has:fruit color:green"
+        if text_search:
+            query += " pears"
+        params.append(("query", query))
+    if date_search:
+        params.extend(state["interval"].items())
+    return "?" + urlencode(params) if params else ""
 
 
 def capture(state, label, environment="reference-test", *, tags=None, warning=False):
@@ -128,8 +144,9 @@ if phase == "reference":
         for key in ("other", "excluded"):
             state[key] = create_project(slug + "-" + key)
             state[key]["reader"] = state["reader"]
+    prefix = "pears " if text_search else ""
     if date_search:
-        before = capture(state, "earlier")
+        before = capture(state, prefix + "earlier")
     issues = {}
     for i in range(51):
         if text_search and i == 1:
@@ -143,22 +160,21 @@ if phase == "reference":
         if filtered and i == 1:
             state["control"] = capture(state, "keep-open", "qa")
         if multiple and i == 1:
-            state["outside"] = capture(state["excluded"], "unselected-project")
+            state["outside"] = capture(state["excluded"], prefix + "unselected-project")
         project = state["other"] if multiple and i % 2 else state
-        prefix = "pears " if text_search else ""
         key, identifier = capture(project, prefix + "batch-item-" + str(i))
         state["roots"][key] = project["root"]
         issues[key] = identifier
     if date_search:
-        state["outside_dates"] = dict([before, capture(state, "later")])
-        records = owner.document(state["root"] + "issues/?limit=100")
+        state["outside_dates"] = dict([before, capture(state, prefix + "later")])
+        records = owner.document(state["scope"] + "issues/?limit=100")
         stamps = sorted(row["firstSeen"] for row in records if row["id"] in issues)
         assert len(stamps) == 51 and stamps[0] < stamps[-1]
         # The list exposes milliseconds but PostgreSQL stores microseconds.
         # Include the whole last visible millisecond, then verify the selection.
         end = datetime.fromisoformat(stamps[-1].replace("Z", "+00:00")) + timedelta(microseconds=999)
-        state["interval"] = urlencode({"start": stamps[0], "end": end.isoformat()})
-        selected = owner.document(state["root"] + "issues/?limit=100&" + state["interval"])
+        state["interval"] = {"start": stamps[0], "end": end.isoformat()}
+        selected = owner.document(state["scope"] + "issues/" + selection() + "&limit=100")
         assert {row["id"] for row in selected} == set(issues)
         print("First seen window", stamps[0], end.isoformat(), flush=True)
     state["issues"] = issues
@@ -194,8 +210,8 @@ else:
         print("Organization rejected unscoped large selection without partial changes", flush=True)
         if multiple:
             endpoint = state["scope"] + f"issues/?project={state['project']}&project={state['other']['project']}"
-            unsupported = [("&query=is:unresolved&start=now-1d", "resolved"),
-                           ("&query=is:unresolved+orchard", "resolved"),
+            unsupported = [("&query=is:unresolved&start=invalid", "resolved"),
+                           ("&query=is:unresolved&query=is:unresolved", "resolved"),
                            ("&query=is:unresolved", "ignored")]
         else:
             endpoint = state["root"] + "issues/"
@@ -209,20 +225,8 @@ else:
                        payload={"status": "resolved"}, headers=state["reader"])
         assert statuses() == initial_statuses()
     if phase in ("queue", "produce"):
-        query = "?environment=absent&environment=reference-test" if filtered else ""
-        if date_search:
-            query = "?" + state["interval"]
-            client.request(state["root"] + "issues/" + query, 403, method="PUT",
-                           payload={"status": "resolved"}, headers=state["reader"])
-            assert statuses() == initial_statuses()
-        if text_search:
-            query = ("?query=is:unresolved+level:error+has:fruit+color:green+pears"
-                     if tag_search else "?query=is:unresolved+pears")
-            client.request(state["root"] + "issues/" + query, 403, method="PUT",
-                           payload={"status": "resolved"}, headers=state["reader"])
-            assert statuses() == initial_statuses()
-        if multiple:
-            query = f"?project={state['project']}&project={state['other']['project']}&query=is:unresolved" + query.replace("?", "&")
+        query = selection()
+        if multiple or date_search or text_search:
             client.request(state["scope"] + "issues/" + query, 403, method="PUT",
                            payload={"status": "resolved"}, headers=state["reader"])
             assert statuses() == initial_statuses()

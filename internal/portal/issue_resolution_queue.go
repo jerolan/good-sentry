@@ -83,14 +83,13 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 	}
 	f, u := task.Filters, task.Update
 	search, valid := parseIssueListQuery(f.Query)
-	if !valid || search.status == nil || *search.status != issueUnresolved ||
-		(len(f.Projects) != 1 && (search.text != "" || search.level != nil || len(search.hasTags) != 0 || len(search.tagKeys) != 0)) {
+	if !valid || search.status == nil || *search.status != issueUnresolved {
 		return task, false
 	}
 	task.search = search
 	if task.Organization == "" || task.UserID <= 0 || task.MaxID <= 0 ||
 		len(f.Projects) == 0 || slices.Min(f.Projects) <= 0 || f.IDs != nil ||
-		(len(f.Projects) != 1 && (f.Start != nil || f.End != nil)) || (f.Environments != nil && len(f.Environments) == 0) || !validIssueEnvironmentFilters(f.Environments) || u.Status != "resolved" ||
+		(f.Environments != nil && len(f.Environments) == 0) || !validIssueEnvironmentFilters(f.Environments) || u.Status != "resolved" ||
 		u.Details != nil || u.Merge != nil || u.Assignee != nil || len(task.Excluded) != projectStatusSelectionLimit {
 		return task, false
 	}

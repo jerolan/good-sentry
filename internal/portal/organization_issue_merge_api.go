@@ -64,12 +64,11 @@ var organizationIssueStatusSQL = organizationIssueVisibleProjectsSQL + issueBulk
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM visible_organization), (SELECT over_limit FROM selection_size)`
 
-// Only queue a search when every condition survives the handoff.
+// Restrict background resolution to open issues in explicitly selected projects.
 func (input issueBulkStatusInput) canQueueOrganizationResolution() bool {
 	search := input.search
 	return len(input.projects) > 0 && len(input.ids) == 0 && input.status == issueResolved &&
-		search.status != nil && *search.status == issueUnresolved && input.start == nil && input.end == nil &&
-		search.level == nil && search.text == "" && len(search.hasTags) == 0 && len(search.tagKeys) == 0
+		search.status != nil && *search.status == issueUnresolved
 }
 
 func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request) {
