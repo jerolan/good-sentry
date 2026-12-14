@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 )
@@ -35,6 +36,15 @@ func TestProjectResolutionScope(t *testing.T) {
 	structured.Filters.Query = "is:unresolved level:error has:fruit color:green pears"
 	if got, ok := readProjectResolution(encode(structured)); !ok || got.Filters.Query != structured.Filters.Query {
 		t.Fatal("lost structured selection")
+	}
+	dated := encode(makeJob())
+	dated = bytes.Replace(dated, []byte(`"start":null`), []byte(`"start":"2026-12-10T04:00:00.123456Z"`), 1)
+	if got, ok := readProjectResolution(dated); !ok || got.Filters.Start == nil || got.Filters.Start.Nanosecond() != 123456000 || got.Filters.End != nil {
+		t.Fatal("lost start date")
+	}
+	invalid := bytes.Replace(dated, []byte("2026-12-10T04:00:00.123456Z"), []byte("invalid"), 1)
+	if _, ok := readProjectResolution(invalid); ok {
+		t.Fatal("accepted invalid date")
 	}
 	multi := makeJob()
 	multi.Filters.Projects = []int64{2, 1, 2}

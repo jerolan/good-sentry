@@ -39,12 +39,12 @@ type queuedProjectResolution struct {
 	MaxID        int64   `json:"max_id"`
 	Excluded     []int64 `json:"exclude_ids"`
 	Filters      struct {
-		Projects     []int64  `json:"project"`
-		IDs          []int64  `json:"id"`
-		Query        string   `json:"query"`
-		Start        *string  `json:"start"`
-		End          *string  `json:"end"`
-		Environments []string `json:"environment"`
+		Projects     []int64    `json:"project"`
+		IDs          []int64    `json:"id"`
+		Query        string     `json:"query"`
+		Start        *time.Time `json:"start"`
+		End          *time.Time `json:"end"`
+		Environments []string   `json:"environment"`
 	} `json:"filter_params"`
 	Update struct {
 		Status   string           `json:"status"`
@@ -57,11 +57,13 @@ type queuedProjectResolution struct {
 func resolutionSearchSQL(first int) string {
 	return issueTagMatchSQL + issueTextSQL(first) + fmt.Sprintf(`
         AND ($%[1]d::smallint IS NULL OR observed.level = $%[1]d)
-    `, first+4)
+        AND ($%[2]d::timestamptz IS NULL OR issue.first_seen >= $%[2]d)
+        AND ($%[3]d::timestamptz IS NULL OR issue.first_seen <= $%[3]d)
+    `, first+4, first+5, first+6)
 }
 
-func (q issueListQuery) appendResolutionFilters(args []any) []any {
-	return append(args, q.text, q.hasTags, q.tagKeys, q.tagValues, q.level)
+func (q issueListQuery) appendResolutionFilters(args []any, start, end *time.Time) []any {
+	return append(args, q.text, q.hasTags, q.tagKeys, q.tagValues, q.level, start, end)
 }
 
 func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
@@ -88,7 +90,7 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 	task.search = search
 	if task.Organization == "" || task.UserID <= 0 || task.MaxID <= 0 ||
 		len(f.Projects) == 0 || slices.Min(f.Projects) <= 0 || f.IDs != nil ||
-		f.Start != nil || f.End != nil || (f.Environments != nil && len(f.Environments) == 0) || !validIssueEnvironmentFilters(f.Environments) || u.Status != "resolved" ||
+		(len(f.Projects) != 1 && (f.Start != nil || f.End != nil)) || (f.Environments != nil && len(f.Environments) == 0) || !validIssueEnvironmentFilters(f.Environments) || u.Status != "resolved" ||
 		u.Details != nil || u.Merge != nil || u.Assignee != nil || len(task.Excluded) != projectStatusSelectionLimit {
 		return task, false
 	}
@@ -122,7 +124,7 @@ func continueProjectResolution(ctx context.Context, tx pgx.Tx, id string, task q
 	var changed int
 	args := []any{task.Filters.Projects, task.Organization, task.UserID,
 		task.MaxID, task.Excluded, issueUnresolved, issueResolved, projectStatusSelectionLimit, task.Filters.Environments}
-	err := tx.QueryRow(ctx, resolvePendingIssuesSQL, task.search.appendResolutionFilters(args)...).Scan(&visible, &changed)
+	err := tx.QueryRow(ctx, resolvePendingIssuesSQL, task.search.appendResolutionFilters(args, task.Filters.Start, task.Filters.End)...).Scan(&visible, &changed)
 	if err != nil || !visible || changed == projectStatusSelectionLimit {
 		return err
 	}
@@ -157,7 +159,7 @@ var startOrganizationResolutionSQL = organizationIssueVisibleProjectsSQL + first
 func startResolution(ctx context.Context, tx pgx.Tx, statement string, args []any, projects []int64, input issueBulkStatusInput) error {
 	var task queuedProjectResolution
 	args = append(args, projects, issueUnresolved, projectStatusSelectionLimit, issueResolved, input.environments)
-	err := tx.QueryRow(ctx, statement, input.search.appendResolutionFilters(args)...).
+	err := tx.QueryRow(ctx, statement, input.search.appendResolutionFilters(args, input.start, input.end)...).
 		Scan(&task.Organization, &task.UserID, &task.Excluded)
 	if err != nil || len(task.Excluded) < projectStatusSelectionLimit {
 		return err
@@ -171,6 +173,8 @@ func startResolution(ctx context.Context, tx pgx.Tx, statement string, args []an
 			task.Filters.Query += " " + input.query
 		}
 	}
+	// A relative window must keep the instants selected by the original request.
+	task.Filters.Start, task.Filters.End = input.start, input.end
 	task.Filters.Environments = input.environments
 	task.Update.Status = issueResolved.Code()
 	now := time.Now().UTC()

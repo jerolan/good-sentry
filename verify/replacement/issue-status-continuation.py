@@ -1,11 +1,12 @@
 """Exercise a pending project status update against a disposable local stack."""
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from session_check import Browser, reference_signup
 
@@ -17,11 +18,14 @@ path = Path(scratch) / "catalog.json"
 client = Browser(base)
 slug = "batch-status"
 multiple = os.environ.get("GOODSENTRY_TEST_STATUS_PROJECTS") == "1"
+date_search = os.environ.get("GOODSENTRY_TEST_STATUS_DATES") == "1"
 tag_search = os.environ.get("GOODSENTRY_TEST_STATUS_TAGS") == "1"
 text_search = tag_search or os.environ.get("GOODSENTRY_TEST_STATUS_TEXT") == "1"
 filtered = os.environ.get("GOODSENTRY_TEST_STATUS_ENVIRONMENT") == "1"
 
 
+if date_search:
+    assert not multiple and not filtered and not text_search
 if text_search:
     assert not multiple and not filtered
 
@@ -54,6 +58,8 @@ def initial_statuses():
     rows = dict.fromkeys(state["issues"], "unresolved")
     if filtered or text_search:
         rows[state["control"][0]] = "unresolved"
+    if date_search:
+        rows.update(dict.fromkeys(state["outside_dates"], "unresolved"))
     if tag_search:
         rows.update(dict.fromkeys(state["excluded_tags"], "unresolved"))
     if multiple:
@@ -122,6 +128,8 @@ if phase == "reference":
         for key in ("other", "excluded"):
             state[key] = create_project(slug + "-" + key)
             state[key]["reader"] = state["reader"]
+    if date_search:
+        before = capture(state, "earlier")
     issues = {}
     for i in range(51):
         if text_search and i == 1:
@@ -141,6 +149,18 @@ if phase == "reference":
         key, identifier = capture(project, prefix + "batch-item-" + str(i))
         state["roots"][key] = project["root"]
         issues[key] = identifier
+    if date_search:
+        state["outside_dates"] = dict([before, capture(state, "later")])
+        records = owner.document(state["root"] + "issues/?limit=100")
+        stamps = sorted(row["firstSeen"] for row in records if row["id"] in issues)
+        assert len(stamps) == 51 and stamps[0] < stamps[-1]
+        # The list exposes milliseconds but PostgreSQL stores microseconds.
+        # Include the whole last visible millisecond, then verify the selection.
+        end = datetime.fromisoformat(stamps[-1].replace("Z", "+00:00")) + timedelta(microseconds=999)
+        state["interval"] = urlencode({"start": stamps[0], "end": end.isoformat()})
+        selected = owner.document(state["root"] + "issues/?limit=100&" + state["interval"])
+        assert {row["id"] for row in selected} == set(issues)
+        print("First seen window", stamps[0], end.isoformat(), flush=True)
     state["issues"] = issues
     print("Unique SDK issues", len(state["issues"]), flush=True)
     assert len(state["issues"]) == 51
@@ -179,8 +199,8 @@ else:
                            ("&query=is:unresolved", "ignored")]
         else:
             endpoint = state["root"] + "issues/"
-            unsupported = [("?environment=reference-test&start=now-1d", "resolved"),
-                           ("?query=is:unresolved+orchard&start=now-1d", "resolved"), ("", "ignored")]
+            unsupported = [("?environment=reference-test&start=unknown", "resolved"),
+                           ("?start=now-1d&start=now-1d", "resolved"), ("", "ignored")]
         for suffix, body in unsupported:
             client.request(endpoint + suffix, 422, method="PUT",
                            payload={"status": body}, headers=state["writer"])
@@ -190,6 +210,11 @@ else:
         assert statuses() == initial_statuses()
     if phase in ("queue", "produce"):
         query = "?environment=absent&environment=reference-test" if filtered else ""
+        if date_search:
+            query = "?" + state["interval"]
+            client.request(state["root"] + "issues/" + query, 403, method="PUT",
+                           payload={"status": "resolved"}, headers=state["reader"])
+            assert statuses() == initial_statuses()
         if text_search:
             query = ("?query=is:unresolved+level:error+has:fruit+color:green+pears"
                      if tag_search else "?query=is:unresolved+pears")
@@ -232,6 +257,12 @@ else:
             detail = client.document(state["root"] + "events/" + control_id + "/", headers=state["reader"])
             assert detail["eventID"] == control_id and str(detail["groupID"]) == control
             print(phase, "retained excluded text" if text_search else "retained excluded environment", control, control_id, flush=True)
+        if date_search:
+            for key, event_id in state["outside_dates"].items():
+                expected[key] = "unresolved"
+                detail = client.document(state["root"] + "events/" + event_id + "/", headers=state["reader"])
+                assert detail["eventID"] == event_id and str(detail["groupID"]) == key
+            print(phase, "verified date controls", list(state["outside_dates"].values()), flush=True)
         if tag_search:
             for key, event_id in state["excluded_tags"].items():
                 expected[key] = "unresolved"
