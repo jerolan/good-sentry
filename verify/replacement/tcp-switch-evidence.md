@@ -1,0 +1,9 @@
+# Cambiar un monitor entre HTTP y TCP Port
+
+**Documentado.** La [edición de monitores](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/uptime/api.py#L410) acepta la configuración del tipo de destino mediante PUT con permiso de escritura del proyecto. Sobre `6537c3d3` el cambio inicial de TCP Port a GET devolvió 422 en GoodSentry.
+
+**Referencia observada el 14 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) cambió el monitor 60 de TCP Port a GET, POST y Ping, volviendo a TCP Port después de cada uno. El receptor local en `127.0.0.1:18082` respondió a GET y POST en `/method-switch` y a HEAD en `/ping-to-get`. Cada edición produjo una comprobación nueva antes del siguiente intervalo de 24 horas. Las solicitudes con permiso de lectura devolvieron 403 y las de otra organización 404.
+
+**Candidata verificada el mismo día.** GoodSentry #436 sobre `6537c3d3` (`sha256:3e7d59820ae9dd549f9130d09611920a2da6621a071269c3faecc7584e44af49`) reprodujo las seis transiciones y los rechazos con el monitor 70. El [cliente REST](tcp-port-monitor.py) comprobó identidad, fecha de creación, destino, respuesta esperada, estado y tiempos. Al volver, la referencia recuperó las doce comprobaciones de conversión y el historial de caída y recuperación anterior. Estos resultados cubren monitores activos. Los cambios a heartbeat o desde heartbeat se verifican por separado.
+
+Ejecutar `bash verify/replacement/replacement.sh 10.147.110.0/24`. Se conservó PostgreSQL 18.7 con la URL y el DSN originales, un escritor por turno y una aplicación en la fase candidata. El esquema y las migraciones conservaron la huella `82e46a91bed4eacbe8fcccb14a474ff966b6663f6112184ca78f861e874bc5b1` sin DDL adicional. Se usó tmpfs para compilación, caché, PostgreSQL y archivos temporales de la VM.

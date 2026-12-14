@@ -97,13 +97,45 @@ def edit_monitor(record):
     verify(record)
 
 
+def switch_protocols(record):
+    original = record["monitor"]
+    path = monitor_path(original)
+    tcp = {key: original[key] for key in ("monitorType", "name", "url", "interval", "timeout",
+                                          "confirmationThreshold", "expectedStatus", "expectedBody")}
+    for kind, route, status, body in (
+        ("GET", "/method-switch", 200, "Ready from GET"),
+        ("POST", "/method-switch", 202, "Ready from empty POST"),
+        ("Ping", "/ping-to-get", None, ""),
+    ):
+        http = {**tcp, "monitorType": kind, "url": "http://" + target + route,
+                "expectedStatus": status, "expectedBody": body}
+        for options in (http, tcp):
+            client.request(path, 403, method="PUT", headers=accounts["read"], payload=options)
+            client.request(path, 404, method="PUT", headers=accounts["outside"], payload=options)
+            verify(record)
+            before = client.document(path, headers=accounts["read"])["checks"][0]
+            requested = datetime.now(timezone.utc)
+            updated = client.document(path, method="PUT", payload=options, headers=accounts["write"])
+            expected = {**original, **options}
+            check_settings(updated, expected)
+            check = observe(expected, True, before)
+            assert datetime.fromisoformat(check["startCheck"]) >= requested
+            record["monitor"] = expected
+            record["edits"].append(check)
+            verify(record)
+    print(side, "active monitor conversions retained six checks", original["id"])
+
+
 if side == "return":
     assert phase == "read"
     verify(state["reference"])
     verify(state["candidate"])
+    assert all(len(state[key]["edits"]) == 8 for key in ("reference", "candidate"))
+    print("return active monitor conversions retained twelve checks")
     print("Returning GlitchTip read both TCP Port configurations and their original scheduled checks.")
 elif phase == "edit":
     edit_monitor(state[side])
+    switch_protocols(state[side])
     saved.write_text(json.dumps(state))
 else:
     if phase == "initial":

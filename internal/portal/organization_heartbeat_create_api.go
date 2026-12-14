@@ -74,7 +74,7 @@ func (p *portal) organizationMonitorCreateAPI(w http.ResponseWriter, r *http.Req
 	arguments := []any{session.accountID, session.passwordVersion[:], token, organizationProjectWriteOnlyScope,
 		orgID, orgSlug, len(issues) == 0, organizationProjectWriteScopesByRole[:]}
 	var created scopedOrganizationResult
-	if (monitorUsesHTTP(input.monitorType) || input.monitorType == tcpPortMonitorType) && len(issues) == 0 {
+	if activeMonitorType(input.monitorType) && len(issues) == 0 {
 		// Resolve the requested hostname only after authenticating the caller
 		// and checking organization access. The write repeats that check.
 		err := p.db.QueryRow(r.Context(), monitorCreateAccessSQL, arguments...).
@@ -203,7 +203,7 @@ func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInp
 	case kind == nil:
 		input.monitorType = "Ping"
 	case json.Unmarshal(kind, &input.monitorType) != nil ||
-		(input.monitorType != "Heartbeat" && input.monitorType != tcpPortMonitorType && !monitorUsesHTTP(input.monitorType)):
+		(input.monitorType != "Heartbeat" && !activeMonitorType(input.monitorType)):
 		add(location, "value_error", "Only Heartbeat, Ping, HTTP GET, HTTP POST and TCP Port monitors are supported", nil)
 	}
 	project, location := (monitorInputField{name: "project"}).read(fields)

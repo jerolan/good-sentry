@@ -43,7 +43,7 @@ updated AS (
 	WHERE m.id = selected.id AND m.organization_id = selected.organization_id
 		AND (
 			m.monitor_type = $18::text
-			OR (m.monitor_type IN ('Ping', 'GET', 'POST') AND $18::text IN ('Ping', 'GET', 'POST'))
+			OR (m.monitor_type IN ('Ping', 'GET', 'POST', 'TCP Port') AND $18::text IN ('Ping', 'GET', 'POST', 'TCP Port'))
 		)
 	RETURNING m.*
 ),
@@ -93,7 +93,7 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 	if rejectMonitorUpdate(w, access, issues, kind, input.monitorType) {
 		return
 	}
-	checksDestination := monitorUsesHTTP(input.monitorType) || input.monitorType == tcpPortMonitorType
+	checksDestination := activeMonitorType(input.monitorType)
 	if checksDestination {
 		if err := p.validateUptimeMonitorTarget(ctx, input.monitorType, input.url); err != nil {
 			writeMonitorWriteRejection(w, access, []validationIssue{monitorCreateValueError(err.Error())})
@@ -141,6 +141,10 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 	p.writeMonitorDocument(w, http.StatusOK, document, histories[int64(monitorID)], *organizationSlug, endpointID)
 }
 
+func activeMonitorType(kind string) bool {
+	return monitorUsesHTTP(kind) || kind == tcpPortMonitorType
+}
+
 func rejectMonitorUpdate(w http.ResponseWriter, access scopedOrganizationResult, issues []validationIssue,
 	kind *string, intendedKind string,
 ) bool {
@@ -151,7 +155,7 @@ func rejectMonitorUpdate(w http.ResponseWriter, access scopedOrganizationResult,
 	case kind == nil:
 		writeAPIError(w, http.StatusNotFound, "Not Found")
 	case *kind == intendedKind,
-		monitorUsesHTTP(*kind) && monitorUsesHTTP(intendedKind):
+		activeMonitorType(*kind) && activeMonitorType(intendedKind):
 		return false
 	default:
 		writeMonitorWriteRejection(w, access, []validationIssue{monitorCreateValueError("Choose the existing monitor type")})
