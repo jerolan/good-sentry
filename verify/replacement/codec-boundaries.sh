@@ -3,11 +3,16 @@ set -euo pipefail
 umask 077
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.."
-[[ $# -le 1 ]] || { echo "Usage: $0 [PRIVATE_SUBNET]" >&2; exit 2; }
-export DATA_UPLOAD_MAX_MEMORY_SIZE=3500
-export GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE=8192
+if [[ ${1:-} == --default-decoded ]]; then
+    shift
+    unset DATA_UPLOAD_MAX_MEMORY_SIZE GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE
+else
+    export DATA_UPLOAD_MAX_MEMORY_SIZE=3500
+    export GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE=8192
+fi
+[[ $# -le 1 ]] || { echo "Usage: $0 [--default-decoded] [PRIVATE_SUBNET]" >&2; exit 2; }
 run=""
-scratch="$(mktemp -d /tmp/goodsentry-codec-boundaries.XXXXXXXX)"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}"/goodsentry-codec-boundaries.XXXXXXXX)"
 export GOODSENTRY_BOUNDARY_SDK="$scratch/fixture"
 export PYTHONPATH="$PWD/verify/replacement"
 export REFERENCE_ENABLE_SIGNUP=True
@@ -44,12 +49,14 @@ bash "$reference" start "$@" >"$scratch/start.log" 2>&1 || status=$?
 run="$(sed -n 's/^Run directory: //p' "$scratch/start.log" | head -n 1)"
 if (( status != 0 )); then tail -6 "$scratch/start.log"; exit "$status"; fi
 base="$(bash "$reference" info "$run")"
-db="$(compose ps -q postgres)"
-test -n "$db"
+db_container="$(compose ps -q postgres)"
+test -n "$db_container"
 check() { python3 -B "$here/codec-boundaries.py" "$1" "$base" "$scratch"; }
 check reference
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
+source "$here/schema-check.sh"
+record_cutover_schema
 compose up -d --no-deps candidate
 wait_for() {
     for n in $(seq 1 40); do
@@ -62,8 +69,9 @@ wait_for healthz 204
 check candidate
 compose stop -t 30 candidate
 test -z "$(compose ps -q candidate)"
+verify_cutover_schema
 compose up -d --no-deps web
 wait_for _health/ 200
 check return
-test "$db" = "$(compose ps -q postgres)"
+test "$db_container" = "$(compose ps -q postgres)"
 printf 'Codec boundaries verified using one PostgreSQL container, public URL and SDK DSN.\n'

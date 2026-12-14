@@ -1,4 +1,4 @@
-"""Compare valid, small HTTP requests around configured compressed and decoded limits."""
+"""Compare valid HTTP requests around the configured or default ingestion limits."""
 import json
 import os
 from pathlib import Path
@@ -21,9 +21,16 @@ assert urlsplit(origin).hostname == "127.0.0.1" and origin.startswith("http://12
 work = Path(work)
 catalog = work / "catalog.json"
 client = Browser(origin)
-wire_limit = int(os.environ["DATA_UPLOAD_MAX_MEMORY_SIZE"])
-decoded_limit = int(os.environ["GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE"])
-assert (wire_limit, decoded_limit) == (3500, 8192)
+defaults = "GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE" not in os.environ
+if defaults:
+    assert "DATA_UPLOAD_MAX_MEMORY_SIZE" not in os.environ
+    wire_limit, decoded_limit = 15 * 1024 * 1024, 5 * 1024 * 1024
+    fields = ("decoded",)
+else:
+    wire_limit = int(os.environ["DATA_UPLOAD_MAX_MEMORY_SIZE"])
+    decoded_limit = int(os.environ["GLITCHTIP_MAX_UNZIPPED_PAYLOAD_SIZE"])
+    assert (wire_limit, decoded_limit) == (3500, 8192)
+    fields = ("wire", "decoded")
 
 
 def setup():
@@ -64,6 +71,13 @@ def fixture(route, codec, field, offset, label, event_id):
         prefix = json.dumps({"event_id": event_id}).encode() + b'\n{"type":"event"}\n'
     template = prefix + json.dumps(document).encode() + b"\n"
     size = len(template) - len(b"PADDING")
+    if defaults:
+        # Whitespace inside the JSON object counts toward the decoded body
+        # without storing a multi-megabyte string in each accepted event.
+        data = template[:-2] + b" " * (decoded_limit + offset - len(template)) + template[-2:]
+        body = encode(codec, data)
+        assert len(data) == decoded_limit + offset and len(body) < wire_limit
+        return body
     for seed in range(12):
         rng = random.Random(label + str(seed))
         text = "".join(rng.choices(string.ascii_letters + string.digits, k=7000)).encode()
@@ -154,13 +168,13 @@ if phase != "return":
     outcomes = {}
     for route in ("envelope", "store", "security"):
         for codec in ("deflate", "raw", "br", "zstd"):
-            for field in ("wire", "decoded"):
+            for field in fields:
                 codes = [submit(route, codec, field, offset) for offset in (-1, 0, 1)]
                 print(phase, route, codec, field, codes, flush=True)
                 outcomes[route + "-" + codec + "-" + field] = codes
     verify()
     for route in ("envelope", "store", "security"):
-        print(phase, "at-limit event", route, state["accepted"][f"{phase}-{route}-zstd-wire-1"], flush=True)
+        print(phase, "at-limit event", route, state["accepted"][f"{phase}-{route}-zstd-{fields[0]}-1"], flush=True)
     if phase == "reference":
         state["outcomes"] = outcomes
     else:
