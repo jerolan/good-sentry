@@ -3225,11 +3225,14 @@
         <form {{if .Group}}hidden{{else}}class="logs-search"{{end}} method="get">
           <label for="search">Transaction</label>
           <input type="search" id="search" name="query" placeholder="Search by name">
+          <label for="project-search">Search projects</label>
+          <input type="search" id="project-search" autocomplete="off" aria-controls="project">
           <label for="project">Project</label>
           <select id="project" name="project" multiple size="3" aria-describedby="performance-project-help">
             {{range $id, $name := .Projects}}<option value="{{$id}}">{{$name}}</option>{{end}}
           </select>
-          <span id="performance-project-help">Select one or more projects.</span>
+          <span id="performance-project-help" role="status"></span>
+          <button type="button" id="project-matches">Select matches</button>
           <button type="button" id="performance-all">All projects</button>
           <label for="performance-range">Time range</label>
           <select id="performance-range">

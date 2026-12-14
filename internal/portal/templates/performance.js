@@ -151,6 +151,27 @@
     const projectFilter = byID("project");
     const selected = new Set(filters.getAll("project"));
     for (const option of projectFilter.options) option.selected = selected.has(option.value);
+    const projectSearch = byID("project-search");
+    const selectMatches = byID("project-matches");
+    function updateMatches() {
+      const term = projectSearch.value.toLowerCase();
+      let matches = 0;
+      for (const option of projectFilter.options) {
+        option.hidden = !option.text.toLowerCase().includes(term);
+        if (!option.hidden) matches++;
+      }
+      selectMatches.disabled = !matches;
+      const count = projectFilter.selectedOptions.length;
+      byID("performance-project-help").textContent = matches
+        ? matches + " matching · " + count + " selected" : "No projects found";
+    }
+    projectSearch.addEventListener("input", updateMatches);
+    projectFilter.addEventListener("change", updateMatches);
+    selectMatches.addEventListener("click", () => {
+      for (const option of projectFilter.options) option.selected = !option.hidden;
+      updateMatches();
+    });
+    updateMatches();
     byID("performance-all").addEventListener("click", () => {
       projectFilter.selectedIndex = -1;
       projectFilter.form.requestSubmit();

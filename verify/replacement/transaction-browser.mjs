@@ -28,15 +28,42 @@ try {
     const selected = Object.keys(state.projects).filter(id => state.projects[id] !== "warehouse");
     const entries = page.locator("tbody a[href*='/transaction-groups/']");
     await entries.nth(state.records.length - 1).waitFor();
-    const filtered = page.waitForResponse(reply => {
+    const waitForProjects = () => page.waitForResponse(reply => {
       const url = new URL(reply.url());
       return url.pathname.endsWith("/transaction-groups/") && url.searchParams.getAll("project").length === 2;
     });
-    if (candidate) {
+    let filtered;
+    if (process.env.VERIFY_PROJECT_SEARCH === "1") {
+      if (!candidate) await page.getByRole("combobox", {name:"Projects",exact:true}).click();
+      const search = candidate ? page.getByLabel("Search projects", {exact:true})
+                               : page.getByPlaceholder("Search", {exact:true});
+      await search.pressSequentially("absentproject");
+      await page.getByText("No projects found", {exact:true}).waitFor();
+      await search.press("Control+a");
+      await search.press("P");
+      await page.getByText("No projects found", {exact:true}).waitFor({state:"hidden"});
+      if (candidate) {
+        await page.getByRole("button", {name:"Select matches"}).press("Enter");
+        filtered = waitForProjects();
+        await page.getByRole("button", {name:"Apply"}).click();
+      } else {
+        const panel = page.getByRole("listbox");
+        // The reference exposes the search row as aria-disabled. Use the
+        // visible checkbox and dismiss the panel outside the dropdown.
+        const toggle = await panel.getByRole("checkbox").boundingBox();
+        await page.mouse.click(toggle.x + toggle.width / 2, toggle.y + toggle.height / 2);
+        await panel.getByRole("option", {selected:true}).nth(1).waitFor();
+        filtered = waitForProjects();
+        await page.mouse.click(8, 8);
+      }
+      console.log(phase, "selected both matches after an empty project search");
+    } else if (candidate) {
+      filtered = waitForProjects();
       await page.getByRole("listbox", {name:"Project"}).selectOption(selected);
       await page.getByRole("button", {name:"Apply"}).click();
     } else {
       await page.getByRole("combobox", {name:"Projects",exact:true}).click();
+      filtered = waitForProjects();
       for (const id of selected) await page.getByRole("option", {name:state.projects[id], exact:true}).click();
       await page.keyboard.press("Escape");
     }
