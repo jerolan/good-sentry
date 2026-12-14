@@ -174,7 +174,40 @@ type issueListQuery struct {
 	text      string
 }
 
+// Decode free text only after structured filters have been consumed. A list
+// search must never turn an empty quoted term into an unrestricted query.
+func decodeIssueSearchText(raw string) (string, bool) {
+	var text strings.Builder
+	var quote rune
+	escaped := false
+	for _, r := range raw {
+		switch {
+		case escaped:
+			if r != ' ' {
+				return "", false
+			}
+			text.WriteRune(r)
+			escaped = false
+		case r == quote:
+			quote = 0
+		case quote != 0:
+			text.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote = r
+		case r == '\\':
+			escaped = true
+		default:
+			text.WriteRune(r)
+		}
+	}
+	return text.String(), !escaped && quote == 0 && strings.TrimSpace(text.String()) != ""
+}
+
 func parseIssueListQuery(raw string) (issueListQuery, bool) {
+	return parseIssueFilters(raw, false)
+}
+
+func parseIssueFilters(raw string, listOnly bool) (issueListQuery, bool) {
 	var query issueListQuery
 	if _, valid := catalogText(raw); !valid {
 		return query, false
@@ -234,9 +267,13 @@ func parseIssueListQuery(raw string) (issueListQuery, bool) {
 		return query, true
 	}
 	query.text = strings.Join(strings.Fields(remaining), " ")
-	// Double quotes keep the index's all-word matching. Preserve the delimiters
-	// so an empty quoted search cannot become an unfiltered list.
-	if strings.ContainsAny(query.text, "'\\") || strings.Count(query.text, `"`)%2 != 0 {
+	if listOnly && strings.ContainsAny(query.text, "'\\") {
+		var ok bool
+		query.text, ok = decodeIssueSearchText(remaining)
+		if !ok {
+			return issueListQuery{}, false
+		}
+	} else if strings.ContainsAny(query.text, "'\\") || strings.Count(query.text, `"`)%2 != 0 {
 		return issueListQuery{}, false
 	}
 	if _, directID := parseUUIDCatalogPosition(query.text); directID {
@@ -250,7 +287,7 @@ func parseIssueListSearch(raw string) (issueListQuery, pgtype.UUID, bool) {
 	if eventID.Scan(raw) == nil && eventID.Valid && (len(raw) != 36 || strings.EqualFold(raw, eventID.String())) {
 		return issueListQuery{}, eventID, true
 	}
-	query, valid := parseIssueListQuery(raw)
+	query, valid := parseIssueFilters(raw, true)
 	return query, pgtype.UUID{}, valid
 }
 

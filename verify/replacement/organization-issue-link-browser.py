@@ -201,13 +201,25 @@ def check_quoted_search(state):
             ('"distinct synthetic"', distinct),
             ('"reference distinct"', distinct),
         )
+        cases += (
+            ("'synthetic backend'", all_issues),
+            ("'backend synthetic'", all_issues),
+            ("'distinct synthetic'", distinct),
+            ("is:resolved 'synthetic backend'", {}),
+            ("is:unresolved 'synthetic backend'", all_issues),
+            (r"synthetic\ backend", all_issues),
+            (r"distinct\ synthetic", distinct),
+            (r"missing\ synthetic", {}),
+            ("'distinct syn*'", distinct),
+            (r"distinct\ syn*", distinct),
+        )
         if chained:
             cases += (("orchid.go", original), ("dahlia.go", distinct), ("samples", {}))
         for query, expected in cases:
             result = browser.document(endpoint + "?" + urlencode({"query": query}), headers=state["headers"])
             assert len(result) == len(expected), (phase, query, len(result))
             assert {row["id"]: int(row["count"]) for row in result} == expected, (phase, query)
-        print(phase, "verified URL, transaction and quoted search", endpoint.split("/")[3], all_issues, flush=True)
+        print(phase, "verified URL, transaction and quoted search including single quotes and escaped spaces", endpoint.split("/")[3], all_issues, flush=True)
 
 
 def check_tag_combinations(state):
