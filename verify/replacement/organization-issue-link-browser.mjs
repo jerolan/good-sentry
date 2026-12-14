@@ -123,10 +123,13 @@ try {
     if (step > 0) await toggle.click();
     const expected = (state.after ?? state.before)[period];
     for (const [id, document] of Object.entries(expected)) {
-      const points = document.stats[period];
+      // A rolling 14-day API window can span 15 UTC calendar dates.
+      const start = Math.floor(Date.now() / 86400000) * 86400 - 13 * 86400;
+      const series = document.stats[period];
+      const points = series.filter(([stamp]) => period === "24h" || stamp >= start);
       if (isCandidate) {
         const cell = row(id).locator("[data-trend-id]");
-        const count = Number(document.count);
+        const count = points.reduce((sum, [, value]) => sum + value, 0);
         const label = count + (count === 1 ? " event" : " events") + " · " + period;
         const summary = cell.locator("summary").filter({ hasText: label });
         await summary.waitFor();
@@ -147,6 +150,19 @@ try {
         for (const [stamp, value] of points) {
           await row(id).locator(`gt-issue-chart [role=img][aria-label="${stamp * 1000} ${value}"]`).waitFor();
         }
+      }
+      if (id === state.history) {
+        for (const [stamp, value] of series.filter(point => !points.includes(point))) {
+          if (isCandidate) {
+            const date = new Date(stamp * 1000).toISOString().slice(0, 10);
+            const titles = await row(id).locator("rect title").allTextContents();
+            assert.ok(!titles.some(title => title.startsWith(date)));
+          } else {
+            assert.equal(await row(id).locator(`gt-issue-chart [role=img][aria-label="${stamp * 1000} ${value}"]`).count(), 0);
+          }
+        }
+        const total = data => data.reduce((sum, [, value]) => sum + value, 0);
+        console.log(phase, period, "history totals", document.count, total(series), total(points));
       }
     }
     assert.ok(await selected.isChecked());
@@ -174,7 +190,7 @@ try {
     await page.setViewportSize({ width: 1600, height: 900 });
     console.log("Keyboard period toggle and detail passed at 390px with selection retained.");
   }
-  await checkPageSelection(page, row);
+  if (process.env.GOODSENTRY_TEST_ISSUE_HISTORY !== "1") await checkPageSelection(page, row);
   for (const [key, event] of Object.entries({ original: state.original, replacement: state.replacement })) {
     if (!event) continue;
     const original = publicLink(state.org, event.issue);

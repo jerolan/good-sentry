@@ -46,9 +46,19 @@ base="$(bash "$reference" info "$run")"
 db="$(compose ps -q postgres)"
 test -n "$db"
 check() { python3 -B "$here/organization-issue-link-browser.py" "$1" "$base" "$scratch"; }
+if [[ "${GOODSENTRY_TEST_ISSUE_HISTORY:-}" == 1 ]]; then
+    check prepare
+    org=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["org"])' "$scratch/catalog.json")
+    # Use the pinned service's own demo data generator before the first cutover.
+    compose exec -T web ./manage.py make_sample_issues --org "$org" --project notification-link-project \
+        --issue-quantity 1 --events-quantity-per 120 --over-days 15
+fi
 check reference
 compose stop -t 30 web
 test -z "$(compose ps -q web)"
+source "$here/schema-check.sh"
+db_container="$db"
+record_cutover_schema
 compose up -d --no-deps candidate
 wait_for() {
     for n in $(seq 1 40); do
@@ -61,6 +71,7 @@ wait_for healthz 204
 check candidate
 compose stop -t 30 candidate
 test -z "$(compose ps -q candidate)"
+verify_cutover_schema
 compose up -d --no-deps web
 wait_for _health/ 200
 check return

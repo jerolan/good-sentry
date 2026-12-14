@@ -15,6 +15,7 @@ assert origin.scheme == "http" and origin.hostname == "127.0.0.1" and origin.por
 path = Path(scratch) / "catalog.json"
 browser = Browser(base)
 project_slug = "notification-link-project"
+historical = os.environ.get("GOODSENTRY_TEST_ISSUE_HISTORY") == "1"
 cross_hour = os.environ.get("GOODSENTRY_TEST_CROSS_HOUR") == "1"
 
 
@@ -67,6 +68,8 @@ def trends(state, expected):
     endpoint = f"/api/0/organizations/{state['org']}/issues-stats/"
     headers = state["headers"]
     group = state["original"]["issue"]
+    if historical:
+        expected[state["history"]] = 120
     query = "?groups=" + group
     for bad in ["", "?groups=bad", query + "&statsPeriod=7d"]:
         browser.request(endpoint + bad, 422, headers=headers)
@@ -95,7 +98,17 @@ def trends(state, expected):
             assert row["firstSeen"] <= row["lastSeen"]
             assert row["stats"]["14d" if period == "24h" else "24h"] is None
             series = row["stats"][period]
-            assert sum(value for _, value in series) == count, (phase, period, series, count)
+            if historical and key == state["history"]:
+                from datetime import datetime
+                last = int(datetime.fromisoformat(row["lastSeen"]).timestamp()) // 3600 * 3600
+                volumes = {}
+                for offset in range(0, 24 if period == "24h" else 336, 3):
+                    stamp = (last - offset * 3600) // size * size
+                    volumes[stamp] = volumes.get(stamp, 0) + 1
+                print(phase, period, "history", series, "lifetime", count, flush=True)
+                assert sorted(series) == [[k, v] for k, v in sorted(volumes.items())]
+            else:
+                assert sum(value for _, value in series) == count, (phase, period, series, count)
             assert all(stamp % size == 0 and value > 0 for stamp, value in series)
         results[period] = by_id
     print(phase, "checked issue trends for both windows", expected, flush=True)
@@ -116,11 +129,6 @@ def trends(state, expected):
 def check_trends():
     group = state["original"]["issue"]
     if phase == "reference":
-        state["org_id"] = str(owner.document(f"/api/0/organizations/{state['org']}/")["id"])
-        limited = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
-            "label": "Disposable project reader", "scopes": ["project:read"],
-        })["token"]
-        state["limited"] = {"Authorization": "Bearer " + limited}
         state["before"] = trends(state, {group: 1})
         path.write_text(json.dumps(state))
     elif phase == "candidate":
@@ -407,7 +415,7 @@ def check_browser():
     subprocess.run(["node", str(Path(__file__).with_name("organization-issue-link-browser.mjs")), phase, base, str(path)], check=True)
 
 
-if phase == "reference":
+if phase == "prepare" or (phase == "reference" and not historical):
     owner, login = reference_signup(base, "notification-link-owner@example.com")
     outsider, outsider_login = reference_signup(base, "notification-link-outsider@example.com")
     org, project_id, saved_slug = setup(owner, "Notification links", project_slug)
@@ -420,13 +428,28 @@ if phase == "reference":
     keys_url = f"/api/0/projects/{org}/{saved_slug}/keys/"
     if not owner.document(keys_url):
         owner.document(keys_url, 201, method="POST", payload={"name": "Notification link fixture"})
+    state["org_id"] = str(owner.document(f"/api/0/organizations/{state['org']}/")["id"])
+    limited = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
+        "label": "Disposable project reader", "scopes": ["project:read"],
+    })["token"]
+    state["limited"] = {"Authorization": "Bearer " + limited}
     state["dsn"] = dsn(state)
     state["original"] = event(state, send(state))
     path.write_text(json.dumps(state))
+    if phase == "prepare":
+        assert historical and not cross_hour
+        sys.exit(0)
+elif phase == "reference":
+    state = json.loads(path.read_text())
+    assert dsn(state) == state["dsn"]
+    rows = browser.document(f"/api/0/projects/{state['org']}/{project_slug}/issues/", headers=state["headers"])
+    state["history"], = [row["id"] for row in rows if row["id"] != state["original"]["issue"]]
+    print("Historical issue", state["history"], flush=True)
 else:
     state = json.loads(path.read_text())
     assert dsn(state) == state["dsn"]
-    check_selection(state, entering=True)
+    if not historical:
+        check_selection(state, entering=True)
     assert event(state, state["original"]["id"]) == state["original"]
     if phase == "candidate":
         state["replacement"] = event(state, send(state, "alternate"))
@@ -436,6 +459,9 @@ else:
         assert event(state, state["replacement"]["id"]) == state["replacement"]
 
 check_trends()
+if historical:
+    check_browser()
+    sys.exit(0)
 check_quoted_search(state)
 check_tag_combinations(state)
 check_browser()
