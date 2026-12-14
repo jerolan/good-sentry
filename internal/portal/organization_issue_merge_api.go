@@ -80,7 +80,7 @@ func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	input := readIssueBulkStatus(w, r)
-	unfiltered := len(input.projects) == 0 && !input.hasQuery && input.start == nil && input.end == nil && len(input.environments) == 0
+	unfiltered := len(input.projects) == 0 && input.query == "" && input.start == nil && input.end == nil && len(input.environments) == 0
 	if input.errorCode == 0 && ((len(input.ids) == 0 && unfiltered) || len(input.ids) > projectStatusSelectionLimit) {
 		input.errorCode, input.errorText = http.StatusUnprocessableEntity, "Select up to 50 issue IDs or provide filters."
 	}
@@ -106,7 +106,7 @@ func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request
 				return err
 			}
 			overLimit = false
-			return startResolution(ctx, tx, startOrganizationResolutionSQL, args, ids, input.environments, input.search.text)
+			return startResolution(ctx, tx, startOrganizationResolutionSQL, args, ids, input)
 		}
 		var projects []string
 		if err := tx.QueryRow(ctx, organizationIssueProjectsSQL, append(scope, input.ids)...).

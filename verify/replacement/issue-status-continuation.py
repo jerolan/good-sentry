@@ -17,7 +17,8 @@ path = Path(scratch) / "catalog.json"
 client = Browser(base)
 slug = "batch-status"
 multiple = os.environ.get("GOODSENTRY_TEST_STATUS_PROJECTS") == "1"
-text_search = os.environ.get("GOODSENTRY_TEST_STATUS_TEXT") == "1"
+tag_search = os.environ.get("GOODSENTRY_TEST_STATUS_TAGS") == "1"
+text_search = tag_search or os.environ.get("GOODSENTRY_TEST_STATUS_TEXT") == "1"
 filtered = os.environ.get("GOODSENTRY_TEST_STATUS_ENVIRONMENT") == "1"
 
 
@@ -25,9 +26,13 @@ if text_search:
     assert not multiple and not filtered
 
 
-def capture(state, label, environment="reference-test"):
+def capture(state, label, environment="reference-test", *, tags=None, warning=False):
+    options = {}
+    if tag_search:
+        options["GOODSENTRY_FIXTURE_TAGS"] = json.dumps(tags if tags is not None else {"fruit": "pear", "color": "green"})
+        options["GOODSENTRY_FIXTURE_WARNING"] = "1" if warning else "0"
     event_id = subprocess.check_output([os.environ["GOODSENTRY_STATUS_SDK"]], text=True, timeout=20, env={
-        **os.environ, "SENTRY_ENVIRONMENT": environment, "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_TEXT_PROBE": label,
+        **os.environ, **options, "SENTRY_ENVIRONMENT": environment, "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_TEXT_PROBE": label,
         "GOODSENTRY_FIXTURE_VERIFY_RECEIPT": "1",
     }).strip()
     for _ in range(80):
@@ -49,6 +54,8 @@ def initial_statuses():
     rows = dict.fromkeys(state["issues"], "unresolved")
     if filtered or text_search:
         rows[state["control"][0]] = "unresolved"
+    if tag_search:
+        rows.update(dict.fromkeys(state["excluded_tags"], "unresolved"))
     if multiple:
         rows[state["outside"][0]] = "unresolved"
     return rows
@@ -119,6 +126,12 @@ if phase == "reference":
     for i in range(51):
         if text_search and i == 1:
             state["control"] = capture(state, "keep-open")
+        if tag_search and i == 1:
+            state["excluded_tags"] = dict([
+                capture(state, "pears red", tags={"fruit": "pear", "color": "red"}),
+                capture(state, "pears missing", tags={"color": "green"}),
+                capture(state, "pears warning", warning=True),
+            ])
         if filtered and i == 1:
             state["control"] = capture(state, "keep-open", "qa")
         if multiple and i == 1:
@@ -178,7 +191,8 @@ else:
     if phase in ("queue", "produce"):
         query = "?environment=absent&environment=reference-test" if filtered else ""
         if text_search:
-            query = "?query=is:unresolved+pears"
+            query = ("?query=is:unresolved+level:error+has:fruit+color:green+pears"
+                     if tag_search else "?query=is:unresolved+pears")
             client.request(state["root"] + "issues/" + query, 403, method="PUT",
                            payload={"status": "resolved"}, headers=state["reader"])
             assert statuses() == initial_statuses()
@@ -218,6 +232,12 @@ else:
             detail = client.document(state["root"] + "events/" + control_id + "/", headers=state["reader"])
             assert detail["eventID"] == control_id and str(detail["groupID"]) == control
             print(phase, "retained excluded text" if text_search else "retained excluded environment", control, control_id, flush=True)
+        if tag_search:
+            for key, event_id in state["excluded_tags"].items():
+                expected[key] = "unresolved"
+                detail = client.document(state["root"] + "events/" + event_id + "/", headers=state["reader"])
+                assert detail["eventID"] == event_id and str(detail["groupID"]) == key
+            print(phase, "verified tag and level controls", list(state["excluded_tags"].values()), flush=True)
         if multiple:
             outside, outside_id = state["outside"]
             expected[outside] = "unresolved"

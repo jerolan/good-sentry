@@ -31,8 +31,7 @@ func requestedIssueTagsSQL(first int) string {
 )`, first, first+1, first+2)
 }
 
-// $16 is the free-text query in both statements.
-var issueTagAndTextSQL = `
+const issueTagMatchSQL = `
 		-- Every predicate must match the issue, possibly on different occurrences.
 		AND NOT EXISTS (
 			SELECT 1 FROM requested_tags wanted
@@ -43,7 +42,9 @@ var issueTagAndTextSQL = `
 					AND (wanted.presence_only OR tag.tag_value_id = wanted.value_id)
 			)
 		)
-` + issueTextSQL(16)
+`
+
+var issueTagAndTextSQL = issueTagMatchSQL + issueTextSQL(16)
 
 // The initial selection and queued batches must agree with the list.
 func issueTextSQL(parameter int) string {

@@ -88,6 +88,9 @@ func run(dsn string) error {
 					trace.Frames[len(trace.Frames)-2].Filename = searchFile
 				}
 			}
+			if os.Getenv("GOODSENTRY_FIXTURE_WARNING") == "1" {
+				event.Level = sentry.LevelWarning
+			}
 			if len(customTags) > 0 {
 				event.Tags = customTags
 			}

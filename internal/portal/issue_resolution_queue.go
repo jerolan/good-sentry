@@ -25,7 +25,7 @@ func resolutionEnvironmentSQL(parameter int) string {
 		FROM issue_events_issuetag tag
 		JOIN issue_events_tagkey k ON k.id = tag.tag_key_id
 		JOIN issue_events_tagvalue v ON v.id = tag.tag_value_id
-		WHERE tag.issue_id = issue.id AND tag.organization_id = p.organization_id
+		WHERE tag.issue_id = issue.id AND tag.organization_id = project.organization_id
 			AND k.key = 'environment' AND v.value = ANY($%[1]d::text[])
 	))`, parameter)
 }
@@ -33,7 +33,7 @@ func resolutionEnvironmentSQL(parameter int) string {
 // A resolution across selected projects freezes the upper issue ID at submission. The first
 // batch must stay excluded even if a later occurrence has reopened an issue.
 type queuedProjectResolution struct {
-	text         string
+	search       issueListQuery
 	Organization string  `json:"organization_slug"`
 	UserID       int64   `json:"user_id"`
 	MaxID        int64   `json:"max_id"`
@@ -54,8 +54,14 @@ type queuedProjectResolution struct {
 	} `json:"update_params"`
 }
 
-func (q issueListQuery) onlyStatusAndText() bool {
-	return q.level == nil && len(q.tagKeys) == 0 && len(q.hasTags) == 0
+func resolutionSearchSQL(first int) string {
+	return issueTagMatchSQL + issueTextSQL(first) + fmt.Sprintf(`
+        AND ($%[1]d::smallint IS NULL OR observed.level = $%[1]d)
+    `, first+4)
+}
+
+func (q issueListQuery) appendResolutionFilters(args []any) []any {
+	return append(args, q.text, q.hasTags, q.tagKeys, q.tagValues, q.level)
 }
 
 func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
@@ -75,10 +81,11 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 	}
 	f, u := task.Filters, task.Update
 	search, valid := parseIssueListQuery(f.Query)
-	if !valid || (search.text != "" && len(f.Projects) != 1) || search.status == nil || *search.status != issueUnresolved || !search.onlyStatusAndText() {
+	if !valid || search.status == nil || *search.status != issueUnresolved ||
+		(len(f.Projects) != 1 && (search.text != "" || search.level != nil || len(search.hasTags) != 0 || len(search.tagKeys) != 0)) {
 		return task, false
 	}
-	task.text = search.text
+	task.search = search
 	if task.Organization == "" || task.UserID <= 0 || task.MaxID <= 0 ||
 		len(f.Projects) == 0 || slices.Min(f.Projects) <= 0 || f.IDs != nil ||
 		f.Start != nil || f.End != nil || (f.Environments != nil && len(f.Environments) == 0) || !validIssueEnvironmentFilters(f.Environments) || u.Status != "resolved" ||
@@ -94,14 +101,14 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 
 const queuedResolutionProjectsSQL = queuedIssueProjectPrefix + "p.id = ANY($1::bigint[])" + queuedIssueProjectAccess
 
-var resolvePendingIssuesSQL = queuedResolutionProjectsSQL + `,
+var resolvePendingIssuesSQL = queuedResolutionProjectsSQL + ", " + requestedIssueTagsSQL(11) + `,
 pending AS (
-	SELECT issue.id, p.organization_id
-	FROM visible_project p
-	JOIN issue_events_issue issue ON issue.project_id = p.id AND NOT issue.is_deleted
-	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = p.organization_id
+	SELECT issue.id, project.organization_id
+	FROM visible_project project
+	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
+	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
 	WHERE (SELECT count(*) FROM visible_project) = cardinality($1::bigint[])
-		AND issue.id <= $4 AND issue.id <> ALL($5::bigint[]) AND observed.status = $6` + resolutionEnvironmentSQL(9) + issueTextSQL(10) + `
+		AND issue.id <= $4 AND issue.id <> ALL($5::bigint[]) AND observed.status = $6` + resolutionEnvironmentSQL(9) + resolutionSearchSQL(10) + `
 	ORDER BY issue.id LIMIT $8
 ), changed AS (
 	UPDATE issue_events_issueindex x SET status = $7 FROM pending
@@ -113,8 +120,9 @@ SELECT (SELECT count(*) FROM visible_project) = cardinality($1::bigint[]), count
 func continueProjectResolution(ctx context.Context, tx pgx.Tx, id string, task queuedProjectResolution) error {
 	var visible bool
 	var changed int
-	err := tx.QueryRow(ctx, resolvePendingIssuesSQL, task.Filters.Projects, task.Organization, task.UserID,
-		task.MaxID, task.Excluded, issueUnresolved, issueResolved, projectStatusSelectionLimit, task.Filters.Environments, task.text).Scan(&visible, &changed)
+	args := []any{task.Filters.Projects, task.Organization, task.UserID,
+		task.MaxID, task.Excluded, issueUnresolved, issueResolved, projectStatusSelectionLimit, task.Filters.Environments}
+	err := tx.QueryRow(ctx, resolvePendingIssuesSQL, task.search.appendResolutionFilters(args)...).Scan(&visible, &changed)
 	if err != nil || !visible || changed == projectStatusSelectionLimit {
 		return err
 	}
@@ -124,12 +132,12 @@ func continueProjectResolution(ctx context.Context, tx pgx.Tx, id string, task q
 
 // The caller holds the project locks. Choose the newest matching IDs first so
 // the same bounded selection supplies the maximum issue ID for the worker.
-var firstResolutionBatchSQL = `,
+var firstResolutionBatchSQL = ", " + requestedIssueTagsSQL(14) + `,
 batch AS (
-	SELECT issue.id, p.organization_id FROM visible_project p
-	JOIN issue_events_issue issue ON issue.project_id = p.id AND NOT issue.is_deleted
-	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = p.organization_id
-	WHERE p.id = ANY($8::bigint[]) AND observed.status = $9` + resolutionEnvironmentSQL(12) + issueTextSQL(13) + `
+	SELECT issue.id, project.organization_id FROM visible_project project
+	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
+	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
+	WHERE project.id = ANY($8::bigint[]) AND observed.status = $9` + resolutionEnvironmentSQL(12) + resolutionSearchSQL(13) + `
 	ORDER BY issue.id DESC LIMIT $10
 ), changed AS (
 	UPDATE issue_events_issueindex x SET status = $11
@@ -146,20 +154,24 @@ WHERE p.id = ANY($8::bigint[]) LIMIT 1`
 var startResolutionSQL = projectEventAccessSQL + firstResolutionBatchSQL
 var startOrganizationResolutionSQL = organizationIssueVisibleProjectsSQL + firstResolutionBatchSQL
 
-func startResolution(ctx context.Context, tx pgx.Tx, statement string, args []any, projects []int64, environments []string, text string) error {
+func startResolution(ctx context.Context, tx pgx.Tx, statement string, args []any, projects []int64, input issueBulkStatusInput) error {
 	var task queuedProjectResolution
-	err := tx.QueryRow(ctx, statement, append(args, projects, issueUnresolved, projectStatusSelectionLimit, issueResolved, environments, text)...).
+	args = append(args, projects, issueUnresolved, projectStatusSelectionLimit, issueResolved, input.environments)
+	err := tx.QueryRow(ctx, statement, input.search.appendResolutionFilters(args)...).
 		Scan(&task.Organization, &task.UserID, &task.Excluded)
 	if err != nil || len(task.Excluded) < projectStatusSelectionLimit {
 		return err
 	}
 	task.MaxID = task.Excluded[0]
 	task.Filters.Projects = projects
-	task.Filters.Query = "is:unresolved"
-	if text != "" {
-		task.Filters.Query += " " + text
+	task.Filters.Query = input.query
+	if input.search.status == nil {
+		task.Filters.Query = "is:unresolved"
+		if input.query != "" {
+			task.Filters.Query += " " + input.query
+		}
 	}
-	task.Filters.Environments = environments
+	task.Filters.Environments = input.environments
 	task.Update.Status = issueResolved.Code()
 	now := time.Now().UTC()
 	// Preserve the function-first envelope used by the queue reader.

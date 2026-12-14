@@ -74,7 +74,7 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
 
 type issueBulkStatusInput struct {
 	search       issueListQuery
-	hasQuery     bool
+	query        string
 	ids          []int64
 	projects     []int64
 	environments []string
@@ -133,7 +133,7 @@ func readIssueBulkStatus(w http.ResponseWriter, r *http.Request) issueBulkStatus
 	if !valid || len(query["query"]) > 1 || search.status != nil && query.Has("status") {
 		return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Invalid issue selection query."}
 	}
-	input := issueBulkStatusInput{projects: projects, ids: ids, start: start, end: end, environments: environments, search: search, hasQuery: raw != ""}
+	input := issueBulkStatusInput{projects: projects, ids: ids, start: start, end: end, environments: environments, search: search, query: raw}
 	if len(fields) == 1 && fields["merge"] != nil {
 		if len(projects) != 0 || start != nil || end != nil || len(environments) != 0 || query.Has("query") {
 			return issueBulkStatusInput{errorCode: http.StatusUnprocessableEntity, errorText: "Search, date and environment filters require a status change."}
@@ -165,7 +165,7 @@ func readIssueBulkStatus(w http.ResponseWriter, r *http.Request) issueBulkStatus
 			return issueBulkStatusInput{errorCode: http.StatusBadRequest, errorText: "Invalid status filter."}
 		}
 		prior = &filter
-	} else if projectRoute && len(ids) == 0 && !input.hasQuery {
+	} else if projectRoute && len(ids) == 0 && input.query == "" {
 		unresolved := issueUnresolved
 		prior = &unresolved
 	}
@@ -225,13 +225,13 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 			input.statusArgs(arguments, []int64{projectID})...).
 			Scan(&authenticated, &allowed, &visible, &overLimit)
 		if err != nil || !overLimit || input.status != issueResolved || input.prior == nil ||
-			*input.prior != issueUnresolved || !input.search.onlyStatusAndText() || input.start != nil || input.end != nil {
+			*input.prior != issueUnresolved || input.start != nil || input.end != nil {
 			return err
 		}
 		// The over-limit branch above never writes. Commit the first 50 and
 		// their continuation together, or roll back both.
 		overLimit = false
-		return startResolution(ctx, tx, startResolutionSQL, arguments, []int64{projectID}, input.environments, input.search.text)
+		return startResolution(ctx, tx, startResolutionSQL, arguments, []int64{projectID}, input)
 	})
 	switch {
 	case errors.Is(err, errResolutionTooLarge):

@@ -31,6 +31,11 @@ func TestProjectResolutionScope(t *testing.T) {
 	if got, ok := readProjectResolution(encode(textJob)); !ok || got.Filters.Query != textJob.Filters.Query {
 		t.Fatal("lost text selection")
 	}
+	structured := makeJob()
+	structured.Filters.Query = "is:unresolved level:error has:fruit color:green pears"
+	if got, ok := readProjectResolution(encode(structured)); !ok || got.Filters.Query != structured.Filters.Query {
+		t.Fatal("lost structured selection")
+	}
 	multi := makeJob()
 	multi.Filters.Projects = []int64{2, 1, 2}
 	if got, ok := readProjectResolution(encode(multi)); !ok || len(got.Filters.Projects) != 2 ||
@@ -55,8 +60,8 @@ func TestProjectResolutionScope(t *testing.T) {
 		"wrong source":        func(j *queuedProjectResolution) { j.Filters.Query = "is:ignored pears" },
 		"ambiguous":           func(j *queuedProjectResolution) { j.Filters.Query = "is:unresolved is:ignored pears" },
 		"no source":           func(j *queuedProjectResolution) { j.Filters.Query = "pears" },
-		"severity":            func(j *queuedProjectResolution) { j.Filters.Query = "is:unresolved level:error pears" },
-		"query":               func(j *queuedProjectResolution) { j.Filters.Query = "is:unresolved has:color" },
+		"duplicate severity":  func(j *queuedProjectResolution) { j.Filters.Query = "is:unresolved level:error level:warning pears" },
+		"query":               func(j *queuedProjectResolution) { j.Filters.Query = "is:unresolved color:\"unfinished" },
 		"repeated ID":         func(j *queuedProjectResolution) { j.Excluded[0] = 2 },
 		"invalid upper bound": func(j *queuedProjectResolution) { j.MaxID = 40 },
 	}
