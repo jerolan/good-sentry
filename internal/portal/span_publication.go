@@ -196,29 +196,63 @@ func publishSpanChunk(root *os.Root, batch []pendingSpan) (int, error) {
 	return n, nil
 }
 
-func writeSpanFile[T any](root *os.Root, directory, path string, data []T) error {
+// A staged archive stays invisible to readers until every input is valid.
+type stagedArchive[T any] struct {
+	root      *os.Root
+	file      *os.File
+	writer    *parquet.GenericWriter[T]
+	tmp, path string
+}
+
+func stageArchive[T any](root *os.Root, directory, path string) (*stagedArchive[T], error) {
 	tmp := filepath.Join(directory, "."+uuid.NewString()+".tmp")
 	file, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer root.Remove(tmp)
-	defer file.Close()
 	writer := parquet.NewGenericWriter[T](file, parquet.Compression(&parquetzstd.Codec{Concurrency: 1}))
-	n, err := writer.Write(data)
-	if err := errors.Join(err, writer.Close()); err != nil {
+	return &stagedArchive[T]{root: root, file: file, writer: writer, tmp: tmp, path: path}, nil
+}
+
+func (a *stagedArchive[T]) discard() {
+	a.file.Close()
+	a.root.Remove(a.tmp)
+}
+
+func (a *stagedArchive[T]) write(data []T) error {
+	n, err := a.writer.Write(data)
+	if err != nil {
 		return err
 	}
 	if n != len(data) {
 		return fmt.Errorf("incomplete archive write of %d spans", n)
 	}
-	if err := file.Sync(); err != nil {
+	return nil
+}
+
+func (a *stagedArchive[T]) publish() error {
+	if err := a.writer.Close(); err != nil {
 		return err
 	}
-	if err := file.Close(); err != nil {
+	if err := a.file.Sync(); err != nil {
 		return err
 	}
-	return root.Link(tmp, path)
+	if err := a.file.Close(); err != nil {
+		return err
+	}
+	return a.root.Link(a.tmp, a.path)
+}
+
+func writeSpanFile[T any](root *os.Root, directory, path string, data []T) error {
+	a, err := stageArchive[T](root, directory, path)
+	if err != nil {
+		return err
+	}
+	defer a.discard()
+	if err := a.write(data); err != nil {
+		return err
+	}
+	return a.publish()
 }
 
 func checkSealedSpanFile(root *os.Root, path string) error {

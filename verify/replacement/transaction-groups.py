@@ -394,6 +394,7 @@ elif os.getenv("VERIFY_SPAN_GROUPS") == "1":
             sys.exit(0)
 elif os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
     for row in records:
+        large = os.getenv("VERIFY_LARGE_DAY") == "1" and row["transaction"] == "checkout"
         path = root + str(row["id"]) + "/spans/"
         if os.getenv("VERIFY_TRANSACTION_TREND") == "1":
             trend_path = path.removesuffix("spans/") + "trend/"
@@ -415,8 +416,9 @@ elif os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
                 assert dates == sorted(set(dates))
                 for point in trend:
                     assert point["date"].endswith("T00:00:00")
-                    assert point == {"date": point["date"], "count": 2, "transactionCount": 2,
-                                     "avgDuration": 8, "totalTime": 16}
+                    samples = 100002 if large and point == trend[0] else 2
+                    assert point == {"date": point["date"], "count": samples, "transactionCount": samples,
+                                     "avgDuration": 8, "totalTime": 8 * samples}
                 state.setdefault("trends", {})[row["transaction"]] = trend
                 catalog.write_text(json.dumps(state))
             if phase in ("candidate","return"):
@@ -434,6 +436,8 @@ elif os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
         expected = [{"op": op, "description": "fixture " + op, "count": count,
                      "avgDuration": 8, "p95Duration": 8, "totalTime": 8 * count}
                     for op in ("app.render", "cache.get")] if count and phase != "reference" else []
+        if large and phase != "reference":
+            expected[1].update(count=100002, totalTime=800016)
         assert sorted(spans, key=lambda item: item["op"]) == expected
         assert read(path + "?end=2000-01-01T00:00:00Z") == []
         assert sorted(read(path + "?start=now-3d"), key=lambda item: item["op"]) == expected

@@ -107,6 +107,9 @@ print("Published spans", async_to_sync(promote_spans)())'
         compose exec -T web ./manage.py shell -c 'from apps.performance.promotion import compact_span_chunks
 print("Compacted chunks", compact_span_chunks())'
     fi
+    if [[ "${VERIFY_LARGE_DAY:-}" == 1 ]]; then
+        compose exec -T web python - < "$here/large-span-day.py"
+    fi
     if [[ "${VERIFY_FLAT_SPANS:-}" == 1 ]]; then
         # Prepare historical layout in the disposable fixture before either
         # service reads the archive. The handover uses the unchanged volume.
@@ -195,8 +198,10 @@ if [[ "${VERIFY_SPAN_ROLLUP:-}" == 1 ]]; then
         sealed_files | grep -E '/org_[0-9]+/[0-9]{8}\.parquet$'
         echo "Candidate sealed historical spans"
     else
-        test "$(sealed_files | grep -Ec '/[0-9]{8}/[0-9]{2}\.parquet$')" = 2
-        echo "Candidate sealed two hours"
+        expected_hours=2
+        if [[ "${VERIFY_LARGE_DAY:-}" == 1 ]]; then expected_hours=4; fi
+        test "$(sealed_files | grep -Ec '/[0-9]{8}/[0-9]{2}\.parquet$')" = "$expected_hours"
+        echo "Candidate sealed $expected_hours hours"
         for prefix in performance_spans performance_spans_rollup; do
             files=$(compose exec -T web find "/code/uploads/goodsentry-archive/cold_storage/$prefix" -type f -name '*.parquet')
             echo "$files" | grep -E '/org_[0-9]+/[0-9]{8}\.parquet$'

@@ -31,6 +31,51 @@ func historicalSpanChunk(name string) bool {
 
 var hourlySchema = parquet.SchemaOf(hourlySpan{})
 
+// Keep at most one batch in memory per output. The temporary files also
+// let us check the last summary before exposing any part of the day.
+type dailyBatch[T any] struct {
+	archive *stagedArchive[T]
+	rows    []T
+	bytes   int
+	count   int64
+}
+
+func (b *dailyBatch[T]) add(row T, size int) error {
+	b.count++
+	if b.archive == nil {
+		return nil
+	}
+	b.rows = append(b.rows, row)
+	b.bytes += size
+	if len(b.rows) >= 8192 || b.bytes >= 4<<20 {
+		return b.flush()
+	}
+	return nil
+}
+
+func (b *dailyBatch[T]) flush() error {
+	if len(b.rows) == 0 {
+		return nil
+	}
+	if err := b.archive.write(b.rows); err != nil {
+		return err
+	}
+	clear(b.rows)
+	b.rows = b.rows[:0]
+	b.bytes = 0
+	return b.archive.writer.Flush()
+}
+
+func (b *dailyBatch[T]) publish() error {
+	if b.archive == nil || b.count == 0 {
+		return nil
+	}
+	if err := b.flush(); err != nil {
+		return err
+	}
+	return b.archive.publish()
+}
+
 // Validate both inputs before linking either output. Readers prefer a sealed
 // day over its hours, so even an interrupted pair can be retried in place.
 func (reader archiveReader) compactDay(org int32, day time.Time, hours []time.Time, raw, summary string, rawDone, summaryDone bool) error {
@@ -58,10 +103,25 @@ func (reader archiveReader) compactDay(org int32, day time.Time, hours []time.Ti
 			}
 		}
 	}
-	var rows []spanFileRow
-	var totals []hourlySpan
-	bytes := 0
-	limit := errors.New("day exceeds local compaction capacity")
+	var rows dailyBatch[spanFileRow]
+	var totals dailyBatch[hourlySpan]
+	var err error
+	if !rawDone {
+		rows.archive, err = stageArchive[spanFileRow](reader.root, filepath.Dir(raw), raw+".parquet")
+		if err != nil {
+			return err
+		}
+		defer rows.archive.discard()
+	}
+	if !summaryDone && len(hours) > 0 {
+		totals.archive, err = stageArchive[hourlySpan](reader.root, filepath.Dir(summary), summary+".parquet")
+		if err != nil {
+			return err
+		}
+		defer totals.archive.discard()
+	}
+	// Only mixed or historical days require an in-memory overlap index.
+	keyBytes := 0
 	type spanKey struct {
 		project           int32
 		transaction, span string
@@ -76,19 +136,18 @@ func (reader archiveReader) compactDay(org int32, day time.Time, hours []time.Ti
 			if row.OrganizationID != org || stamp.Before(begin) || !stamp.Before(begin.Add(width)) {
 				return false, errors.New("unexpected span scope in daily archive")
 			}
-			bytes += len(row.Transaction) + len(row.SpanID) + len(row.TransactionID) + len(row.Op) + len(row.Description)
-			if len(rows) >= 100000 || bytes > 32<<20 {
-				return false, limit
-			}
 			if seen != nil {
+				keyBytes += len(row.TransactionID) + len(row.SpanID)
+				if len(seen) >= 100000 || keyBytes > 32<<20 {
+					return false, errors.New("historical span index exceeds local compaction capacity")
+				}
 				key := spanKey{row.ProjectID, row.TransactionID, row.SpanID}
 				if seen[key] {
 					return false, errors.New("overlapping historical span fragments")
 				}
 				seen[key] = true
 			}
-			rows = append(rows, row)
-			return false, nil
+			return false, rows.add(row, len(row.Transaction)+len(row.SpanID)+len(row.TransactionID)+len(row.Op)+len(row.Description))
 		})
 		return err
 	}
@@ -99,11 +158,11 @@ func (reader archiveReader) compactDay(org int32, day time.Time, hours []time.Ti
 	}
 	for _, hour := range hours {
 		name := hour.Format("15") + ".parquet"
-		start := len(rows)
+		start := rows.count
 		if err := readRows(name, hour, time.Hour); err != nil {
 			return err
 		}
-		remaining := int64(len(rows) - start)
+		remaining := rows.count - start
 		if remaining == 0 {
 			return errors.New("empty span hour")
 		}
@@ -112,12 +171,7 @@ func (reader archiveReader) compactDay(org int32, day time.Time, hours []time.Ti
 				return false, errors.New("unexpected hourly span summary")
 			}
 			remaining -= row.Count
-			bytes += len(row.Transaction) + len(row.Op) + len(row.Description)
-			if bytes > 32<<20 {
-				return false, limit
-			}
-			totals = append(totals, row)
-			return false, nil
+			return false, totals.add(row, len(row.Transaction)+len(row.Op)+len(row.Description))
 		})
 		if err != nil {
 			return err
@@ -129,13 +183,8 @@ func (reader archiveReader) compactDay(org int32, day time.Time, hours []time.Ti
 	if err := reader.ctx.Err(); err != nil {
 		return err
 	}
-	if !rawDone && len(rows) > 0 {
-		if err := writeSpanFile(reader.root, filepath.Dir(raw), raw+".parquet", rows); err != nil {
-			return err
-		}
+	if err := rows.publish(); err != nil {
+		return err
 	}
-	if !summaryDone && len(totals) > 0 {
-		return writeSpanFile(reader.root, filepath.Dir(summary), summary+".parquet", totals)
-	}
-	return nil
+	return totals.publish()
 }

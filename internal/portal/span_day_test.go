@@ -145,3 +145,76 @@ func TestHistoricalSpanFragments(t *testing.T) {
 		}
 	}
 }
+
+func TestLargeSpanDay(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	day := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	raw, summary := "raw/20261211", "summary/20261211"
+	for _, path := range []string{raw, summary} {
+		if err := root.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hours := []time.Time{day, day.Add(time.Hour)}
+	const perHour = 50001
+	for _, hour := range hours {
+		name := hour.Format("15") + ".parquet"
+		rows := make([]spanFileRow, perHour)
+		for i := range rows {
+			rows[i] = spanFileRow{OrganizationID: 4, ProjectID: 5, Transaction: "checkout", Timestamp: hour.UnixMicro() + int64(i), Duration: 8}
+		}
+		if err := writeSpanFile(root, raw, filepath.Join(raw, name), rows); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeSpanFile(root, summary, filepath.Join(summary, name), summarizeHour(hour, rows)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compact := func() error {
+		archive := logArchive{root: dir, slots: make(chan struct{}, 1)}
+		return archive.read(context.Background(), func(reader archiveReader) error {
+			return reader.compactDay(4, day, hours, raw, summary, false, false)
+		})
+	}
+	// Corrupt the final summary after several raw batches have been staged.
+	last := filepath.Join(summary, "01.parquet")
+	if err := root.Rename(last, last+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(last, []byte("truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := compact(); err == nil {
+		t.Fatal("accepted truncated summary")
+	}
+	for _, folder := range []string{"raw", "summary"} {
+		files, err := os.ReadDir(filepath.Join(dir, folder))
+		if err != nil || len(files) != 1 || !files[0].IsDir() {
+			t.Fatal("partial output or leaked temporary file", files, err)
+		}
+	}
+	if err := root.Rename(last+".saved", last); err != nil {
+		t.Fatal(err)
+	}
+	if err := compact(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := parquet.ReadFile[spanFileRow](filepath.Join(dir, raw+".parquet"))
+	if err != nil || len(rows) != 2*perHour {
+		t.Fatal(len(rows), err)
+	}
+	for i, row := range rows {
+		if row.Timestamp != hours[i/perHour].UnixMicro()+int64(i%perHour) {
+			t.Fatal("unexpected span at", i)
+		}
+	}
+	totals, err := parquet.ReadFile[hourlySpan](filepath.Join(dir, summary+".parquet"))
+	if err != nil || len(totals) != 2 || totals[0].Count != perHour || totals[1].Count != perHour {
+		t.Fatal(totals, err)
+	}
+}
