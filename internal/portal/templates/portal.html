@@ -1126,10 +1126,11 @@
                   </div>
                   <p role="status" data-selection-count class="muted"></p>
                   {{if and (gt (len .Issues) .SelectionLimit) (eq .Status "unresolved") .CanResolveResults}}
-                  <button type="button" data-resolve-results data-query="{{.ResultsQuery}}" data-environment="{{.Environment}}" hidden>Resolve all matching issues</button>
-                  <dialog data-results-dialog aria-labelledby="resolve-results-heading">
-                    <h3 id="resolve-results-heading">Resolve all matching issues?</h3>
-                    <p>Resolve every open issue in {{.Project.Slug}} {{if .Environment}}for environment <strong>{{.Environment}}</strong>{{else}}across all environments{{end}} that matches when you confirm. {{if .Tag.Key}}Tag <strong>{{.Tag.Key}}: {{.Tag.Value}}</strong>. {{end}}{{if .Query}}Search for <strong>{{.Query}}</strong>. {{end}}The list currently shows {{len .Issues}}.</p>
+                  <button type="button" data-results-status="resolved" hidden>Resolve all matching issues</button>
+                  <button type="button" data-results-status="ignored" hidden>Ignore all matching issues</button>
+                  <dialog data-results-dialog data-query="{{.ResultsQuery}}" data-environment="{{.Environment}}" aria-labelledby="results-heading">
+                    <h3 id="results-heading"><span data-results-action>Resolve</span> all matching issues?</h3>
+                    <p><span data-results-action>Resolve</span> every open issue in {{.Project.Slug}} {{if .Environment}}for environment <strong>{{.Environment}}</strong>{{else}}across all environments{{end}} that matches when you confirm. {{if .Tag.Key}}Tag <strong>{{.Tag.Key}}: {{.Tag.Value}}</strong>. {{end}}{{if .Query}}Search for <strong>{{.Query}}</strong>. {{end}}The list currently shows {{len .Issues}}.</p>
                     <p role="status" data-results-progress hidden>Updating issues in batches…</p>
                     <p role="alert" hidden></p>
                     <form method="dialog" class="form-row">

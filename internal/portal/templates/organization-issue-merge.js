@@ -3,7 +3,7 @@
   const choices = [...list.querySelectorAll("input[name=id]")];
   const selectVisible = list.querySelector("[data-select-visible]");
   const selectionCount = list.querySelector("[data-selection-count]");
-  const resolveResults = list.querySelector("[data-resolve-results]");
+  const resultButtons = list.querySelectorAll("[data-results-status]");
   const statusButtons = [...list.querySelectorAll("[data-set-status]")];
   const statusError = list.querySelector("[data-bulk-status-error]");
   const mergeButton = list.querySelector("[data-open-merge]");
@@ -21,9 +21,9 @@
     selectVisible.disabled = busy;
     for (const choice of choices) choice.disabled = busy;
     const summary = `${count} of ${choices.length} visible issues selected`;
-    if (resolveResults) {
-      resolveResults.hidden = !selectVisible.checked;
-      resolveResults.disabled = busy;
+    for (const button of resultButtons) {
+      button.hidden = !selectVisible.checked;
+      button.disabled = busy;
     }
     selectionCount.textContent = count > limit ? `${summary}. Standard actions are limited to ${limit} issues.` : summary;
     for (const button of statusButtons) {
@@ -77,13 +77,13 @@
     });
   }
 
-  if (resolveResults) {
+  if (resultButtons.length) {
     const dialog = list.querySelector("[data-results-dialog]");
     const confirm = dialog.querySelector("[data-confirm-results]");
     const cancel = dialog.querySelector("[type=submit]");
     const progress = dialog.querySelector("[data-results-progress]");
     const error = dialog.querySelector("[role=alert]");
-    async function waitForResolution(endpoint) {
+    async function waitForStatusUpdate(endpoint) {
       // New arrivals can keep the list nonempty. Always reload after a brief wait.
       endpoint.searchParams.delete("status");
       const search = endpoint.searchParams.get("query");
@@ -96,10 +96,17 @@
         if (!remaining?.ok || !(await remaining.json().catch(() => [])).length) break;
       }
     }
-    resolveResults.addEventListener("click", () => {
-      error.hidden = true;
-      dialog.showModal();
-    });
+    for (const button of resultButtons) {
+      button.addEventListener("click", () => {
+        const status = button.dataset.resultsStatus;
+        const action = status === "ignored" ? "Ignore" : "Resolve";
+        for (const label of dialog.querySelectorAll("[data-results-action]")) label.textContent = action;
+        confirm.textContent = action + " all";
+        confirm.value = status;
+        error.hidden = true;
+        dialog.showModal();
+      });
+    }
     dialog.addEventListener("cancel", event => {
       if (busy) event.preventDefault();
     });
@@ -108,13 +115,13 @@
       // Only send the filters that produced the list, never unsaved form edits.
       const endpoint = new URL(list.dataset.bulkStatusEndpoint, window.location.origin);
       endpoint.searchParams.set("status", "unresolved");
-      const { environment, query } = resolveResults.dataset;
+      const { environment, query } = dialog.dataset;
       if (query) endpoint.searchParams.set("query", query);
       if (environment) endpoint.searchParams.set("environment", environment);
       confirm.disabled = cancel.disabled = true;
       progress.hidden = false;
-      await updateIssues(endpoint, [], { status: "resolved" }, error, "Could not resolve these issues.",
-        "PUT", waitForResolution);
+      await updateIssues(endpoint, [], { status: confirm.value }, error, "Could not update these issues.",
+        "PUT", waitForStatusUpdate);
       if (!busy) {
         confirm.disabled = cancel.disabled = false;
         progress.hidden = true;

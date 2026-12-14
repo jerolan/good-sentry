@@ -18,6 +18,7 @@ path = Path(scratch) / "catalog.json"
 client = Browser(base)
 slug = "batch-status"
 target = "ignored" if os.environ.get("GOODSENTRY_TEST_STATUS_IGNORE") == "1" else "resolved"
+prior_control = "resolved" if target == "ignored" else "ignored"
 multiple = os.environ.get("GOODSENTRY_TEST_STATUS_PROJECTS") == "1"
 results_tag = os.environ.get("GOODSENTRY_TEST_RESULTS_TAG") == "1"
 results_text = os.environ.get("GOODSENTRY_TEST_RESULTS_TEXT") == "1"
@@ -103,9 +104,9 @@ def create_project(name):
 
 
 def verify_results():
-    expected = dict.fromkeys(state["issues"], "resolved")
+    expected = dict.fromkeys(state["issues"], target)
     expected[state["control"][0]] = "unresolved"
-    expected[state["ignored"][0]] = "ignored"
+    expected[state["closed"][0]] = prior_control
     if results_tag:
         expected[state["other_tag"][0]] = "unresolved"
     if results_text:
@@ -115,7 +116,7 @@ def verify_results():
             break
         time.sleep(0.5)
     assert statuses() == expected, "filtered browser operation changed the wrong rows"
-    controls = [state["control"], state["ignored"]]
+    controls = [state["control"], state["closed"]]
     if results_tag:
         controls.append(state["other_tag"])
         print(phase, "kept different tag", state["other_tag"][1], flush=True)
@@ -125,11 +126,11 @@ def verify_results():
     for key, ident in [*controls, *list(state["issues"].items())[::50]]:
         item = client.document(state["root"] + "events/" + ident + "/", headers=state["reader"])
         assert item["eventID"] == ident and str(item["groupID"]) == key
-    print(phase, "verified 51 resolved and retained qa and ignored", state["control"][1], state["ignored"][1],
+    print(phase, f"verified 51 {target} and retained qa and {prior_control}", state["control"][1], state["closed"][1],
           "first and last", list(state["issues"].values())[::50], flush=True)
 
 
-def resolve_results():
+def update_results():
     if phase in ("reference", "produce"):
         subprocess.run(["node", str(Path(__file__).with_name("issue-results-browser.mjs")),
                         phase, base, str(path)], check=True)
@@ -139,7 +140,7 @@ def resolve_results():
         for index in range(0, len(ids), 25):
             client.document(state["root"] + "issues/?id=" + "&id=".join(ids[index:index+25]),
                             method="PUT", payload={"status": "unresolved"}, headers=state["writer"])
-        assert statuses() == initial_statuses() | {state["ignored"][0]: "ignored"}
+        assert statuses() == initial_statuses() | {state["closed"][0]: prior_control}
 
 
 page_resolution = os.environ.get("GOODSENTRY_TEST_RESOLVE_PAGE") == "1"
@@ -209,12 +210,12 @@ if phase == "reference":
     assert statuses() == initial_statuses()
     if page_resolution:
         state["login"] = login
-        state["ignored"] = capture(state, prefix + "already-ignored")
-        client.document(state["root"] + "issues/?id=" + state["ignored"][0],
-                        method="PUT", payload={"status": "ignored"}, headers=state["writer"])
+        state["closed"] = capture(state, prefix + "already-" + prior_control)
+        client.document(state["root"] + "issues/?id=" + state["closed"][0],
+                        method="PUT", payload={"status": prior_control}, headers=state["writer"])
     path.write_text(json.dumps(state))
     if page_resolution:
-        resolve_results()
+        update_results()
 else:
     state = json.loads(path.read_text())
     assert state["dsn"] == client.document(state["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
@@ -223,7 +224,7 @@ else:
             project = state[key]
             assert project["dsn"] == client.document(project["root"] + "keys/", headers=state["reader"])[0]["dsn"]["public"]
     if page_resolution:
-        resolve_results()
+        update_results()
         sys.exit(0)
     if phase == "produce" and "login" in state:
         assert not multiple and not filtered
