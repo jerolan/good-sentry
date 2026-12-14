@@ -44,7 +44,11 @@ Sentry.init({
       exclusive_time: 12.5, client_sample_rate: 0.25,
       tags: event.message ? [["view", "details"]] : {view: "details"}, test_field: "omit"
     };
+    event.contexts.secondary = {type: "device", model: "External", online: false, test_field: "omit"};
+    event.contexts.upstream = {type: "response", status_code: 204, test_field: "omit"};
+    event.contexts.checkout = {type: "flow", test_field: "keep", items: [3, false]};
     if (event.message) {
+      event.contexts.replay = {type: "browser", name: "Embedded", version: "1", test_field: "omit"};
       event.contexts.browser.version = 14.2;
       Object.assign(event.contexts.app, {app_build: 702, app_memory: "4096", in_foreground: "false"});
       Object.assign(event.contexts.gpu, {memory_size: "512", max_texture_size: "8192", supports_ray_tracing: 0, supports_compute_shaders: "true"});

@@ -446,6 +446,9 @@ def send_browser_events(state, marker):
 
 def check_web_contexts(project, issue, exported, kind):
     expected = {
+        "secondary": {"type": "device", "model": "External", "online": False},
+        "upstream": {"type": "response", "status_code": 204},
+        "checkout": {"type": "flow", "test_field": "keep", "items": [3, False]},
         "device": {"type": "device", "model": "Example", "memory_size": 8192,
                    "charging": False, "battery_level": 38.5},
         "os": {"type": "os", "name": "ExampleOS", "kernel_version": "1.3", "rooted": False},
@@ -469,6 +472,7 @@ def check_web_contexts(project, issue, exported, kind):
     }
     if kind == "message":
         # A mismatched scalar preserves the whole context, including extra fields.
+        expected["replay"] = {"type": "browser", "name": "Embedded", "version": "1"}
         expected["browser"].update(version=14.2, channel="fixture")
         expected["app"].update(app_build=702, app_memory="4096", in_foreground="false", marker="local")
         expected["gpu"].update(memory_size="512", max_texture_size="8192", supports_ray_tracing=0,

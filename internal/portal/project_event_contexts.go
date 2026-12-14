@@ -65,26 +65,30 @@ var sdkDetailContextFields = map[string]sdkContextFields{
 func storedSDKContexts(contexts map[string]json.RawMessage, browserEnvelope bool) map[string]json.RawMessage {
 	var result map[string]json.RawMessage
 	for name, value := range contexts {
-		switch name {
-		case "app", "browser", "gpu", "culture", "state", "cloud_resource", "response", "replay":
-		case "device", "os", "runtime", "trace":
-			// Other SDKs retain their original attributes in the stored event.
-			if !browserEnvelope {
+		if !browserEnvelope {
+			switch name {
+			case "app", "browser", "gpu", "culture", "state", "cloud_resource", "response", "replay":
+			default:
 				continue
 			}
-		default:
-			continue
 		}
 		var item map[string]json.RawMessage
 		if json.Unmarshal(value, &item) != nil || item == nil {
 			continue
 		}
-		var explicit string
-		if raw, ok := item["type"]; ok && (json.Unmarshal(raw, &explicit) != nil || explicit != name) {
+		kind := name
+		if raw, ok := item["type"]; ok {
+			// A browser event can name several instances of the same context type.
+			if json.Unmarshal(raw, &kind) != nil || bytes.Equal(raw, []byte("null")) || (!browserEnvelope && kind != name) {
+				continue
+			}
+		}
+		fields, known := sdkDetailContextFields[kind]
+		if !known {
 			continue
 		}
-		item["type"] = json.RawMessage(`"` + name + `"`)
-		if data, err := json.Marshal(sdkDetailContextFields[name].project(item)); err == nil {
+		item["type"] = json.RawMessage(`"` + kind + `"`)
+		if data, err := json.Marshal(fields.project(item)); err == nil {
 			if result == nil {
 				result = maps.Clone(contexts)
 			}
