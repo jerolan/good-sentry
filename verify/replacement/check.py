@@ -6273,21 +6273,34 @@ def verify_event_data_policy(state, phase):
         user = {"id": "case-42", "username": "orchard", "email": "operator@example.test",
                 "ip_address": "192.0.2.42", "geo": {"city": "Example", "country_code": "MX"},
                 "data": {"authToken": "synthetic", "safe_token": "allowed", "tenant_code": "pear"}}
+        request_data = {
+            "method": "POST", "url": "https://app.example.test/checkout",
+            "headers": {"Content-Type": "application/json", "Authorization": "fixture-value"},
+            "query_string": "topic=red+apple&category=orchard&topic=pear",
+            "data": {"owner": "pear@example.test", "units": 2, "tenant_code": "orchard", "authToken": "synthetic"},
+        }
+        expected_request = {**request_data,
+            "headers": [["Authorization", "fixture-value"], ["Content-Type", "application/json"]],
+            "query_string": [["category", "orchard"], ["topic", "pear"], ["topic", "red apple"]],
+            "data": dict(request_data["data"])}
         expected_user = json.loads(json.dumps(user))
         expected = json.loads(json.dumps(extra))
         if slug == "tag-default":
+            expected_request["headers"][0][1] = "[Filtered]"
+            expected_request["data"].update(owner="[Filtered]", authToken="[Filtered]")
             expected_user["email"] = "[Filtered]"
             expected_user["data"]["authToken"] = "[Filtered]"
             expected["nested"]["authToken"] = "[Filtered]"
             expected["items"][2]["owner"] = "[Filtered]"
         elif slug == "tag-override":
+            expected_request["data"]["tenant_code"] = "[Hidden]"
             expected_user["data"]["tenant_code"] = "[Hidden]"
             expected["nested"]["tenant_code"] = "[Hidden]"
         records = fixture.setdefault("extra_records", [])
         if phase != "return":
             for transport in ("envelope", "store"):
                 marker = f"extra-{phase}-{transport}"
-                event_id, status, _, _ = send_ingest(fixture, transport, marker, extra=extra, user=user)
+                event_id, status, _, _ = send_ingest(fixture, transport, marker, extra=extra, user=user, request_data=request_data)
                 assert status == 200, (slug, transport, status)
                 records.append(event_id)
         root = f"/api/0/projects/{state['org']}/{slug}/"
@@ -6301,6 +6314,13 @@ def verify_event_data_policy(state, phase):
             tags = {item["key"]: item["value"] for item in event["tags"]}
             for key in ("id", "username", "email"):
                 assert tags.get("user." + key) == expected_user[key], (phase, slug, key, tags.get("user." + key))
+            assert exported.get("request") == expected_request, (phase, slug, "export request", exported.get("request"))
+            entries = [entry["data"] for entry in event["entries"] if entry["type"] == "request"]
+            assert len(entries) == 1, (phase, slug, "request entries", len(entries))
+            for key, value in expected_request.items():
+                assert entries[0]["query" if key == "query_string" else key] == value, (key, entries[0])
+            assert entries[0]["inferredContentType"] == "application/json"
+        print(phase, "event request policy", slug, len(records), records[-1], flush=True)
         print(phase, "event user policy", slug, len(records), records[-1], flush=True)
         print(phase, "event extra policy", slug, len(records), records[-1], flush=True)
 

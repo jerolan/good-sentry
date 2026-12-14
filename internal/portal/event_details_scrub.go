@@ -9,7 +9,11 @@ func (policy EventScrubPolicy) eventDetails(details *eventDetails) *eventDetails
 	if !policy.enabled || details == nil {
 		return details
 	}
-	return decodeEventDetails(policy.scrubDetail(details.Contexts), policy.scrubDetail(details.Breadcrumbs), policy.scrubDetail(details.Extra), policy.scrubDetail(details.User))
+	return decodeEventDetails(
+		policy.scrubDetail(details.Contexts), policy.scrubDetail(details.Breadcrumbs),
+		policy.scrubDetail(details.Extra), policy.scrubDetail(details.User),
+		policy.scrubDetail(details.Request),
+	)
 }
 
 func (policy EventScrubPolicy) scrubDetail(value any) []byte {

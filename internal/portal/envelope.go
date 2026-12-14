@@ -286,13 +286,14 @@ type sentryException struct {
 }
 
 type eventDetails struct {
+	Request     map[string]json.RawMessage `json:"request,omitempty"`
 	User        map[string]json.RawMessage `json:"user,omitempty"`
 	Extra       map[string]json.RawMessage `json:"extra,omitempty"`
 	Contexts    map[string]json.RawMessage `json:"contexts,omitempty"`
 	Breadcrumbs *eventBreadcrumbs          `json:"breadcrumbs,omitempty"`
 }
 
-func decodeEventDetails(contexts, breadcrumbs, extra, user []byte) *eventDetails {
+func decodeEventDetails(contexts, breadcrumbs, extra, user, request []byte) *eventDetails {
 	var details eventDetails
 	if json.Unmarshal(contexts, &details.Contexts) != nil {
 		details.Contexts = nil
@@ -304,7 +305,8 @@ func decodeEventDetails(contexts, breadcrumbs, extra, user []byte) *eventDetails
 		details.Extra = nil
 	}
 	details.User = readEventUser(user)
-	if len(details.User) == 0 && len(details.Extra) == 0 && len(details.Contexts) == 0 && (details.Breadcrumbs == nil || len(details.Breadcrumbs.Values) == 0) {
+	details.Request = readEventRequest(request)
+	if len(details.Request) == 0 && len(details.User) == 0 && len(details.Extra) == 0 && len(details.Contexts) == 0 && (details.Breadcrumbs == nil || len(details.Breadcrumbs.Values) == 0) {
 		return nil
 	}
 	return &details
@@ -450,7 +452,7 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		sdkMessage:      source,
 		searchURL:       issueSearchURL(request.URL),
 		browserEnvelope: transport == envelopeTransport && platform == "javascript",
-		Details:         decodeEventDetails(body.Contexts, body.Breadcrumbs, body.Extra, body.User),
+		Details:         decodeEventDetails(body.Contexts, body.Breadcrumbs, body.Extra, body.User, body.Request),
 		Environment:     eventLabel(body.Environment),
 		Release:         eventLabel(body.Release),
 		Tags:            readSDKTags(body.Tags),
