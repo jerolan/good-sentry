@@ -33,6 +33,9 @@ var templateFiles embed.FS
 //go:embed templates/app.css
 var stylesheet []byte
 
+//go:embed templates/frame-order.js
+var frameOrderScript []byte
+
 var views = template.Must(template.New("portal").Funcs(template.FuncMap{
 	"prettyJSON": func(data json.RawMessage) string {
 		var out bytes.Buffer
@@ -375,6 +378,11 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 		organizationPages.Handle("GET "+route, performance)
 		organizationPages.Handle("GET "+route+"/{$}", performance)
 	}
+	mux.HandleFunc("GET /frame-order.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(frameOrderScript)
+	})
 	mux.HandleFunc("GET /performance.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -849,7 +857,12 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		commentAction = "discussion/comments"
 	}
 	selectedIssue.ShortID = displayShortID(selectedProject, selectedIssue.ShortNumber)
+	integrity := ""
+	if len(events) > 0 && len(events[0].causes) > 0 {
+		integrity = setPortalScriptPolicy(w, frameOrderScript)
+	}
 	render(w, "issue", struct {
+		FrameIntegrity     string
 		Project            project
 		Issue              issue
 		Events             []event
@@ -862,7 +875,7 @@ func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {
 		ResolutionReleases []projectRelease
 		Comments           []issueComment
 		Tags               []issueTagGroup
-	}{selectedProject, selectedIssue, events, reports, sharedAccount, editable, editable || (sharedAccount && len(comments) < 50), commentAction, assignment, resolutionReleases, comments, tags})
+	}{integrity, selectedProject, selectedIssue, events, reports, sharedAccount, editable, editable || (sharedAccount && len(comments) < 50), commentAction, assignment, resolutionReleases, comments, tags})
 }
 
 func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {
@@ -897,11 +910,16 @@ func (p *portal) showEvent(w http.ResponseWriter, r *http.Request) {
 	if selectedEvent.Release != "" {
 		delete(selectedEvent.Tags, "release")
 	}
+	integrity := ""
+	if selectedEvent.CSP == nil {
+		integrity = setPortalScriptPolicy(w, frameOrderScript)
+	}
 	render(w, "event", struct {
-		Project project
-		Issue   issue
-		Event   event
-	}{selectedProject, selectedIssue, selectedEvent})
+		FrameIntegrity string
+		Project        project
+		Issue          issue
+		Event          event
+	}{integrity, selectedProject, selectedIssue, selectedEvent})
 }
 
 type ingestTransport uint8

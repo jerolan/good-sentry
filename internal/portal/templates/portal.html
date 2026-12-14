@@ -1739,6 +1739,7 @@
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title>{{.Issue.Title}} · GoodSentry</title>
       <link rel="stylesheet" href="/app.css">
+      {{if .FrameIntegrity}}<script src="/frame-order.js" integrity="{{.FrameIntegrity}}" defer></script>{{end}}
     </head>
     <body>
       <div class="layout">
@@ -1999,6 +2000,7 @@
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title>Event · GoodSentry</title>
       <link rel="stylesheet" href="/app.css">
+      {{if .FrameIntegrity}}<script src="/frame-order.js" integrity="{{.FrameIntegrity}}" defer></script>{{end}}
     </head>
     <body>
       <div class="layout">
@@ -3271,6 +3273,7 @@
 {{end}}
 
 {{define "exception-chain"}}
+  <button type="button" data-frame-order hidden>Reverse call order</button>
   {{range .Causes}}
     <h3>{{if .Type}}{{.Type}}{{else}}Exception{{end}}</h3>
     {{with .Value}}<p>{{.}}</p>{{end}}
@@ -3285,7 +3288,7 @@
 
 {{define "exception-frames"}}
   {{if .}}
-    <ol class="frames">
+    <ol class="frames" data-stack-frames>
       {{range .}}
         <li>
           <strong>

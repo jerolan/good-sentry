@@ -191,6 +191,27 @@ try {
     console.log("Keyboard period toggle and detail passed at 390px with selection retained.");
   }
   if (process.env.GOODSENTRY_TEST_ISSUE_HISTORY !== "1") await checkPageSelection(page, row);
+  async function checkFrameOrder() {
+    if (process.env.GOODSENTRY_TEST_FRAME_ORDER !== "1") return;
+    if (!isCandidate) {
+      const section = page.locator("gt-entry-exception");
+      await section.locator("button").filter({hasText: "Raw"}).click();
+      await section.locator("button").filter({hasText: "Full"}).click();
+    }
+    for (const [step, order] of ["first", "last", "first"].entries()) {
+      const toggle = page.getByRole("button", { name: new RegExp("most recent call\\s*" + order, "i") });
+      await toggle.waitFor({ timeout: 5000 });
+      const content = await page.locator("body").innerText();
+      const leaf = content.indexOf("captureSyntheticException");
+      const root = isCandidate ? content.search(/\bmain\s*\n/) : content.indexOf(" in main at line");
+      assert.ok(root >= 0 && leaf >= 0, "Missing SDK call frames");
+      assert.equal(leaf < root, order === "first");
+      assert.ok(content.includes("readCatalog") && content.indexOf("readCatalog") < Math.min(root, leaf));
+      if (step === 2) break;
+      await toggle.click();
+    }
+    console.log(phase, "verified reversible stack order");
+  }
   for (const [key, event] of Object.entries({ original: state.original, replacement: state.replacement })) {
     if (!event) continue;
     const original = publicLink(state.org, event.issue);
@@ -212,9 +233,11 @@ try {
       assert.ok(text.includes(file), "Missing cause file");
       assert.match(text, /\b42\b/);
       assert.ok(!text.includes(key === "original" ? "dahlia.go" : "orchid.go"));
+      await checkFrameOrder();
       if (isCandidate) {
         await page.locator('a.table-link[href*="/events/"]').first().click();
         await page.getByText("CatalogError", { exact: true }).waitFor();
+        await checkFrameOrder();
         const stack = await page.locator('[aria-labelledby="stack-heading"]').innerText();
         assert.ok(stack.includes(file) && stack.includes("readCatalog"));
         assert.match(stack, /record unavailable[\s\S]*synthetic backend exception/);

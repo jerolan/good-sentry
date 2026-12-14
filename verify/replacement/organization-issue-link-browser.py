@@ -74,6 +74,9 @@ def event(state, event_id):
             cause, outer = values
             assert cause["type"] == "CatalogError" and cause["value"] == "record unavailable"
             assert "synthetic backend exception" in outer["value"]
+            if os.environ.get("GOODSENTRY_TEST_FRAME_ORDER") == "1":
+                calls = [frame["function"] for frame in outer["stacktrace"]["frames"]]
+                assert calls.index("main") < calls.index("captureSyntheticException")
             frame, = cause["stacktrace"]["frames"]
             name = "dahlia.go" if "distinct" in outer["value"] else "orchid.go"
             assert frame["filename"] == "samples/" + name and frame["function"] == "readCatalog"
