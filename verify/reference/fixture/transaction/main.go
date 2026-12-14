@@ -99,6 +99,14 @@ func main() {
 			span.EndTime = span.StartTime.Add(time.Duration(ms) * time.Millisecond)
 			span.Finish()
 		}
+		if os.Getenv("VERIFY_OTHER_OPERATIONS") == "1" && os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "initial" && i == 0 {
+			for j, op := range []string{"job.prepare", "job.read", "job.map", "job.write", "job.finish"} {
+				span := tx.StartChild(op, sentry.WithDescription("fixture "+op))
+				span.StartTime = tx.StartTime.Add(time.Duration(30+10*j) * time.Millisecond)
+				span.EndTime = span.StartTime.Add(time.Duration(j+1) * time.Millisecond)
+				span.Finish()
+			}
+		}
 		if os.Getenv("VERIFY_REPEATED_SPANS") == "1" && os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "initial" {
 			for j := 0; j < 7-i; j++ {
 				span := tx.StartChild("db.query", sentry.WithDescription("product lookup"))

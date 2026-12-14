@@ -222,23 +222,34 @@ try {
     if (archived) {
       const rows = page.locator("tbody tr").filter({hasText: /fixture /});
       const render = page.getByRole("button", {name: /app.render/i}).first();
+      const many = process.env.VERIFY_OTHER_OPERATIONS === "1";
+      const expectedRows = many ? 7 : 2;
       await render.waitFor();
-      await rows.nth(1).waitFor();
-      assert.equal(await rows.count(), 2);
+      await rows.nth(expectedRows - 1).waitFor();
+      assert.equal(await rows.count(), expectedRows);
       if (process.env.VERIFY_SPAN_GROUPS === "1") assert.match(await rows.first().innerText(), /fixture app.render/);
       const unequal = process.env.VERIFY_SPAN_GROUPS === "1";
-      assert.match(await render.innerText(), unequal ? /58%/ : /50%/);
+      assert.match(await render.innerText(), many ? /42%/ : unequal ? /58%/ : /50%/);
+      if (many) {
+        const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        assert.match(text, /Other \(2\)\s*6%\s*·?\s*3\s*ms/);
+        for (const op of ["job.finish", "job.write", "job.map"]) {
+          await page.getByRole("button", {name: new RegExp(op)}).waitFor();
+        }
+        assert.equal(await page.getByRole("button", {name: /job.read|job.prepare/}).count(), 0);
+        console.log(phase, "verified Other (2) with 6% and 3 ms");
+      }
       await render.press("Enter");
       await page.getByRole("button", {name: /Clear filter/i}).waitFor();
       await rows.nth(1).waitFor({state:"hidden"});
       assert.equal(await rows.count(), 1);
       await page.getByRole("button", {name: /Clear filter/i}).click();
-      await rows.nth(1).waitFor();
-      assert.equal(await rows.count(), 2);
+      await rows.nth(expectedRows - 1).waitFor();
+      assert.equal(await rows.count(), expectedRows);
       if (unequal) {
         const total = page.getByRole("button", {name: /Total time/i}).first();
         await total.click();
-        await rows.first().getByText("fixture cache.get").waitFor();
+        await rows.first().getByText(many ? "fixture job.prepare" : "fixture cache.get").waitFor();
         await total.click();
         await rows.first().getByText("fixture app.render").waitFor();
       }

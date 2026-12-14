@@ -106,6 +106,8 @@ def emit(total):
                                               "GOODSENTRY_TRANSACTION_VARIANT": "initial" if total == 3 or (total == 9 and os.getenv("VERIFY_PERFORMANCE_PROJECTS") == "1") else "continue"})
         print(phase, "SDK transactions", output.splitlines(), flush=True)
         expected_counts = [9, 8, 7] if total == 3 and os.getenv("VERIFY_REPEATED_SPANS") == "1" else [2, 2, 2]
+        if total == 3 and os.getenv("VERIFY_OTHER_OPERATIONS") == "1":
+            expected_counts = [7, 2, 2]
         assert [int(line.split()[-1]) for line in output.splitlines()] == expected_counts
     for _ in range(60):
         records = read(root)
@@ -361,6 +363,16 @@ elif os.getenv("VERIFY_REPEATED_SPANS") == "1":
         print(phase, "verified repeated spans", flush=True)
         if phase == "published":
             sys.exit(0)
+elif os.getenv("VERIFY_OTHER_OPERATIONS") == "1":
+    checkout = next(row for row in records if row["transaction"] == "checkout")
+    spans = read(root + str(checkout["id"]) + "/spans/")
+    expected = {"app.render": 22, "cache.get": 16, "job.finish": 5, "job.write": 4,
+                "job.map": 3, "job.read": 2, "job.prepare": 1}
+    assert [(row["op"], row["totalTime"]) for row in spans] == (
+        [] if phase == "reference" else list(expected.items()))
+    print(phase, "verified operation totals", len(spans), flush=True)
+    if phase == "published":
+        sys.exit(0)
 elif os.getenv("VERIFY_SPAN_GROUPS") == "1":
     groups_path = root.replace("transaction-groups/", "span-groups/")
     groups = read(groups_path)

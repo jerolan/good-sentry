@@ -94,7 +94,10 @@
       summary.append(item);
     }
     for (const [op, duration] of ordered.slice(0, 5)) operation(op, duration, false);
-    if (ordered.length > 5) operation("Other", ordered.slice(5).reduce((sum, item) => sum + item[1], 0), true);
+    const remaining = ordered.slice(5);
+    if (remaining.length) {
+      operation("Other (" + remaining.length + ")", remaining.reduce((sum, item) => sum + item[1], 0), true);
+    }
     clear.addEventListener("click", () => {
       const prior = controls.get(selected);
       filter(null);
