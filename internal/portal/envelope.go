@@ -431,11 +431,16 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 	if legacyPython {
 		fingerprint, legacySupported = legacyPythonFingerprint(body.Fingerprint)
 	}
+	var request struct {
+		URL string `json:"url"`
+	}
+	_ = json.Unmarshal(body.Request, &request)
 	source := sdkMessageSource{message: body.Message, logentry: body.Logentry}
 	message := source.text()
 	captured := event{
 		ID: strings.ToLower(body.ID), Level: level, LogMessage: message,
 		sdkMessage:      source,
+		searchURL:       issueSearchURL(request.URL),
 		browserEnvelope: transport == envelopeTransport && platform == "javascript",
 		Details:         decodeEventDetails(body.Contexts, body.Breadcrumbs),
 		Environment:     eventLabel(body.Environment),
@@ -479,12 +484,7 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 			}
 		}
 		if legacySupported && captured.Grouping.UseReference && captured.Grouping.Location == "" {
-			var request struct {
-				URL string `json:"url"`
-			}
-			if json.Unmarshal(body.Request, &request) == nil {
-				captured.Grouping.requestURL = request.URL
-			}
+			captured.Grouping.requestURL = request.URL
 		}
 		return captured, nil
 	}

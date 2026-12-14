@@ -1,6 +1,9 @@
 package portal
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 // Index up to three nonempty filenames from a single stack.
 func eventFrameSearchText(title string, frames []frame) string {
@@ -20,15 +23,37 @@ func eventFrameSearchText(title string, frames []frame) string {
 	return strings.Join(parts, " ")
 }
 
-// Use the scrubbed SDK transaction, not a fallback derived from a URL or stack.
+// Retain only the origin and path, independently of the grouping fallback.
+func issueSearchURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Opaque != "" {
+		return ""
+	}
+	origin := u.Host
+	if origin != "" && u.Scheme != "" {
+		origin = u.Scheme + "://" + origin
+	}
+	return origin + u.EscapedPath()
+}
+
 func (item event) issueSearchText(title string) string {
 	text := eventFrameSearchText(title, item.Frames)
-	if item.Grouping.locationField != "transaction" || item.Grouping.Location == "" {
-		return text
+	parts := []string{item.searchURL}
+	if item.Grouping.locationField == "transaction" {
+		parts = append(parts, item.Grouping.Location)
 	}
-	transaction := []rune(item.Grouping.Location)
-	if len(transaction) > 250 {
-		transaction = transaction[:250]
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		runes := []rune(part)
+		if len(runes) > 250 {
+			runes = runes[:250]
+		}
+		text += " " + string(runes)
 	}
-	return text + " " + string(transaction)
+	return text
 }

@@ -83,6 +83,7 @@ type event struct {
 	LogMessage      string
 	sdkMessage      sdkMessageSource
 	browserEnvelope bool
+	searchURL       string
 	Level           string
 	Environment     string
 	Release         string

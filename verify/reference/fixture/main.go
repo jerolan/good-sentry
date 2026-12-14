@@ -71,6 +71,9 @@ func run(dsn string) error {
 		ServerName:  "synthetic-backend",
 		HTTPClient:  client,
 		BeforeSend: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+			if requestURL := os.Getenv("GOODSENTRY_FIXTURE_REQUEST_URL"); requestURL != "" {
+				event.Request = &sentry.Request{URL: requestURL, Method: "GET"}
+			}
 			if transaction := os.Getenv("GOODSENTRY_FIXTURE_TRANSACTION"); transaction != "" {
 				event.Transaction = transaction
 			}

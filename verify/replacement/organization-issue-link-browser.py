@@ -39,8 +39,10 @@ def send(state, variant=""):
         tags = {"color": "green", "region": "west"}
     else:
         tags = {"color": "blue", "region": "north", "team": "fixture team"}
+    route = "parcel" if variant == "alternate" else "orchard"
     return subprocess.check_output([os.environ["GOODSENTRY_ISSUE_LINK_SDK"]], text=True, env={
         **os.environ, "GOODSENTRY_FIXTURE_TAGS": json.dumps(tags),
+        "GOODSENTRY_FIXTURE_REQUEST_URL": f"https://{route}.example.test/flower/{route}?probe=hazelnut#walnut",
         "GOODSENTRY_FIXTURE_TRANSACTION": "apricot dispatch" if variant == "alternate" else "juniper checkout",
         "SENTRY_ENVIRONMENT": "qa" if variant == "alternate" else "stage",
         "SENTRY_DSN": state["dsn"], "GOODSENTRY_FIXTURE_VARIANT": variant,
@@ -152,6 +154,12 @@ def check_quoted_search(state):
     for endpoint in (f"/api/0/projects/{state['org']}/{state['project_slug']}/issues/",
                      f"/api/0/organizations/{state['org']}/issues/"):
         cases = (
+            ("orchard.example.test", original),
+            ("parcel.example.test", distinct),
+            ("/flower/orchard", original),
+            ("/flower/parcel", distinct),
+            ("hazelnut", {}),
+            ("walnut", {}),
             ("juniper", original),
             ("is:unresolved juniper checkout", original),
             ("apricot dispatch", distinct),
@@ -171,7 +179,7 @@ def check_quoted_search(state):
             result = browser.document(endpoint + "?" + urlencode({"query": query}), headers=state["headers"])
             assert len(result) == len(expected), (phase, query, len(result))
             assert {row["id"]: int(row["count"]) for row in result} == expected, (phase, query)
-        print(phase, "verified transaction and quoted search", endpoint.split("/")[3], all_issues, flush=True)
+        print(phase, "verified URL, transaction and quoted search", endpoint.split("/")[3], all_issues, flush=True)
 
 
 def check_tag_combinations(state):
