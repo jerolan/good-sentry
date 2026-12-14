@@ -83,6 +83,7 @@ type event struct {
 	LogMessage      string
 	sdkMessage      sdkMessageSource
 	browserEnvelope bool
+	causes          []sentryException
 	searchURL       string
 	Level           string
 	Environment     string

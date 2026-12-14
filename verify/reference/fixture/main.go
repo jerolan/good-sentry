@@ -106,6 +106,17 @@ func run(dsn string) error {
 			if os.Getenv("GOODSENTRY_FIXTURE_DEFAULT_FINGERPRINT") == "1" {
 				event.Fingerprint = []string{"{{ default }}"}
 			}
+			if os.Getenv("GOODSENTRY_FIXTURE_CHAIN") == "1" && len(event.Exception) > 0 {
+				filename := "orchid.go"
+				if os.Getenv("GOODSENTRY_FIXTURE_VARIANT") == "alternate" {
+					filename = "dahlia.go"
+				}
+				cause := sentry.Exception{Type: "CatalogError", Value: "record unavailable",
+					Stacktrace: &sentry.Stacktrace{Frames: []sentry.Frame{
+						{Function: "readCatalog", Filename: "samples/" + filename, Lineno: 42, InApp: true},
+					}}}
+				event.Exception = append([]sentry.Exception{cause}, event.Exception...)
+			}
 			if retryID != "" {
 				event.EventID = sentry.EventID(retryID)
 			}

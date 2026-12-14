@@ -1,6 +1,9 @@
 package portal
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+)
 
 type sdkMessageSource struct {
 	message  json.RawMessage
@@ -34,6 +37,12 @@ func (policy EventScrubPolicy) eventText(item event) event {
 			item.Type = policy.scrubStringField("type", item.Type)
 		}
 	}
+	item.causes = slices.Clone(item.causes)
+	for i := range item.causes {
+		cause := &item.causes[i]
+		cause.Type = policy.scrubStringField("type", cause.Type)
+		cause.Value = policy.scrubStringField("value", cause.Value)
+	}
 	if item.searchURL != "" {
 		item.searchURL = policy.scrubStringField("url", item.searchURL)
 	}
@@ -50,6 +59,11 @@ func (item event) withFilteredText() event {
 	if item.CSP == nil {
 		item.Message = "[Filtered]"
 		item.searchURL = ""
+		item.causes = slices.Clone(item.causes)
+		for i := range item.causes {
+			item.causes[i].Type = "[Filtered]"
+			item.causes[i].Value = "[Filtered]"
+		}
 		if item.Grouping.requestURL != "" {
 			item.Grouping.requestURL = "[Filtered]"
 		}

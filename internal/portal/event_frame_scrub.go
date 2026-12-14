@@ -7,6 +7,11 @@ func (policy EventScrubPolicy) eventFrames(item event) event {
 		return item
 	}
 	item.Frames = policy.scrubFrames(item.Frames)
+	item.causes = slices.Clone(item.causes)
+	for i := range item.causes {
+		trace := &item.causes[i].Stacktrace
+		trace.Frames = policy.scrubFrames(trace.Frames)
+	}
 	item.Grouping.Frames = policy.scrubFrames(item.Grouping.Frames)
 	return item
 }

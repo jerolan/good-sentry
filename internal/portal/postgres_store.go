@@ -297,7 +297,10 @@ func eventStorageData(item event) (storedEventPayload, storedIssueAttributes, st
 		if exception.Stacktrace.Frames == nil {
 			exception.Stacktrace.Frames = []frame{}
 		}
-		data.Exception = &storedExceptionList{Values: []sentryException{exception}}
+		values := make([]sentryException, len(item.causes)+1)
+		copy(values, item.causes)
+		values[len(item.causes)] = exception
+		data.Exception = &storedExceptionList{Values: values}
 		issueAttributes.metadata["type"] = item.Type
 		issueAttributes.metadata["value"] = item.Message
 		if item.Type != "" {
@@ -360,7 +363,7 @@ func (s *postgresStore) saveEvent(ctx context.Context, projectID int64, item eve
 		tags := scrubPolicy.eventTags(item)
 		data, issueAttributes, hash := eventStorageData(item)
 		if resolved != nil {
-			exception := &data.Exception.Values[0]
+			exception := &data.Exception.Values[len(data.Exception.Values)-1]
 			exception.RawStacktrace = &sentryStackTrace{Frames: item.Frames}
 			exception.Stacktrace.Frames = scrubPolicy.scrubFrames(resolved)
 		}

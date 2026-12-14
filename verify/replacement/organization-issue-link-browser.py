@@ -16,6 +16,7 @@ path = Path(scratch) / "catalog.json"
 browser = Browser(base)
 project_slug = "notification-link-project"
 historical = os.environ.get("GOODSENTRY_TEST_ISSUE_HISTORY") == "1"
+chained = os.environ.get("GOODSENTRY_FIXTURE_CHAIN") == "1"
 cross_hour = os.environ.get("GOODSENTRY_TEST_CROSS_HOUR") == "1"
 
 
@@ -61,6 +62,23 @@ def event(state, event_id):
     assert code == 200
     body = json.loads(data)
     assert body["eventID"] == event_id and re.fullmatch(r"[0-9]+", str(body["groupID"]))
+    if chained:
+        url = f"/api/0/organizations/{state['org']}/issues/{body['groupID']}/events/{event_id}/"
+        issue = browser.document(url, headers=state["headers"])
+        raw = browser.document(url + "json/", headers=state["headers"])
+        assert issue["eventID"] == raw["event_id"] == event_id
+        for label, doc in [("project", body), ("issue", issue), ("json", raw)]:
+            values = (doc["exception"] if label == "json" else
+                      next(entry["data"] for entry in doc["entries"] if entry["type"] == "exception"))["values"]
+            assert len(values) == 2, (phase, label, event_id, len(values))
+            cause, outer = values
+            assert cause["type"] == "CatalogError" and cause["value"] == "record unavailable"
+            assert "synthetic backend exception" in outer["value"]
+            frame, = cause["stacktrace"]["frames"]
+            name = "dahlia.go" if "distinct" in outer["value"] else "orchid.go"
+            assert frame["filename"] == "samples/" + name and frame["function"] == "readCatalog"
+            assert frame["lineno" if label == "json" else "lineNo"] == 42
+        print(phase, "verified exception chain", event_id, name, flush=True)
     return {"id": event_id, "issue": str(body["groupID"])}
 
 
@@ -183,6 +201,8 @@ def check_quoted_search(state):
             ('"distinct synthetic"', distinct),
             ('"reference distinct"', distinct),
         )
+        if chained:
+            cases += (("orchid.go", original), ("dahlia.go", distinct), ("samples", {}))
         for query, expected in cases:
             result = browser.document(endpoint + "?" + urlencode({"query": query}), headers=state["headers"])
             assert len(result) == len(expected), (phase, query, len(result))

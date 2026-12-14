@@ -463,6 +463,13 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		if exception.Value == "" {
 			return event{}, errInvalidEnvelope
 		}
+		for _, inner := range exceptions[:len(exceptions)-1] {
+			// Keep the same public fields as the outer exception, without arbitrary mechanism data.
+			clearSourceMapPositions(inner.Stacktrace.Frames)
+			captured.causes = append(captured.causes, sentryException{
+				Type: inner.Type, Value: inner.Value, Stacktrace: inner.Stacktrace,
+			})
+		}
 		captured.Type = exception.Type
 		captured.Message = exception.Value
 		captured.Frames = exception.Stacktrace.Frames
