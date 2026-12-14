@@ -18,6 +18,10 @@ path = Path(scratch) / "catalog.json"
 client = Browser(base)
 slug = "batch-status"
 target = "ignored" if os.environ.get("GOODSENTRY_TEST_STATUS_IGNORE") == "1" else "resolved"
+source = os.environ.get("GOODSENTRY_TEST_REOPEN_FROM", "unresolved")
+assert source in ("resolved", "ignored", "unresolved")
+if source != "unresolved":
+    target = "unresolved"
 prior_control = "resolved" if target == "ignored" else "ignored"
 multiple = os.environ.get("GOODSENTRY_TEST_STATUS_PROJECTS") == "1"
 results_tag = os.environ.get("GOODSENTRY_TEST_RESULTS_TAG") == "1"
@@ -39,12 +43,14 @@ def selection():
     if filtered:
         params.extend([("environment", "absent"), ("environment", "reference-test")])
     if multiple or text_search:
-        query = "is:unresolved"
+        query = "is:" + source
         if tag_search:
             query += " level:error has:fruit color:green"
         if text_search:
             query += " pears"
         params.append(("query", query))
+    elif source != "unresolved":
+        params.append(("status", source))
     if date_search:
         params.extend(state["interval"].items())
     return "?" + urlencode(params) if params else ""
@@ -77,19 +83,19 @@ def statuses():
 
 
 def initial_statuses():
-    rows = dict.fromkeys(state["issues"], "unresolved")
+    rows = dict.fromkeys(state["issues"], source)
     if filtered or text_search:
-        rows[state["control"][0]] = "unresolved"
+        rows[state["control"][0]] = source
     if results_tag:
-        rows[state["other_tag"][0]] = "unresolved"
+        rows[state["other_tag"][0]] = source
     if results_text:
-        rows[state["nonmatch"][0]] = "unresolved"
+        rows[state["nonmatch"][0]] = source
     if date_search:
-        rows.update(dict.fromkeys(state["outside_dates"], "unresolved"))
+        rows.update(dict.fromkeys(state["outside_dates"], source))
     if tag_search:
-        rows.update(dict.fromkeys(state["excluded_tags"], "unresolved"))
+        rows.update(dict.fromkeys(state["excluded_tags"], source))
     if multiple:
-        rows[state["outside"][0]] = "unresolved"
+        rows[state["outside"][0]] = source
     return rows
 
 
@@ -207,6 +213,21 @@ if phase == "reference":
     state["issues"] = issues
     print("Unique SDK issues", len(state["issues"]), flush=True)
     assert len(state["issues"]) == 51
+    if source != "unresolved":
+        assert filtered and not page_resolution
+        # Prepare the same prior status even for the environment and project controls.
+        for root in set(state["roots"].values()):
+            ids = [key for key, route in state["roots"].items() if route == root]
+            for offset in range(0, len(ids), 25):
+                client.document(root + "issues/?id=" + "&id=".join(ids[offset:offset+25]),
+                                method="PUT", payload={"status": source}, headers=state["writer"])
+        controls = [(state["root"], state["control"][0])]
+        if multiple:
+            controls.append((state["excluded"]["root"], state["outside"][0]))
+        for root, key in controls:
+            client.document(root + "issues/?id=" + key, method="PUT",
+                            payload={"status": source}, headers=state["writer"])
+        print("Prepared prior status", source, flush=True)
     assert statuses() == initial_statuses()
     if page_resolution:
         state["login"] = login
@@ -231,7 +252,7 @@ else:
         subprocess.run(["node", str(Path(__file__).with_name("issue-page-selection-limit.mjs")),
                         base, str(path)], check=True)
     if phase == "produce":
-        client.request(f"/api/0/organizations/{state['org']}/issues/?query=is:unresolved&environment=reference-test", 422,
+        client.request(f"/api/0/organizations/{state['org']}/issues/?query=is:{source}&environment=reference-test", 422,
                        method="PUT", payload={"status": target}, headers=state["writer"])
         assert statuses() == initial_statuses()
         print("Organization rejected unscoped large selection without partial changes", flush=True)
@@ -252,7 +273,7 @@ else:
         assert statuses() == initial_statuses()
     if phase in ("queue", "produce"):
         query = selection()
-        if multiple or date_search or text_search:
+        if multiple or date_search or text_search or source != "unresolved":
             client.request(state["scope"] + "issues/" + query, 403, method="PUT",
                            payload={"status": target}, headers=state["reader"])
             assert statuses() == initial_statuses()
@@ -263,12 +284,12 @@ else:
         assert list(rows.values()).count(target) == 50
         print("50", target, "and 1 pending", flush=True)
         assert set(rows) == initial_statuses().keys()
-        pending, = [key for key, value in rows.items() if value == "unresolved" and key in state["issues"]]
+        pending, = [key for key, value in rows.items() if value == source and key in state["issues"]]
         state["pending"] = pending
         reopened = next(key for key, value in rows.items() if value == target)
         client.document(state["roots"][reopened] + "issues/?id=" + reopened, method="PUT",
-                        payload={"status": "unresolved"}, headers=state["writer"])
-        rows[reopened] = "unresolved"
+                        payload={"status": source}, headers=state["writer"])
+        rows[reopened] = source
         assert statuses() == rows
         state["reopened"] = reopened
         path.write_text(json.dumps(state))
@@ -277,36 +298,39 @@ else:
         if "late" not in state:
             late, ident = capture(state, "pears after-cutover" if text_search else "after-cutover")
             assert int(late) > max(map(int, state["issues"]))
+            if source != "unresolved":
+                client.document(state["root"] + "issues/?id=" + late, method="PUT",
+                                payload={"status": source}, headers=state["writer"])
             state["late"] = [late, ident]
             path.write_text(json.dumps(state))
         late, ident = state["late"]
         expected = dict.fromkeys(state["issues"], target)
         if filtered or text_search:
             control, control_id = state["control"]
-            expected[control] = "unresolved"
+            expected[control] = source
             detail = client.document(state["root"] + "events/" + control_id + "/", headers=state["reader"])
             assert detail["eventID"] == control_id and str(detail["groupID"]) == control
             print(phase, "retained excluded text" if text_search else "retained excluded environment", control, control_id, flush=True)
         if date_search:
             for key, event_id in state["outside_dates"].items():
-                expected[key] = "unresolved"
+                expected[key] = source
                 detail = client.document(state["root"] + "events/" + event_id + "/", headers=state["reader"])
                 assert detail["eventID"] == event_id and str(detail["groupID"]) == key
             print(phase, "verified date controls", list(state["outside_dates"].values()), flush=True)
         if tag_search:
             for key, event_id in state["excluded_tags"].items():
-                expected[key] = "unresolved"
+                expected[key] = source
                 detail = client.document(state["root"] + "events/" + event_id + "/", headers=state["reader"])
                 assert detail["eventID"] == event_id and str(detail["groupID"]) == key
             print(phase, "verified tag and level controls", list(state["excluded_tags"].values()), flush=True)
         if multiple:
             outside, outside_id = state["outside"]
-            expected[outside] = "unresolved"
+            expected[outside] = source
             detail = client.document(state["excluded"]["root"] + "events/" + outside_id + "/", headers=state["reader"])
             assert detail["eventID"] == outside_id and str(detail["groupID"]) == outside
             print(phase, "retained excluded project", outside, outside_id, flush=True)
-        expected[late] = "unresolved"
-        expected[state["reopened"]] = "unresolved"
+        expected[late] = source
+        expected[state["reopened"]] = source
         for _ in range(20):
             if statuses() == expected:
                 break
@@ -316,5 +340,5 @@ else:
             event_id = ident if key == late else state["issues"][key]
             detail = client.document(state["roots"].get(key, state["root"]) + "events/" + event_id + "/", headers=state["reader"])
             assert detail["eventID"] == event_id and str(detail["groupID"]) == key
-        print(phase, f"verified pending {target}, retained reopened issue", state["reopened"],
-              "and later unresolved event", ident, flush=True)
+        print(phase, f"verified pending {target}, retained manual reversal of issue", state["reopened"],
+              f"and later {source} event", ident, flush=True)

@@ -33,6 +33,16 @@ func TestProjectResolutionScope(t *testing.T) {
 	if got, ok := readProjectResolution(encode(ignore)); !ok || got.target != issueIgnored {
 		t.Fatal("lost ignore continuation")
 	}
+	for _, prior := range []issueStatus{issueResolved, issueIgnored} {
+		reopen := makeJob()
+		reopen.Filters.Query = "is:" + prior.Code()
+		reopen.Update.Status = "unresolved"
+		reopen.Update.Release = json.RawMessage("null")
+		got, ok := readProjectResolution(encode(reopen))
+		if !ok || got.target != issueUnresolved || got.search.status == nil || *got.search.status != prior {
+			t.Fatalf("lost prior status %v when reopening", prior)
+		}
+	}
 	textJob := makeJob()
 	textJob.Filters.Query = "is:unresolved pears"
 	if got, ok := readProjectResolution(encode(textJob)); !ok || got.Filters.Query != textJob.Filters.Query {

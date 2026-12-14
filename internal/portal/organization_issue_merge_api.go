@@ -64,11 +64,9 @@ var organizationIssueStatusSQL = organizationIssueVisibleProjectsSQL + issueBulk
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM visible_organization), (SELECT over_limit FROM selection_size)`
 
-// Restrict background status changes to open issues in explicitly selected projects.
+// Require explicitly selected projects for background status changes.
 func (input issueBulkStatusInput) canQueueOrganizationResolution() bool {
-	search := input.search
-	return len(input.projects) > 0 && len(input.ids) == 0 && input.status.canCloseOpenIssues() &&
-		search.status != nil && *search.status == issueUnresolved
+	return len(input.projects) > 0 && len(input.ids) == 0 && input.status.canQueueFrom(input.prior)
 }
 
 func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request) {

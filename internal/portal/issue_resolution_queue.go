@@ -85,16 +85,16 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 	}
 	f, u := task.Filters, task.Update
 	search, valid := parseIssueListQuery(f.Query)
-	if !valid || search.status == nil || *search.status != issueUnresolved {
+	if !valid || search.status == nil {
 		return task, false
 	}
 	task.search = search
 	task.target, valid = parseIssueStatus(u.Status)
-	if !valid || !task.target.canCloseOpenIssues() {
+	if !valid || !task.target.canQueueFrom(search.status) {
 		return task, false
 	}
-	// Ignoring clears the release binding. Leave other release changes to their handler.
-	if len(u.Release) != 0 && (task.target != issueIgnored || string(u.Release) != "null") {
+	// Ignoring or reopening clears the release binding. Leave other release changes to their handler.
+	if len(u.Release) != 0 && (task.target == issueResolved || string(u.Release) != "null") {
 		return task, false
 	}
 	if task.Organization == "" || task.UserID <= 0 || task.MaxID <= 0 ||
@@ -112,16 +112,23 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 
 const queuedResolutionProjectsSQL = queuedIssueProjectPrefix + "p.id = ANY($1::bigint[])" + queuedIssueProjectAccess
 
-func (status issueStatus) canCloseOpenIssues() bool {
-	return status == issueResolved || status == issueIgnored
+// Each batch must remove its matches from the search so the worker makes progress.
+func (status issueStatus) canQueueFrom(prior *issueStatus) bool {
+	if prior == nil {
+		return false
+	}
+	if status == issueUnresolved {
+		return *prior == issueResolved || *prior == issueIgnored
+	}
+	return *prior == issueUnresolved && (status == issueResolved || status == issueIgnored)
 }
 
-func clearIgnoredReleaseSQL(parameter int) string {
+func clearClosedReleaseSQL(parameter int) string {
 	return fmt.Sprintf(`), cleared AS (
 	UPDATE issue_events_issue issue SET resolved_in_release_id = NULL
-	FROM changed WHERE changed.issue_id = issue.id AND $%d::smallint = %d
+	FROM changed WHERE changed.issue_id = issue.id AND $%d::smallint <> %d
 		AND issue.resolved_in_release_id IS NOT NULL
-`, parameter, issueIgnored)
+`, parameter, issueResolved)
 }
 
 var resolvePendingIssuesSQL = queuedResolutionProjectsSQL + ", " + requestedIssueTagsSQL(11) + `,
@@ -137,14 +144,14 @@ pending AS (
 	UPDATE issue_events_issueindex x SET status = $7 FROM pending
 	WHERE x.issue_id = pending.id AND x.organization_id = pending.organization_id AND x.status = $6
 	RETURNING x.issue_id
-` + clearIgnoredReleaseSQL(7) + `)
+` + clearClosedReleaseSQL(7) + `)
 SELECT (SELECT count(*) FROM visible_project) = cardinality($1::bigint[]), count(*) FROM changed`
 
 func continueProjectResolution(ctx context.Context, tx pgx.Tx, id string, task queuedProjectResolution) error {
 	var visible bool
 	var changed int
 	args := []any{task.Filters.Projects, task.Organization, task.UserID,
-		task.MaxID, task.Excluded, issueUnresolved, task.target, projectStatusSelectionLimit, task.Filters.Environments}
+		task.MaxID, task.Excluded, *task.search.status, task.target, projectStatusSelectionLimit, task.Filters.Environments}
 	err := tx.QueryRow(ctx, resolvePendingIssuesSQL, task.search.appendResolutionFilters(args, task.Filters.Start, task.Filters.End)...).Scan(&visible, &changed)
 	if err != nil || !visible || changed == projectStatusSelectionLimit {
 		return err
@@ -167,7 +174,7 @@ batch AS (
 	FROM batch b
 	WHERE x.issue_id = b.id AND x.organization_id = b.organization_id AND x.status = $9
 	RETURNING x.issue_id
-` + clearIgnoredReleaseSQL(11) + `)
+` + clearClosedReleaseSQL(11) + `)
 SELECT o.slug, c.user_id, ARRAY(SELECT issue_id FROM changed ORDER BY issue_id DESC)
 FROM visible_project p
 JOIN organizations_ext_organization o ON o.id = p.organization_id
@@ -179,7 +186,7 @@ var startOrganizationResolutionSQL = organizationIssueVisibleProjectsSQL + first
 
 func startResolution(ctx context.Context, tx pgx.Tx, statement string, args []any, projects []int64, input issueBulkStatusInput) error {
 	var task queuedProjectResolution
-	args = append(args, projects, issueUnresolved, projectStatusSelectionLimit, input.status, input.environments)
+	args = append(args, projects, *input.prior, projectStatusSelectionLimit, input.status, input.environments)
 	err := tx.QueryRow(ctx, statement, input.search.appendResolutionFilters(args, input.start, input.end)...).
 		Scan(&task.Organization, &task.UserID, &task.Excluded)
 	if err != nil || len(task.Excluded) < projectStatusSelectionLimit {
@@ -189,7 +196,7 @@ func startResolution(ctx context.Context, tx pgx.Tx, statement string, args []an
 	task.Filters.Projects = projects
 	task.Filters.Query = input.query
 	if input.search.status == nil {
-		task.Filters.Query = "is:unresolved"
+		task.Filters.Query = "is:" + input.prior.Code()
 		if input.query != "" {
 			task.Filters.Query += " " + input.query
 		}
@@ -198,7 +205,7 @@ func startResolution(ctx context.Context, tx pgx.Tx, statement string, args []an
 	task.Filters.Start, task.Filters.End = input.start, input.end
 	task.Filters.Environments = input.environments
 	task.Update.Status = input.status.Code()
-	if input.status == issueIgnored {
+	if input.status != issueResolved {
 		task.Update.Release = json.RawMessage("null")
 	}
 	now := time.Now().UTC()
