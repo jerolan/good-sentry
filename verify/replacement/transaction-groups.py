@@ -219,6 +219,8 @@ elif os.getenv("VERIFY_SPAN_PUBLICATION") == "1":
         count = row["count"]
         expected = [{"op": op, "description": "fixture " + op, "count": count, "avgDuration": 8,
                      "p95Duration": 8, "totalTime": count * 8} for op in ("app.render", "cache.get")]
+        if os.getenv("VERIFY_SPAN_SQL") == "1":
+            expected[1].update(op="db.sql.query", description="SELECT label FROM catalog WHERE price > %s AND category = %s AND id IN (%s)")
         if os.getenv("VERIFY_SPAN_PATHS") == "1":
             expected[1].update(op="http.client", description="/catalog/%s/items")
         if phase in ("reference", "candidate"):

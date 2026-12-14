@@ -97,3 +97,18 @@ func TestHTTPSpanDescription(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSQLSpanDescription(t *testing.T) {
+	for input, want := range map[string]string{
+		"SELECT t2.id FROM t2 WHERE amount > 57.50 AND kind = 'alpha'": "SELECT t2.id FROM t2 WHERE amount > %s AND kind = %s",
+		"SELECT item FROM catalog WHERE category IN ('red', 'blue')":   "SELECT item FROM catalog WHERE category IN (%s)",
+		"SELECT 'it''s', 42, 'catalog 22'":                             "SELECT %s, %s, %s",
+		"SELECT count(*) FROM t WHERE id IN (12, 45, 91)":              "SELECT count(*) FROM t WHERE id IN (%s)",
+		"SELECT id FROM t WHERE id = %s":                               "SELECT id FROM t WHERE id = %s",
+		"product lookup":                                               "product lookup",
+	} {
+		if got := spanDescription("db.sql.query", input); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}

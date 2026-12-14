@@ -93,7 +93,15 @@ func durationQuantile(bins []int32, percentile int64) float64 {
 
 var spanPathID = regexp.MustCompile(`(?i)^(?:[0-9]+|[0-9a-f]{32,}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$`)
 
+// Match a whole quoted value before looking for numbers inside the text.
+var sqlSpanValue = regexp.MustCompile(`'(?:''|\\.|[^'\\])*'|\b[0-9]+(?:\.[0-9]+)?\b`)
+var sqlSpanList = regexp.MustCompile(`(?i)\b(IN\s*)\(\s*%s(?:\s*,\s*%s)+\s*\)`)
+
 func spanDescription(op, description string) string {
+	if strings.HasPrefix(op, "db") {
+		normalized := sqlSpanValue.ReplaceAllLiteralString(description, "%s")
+		return sqlSpanList.ReplaceAllString(normalized, "$1(%s)")
+	}
 	if !strings.HasPrefix(op, "http") {
 		return description
 	}

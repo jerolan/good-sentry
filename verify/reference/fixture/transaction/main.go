@@ -83,6 +83,10 @@ func main() {
 				id := []string{"482", "a82b9c8a-5934-4c25-86ae-f79155bb27fd", "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"}[i]
 				description = "/catalog/" + id + "/items?sort=price"
 			}
+			if os.Getenv("VERIFY_SPAN_SQL") == "1" && n == 0 {
+				op = "db.sql.query"
+				description = fmt.Sprintf("SELECT label FROM catalog WHERE price > %d.25 AND category = 'type%d' AND id IN (%s)", i+1, i, []string{"1", "21, 22", "51, 52, 53"}[i])
+			}
 			span := tx.StartChild(op, sentry.WithDescription(description))
 			span.StartTime = tx.StartTime.Add(time.Duration(10*n) * time.Millisecond)
 			span.EndTime = span.StartTime.Add(time.Duration(ms) * time.Millisecond)

@@ -68,6 +68,14 @@ FROM performance_spanstaging;
 SQL
 )
     echo "Hourly count and staged spans, transactions and valid spans $result"
+    if [[ "${VERIFY_SPAN_SQL:-}" == 1 ]]; then
+        test "$result" = "$1|$((2*expected))|$expected|$expected"
+        local normalized
+        normalized=$(compose exec -T postgres psql -XqAt -U postgres -d postgres -c "SELECT count(*) FROM performance_spanstaging WHERE op='db.sql.query' AND duration=8 AND description='SELECT label FROM catalog WHERE price > %s AND category = %s AND id IN (%s)'")
+        echo "Normalized SQL descriptions $normalized of $expected"
+        test "$normalized" = "$expected"
+        return
+    fi
     if [[ "${VERIFY_SPAN_PATHS:-}" == 1 ]]; then
         test "$result" = "$1|$((2*expected))|$expected|$expected"
         local normalized
