@@ -5,6 +5,9 @@
   const base = byID("catalog").pathname;
   const filters = new URLSearchParams(location.search);
   const projects = new Map(Array.from(byID("project").options, item => [item.value, item.text]));
+  const title = row => row.method && !row.transaction.startsWith(row.method + " ")
+    ? row.method + " " + row.transaction
+    : row.transaction;
   const time = ms => ms == null ? "—" : Number(ms.toFixed(2)) + " ms";
   const link = (label, href) => {
     const anchor = document.createElement("a");
@@ -132,7 +135,7 @@
       byID("catalog").href = base + location.search;
       const path = root + encodeURIComponent(group) + "/";
       const row = await (await request(path)).json();
-      document.querySelector("h1").textContent = row.transaction;
+      document.querySelector("h1").textContent = title(row);
       byID("summary").textContent = row.count + (row.count === 1 ? " transaction" : " transactions") +
         " · Average " + time(row.avgDuration);
       byID("status").textContent = "";
@@ -149,7 +152,7 @@
     byID("status").textContent = rows.length ? "" : "No matching transactions.";
     if (rows.length) {
       table("results", ["Transaction", ...columns],
-        rows.map(row => [link(row.transaction, base + "/" + row.id + location.search), ...metrics(row)]));
+        rows.map(row => [link(title(row), base + "/" + row.id + location.search), ...metrics(row)]));
     }
     const links = response.headers.get("Link") || "";
     for (const match of links.matchAll(/<([^>]+)>; rel="(previous|next)"; results="true"/g)) {

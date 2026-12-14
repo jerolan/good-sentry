@@ -137,6 +137,7 @@ wait_for() {
 wait_for healthz 204
 browser candidate
 check candidate
+if [[ "${VERIFY_HTTP_TRANSACTIONS:-}" == 1 ]]; then browser candidate; fi
 if [[ "${VERIFY_ARCHIVED_SPANS:-}" != 1 ]]; then storage 6; fi
 if [[ "${VERIFY_SPAN_PUBLICATION:-}" == 1 ]]; then
     echo "Waiting for the candidate to publish twelve spans"

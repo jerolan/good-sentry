@@ -23,96 +23,119 @@ try {
   await page.getByRole("button", { name: /^(log in|login|sign in)$/i }).click();
   await page.waitForURL(url => url.pathname !== "/login");
   const root = "/" + state.org + "/performance/transaction-groups";
-  const group = state.records.find(row => row.transaction === "checkout");
-  const detail = root + "/" + group.id;
-  if (candidate) {
-    await page.goto(origin + "/?organization=" + state.org);
-    await page.getByRole("link", {name:"Performance",exact:true}).click();
-  } else {
+  if (process.env.VERIFY_HTTP_TRANSACTIONS === "1") {
     await page.goto(origin + root);
-  }
-  const link = name => page.getByRole("link", {name: new RegExp(name,"i")}).first();
-  await link("inventory").waitFor();
-  await link("checkout").waitFor();
-  console.log(phase,"browser list ready");
-  if (candidate) {
-    const catalog = origin + root;
-    await page.goto(catalog + "?limit=1");
-    await link("checkout").waitFor();
-    await link("Next").click();
-    await link("inventory").waitFor();
-    await link("Previous").click();
-    await link("checkout").waitFor();
-    await page.goto(catalog + "?query=missing");
-    await page.getByText("No matching transactions.").waitFor();
-    await page.route("**/transaction-groups/?*", route => route.fulfill({status:503}), {times:1});
-    await page.goto(catalog + "?query=checkout");
-    await link("Retry").click();
-    await link("checkout").waitFor();
-    await page.getByLabel("Transaction", {exact:true}).fill("");
-    await page.getByLabel("Sort by").selectOption("avg_duration");
-    await page.getByRole("button", {name:"Apply"}).click();
-    await link("inventory").waitFor();
-    assert.match(await page.locator("tbody tr").first().innerText(), /inventory/);
-    await page.getByLabel("Transaction", {exact:true}).fill("check");
-    await page.getByLabel("Project", {exact:true}).selectOption(dsn.pathname.slice(1));
-    await page.getByRole("button", {name:"Apply"}).click();
-  } else {
-    await page.goto(origin + root + "?query=check");
-  }
-  await link("checkout").waitFor();
-  assert.equal(await link("inventory").count(),0);
-  await link("checkout").press("Enter");
-  await page.waitForURL(url => url.pathname === detail);
-  const archived = process.env.VERIFY_ARCHIVED_SPANS === "1" && phase !== "reference";
-  const ready = archived ? /fixture app.render/i : /No span data/i;
-  await page.getByText(ready).first().waitFor();
-  if (archived) {
-    const rows = page.locator("tbody tr").filter({hasText: /fixture /});
-    const render = page.getByRole("button", {name: /app.render/i}).first();
-    await render.waitFor();
-    await rows.nth(1).waitFor();
-    assert.equal(await rows.count(), 2);
-    if (process.env.VERIFY_SPAN_GROUPS === "1") assert.match(await rows.first().innerText(), /fixture app.render/);
-    const unequal = process.env.VERIFY_SPAN_GROUPS === "1";
-    assert.match(await render.innerText(), unequal ? /58%/ : /50%/);
-    await render.press("Enter");
-    await page.getByRole("button", {name: /Clear filter/i}).waitFor();
-    await rows.nth(1).waitFor({state:"hidden"});
-    assert.equal(await rows.count(), 1);
-    await page.getByRole("button", {name: /Clear filter/i}).click();
-    await rows.nth(1).waitFor();
-    assert.equal(await rows.count(), 2);
-    if (unequal) {
-      const total = page.getByRole("button", {name: /Total time/i}).first();
-      await total.click();
-      await rows.first().getByText("fixture cache.get").waitFor();
-      await total.click();
-      await rows.first().getByText("fixture app.render").waitFor();
+    for (const [method, record] of Object.entries(state.methods)) {
+      const entry = page.getByRole("link", {name:method + " " + record.transaction, exact:true});
+      await entry.waitFor();
+      assert.equal(await entry.count(), 1);
+      await entry.press("Enter");
+      await page.waitForURL(url => url.pathname === root + "/" + record.id);
+      await page.getByText("No span data").first().waitFor();
+      const detailText = await page.locator("body").innerText();
+      assert.ok(detailText.includes(method) && detailText.includes(record.transaction));
+      assert.match(detailText, /http\.server/);
+      if (candidate && method === "POST" && process.env.PERFORMANCE_SCREENSHOT) {
+        await page.screenshot({path: process.env.PERFORMANCE_SCREENSHOT, fullPage:true});
+      }
+      await page.goBack();
+      await entry.waitFor();
+      console.log(phase, "verified browser method", method, record.id);
     }
-    console.log(phase, "verified operation shares, filtering and ordering");
-  }
-  const content = await page.locator("body").innerText();
-  assert.match(content.replace(/\s+/g," "), new RegExp(group.count + " transactions"));
-  assert.match(content, /114(\.08)?\s*ms/);
-  if (phase !== "return") assert.match(content, /100\s*ms/);
-  if (candidate) {
-    assert.match(content, /1 \(50%\)/);
-    if (process.env.PERFORMANCE_SCREENSHOT) {
-      await page.screenshot({path: process.env.PERFORMANCE_SCREENSHOT, fullPage:true});
+  } else await verifyTasks();
+
+  async function verifyTasks() {
+    const group = state.records.find(row => row.transaction === "checkout");
+    const detail = root + "/" + group.id;
+    if (candidate) {
+      await page.goto(origin + "/?organization=" + state.org);
+      await page.getByRole("link", {name:"Performance",exact:true}).click();
+    } else {
+      await page.goto(origin + root);
     }
-    await page.setViewportSize({width:390,height:844});
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await page.locator("#catalog").click();
+    const link = name => page.getByRole("link", {name: new RegExp(name,"i")}).first();
+    await link("inventory").waitFor();
     await link("checkout").waitFor();
-    assert.equal(await page.locator("#search").inputValue(), "check");
-    assert.equal(await page.locator("#project").inputValue(), dsn.pathname.slice(1));
+    console.log(phase,"browser list ready");
+    if (candidate) {
+      const catalog = origin + root;
+      await page.goto(catalog + "?limit=1");
+      await link("checkout").waitFor();
+      await link("Next").click();
+      await link("inventory").waitFor();
+      await link("Previous").click();
+      await link("checkout").waitFor();
+      await page.goto(catalog + "?query=missing");
+      await page.getByText("No matching transactions.").waitFor();
+      await page.route("**/transaction-groups/?*", route => route.fulfill({status:503}), {times:1});
+      await page.goto(catalog + "?query=checkout");
+      await link("Retry").click();
+      await link("checkout").waitFor();
+      await page.getByLabel("Transaction", {exact:true}).fill("");
+      await page.getByLabel("Sort by").selectOption("avg_duration");
+      await page.getByRole("button", {name:"Apply"}).click();
+      await link("inventory").waitFor();
+      assert.match(await page.locator("tbody tr").first().innerText(), /inventory/);
+      await page.getByLabel("Transaction", {exact:true}).fill("check");
+      await page.getByLabel("Project", {exact:true}).selectOption(dsn.pathname.slice(1));
+      await page.getByRole("button", {name:"Apply"}).click();
+    } else {
+      await page.goto(origin + root + "?query=check");
+    }
+    await link("checkout").waitFor();
+    assert.equal(await link("inventory").count(),0);
+    await link("checkout").press("Enter");
+    await page.waitForURL(url => url.pathname === detail);
+    const archived = process.env.VERIFY_ARCHIVED_SPANS === "1" && phase !== "reference";
+    const ready = archived ? /fixture app.render/i : /No span data/i;
+    await page.getByText(ready).first().waitFor();
+    if (archived) {
+      const rows = page.locator("tbody tr").filter({hasText: /fixture /});
+      const render = page.getByRole("button", {name: /app.render/i}).first();
+      await render.waitFor();
+      await rows.nth(1).waitFor();
+      assert.equal(await rows.count(), 2);
+      if (process.env.VERIFY_SPAN_GROUPS === "1") assert.match(await rows.first().innerText(), /fixture app.render/);
+      const unequal = process.env.VERIFY_SPAN_GROUPS === "1";
+      assert.match(await render.innerText(), unequal ? /58%/ : /50%/);
+      await render.press("Enter");
+      await page.getByRole("button", {name: /Clear filter/i}).waitFor();
+      await rows.nth(1).waitFor({state:"hidden"});
+      assert.equal(await rows.count(), 1);
+      await page.getByRole("button", {name: /Clear filter/i}).click();
+      await rows.nth(1).waitFor();
+      assert.equal(await rows.count(), 2);
+      if (unequal) {
+        const total = page.getByRole("button", {name: /Total time/i}).first();
+        await total.click();
+        await rows.first().getByText("fixture cache.get").waitFor();
+        await total.click();
+        await rows.first().getByText("fixture app.render").waitFor();
+      }
+      console.log(phase, "verified operation shares, filtering and ordering");
+    }
+    const content = await page.locator("body").innerText();
+    assert.match(content.replace(/\s+/g," "), new RegExp(group.count + " transactions"));
+    assert.match(content, /114(\.08)?\s*ms/);
+    if (phase !== "return") assert.match(content, /100\s*ms/);
+    if (candidate) {
+      assert.match(content, /1 \(50%\)/);
+      if (process.env.PERFORMANCE_SCREENSHOT) {
+        await page.screenshot({path: process.env.PERFORMANCE_SCREENSHOT, fullPage:true});
+      }
+      await page.setViewportSize({width:390,height:844});
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.locator("#catalog").click();
+      await link("checkout").waitFor();
+      assert.equal(await page.locator("#search").inputValue(), "check");
+      assert.equal(await page.locator("#project").inputValue(), dsn.pathname.slice(1));
+    }
+    console.log(phase, "verified count and timing", group.count, group.avgDuration);
+    assert.match(content, /checkout/i);
+    await page.goto(origin + detail);
+    await page.getByText(ready).first().waitFor();
+    console.log(phase,"verified transaction browser");
   }
-  console.log(phase, "verified count and timing", group.count, group.avgDuration);
-  assert.match(content, /checkout/i);
-  await page.goto(origin + detail);
-  await page.getByText(ready).first().waitFor();
-  console.log(phase,"verified transaction browser");
 } finally {
   await browser.close();
 }
