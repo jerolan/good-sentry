@@ -435,11 +435,12 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 	message := source.text()
 	captured := event{
 		ID: strings.ToLower(body.ID), Level: level, LogMessage: message,
-		sdkMessage:  source,
-		Details:     decodeEventDetails(body.Contexts, body.Breadcrumbs),
-		Environment: eventLabel(body.Environment),
-		Release:     eventLabel(body.Release),
-		Tags:        readSDKTags(body.Tags),
+		sdkMessage:      source,
+		browserEnvelope: transport == envelopeTransport && platform == "javascript",
+		Details:         decodeEventDetails(body.Contexts, body.Breadcrumbs),
+		Environment:     eventLabel(body.Environment),
+		Release:         eventLabel(body.Release),
+		Tags:            readSDKTags(body.Tags),
 		Grouping: issueGroupingHints{
 			UseReference:  goDefault || legacySupported,
 			fingerprint:   fingerprint,
@@ -460,7 +461,7 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		captured.Type = exception.Type
 		captured.Message = exception.Value
 		captured.Frames = exception.Stacktrace.Frames
-		if transport == envelopeTransport && platform == "javascript" {
+		if captured.browserEnvelope {
 			captured.debugImages = browserDebugIDs(body.DebugMeta)
 		}
 		if len(captured.debugImages) == 0 {

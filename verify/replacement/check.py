@@ -446,6 +446,14 @@ def send_browser_events(state, marker):
 
 def check_web_contexts(project, issue, exported, kind):
     expected = {
+        "device": {"type": "device", "model": "Example", "memory_size": 8192,
+                   "charging": False, "battery_level": 38.5},
+        "os": {"type": "os", "name": "ExampleOS", "kernel_version": "1.3", "rooted": False},
+        "runtime": {"type": "runtime", "name": "ExampleRuntime", "version": "3.2", "raw_description": "sample"},
+        "trace": {"type": "trace", "trace_id": "51acbe209c9a4bf8a00f1c055711daae", "span_id": "89f93b4c5031ad27",
+                  "parent_span_id": "c930fd96514a769a", "op": "ui.click", "origin": "manual",
+                  "exclusive_time": 12.5, "client_sample_rate": 0.25,
+                  "tags": [["view", "details"]] if kind == "message" else {"view": "details"}},
         "browser": {"type": "browser", "name": "Test Browser", "version": "14.2"},
         "app": {"type": "app", "app_name": "Event Viewer", "app_version": "1.3",
                 "app_build": "702", "app_memory": 4096, "in_foreground": False},

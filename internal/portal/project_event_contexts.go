@@ -62,11 +62,16 @@ var sdkDetailContextFields = map[string]sdkContextFields{
 
 // Apply the verified web context projections after scrubbing. Leave other
 // contexts and the original event untouched.
-func storedSDKContexts(contexts map[string]json.RawMessage) map[string]json.RawMessage {
+func storedSDKContexts(contexts map[string]json.RawMessage, browserEnvelope bool) map[string]json.RawMessage {
 	var result map[string]json.RawMessage
 	for name, value := range contexts {
 		switch name {
 		case "app", "browser", "gpu", "culture", "state", "cloud_resource", "response", "replay":
+		case "device", "os", "runtime", "trace":
+			// Other SDKs retain their original attributes in the stored event.
+			if !browserEnvelope {
+				continue
+			}
 		default:
 			continue
 		}

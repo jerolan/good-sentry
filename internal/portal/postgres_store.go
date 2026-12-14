@@ -367,7 +367,7 @@ func (s *postgresStore) saveEvent(ctx context.Context, projectID int64, item eve
 		level := eventStorageLevel(item.Level)
 		if details := scrubPolicy.eventDetails(item.Details); details != nil {
 			data.eventDetails = *details
-			data.Contexts = storedSDKContexts(details.Contexts)
+			data.Contexts = storedSDKContexts(details.Contexts, item.browserEnvelope)
 		}
 		now := time.Now().UTC()
 		if err := registerEnvironment(ctx, tx, orgID, projectID, item.Environment, now); err != nil {

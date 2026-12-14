@@ -71,24 +71,25 @@ type issue struct {
 }
 
 type event struct {
-	ArchivedID  string
-	ID          string
-	Type        string
-	Message     string
-	ReceivedAt  time.Time
-	Frames      []frame
-	CSP         *cspReport
-	Details     *eventDetails
-	MessageOnly bool
-	LogMessage  string
-	sdkMessage  sdkMessageSource
-	Level       string
-	Environment string
-	Release     string
-	ReleaseLink bool
-	Tags        map[string]string
-	Grouping    issueGroupingHints
-	debugImages map[string]uuid.UUID
+	ArchivedID      string
+	ID              string
+	Type            string
+	Message         string
+	ReceivedAt      time.Time
+	Frames          []frame
+	CSP             *cspReport
+	Details         *eventDetails
+	MessageOnly     bool
+	LogMessage      string
+	sdkMessage      sdkMessageSource
+	browserEnvelope bool
+	Level           string
+	Environment     string
+	Release         string
+	ReleaseLink     bool
+	Tags            map[string]string
+	Grouping        issueGroupingHints
+	debugImages     map[string]uuid.UUID
 }
 
 type frame struct {

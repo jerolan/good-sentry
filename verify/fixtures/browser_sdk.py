@@ -35,6 +35,15 @@ Sentry.init({
   normalizeDepth: 8,
   beforeSend(event) {
     event.contexts.culture = {locale: "es-MX", timezone: "America/Mexico_City", is_24_hour_format: true, test_field: "omit"};
+    event.contexts.device = {model: "Example", memory_size: 8192, charging: false, battery_level: 38.5, test_field: "omit"};
+    event.contexts.os = {name: "ExampleOS", kernel_version: "1.3", rooted: false, test_field: "omit"};
+    event.contexts.runtime = {name: "ExampleRuntime", version: "3.2", raw_description: "sample", test_field: "omit"};
+    event.contexts.trace = {
+      trace_id: "51acbe209c9a4bf8a00f1c055711daae", span_id: "89f93b4c5031ad27",
+      parent_span_id: "c930fd96514a769a", op: "ui.click", origin: "manual",
+      exclusive_time: 12.5, client_sample_rate: 0.25,
+      tags: event.message ? [["view", "details"]] : {view: "details"}, test_field: "omit"
+    };
     if (event.message) {
       event.contexts.browser.version = 14.2;
       Object.assign(event.contexts.app, {app_build: 702, app_memory: "4096", in_foreground: "false"});
