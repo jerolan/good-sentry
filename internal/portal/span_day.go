@@ -76,14 +76,16 @@ func (reader archiveReader) compactDay(org int32, day time.Time, hours []time.Ti
 		defer totals.archive.discard()
 	}
 	// Only mixed or historical days require an in-memory overlap index.
-	keyBytes := 0
+	// Charge each distinct identity for both strings and estimated map
+	// storage. Keep the previous allowance for 32 MiB of IDs plus metadata.
+	remainingIndexBytes := 48 << 20
 	type spanKey struct {
 		project           int32
 		transaction, span string
 	}
-	var seen map[spanKey]bool
+	var seen map[spanKey]struct{}
 	if len(fragments) > 0 {
-		seen = make(map[spanKey]bool)
+		seen = make(map[spanKey]struct{})
 	}
 	readRows := func(name string, begin time.Time, width time.Duration) error {
 		_, err := readArchiveFile(reader, filepath.Join(raw, name), spanFileSchema, func(row spanFileRow) (bool, error) {
@@ -92,15 +94,15 @@ func (reader archiveReader) compactDay(org int32, day time.Time, hours []time.Ti
 				return false, errors.New("unexpected span scope in daily archive")
 			}
 			if seen != nil {
-				keyBytes += len(row.TransactionID) + len(row.SpanID)
-				if len(seen) >= 100000 || keyBytes > 32<<20 {
-					return false, errors.New("historical span index exceeds local compaction capacity")
-				}
 				key := spanKey{row.ProjectID, row.TransactionID, row.SpanID}
-				if seen[key] {
+				if _, exists := seen[key]; exists {
 					return false, errors.New("overlapping historical span fragments")
 				}
-				seen[key] = true
+				remainingIndexBytes -= 96 + len(key.transaction) + len(key.span)
+				if remainingIndexBytes < 0 {
+					return false, errors.New("historical span index exceeds local compaction capacity")
+				}
+				seen[key] = struct{}{}
 			}
 			return false, rows.add(row, row.textBytes())
 		})

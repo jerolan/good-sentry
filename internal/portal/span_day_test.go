@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -222,5 +223,59 @@ func TestLargeSpanDay(t *testing.T) {
 	totals, err := parquet.ReadFile[hourlySpan](filepath.Join(dir, summary+".parquet"))
 	if err != nil || len(totals) != 2 || totals[0].Count != perHour || totals[1].Count != perHour {
 		t.Fatal(totals, err)
+	}
+}
+
+func TestLargeMixedSpanDay(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	day := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	raw := filepath.Join("cold_storage", "performance_spans", "org_4", "20261211")
+	if err := root.MkdirAll(raw, 0755); err != nil {
+		t.Fatal(err)
+	}
+	rows := make([]spanFileRow, 100001)
+	for i := range rows {
+		rows[i] = spanFileRow{OrganizationID: 4, ProjectID: 5, Transaction: "checkout", TransactionID: "task", SpanID: strconv.Itoa(i), Timestamp: day.UnixMicro() + int64(i), Duration: 2}
+	}
+	legacy := filepath.Join(raw, "chunk_older.parquet")
+	if err := writeSpanFile(root, raw, legacy, rows); err != nil {
+		t.Fatal(err)
+	}
+	extra := rows[0]
+	extra.SpanID = "distinct"
+	extra.Timestamp = day.Add(time.Hour).UnixMicro()
+	if _, err := publishSpanChunk(root, []pendingSpan{{ID: uuid.New(), Row: extra}}); err != nil {
+		t.Fatal(err)
+	}
+	conflict := filepath.Join(raw, "chunk_overlap.parquet")
+	if err := writeSpanFile(root, raw, conflict, []spanFileRow{extra}); err != nil {
+		t.Fatal(err)
+	}
+	compact := func() error { return compactSpanHours(context.Background(), dir, day.Add(25*time.Hour)) }
+	if err := compact(); err == nil {
+		t.Fatal("accepted overlap with hourly span")
+	}
+	for _, path := range []string{raw + ".parquet", filepath.Join("cold_storage", "performance_spans_rollup", "org_4", "20261211.parquet")} {
+		if _, err := root.Stat(path); !os.IsNotExist(err) {
+			t.Fatal(path, err)
+		}
+	}
+	if err := root.Remove(conflict); err != nil {
+		t.Fatal(err)
+	}
+	if err := compact(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := parquet.ReadFile[spanFileRow](filepath.Join(dir, raw+".parquet"))
+	if err != nil || len(got) != len(rows)+1 || got[len(rows)] != extra {
+		t.Fatal(len(got), err)
+	}
+	if _, err := root.Stat(legacy); err != nil {
+		t.Fatal(err)
 	}
 }

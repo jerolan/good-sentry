@@ -18,7 +18,7 @@ if sys.argv[1:] == ["one-hour"]:
     hours = [int(original.parent.name)] * 2
 for index, hour in enumerate(hours[:2]):
     stamp = datetime.strptime(first.name, "%Y%m%d").replace(hour=hour)
-    folder = first / f"{hour:02}"
+    folder = first if sys.argv[1:] == ["mixed"] else first / f"{hour:02}"
     folder.mkdir(exist_ok=True)
     target = folder / f"chunk_fixture_{index}.parquet"
     assert not target.exists()

@@ -428,7 +428,8 @@ elif os.getenv("VERIFY_ARCHIVED_SPANS") == "1":
                 assert dates == sorted(set(dates))
                 for point in trend:
                     assert point["date"].endswith("T00:00:00")
-                    samples = 100002 if large and point == trend[0] else 2
+                    hourly_only = os.getenv("VERIFY_MIXED_DAY") != "1"
+                    samples = 100002 if large and hourly_only and point == trend[0] else 2
                     assert point == {"date": point["date"], "count": samples, "transactionCount": samples,
                                      "avgDuration": 8, "totalTime": 8 * samples}
                 state.setdefault("trends", {})[row["transaction"]] = trend
