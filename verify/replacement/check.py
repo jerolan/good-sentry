@@ -444,13 +444,14 @@ def send_browser_events(state, marker):
     ], text=True, env={**os.environ, "SENTRY_DSN": state["dsn"]}, timeout=65))
 
 
-def check_web_contexts(project, issue, exported):
+def check_web_contexts(project, issue, exported, kind):
     expected = {
         "browser": {"type": "browser", "name": "Test Browser", "version": "14.2"},
         "app": {"type": "app", "app_name": "Event Viewer", "app_version": "1.3",
-                "app_memory": 4096, "in_foreground": False},
+                "app_build": "702", "app_memory": 4096, "in_foreground": False},
         "workflow": {"name": "checkout", "steps": [2, False, {"label": "review"}]},
-        "gpu": {"type": "gpu", "name": "Local Adapter", "memory_size": 512, "supports_ray_tracing": False},
+        "gpu": {"type": "gpu", "name": "Local Adapter", "memory_size": 512,
+                "max_texture_size": 8192, "supports_ray_tracing": False, "supports_compute_shaders": True},
         "culture": {"type": "culture", "locale": "es-MX", "timezone": "America/Mexico_City",
                     "is_24_hour_format": True},
         "state": {"type": "state", "state": {"page": "summary", "items": [3, 8]}},
@@ -458,10 +459,20 @@ def check_web_contexts(project, issue, exported):
         "response": {"type": "response", "status_code": 202},
         "replay": {"type": "replay", "replay_id": "431ad4e125ce41439958afd53fe17b30"},
     }
+    if kind == "message":
+        # A mismatched scalar preserves the whole context, including extra fields.
+        expected["browser"].update(version=14.2, channel="fixture")
+        expected["app"].update(app_build=702, app_memory="4096", in_foreground="false", marker="local")
+        expected["gpu"].update(memory_size="512", max_texture_size="8192", supports_ray_tracing=0,
+                               supports_compute_shaders="true", test_field="omit")
+        expected["response"].update(status_code="202", test_field="omit")
     assert project["eventID"] == issue["eventID"] == exported["event_id"]
     for label, document in (("project", project), ("issue", issue), ("json", exported)):
         for key, value in expected.items():
-            assert document["contexts"][key] == value, (label, key)
+            actual = document["contexts"][key]
+            assert actual == value, (label, key)
+            for field, expected_value in value.items():
+                assert type(actual[field]) is type(expected_value), (label, key, field)
 
 
 def expect_browser_context(context, breadcrumb_message, breadcrumb_data, scrubbed):
@@ -499,7 +510,7 @@ def read_browser_reference(state, ids, marker, slug=project_slug, scrubbed=True)
         assert status == 200, f"Missing browser SDK {kind} {event_id}"
         detail = json.loads(body)
         assert detail["eventID"] == event_id
-        check_web_contexts(detail, issue_event_detail_document(state, detail), issue_event_export(state, detail))
+        check_web_contexts(detail, issue_event_detail_document(state, detail), issue_event_export(state, detail), kind)
         entries = {entry["type"]: entry["data"] for entry in detail["entries"]}
         text = f"goodsentry browser {kind} {marker} " + ("[Filtered]" if scrubbed else "é@exemple.test")
         if kind == "exception":
@@ -11383,7 +11394,7 @@ elif phase == "candidate":
             read_candidate(state, event_id, browser_kind=kind, browser_marker=label)
             resource = f"/api/0/projects/{state['org']}/{project_slug}/events/{event_id}/"
             detail = json.loads(request(resource, headers=release_bearer(state["token"])))
-            check_web_contexts(detail, issue_event_detail_document(state, detail), issue_event_export(state, detail))
+            check_web_contexts(detail, issue_event_detail_document(state, detail), issue_event_export(state, detail), kind)
     state["reports_after"] = send_reports(state, "candidate")
     for label, events in (("reference", state["reports_before"]), ("candidate", state["reports_after"])):
         for mode, event_id in events.items():

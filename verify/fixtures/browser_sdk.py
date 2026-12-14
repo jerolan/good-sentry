@@ -35,6 +35,12 @@ Sentry.init({
   normalizeDepth: 8,
   beforeSend(event) {
     event.contexts.culture = {locale: "es-MX", timezone: "America/Mexico_City", is_24_hour_format: true, test_field: "omit"};
+    if (event.message) {
+      event.contexts.browser.version = 14.2;
+      Object.assign(event.contexts.app, {app_build: 702, app_memory: "4096", in_foreground: "false"});
+      Object.assign(event.contexts.gpu, {memory_size: "512", max_texture_size: "8192", supports_ray_tracing: 0, supports_compute_shaders: "true"});
+      event.contexts.response.status_code = "202";
+    }
     if (!exception && event.exception?.values?.some(value => value.value === errorMessage)) {
       exception = event.event_id;
     }
@@ -42,9 +48,9 @@ Sentry.init({
   }
 });
 Sentry.setContext("browser", {name: "Test Browser", version: "14.2", channel: "fixture"});
-Sentry.setContext("app", {app_name: "Event Viewer", app_version: "1.3", app_memory: 4096, in_foreground: false, marker: "local"});
+Sentry.setContext("app", {app_name: "Event Viewer", app_version: "1.3", app_build: "702", app_memory: 4096, in_foreground: false, marker: "local"});
 Sentry.setContext("workflow", {name: "checkout", steps: [2, false, {label: "review"}]});
-Sentry.setContext("gpu", {name: "Local Adapter", memory_size: 512, supports_ray_tracing: false, test_field: "omit"});
+Sentry.setContext("gpu", {name: "Local Adapter", memory_size: 512, max_texture_size: 8192, supports_compute_shaders: true, supports_ray_tracing: false, test_field: "omit"});
 Sentry.setContext("state", {state: {page: "summary", items: [3, 8]}, test_field: "omit"});
 Sentry.setContext("cloud_resource", {cloud: {region: "local"}, host: {name: "fixture"}, test_field: "omit"});
 Sentry.setContext("response", {status_code: 202, test_field: "omit"});
