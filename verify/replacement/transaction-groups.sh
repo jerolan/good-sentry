@@ -57,6 +57,7 @@ db="$(compose ps -q postgres)"
 test -n "$db"
 check() { python3 -B "$here/transaction-groups.py" "$1" "$base" "$scratch"; }
 storage() {
+    if [[ "${VERIFY_PERFORMANCE_PROJECTS:-}" == 1 ]]; then set -- "$(($1 + 6))"; fi
     local expected=0
     if [[ "${GLITCHTIP_ENABLE_DUCKDB:-False}" == True ]]; then expected=$1; fi
     local result

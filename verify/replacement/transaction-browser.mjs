@@ -23,7 +23,43 @@ try {
   await page.getByRole("button", { name: /^(log in|login|sign in)$/i }).click();
   await page.waitForURL(url => url.pathname !== "/login");
   const root = "/" + state.org + "/performance/transaction-groups";
-  if (process.env.VERIFY_HTTP_TRANSACTIONS === "1") {
+  if (process.env.VERIFY_PERFORMANCE_PROJECTS === "1") {
+    await page.goto(origin + root);
+    const selected = Object.keys(state.projects).filter(id => state.projects[id] !== "warehouse");
+    const entries = page.locator("tbody a[href*='/transaction-groups/']");
+    await entries.nth(state.records.length - 1).waitFor();
+    const filtered = page.waitForResponse(reply => {
+      const url = new URL(reply.url());
+      return url.pathname.endsWith("/transaction-groups/") && url.searchParams.getAll("project").length === 2;
+    });
+    if (candidate) {
+      await page.getByRole("listbox", {name:"Project"}).selectOption(selected);
+      await page.getByRole("button", {name:"Apply"}).click();
+    } else {
+      await page.getByRole("combobox", {name:"Projects",exact:true}).click();
+      for (const id of selected) await page.getByRole("option", {name:state.projects[id], exact:true}).click();
+      await page.keyboard.press("Escape");
+    }
+    const expected = state.records.filter(r => selected.includes(String(r.project))).map(r => String(r.id)).sort();
+    const rows = await (await filtered).json();
+    assert.deepEqual(rows.map(r => String(r.id)).sort(), expected);
+    await entries.nth(expected.length).waitFor({state:"hidden"});
+    const ids = () => entries.evaluateAll(nodes => nodes.map(a => new URL(a.href).pathname.split("/").pop()).sort());
+    assert.deepEqual(await ids(), expected);
+    await entries.first().press("Enter");
+    await page.getByText("No span data").first().waitFor();
+    assert.deepEqual(new URL(page.url()).searchParams.getAll("project").sort(), selected.sort());
+    await page.goBack();
+    await entries.nth(expected.length - 1).waitFor();
+    assert.deepEqual(await ids(), expected);
+    if (candidate) {
+      assert.deepEqual(await page.locator("#project").evaluate(e => [...e.selectedOptions].map(o => o.value).sort()), selected);
+      await page.getByRole("button", {name:"All projects"}).click();
+      await entries.nth(state.records.length - 1).waitFor();
+      assert.ok(!new URL(page.url()).searchParams.has("project"));
+    }
+    console.log(phase, "verified project selection", selected, expected);
+  } else if (process.env.VERIFY_HTTP_TRANSACTIONS === "1") {
     await page.goto(origin + root);
     for (const [method, record] of Object.entries(state.methods)) {
       const entry = page.getByRole("link", {name:method + " " + record.transaction, exact:true});

@@ -145,7 +145,13 @@
     }
     if (filters.get("project") === "") filters.delete("project");
     byID("search").value = filters.get("query") || "";
-    byID("project").value = filters.get("project") || "";
+    const projectFilter = byID("project");
+    const selected = new Set(filters.getAll("project"));
+    for (const option of projectFilter.options) option.selected = selected.has(option.value);
+    byID("performance-all").addEventListener("click", () => {
+      projectFilter.selectedIndex = -1;
+      projectFilter.form.requestSubmit();
+    });
     byID("order").value = filters.get("sort") || "-avg_duration";
     const range = byID("performance-range");
     const start = filters.get("start");

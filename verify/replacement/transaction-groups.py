@@ -29,6 +29,16 @@ def setup():
     keys = owner.document(root + "keys/")
     if not keys:
         keys = [owner.document(root + "keys/", 201, method="POST", payload={"name": "Local fixture"})]
+    extra_names, extra_dsns = {}, []
+    if os.getenv("VERIFY_PERFORMANCE_PROJECTS") == "1":
+        for slug in ["warehouse", "shipping"]:
+            owner.document(f"/api/0/teams/{org}/ingest/projects/", 201, method="POST",
+                           payload={"name":slug, "slug":slug, "platform":"go"})
+            key_path = f"/api/0/projects/{org}/{slug}/keys/"
+            created = owner.document(key_path) or [owner.document(key_path, 201, method="POST", payload={"name":"Fixture"})]
+            public = created[0]["dsn"]["public"]
+            extra_names[urlsplit(public).path[1:]] = slug
+            extra_dsns.append(public)
     token = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
         "label": "Read local events", "scopes": ["project:read", "event:read"]})["token"]
     restricted = owner.document("/api/0/api-tokens/", 201, method="POST", payload={
@@ -38,7 +48,7 @@ def setup():
     foreign = outsider.document("/api/0/api-tokens/", 201, method="POST", payload={
         "label": "Other owner", "scopes": ["event:read"]})["token"]
     org_id = owner.document("/api/0/organizations/")[0]["id"]
-    return {"login": login, "org": org, "org_id": org_id, "foreign": {"Authorization": "Bearer " + foreign},
+    return {"extra_names":extra_names, "extra_dsns":extra_dsns, "login": login, "org": org, "org_id": org_id, "foreign": {"Authorization": "Bearer " + foreign},
             "limited": {"Authorization": "Bearer " + restricted}, "root": root, "headers": {"Authorization": "Bearer " + token},
             "keys": keys[0]["dsn"]}
 
@@ -93,7 +103,7 @@ def emit(total):
     else:
         output = subprocess.check_output([os.environ["GOODSENTRY_TRANSACTION_SDK"]], text=True, timeout=25,
                                          env={**os.environ, "SENTRY_DSN": dsn,
-                                              "GOODSENTRY_TRANSACTION_VARIANT": "initial" if total == 3 else "continue"})
+                                              "GOODSENTRY_TRANSACTION_VARIANT": "initial" if total == 3 or (total == 9 and os.getenv("VERIFY_PERFORMANCE_PROJECTS") == "1") else "continue"})
         print(phase, "SDK transactions", output.splitlines(), flush=True)
         expected_counts = [9, 8, 7] if total == 3 and os.getenv("VERIFY_REPEATED_SPANS") == "1" else [2, 2, 2]
         assert [int(line.split()[-1]) for line in output.splitlines()] == expected_counts
@@ -106,6 +116,27 @@ def emit(total):
     assert sum(r["count"] for r in records) == total, (phase, records)
     return records
 
+
+if os.getenv("VERIFY_PERFORMANCE_PROJECTS") == "1":
+    if phase == "reference":
+        state["projects"] = {str(project): "performance-check", **state["extra_names"]}
+        for extra in state["extra_dsns"]:
+            subprocess.run([os.environ["GOODSENTRY_TRANSACTION_SDK"]], timeout=25, check=True,
+                           env={**os.environ, "SENTRY_DSN": extra, "GOODSENTRY_TRANSACTION_VARIANT": "initial"})
+    else:
+        received = read(root + "?sort=-created")
+        print(phase, "catalog IDs before and after", [row["id"] for row in state["records"]],
+              [row["id"] for row in received], flush=True)
+        previous = {row["id"]: row for row in state["records"]}
+        assert len(received) == len(previous) == len(state["records"])
+        for row in received:
+            assert row == previous[row["id"]], (row, previous[row["id"]])
+    groups = emit({"reference":9, "candidate":12, "return":15}[phase])
+    assert {str(row["project"]) for row in groups} == set(state["projects"])
+    state["records"] = read(root + "?sort=-created")
+    catalog.write_text(json.dumps(state))
+    print(phase, "verified three project catalog", flush=True)
+    sys.exit(0)
 
 if os.getenv("VERIFY_BROWSER_TIMING") == "1":
     from urllib.request import urlopen
