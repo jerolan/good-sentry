@@ -182,6 +182,28 @@ if os.getenv("VERIFY_PERFORMANCE_PROJECTS") == "1":
     print(phase, "verified three project catalog", flush=True)
     sys.exit(0)
 
+if os.getenv("VERIFY_CUSTOM_OP") == "1":
+    prior = state.get("custom", {})
+    assert {row["op"]: row for row in read(root)} == prior
+    step = {"reference": 1, "candidate": 2, "return": 3}[phase]
+    records = emit(3 * step)
+    by_op = {row["op"]: row for row in records}
+    expected = {"queue.process": (step, 120, 0), "catalog.refresh": (step, 80, step), "db": (1, 40, 0)}
+    if step > 1:
+        expected["worker.compact"] = (step - 1, 40, 0)
+    assert len(records) == len(expected) and expected.keys() == by_op.keys(), records
+    for op, metrics in expected.items():
+        row = by_op[op]
+        assert row["transaction"] == "catalog" and row["project"] == project and row["method"] == ""
+        assert (row["count"], row["avgDuration"], row["errorCount"]) == metrics
+        assert read(root + str(row["id"]) + "/") == row
+        if op in prior:
+            assert row["id"] == prior[op]["id"]
+    state["custom"] = by_op
+    catalog.write_text(json.dumps(state))
+    print(phase, "verified custom operations", {op: r["id"] for op, r in by_op.items()}, flush=True)
+    sys.exit(0)
+
 if os.getenv("VERIFY_BROWSER_TIMING") == "1":
     from urllib.request import urlopen
     bundle = work / "tracing.js"

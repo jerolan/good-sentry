@@ -44,21 +44,13 @@ type sdkTransaction struct {
 }
 
 func parseTransaction(content []byte, headerID string) (*sdkTransaction, error) {
-	// Ignore unsupported operations before decoding their payloads.
-	var item struct {
-		Contexts struct{ Trace struct{ Op string } }
-	}
-	if json.Unmarshal(content, &item) != nil {
-		return nil, nil
-	}
-	switch item.Contexts.Trace.Op {
-	case "task", "http.server", "navigation", "pageload":
-	default:
-		return nil, nil
-	}
 	var transaction sdkTransaction
 	if json.Unmarshal(content, &transaction) != nil {
 		return nil, errInvalidEnvelope
+	}
+	// An incomplete SDK item without either identity cannot form a group.
+	if transaction.Name == "" && transaction.ID == "" {
+		return nil, nil
 	}
 	transaction.ID = strings.ToLower(transaction.ID)
 	if !validEventID(transaction.ID) || (headerID != "" && !strings.EqualFold(headerID, transaction.ID)) || transaction.Name == "" || transaction.Start.IsZero() || transaction.End.Before(transaction.Start.Time) {
@@ -139,7 +131,7 @@ func (s *postgresStore) saveTransaction(ctx context.Context, projectID int64, tr
 			return truncateText(policy.scrubStringField(field, strings.ReplaceAll(value, "\x00", "")), limit)
 		}
 		name := clean("transaction", transaction.Name, 1024)
-		op := transaction.Contexts.Trace.Op
+		op := clean("op", transaction.Contexts.Trace.Op, 255)
 		method := clean("method", transaction.Request.Method, 255)
 		var count, failed int64
 		var mean float64

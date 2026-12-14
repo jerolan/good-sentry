@@ -70,13 +70,13 @@ func TestUnixTransactionEnvelope(t *testing.T) {
 	}
 }
 
-func TestBrowserTransactionEnvelope(t *testing.T) {
+func TestSDKTransactionOperations(t *testing.T) {
 	const header = "{}\n{\"type\":\"transaction\"}\n"
-	for _, op := range []string{"navigation", "pageload"} {
+	for _, op := range []string{"navigation", "pageload", "queue.process", "catalog.refresh", "db", "worker.compact", "new.operation"} {
 		body := `{"event_id":"1234567890abcdef1234567890abcdef","transaction":"/catalog","contexts":{"trace":{"op":"` + op + `"}},"start_timestamp":1797177600.01,"timestamp":1797177600.070}`
 		captured, err := parseEnvelope([]byte(header + body))
 		if err != nil || captured.Transaction == nil || captured.Transaction.Contexts.Trace.Op != op {
-			t.Fatal("missing browser transaction", op, err)
+			t.Fatal("missing SDK transaction", op, err)
 		}
 	}
 }

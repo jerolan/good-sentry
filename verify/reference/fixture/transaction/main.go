@@ -48,6 +48,13 @@ func main() {
 				method = "PUT"
 			}
 		}
+		if os.Getenv("VERIFY_CUSTOM_OP") == "1" {
+			name = "catalog"
+			op = []string{"queue.process", "catalog.refresh", "db"}[i]
+			if i == 2 && os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "continue" {
+				op = "worker.compact"
+			}
+		}
 		tx := sentry.StartTransaction(context.Background(), name, sentry.WithOpName(op))
 		tx.StartTime = time.Now().UTC().Truncate(time.Millisecond).Add(time.Duration(i-5) * time.Second)
 		if os.Getenv("VERIFY_TRANSACTION_TREND") == "1" && os.Getenv("GOODSENTRY_TRANSACTION_VARIANT") == "initial" {
