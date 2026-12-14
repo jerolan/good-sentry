@@ -648,6 +648,13 @@ func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }
 
+// The project page treats its search box as plain text. Only offer
+// resolution across pages when the API will apply the identical search.
+func canResolveIssueResults(text string) bool {
+	search, ok := parseIssueListQuery(text)
+	return ok && search.text == text
+}
+
 func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 	projectID := positiveID(r.PathValue("project"))
 	selectedProject, err := p.project(r.Context(), projectID)
@@ -754,7 +761,8 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		MergeEndpoint         string
 		IssueActionsIntegrity string
 		SelectionLimit        int
-	}{selectedProject, keyViews, canEditProject, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit})
+		CanResolveResults     bool
+	}{selectedProject, keyViews, canEditProject, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, canResolveIssueResults(query)})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

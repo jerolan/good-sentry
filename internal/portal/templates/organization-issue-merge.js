@@ -86,7 +86,8 @@
     async function waitForResolution(endpoint) {
       // New arrivals can keep the list nonempty. Always reload after a brief wait.
       endpoint.searchParams.delete("status");
-      endpoint.searchParams.set("query", "is:unresolved");
+      const search = endpoint.searchParams.get("query");
+      endpoint.searchParams.set("query", search ? "is:unresolved " + search : "is:unresolved");
       endpoint.searchParams.set("limit", "1");
       const signal = AbortSignal.timeout(6000);
       for (let attempt = 0; attempt < 10 && !signal.aborted; attempt++) {
@@ -107,7 +108,8 @@
       // Only send the filters that produced the list, never unsaved form edits.
       const endpoint = new URL(list.dataset.bulkStatusEndpoint, window.location.origin);
       endpoint.searchParams.set("status", "unresolved");
-      const environment = resolveResults.dataset.environment;
+      const { environment, query } = resolveResults.dataset;
+      if (query) endpoint.searchParams.set("query", query);
       if (environment) endpoint.searchParams.set("environment", environment);
       confirm.disabled = cancel.disabled = true;
       progress.hidden = false;

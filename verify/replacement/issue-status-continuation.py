@@ -18,6 +18,7 @@ path = Path(scratch) / "catalog.json"
 client = Browser(base)
 slug = "batch-status"
 multiple = os.environ.get("GOODSENTRY_TEST_STATUS_PROJECTS") == "1"
+results_text = os.environ.get("GOODSENTRY_TEST_RESULTS_TEXT") == "1"
 date_search = os.environ.get("GOODSENTRY_TEST_STATUS_DATES") == "1"
 tag_search = os.environ.get("GOODSENTRY_TEST_STATUS_TAGS") == "1"
 text_search = tag_search or os.environ.get("GOODSENTRY_TEST_STATUS_TEXT") == "1"
@@ -74,6 +75,8 @@ def initial_statuses():
     rows = dict.fromkeys(state["issues"], "unresolved")
     if filtered or text_search:
         rows[state["control"][0]] = "unresolved"
+    if results_text:
+        rows[state["nonmatch"][0]] = "unresolved"
     if date_search:
         rows.update(dict.fromkeys(state["outside_dates"], "unresolved"))
     if tag_search:
@@ -97,12 +100,18 @@ def verify_results():
     expected = dict.fromkeys(state["issues"], "resolved")
     expected[state["control"][0]] = "unresolved"
     expected[state["ignored"][0]] = "ignored"
+    if results_text:
+        expected[state["nonmatch"][0]] = "unresolved"
     for _ in range(40):
         if statuses() == expected:
             break
         time.sleep(0.5)
     assert statuses() == expected, "filtered browser operation changed the wrong rows"
-    for key, ident in [state["control"], state["ignored"], *list(state["issues"].items())[::50]]:
+    controls = [state["control"], state["ignored"]]
+    if results_text:
+        controls.append(state["nonmatch"])
+        print(phase, "kept nonmatching event", state["nonmatch"][1], flush=True)
+    for key, ident in [*controls, *list(state["issues"].items())[::50]]:
         item = client.document(state["root"] + "events/" + ident + "/", headers=state["reader"])
         assert item["eventID"] == ident and str(item["groupID"]) == key
     print(phase, "verified 51 resolved and retained qa and ignored", state["control"][1], state["ignored"][1],
@@ -144,7 +153,10 @@ if phase == "reference":
         for key in ("other", "excluded"):
             state[key] = create_project(slug + "-" + key)
             state[key]["reader"] = state["reader"]
-    prefix = "pears " if text_search else ""
+    prefix = "pears " if text_search or results_text else ""
+    if results_text:
+        assert page_resolution
+        state["nonmatch"] = capture(state, "no match")
     if date_search:
         before = capture(state, prefix + "earlier")
     issues = {}
@@ -158,7 +170,7 @@ if phase == "reference":
                 capture(state, "pears warning", warning=True),
             ])
         if filtered and i == 1:
-            state["control"] = capture(state, "keep-open", "qa")
+            state["control"] = capture(state, prefix + "keep-open", "qa")
         if multiple and i == 1:
             state["outside"] = capture(state["excluded"], prefix + "unselected-project")
         project = state["other"] if multiple and i % 2 else state
@@ -183,7 +195,7 @@ if phase == "reference":
     assert statuses() == initial_statuses()
     if page_resolution:
         state["login"] = login
-        state["ignored"] = capture(state, "already-ignored")
+        state["ignored"] = capture(state, prefix + "already-ignored")
         client.document(state["root"] + "issues/?id=" + state["ignored"][0],
                         method="PUT", payload={"status": "ignored"}, headers=state["writer"])
     path.write_text(json.dumps(state))

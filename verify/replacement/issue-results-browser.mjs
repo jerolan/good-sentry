@@ -24,14 +24,10 @@ try {
   const button = name => page.getByRole("button", { name, exact: true });
   const route = candidate ? "/projects/" + state.project + "?status=unresolved" :
     "/" + state.org + "/issues?project=" + state.project + "&query=is:unresolved";
-  const filtered = origin + route + "&environment=reference-test";
+  const text = process.env.GOODSENTRY_TEST_RESULTS_TEXT === "1" ? "pears" : "";
+  const filtered = origin + route + (text ? (candidate ? "&query=" : "+") + text : "") + "&environment=reference-test";
   const puts = [];
   page.on("request", r => { if (r.method() === "PUT" && new URL(r.url()).pathname.endsWith("/issues/")) puts.push(r); });
-  if (candidate) {
-    await page.goto(filtered + "&query=orchard");
-    assert.equal(await page.locator("tbody input[name=id]").count(), 51);
-    assert.equal(await page.locator("[data-resolve-results]").count(), 0);
-  }
   await page.goto(filtered);
   await page.locator("tbody input[type=checkbox]").first().waitFor();
   const all = candidate ? page.getByRole("checkbox", { name: "Select all visible issues" }) :
@@ -44,6 +40,7 @@ try {
   if (candidate) {
     const dialog = page.getByRole("dialog");
     await dialog.getByText(/reference-test/).waitFor();
+    if (text) await dialog.getByText(text, {exact:true}).waitFor();
     await button("Cancel").click();
     assert.ok(await all.isChecked());
   } else {
@@ -60,8 +57,10 @@ try {
     puts.length = 0;
     await button("Cancel").click();
     await page.locator("#issue-environment").selectOption("qa");
+    if (text) await page.locator("#issue-search").fill("unsaved");
     await select.click();
     await page.getByRole("dialog").getByText(/reference-test/).waitFor();
+    if (text) await page.getByRole("dialog").getByText(text, {exact:true}).waitFor();
     console.log("Retry kept the applied environment after HTTP 503 and an unsaved filter edit.");
   }
   const response = page.waitForResponse(r => r.request().method() === "PUT" && new URL(r.url()).pathname.endsWith("/issues/"));
@@ -75,9 +74,10 @@ try {
   assert.equal(puts[0].postDataJSON().status, "resolved");
   if (candidate) {
     assert.equal(params.get("status"), "unresolved");
+    assert.equal(params.get("query"), text || null);
     await page.getByText("No issues", { exact: false }).first().waitFor();
   } else {
-    assert.equal(params.get("query"), "is:unresolved");
+    assert.equal(params.get("query"), text ? "is:unresolved " + text : "is:unresolved");
     assert.equal(params.get("project"), state.project);
   }
   console.log(phase, "cancelled then submitted one filtered resolution without issue IDs");
