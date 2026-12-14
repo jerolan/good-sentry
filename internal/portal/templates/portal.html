@@ -3230,6 +3230,15 @@
             <option value="">All projects</option>
             {{range $id, $name := .Projects}}<option value="{{$id}}">{{$name}}</option>{{end}}
           </select>
+          <label for="performance-range">Time range</label>
+          <select id="performance-range">
+            <option value="">All times</option>
+            <option value="now-1h">Last hour</option>
+            <option value="now-1d">Last 24 hours</option>
+            <option value="now-7d">Last 7 days</option>
+            <option value="now-14d">Last 14 days</option>
+            <option value="now-30d">Last 30 days</option>
+          </select>
           <label for="order">Sort by</label>
           <select id="order" name="sort">
             <option value="-avg_duration">Slowest first</option>

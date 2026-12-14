@@ -147,9 +147,21 @@
     byID("search").value = filters.get("query") || "";
     byID("project").value = filters.get("project") || "";
     byID("order").value = filters.get("sort") || "-avg_duration";
-    byID("order").form.addEventListener("formdata", ({formData}) => {
-      for (const key of ["start", "end"]) {
-        if (filters.has(key)) formData.set(key, filters.get(key));
+    const range = byID("performance-range");
+    const start = filters.get("start");
+    const end = filters.get("end");
+    range.value = start || "";
+    if (range.selectedIndex < 0 || (end && (!start || end !== "now"))) {
+      const label = start ? start + " – " + (end || "now") : "Until " + end;
+      range.add(new Option(label, "current", true, true));
+    }
+    const original = range.value;
+    range.form.addEventListener("formdata", ({formData}) => {
+      if (range.value === original) {
+        if (start) formData.set("start", start);
+        if (end) formData.set("end", end);
+      } else if (range.value) {
+        formData.set("start", range.value);
       }
     });
     const response = await request(root + "?" + filters);

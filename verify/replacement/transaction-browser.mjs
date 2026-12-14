@@ -79,6 +79,34 @@ try {
     await first.getByRole("link", {name:/inventory/i}).waitFor();
     if (candidate) assert.equal(await page.locator("#order").inputValue(), "count");
     console.log(phase, "verified least frequent with time range");
+    const presets = [["Last hour", "now-1h"], ["Last 24 hours", "now-1d"], ["Last 7 days", "now-7d"],
+      ["Last 14 days", "now-14d"], ["Last 30 days", "now-30d"], ["All times", null]];
+    for (const [label, start] of presets) {
+      const select = page.getByRole("combobox", {name:"Time range"});
+      const refresh = page.waitForResponse(reply => {
+        const url = new URL(reply.url());
+        return url.pathname.endsWith("/transaction-groups/") &&
+          url.searchParams.get("start") === start && !url.searchParams.has("end") &&
+          url.searchParams.get("sort") === "count";
+      });
+      if (candidate) {
+        await select.selectOption({label});
+        await page.getByRole("button", {name:"Apply"}).click();
+      } else {
+        await select.press("Enter");
+        const choice = page.getByRole("option", {name:label, exact:true});
+        await choice.click();
+        await choice.waitFor({state:"detached"});
+      }
+      const reply = await refresh;
+      assert.equal(reply.status(), 200);
+      assert.equal((await reply.json())[0].transaction, "inventory");
+      await page.waitForURL(url => url.searchParams.get("start") === start && !url.searchParams.has("end"));
+      assert.equal(new URL(page.url()).searchParams.get("sort"), "count");
+      await first.getByRole("link", {name:/inventory/i}).waitFor();
+      if (candidate) assert.equal(await select.inputValue(), start || "");
+      console.log(phase, "verified time range", label);
+    }
     if (candidate) {
       const catalog = origin + root;
       await page.goto(catalog + "?limit=1");
