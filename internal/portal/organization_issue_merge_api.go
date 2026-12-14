@@ -64,9 +64,9 @@ var organizationIssueStatusSQL = organizationIssueVisibleProjectsSQL + issueBulk
 SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
 	EXISTS (SELECT 1 FROM visible_organization), (SELECT over_limit FROM selection_size)`
 
-// Require explicitly selected projects for background status changes.
+// The continuation uses the visible project IDs locked by the initial request.
 func (input issueBulkStatusInput) canQueueOrganizationResolution() bool {
-	return len(input.projects) > 0 && len(input.ids) == 0 && input.status.canQueueFrom(input.prior)
+	return len(input.ids) == 0 && input.status.canQueueFrom(input.prior)
 }
 
 func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request) {

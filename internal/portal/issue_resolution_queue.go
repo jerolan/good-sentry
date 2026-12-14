@@ -78,6 +78,9 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 	if json.Unmarshal(data, &envelope) != nil || envelope.Function != issueMergeTaskFunction || len(envelope.Args) != 0 {
 		return task, false
 	}
+	// Only an explicit JSON null selects all projects in the organization.
+	// Missing and empty selections must fail closed.
+	task.Filters.Projects = []int64{}
 	decoder := json.NewDecoder(bytes.NewReader(envelope.Params))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&task) != nil {
@@ -98,7 +101,7 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 		return task, false
 	}
 	if task.Organization == "" || task.UserID <= 0 || task.MaxID <= 0 ||
-		len(f.Projects) == 0 || slices.Min(f.Projects) <= 0 || f.IDs != nil ||
+		(f.Projects != nil && (len(f.Projects) == 0 || slices.Min(f.Projects) <= 0)) || f.IDs != nil ||
 		(f.Environments != nil && len(f.Environments) == 0) || !validIssueEnvironmentFilters(f.Environments) ||
 		u.Details != nil || u.Merge != nil || u.Assignee != nil || len(task.Excluded) != projectStatusSelectionLimit {
 		return task, false
@@ -110,7 +113,7 @@ func readProjectResolution(data []byte) (queuedProjectResolution, bool) {
 		len(slices.Compact(task.Excluded)) == projectStatusSelectionLimit
 }
 
-const queuedResolutionProjectsSQL = queuedIssueProjectPrefix + "p.id = ANY($1::bigint[])" + queuedIssueProjectAccess
+const queuedResolutionProjectsSQL = queuedIssueProjectPrefix + "($1::bigint[] IS NULL OR p.id = ANY($1::bigint[]))" + queuedIssueProjectAccess
 
 // Each batch must remove its matches from the search so the worker makes progress.
 func (status issueStatus) canQueueFrom(prior *issueStatus) bool {
@@ -132,12 +135,15 @@ func clearClosedReleaseSQL(parameter int) string {
 }
 
 var resolvePendingIssuesSQL = queuedResolutionProjectsSQL + ", " + requestedIssueTagsSQL(11) + `,
-pending AS (
+authorized_scope AS (
+	SELECT count(*) > 0 AND ($1::bigint[] IS NULL OR count(*) = cardinality($1::bigint[])) AS allowed
+	FROM visible_project
+), pending AS (
 	SELECT issue.id, project.organization_id
 	FROM visible_project project
 	JOIN issue_events_issue issue ON issue.project_id = project.id AND NOT issue.is_deleted
 	JOIN issue_events_issueindex observed ON observed.issue_id = issue.id AND observed.organization_id = project.organization_id
-	WHERE (SELECT count(*) FROM visible_project) = cardinality($1::bigint[])
+	WHERE (SELECT allowed FROM authorized_scope)
 		AND issue.id <= $4 AND issue.id <> ALL($5::bigint[]) AND observed.status = $6` + resolutionEnvironmentSQL(9) + resolutionSearchSQL(10) + `
 	ORDER BY issue.id LIMIT $8
 ), changed AS (
@@ -145,7 +151,7 @@ pending AS (
 	WHERE x.issue_id = pending.id AND x.organization_id = pending.organization_id AND x.status = $6
 	RETURNING x.issue_id
 ` + clearClosedReleaseSQL(7) + `)
-SELECT (SELECT count(*) FROM visible_project) = cardinality($1::bigint[]), count(*) FROM changed`
+SELECT (SELECT allowed FROM authorized_scope), count(*) FROM changed`
 
 func continueProjectResolution(ctx context.Context, tx pgx.Tx, id string, task queuedProjectResolution) error {
 	var visible bool

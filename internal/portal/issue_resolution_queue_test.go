@@ -27,6 +27,15 @@ func TestProjectResolutionScope(t *testing.T) {
 	if _, ok := readProjectResolution(encode(makeJob())); !ok {
 		t.Fatal("valid status continuation declined")
 	}
+	org := makeJob()
+	org.Filters.Projects = nil
+	if got, ok := readProjectResolution(encode(org)); !ok || got.Filters.Projects != nil {
+		t.Fatal("lost explicit organization scope")
+	}
+	missing := bytes.Replace(encode(org), []byte(`"project":null,`), nil, 1)
+	if _, ok := readProjectResolution(missing); ok {
+		t.Fatal("missing project field expanded to the whole organization")
+	}
 	ignore := makeJob()
 	ignore.Update.Status = "ignored"
 	ignore.Update.Release = json.RawMessage("null")
@@ -80,7 +89,7 @@ func TestProjectResolutionScope(t *testing.T) {
 			j.Update.Details = &d
 		},
 		"IDs":                 func(j *queuedProjectResolution) { j.Filters.IDs = []int64{1, 2} },
-		"missing projects":    func(j *queuedProjectResolution) { j.Filters.Projects = nil },
+		"empty projects":      func(j *queuedProjectResolution) { j.Filters.Projects = []int64{} },
 		"invalid project":     func(j *queuedProjectResolution) { j.Filters.Projects = []int64{1, 0} },
 		"empty environments":  func(j *queuedProjectResolution) { j.Filters.Environments = []string{} },
 		"invalid environment": func(j *queuedProjectResolution) { j.Filters.Environments = []string{"qa\x00"} },

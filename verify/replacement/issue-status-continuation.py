@@ -32,13 +32,17 @@ text_search = tag_search or os.environ.get("GOODSENTRY_TEST_STATUS_TEXT") == "1"
 filtered = os.environ.get("GOODSENTRY_TEST_STATUS_ENVIRONMENT") == "1"
 
 
+all_projects = os.environ.get("GOODSENTRY_TEST_ORG_ALL") == "1"
+if all_projects:
+    assert multiple and filtered
+
 if date_search or text_search:
     assert not filtered
 
 
 def selection():
     params = []
-    if multiple:
+    if multiple and not all_projects:
         params.extend([("project", state["project"]), ("project", state["other"]["project"])])
     if filtered:
         params.extend([("environment", "absent"), ("environment", "reference-test")])
@@ -99,10 +103,11 @@ def initial_statuses():
     return rows
 
 
-def create_project(name):
-    project = owner.document(f"/api/0/teams/{org}/triage/projects/", 201, method="POST",
+def create_project(name, organization=None):
+    organization = organization or org
+    project = owner.document(f"/api/0/teams/{organization}/triage/projects/", 201, method="POST",
                              payload={"name": name, "slug": name, "platform": "go"})
-    root = f"/api/0/projects/{org}/{name}/"
+    root = f"/api/0/projects/{organization}/{name}/"
     keys = owner.document(root + "keys/")
     if not keys:
         keys = [owner.document(root + "keys/", 201, method="POST", payload={"name": "Local test"})]
@@ -171,6 +176,13 @@ if phase == "reference":
         for key in ("other", "excluded"):
             state[key] = create_project(slug + "-" + key)
             state[key]["reader"] = state["reader"]
+    if all_projects:
+        other_org = owner.document("/api/0/organizations/", 201, method="POST", payload={"name": "Other status checks"})["slug"]
+        owner.document(f"/api/0/organizations/{other_org}/teams/", 201, method="POST", payload={"slug": "triage"})
+        foreign = create_project("outside-scope", other_org)
+        foreign["reader"] = state["reader"]
+        state["foreign"] = foreign
+        state["foreign_issue"] = capture(foreign, "other-organization")
     prefix = "pears " if text_search or results_text else ""
     if results_text:
         assert page_resolution
@@ -193,7 +205,7 @@ if phase == "reference":
         if filtered and i == 1:
             state["control"] = capture(state, prefix + "keep-open", "qa")
         if multiple and i == 1:
-            state["outside"] = capture(state["excluded"], prefix + "unselected-project")
+            state["outside"] = capture(state["excluded"], prefix + "unselected-project", "qa" if all_projects else "reference-test")
         project = state["other"] if multiple and i % 2 else state
         key, identifier = capture(project, prefix + "batch-item-" + str(i))
         state["roots"][key] = project["root"]
@@ -252,10 +264,6 @@ else:
         subprocess.run(["node", str(Path(__file__).with_name("issue-page-selection-limit.mjs")),
                         base, str(path)], check=True)
     if phase == "produce":
-        client.request(f"/api/0/organizations/{state['org']}/issues/?query=is:{source}&environment=reference-test", 422,
-                       method="PUT", payload={"status": target}, headers=state["writer"])
-        assert statuses() == initial_statuses()
-        print("Organization rejected unscoped large selection without partial changes", flush=True)
         if multiple:
             endpoint = state["scope"] + f"issues/?project={state['project']}&project={state['other']['project']}"
             unsupported = [("&query=is:unresolved&start=invalid", target),
@@ -328,7 +336,7 @@ else:
             expected[outside] = source
             detail = client.document(state["excluded"]["root"] + "events/" + outside_id + "/", headers=state["reader"])
             assert detail["eventID"] == outside_id and str(detail["groupID"]) == outside
-            print(phase, "retained excluded project", outside, outside_id, flush=True)
+            print(phase, "retained third project qa" if all_projects else "retained excluded project", outside, outside_id, flush=True)
         expected[late] = source
         expected[state["reopened"]] = source
         for _ in range(20):
@@ -336,6 +344,14 @@ else:
                 break
             time.sleep(1)
         assert statuses() == expected, "unprocessed status continuation or wrong selection"
+        if all_projects:
+            foreign = state["foreign"]
+            outside, outside_id = state["foreign_issue"]
+            rows = client.document(foreign["root"] + "issues/", headers=state["reader"])
+            assert [(row["id"], row["status"]) for row in rows] == [(outside, "unresolved")]
+            event = client.document(foreign["root"] + "events/" + outside_id + "/", headers=state["reader"])
+            assert event["eventID"] == outside_id and str(event["groupID"]) == outside
+            print(phase, "retained separate organization", outside, outside_id, flush=True)
         for key in (state["pending"], state["reopened"], late):
             event_id = ident if key == late else state["issues"][key]
             detail = client.document(state["roots"].get(key, state["root"]) + "events/" + event_id + "/", headers=state["reader"])
