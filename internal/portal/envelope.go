@@ -286,11 +286,12 @@ type sentryException struct {
 }
 
 type eventDetails struct {
+	Extra       map[string]json.RawMessage `json:"extra,omitempty"`
 	Contexts    map[string]json.RawMessage `json:"contexts,omitempty"`
 	Breadcrumbs *eventBreadcrumbs          `json:"breadcrumbs,omitempty"`
 }
 
-func decodeEventDetails(contexts, breadcrumbs []byte) *eventDetails {
+func decodeEventDetails(contexts, breadcrumbs, extra []byte) *eventDetails {
 	var details eventDetails
 	if json.Unmarshal(contexts, &details.Contexts) != nil {
 		details.Contexts = nil
@@ -298,7 +299,10 @@ func decodeEventDetails(contexts, breadcrumbs []byte) *eventDetails {
 	if json.Unmarshal(breadcrumbs, &details.Breadcrumbs) != nil {
 		details.Breadcrumbs = nil
 	}
-	if len(details.Contexts) == 0 && (details.Breadcrumbs == nil || len(details.Breadcrumbs.Values) == 0) {
+	if json.Unmarshal(extra, &details.Extra) != nil {
+		details.Extra = nil
+	}
+	if len(details.Extra) == 0 && len(details.Contexts) == 0 && (details.Breadcrumbs == nil || len(details.Breadcrumbs.Values) == 0) {
 		return nil
 	}
 	return &details
@@ -398,6 +402,7 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		Transaction json.RawMessage `json:"transaction"`
 		Culprit     json.RawMessage `json:"culprit"`
 		Fingerprint json.RawMessage `json:"fingerprint"`
+		Extra       json.RawMessage `json:"extra"`
 		Request     json.RawMessage `json:"request"`
 		Tags        json.RawMessage `json:"tags"`
 		DebugMeta   json.RawMessage `json:"debug_meta"`
@@ -442,7 +447,7 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		sdkMessage:      source,
 		searchURL:       issueSearchURL(request.URL),
 		browserEnvelope: transport == envelopeTransport && platform == "javascript",
-		Details:         decodeEventDetails(body.Contexts, body.Breadcrumbs),
+		Details:         decodeEventDetails(body.Contexts, body.Breadcrumbs, body.Extra),
 		Environment:     eventLabel(body.Environment),
 		Release:         eventLabel(body.Release),
 		Tags:            readSDKTags(body.Tags),

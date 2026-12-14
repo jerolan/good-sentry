@@ -6263,6 +6263,35 @@ def check_reference_sdk_event_tags(state, fixture, event_id, count):
     return issue_id
 
 
+def verify_extra_policy(state, phase):
+    client = session_check.Browser(base)
+    headers = release_bearer(state["token"])
+    for fixture in state["sdk_tag_roundtrip"]:
+        slug = fixture["slug"]
+        extra = {"nested": {"authToken": "synthetic", "tenant_code": "orchard", "safe_token": "allowed"},
+                 "items": [False, 17, {"owner": "pear@example.test"}]}
+        expected = json.loads(json.dumps(extra))
+        if slug == "tag-default":
+            expected["nested"]["authToken"] = "[Filtered]"
+            expected["items"][2]["owner"] = "[Filtered]"
+        elif slug == "tag-override":
+            expected["nested"]["tenant_code"] = "[Hidden]"
+        records = fixture.setdefault("extra_records", [])
+        if phase != "return":
+            for transport in ("envelope", "store"):
+                marker = f"extra-{phase}-{transport}"
+                event_id, status, _, _ = send_ingest(fixture, transport, marker, extra=extra)
+                assert status == 200, (slug, transport, status)
+                records.append(event_id)
+        root = f"/api/0/projects/{state['org']}/{slug}/"
+        for event_id in records:
+            event = read_project_event_by_path(root, event_id, headers)
+            assert event.get("context") == expected, (phase, slug, event_id, "context", event.get("context"))
+            exported = issue_event_export(state, event)
+            assert exported.get("extra") == expected, (phase, slug, event_id, "extra", exported.get("extra"))
+        print(phase, "event extra policy", slug, len(records), records[-1], flush=True)
+
+
 def seed_sdk_tag_roundtrip(state):
     cases = (
         ("tag-default", None, {"authToken": "[Filtered]", "label": "[Filtered]",
@@ -11093,6 +11122,7 @@ elif phase == "reference":
     verify_repository_catalog(state, "reference")
     seed_issue_tag_api(state)
     seed_sdk_tag_roundtrip(state)
+    verify_extra_policy(state, "reference")
     seed_sdk_text_scrub(state)
     verify_csp_policy_roundtrip(state, "reference")
     verify_frame_policy_roundtrip(state, "reference")
@@ -11301,6 +11331,7 @@ elif phase == "candidate":
     verify_portal_issue_tags(state, recurred=True)
     verify_candidate_tag_filters(state, recurred=True)
     verify_candidate_sdk_tag_roundtrip(state)
+    verify_extra_policy(state, "candidate")
     verify_candidate_sdk_text_scrub(state)
     verify_csp_policy_roundtrip(state, "candidate")
     verify_frame_policy_roundtrip(state, "candidate")
@@ -11571,6 +11602,7 @@ elif phase == "return":
     verify_organization_log_resources(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
+    verify_extra_policy(state, "return")
     verify_sdk_text_scrub_on_return(state)
     verify_csp_policy_roundtrip(state, "return")
     verify_frame_policy_roundtrip(state, "return")

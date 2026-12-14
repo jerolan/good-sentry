@@ -9,7 +9,7 @@ func (policy EventScrubPolicy) eventDetails(details *eventDetails) *eventDetails
 	if !policy.enabled || details == nil {
 		return details
 	}
-	return decodeEventDetails(policy.scrubDetail(details.Contexts), policy.scrubDetail(details.Breadcrumbs))
+	return decodeEventDetails(policy.scrubDetail(details.Contexts), policy.scrubDetail(details.Breadcrumbs), policy.scrubDetail(details.Extra))
 }
 
 func (policy EventScrubPolicy) scrubDetail(value any) []byte {
@@ -29,7 +29,7 @@ func (policy EventScrubPolicy) scrubDetail(value any) []byte {
 
 func (policy EventScrubPolicy) scrubNode(node any, depth int) any {
 	if depth > 48 {
-		return node
+		return policy.placeholder
 	}
 	switch value := node.(type) {
 	case map[string]any:
