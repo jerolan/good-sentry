@@ -1,0 +1,9 @@
+# Encontrar el grupo menos frecuente en un intervalo
+
+**Documentado.** El [catálogo fijado](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/performance/transaction-groups/transaction-groups.ts) ofrece el orden ascendente `count` y conserva los parámetros al ordenar. La API de GoodSentry ya admitía ese criterio. En `7fec8356` Chromium agotó la espera al seleccionar la opción ausente en el formulario.
+
+**Referencia observada el 14 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) recibió de [Sentry Go 0.50.0](../reference/fixture/transaction/main.go) (blob `78de56d0bac1a69c1da92fb06b9dcc145cef9bed`) dos checkout `1175e31b7fce46c991185deb6ffc2f9f` y `ede03e5a815f4984aa3cf65e0d520a81` y un inventory `dc384d97cc96405498e8c5a25777d637` en performance-check. Al elegir Least Frequent, inventory quedó primero en el intervalo `start=now-1d&end=now`.
+
+**Candidata verificada el mismo día.** GoodSentry #393 sobre `7fec8356` (`sha256:02a390510b9cb03a2ca67603f7d06101821ef5f0ff5c1edd5327d23a05e06399`) conservó el intervalo al aplicar el orden. El [ensayo de Chromium](transaction-browser.mjs) con Playwright Core 1.56.1 y Chromium 156.0.8078.4 abrió inventory mediante Enter, verificó la ruta de detalle y los parámetros `sort=count`, `start` y `end` y regresó a la lista con inventory primero. Al volver a GlitchTip, con dos fulfillment y un checkout adicionales, se repitió el resultado. La API llegó a nueve transacciones. Se mantuvieron PostgreSQL 18.7, URL y DSN, sin DDL y con un escritor por turno.
+
+Ejecutar `VERIFY_TRANSACTION_BROWSER=1 bash verify/replacement/transaction-groups.sh 10.147.109.0/24` con `PLAYWRIGHT_CORE_PATH` y `GOODSENTRY_TEST_CHROMIUM` locales. El intervalo se proporciona por URL. Queda pendiente la selección del intervalo desde el formulario.

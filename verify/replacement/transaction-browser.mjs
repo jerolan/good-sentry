@@ -57,6 +57,28 @@ try {
     await link("inventory").waitFor();
     await link("checkout").waitFor();
     console.log(phase,"browser list ready");
+    await page.goto(origin + root + "?start=now-1d&end=now");
+    await link("inventory").waitFor();
+    if (candidate) {
+      await page.getByLabel("Sort by").selectOption("count");
+      await page.getByRole("button", {name:"Apply"}).click();
+    } else {
+      await page.getByRole("combobox", {name:/Sort by/i}).click();
+      await page.getByRole("option", {name:/Least Frequent/i}).click();
+    }
+    await page.waitForURL(url => url.searchParams.get("sort") === "count");
+    const first = page.locator("tbody tr").first();
+    await first.getByRole("link", {name:/inventory/i}).waitFor();
+    await link("inventory").press("Enter");
+    const inventory = state.records.find(row => row.transaction === "inventory");
+    await page.waitForURL(url => url.pathname === root + "/" + inventory.id);
+    for (const [key, value] of Object.entries({sort:"count", start:"now-1d", end:"now"})) {
+      assert.equal(new URL(page.url()).searchParams.get(key), value);
+    }
+    await page.goBack();
+    await first.getByRole("link", {name:/inventory/i}).waitFor();
+    if (candidate) assert.equal(await page.locator("#order").inputValue(), "count");
+    console.log(phase, "verified least frequent with time range");
     if (candidate) {
       const catalog = origin + root;
       await page.goto(catalog + "?limit=1");

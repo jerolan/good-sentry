@@ -147,6 +147,11 @@
     byID("search").value = filters.get("query") || "";
     byID("project").value = filters.get("project") || "";
     byID("order").value = filters.get("sort") || "-avg_duration";
+    byID("order").form.addEventListener("formdata", ({formData}) => {
+      for (const key of ["start", "end"]) {
+        if (filters.has(key)) formData.set(key, filters.get(key));
+      }
+    });
     const response = await request(root + "?" + filters);
     const rows = await response.json();
     byID("status").textContent = rows.length ? "" : "No matching transactions.";
