@@ -96,19 +96,29 @@ func serveTransactionPage[T catalogValue](p *portal, w http.ResponseWriter, r *h
 	if cursor.Keyset.Position != nil {
 		position, offset = cursor.Keyset.Position, 0
 	}
+	// One ingest batch can create several groups at the exact same instant.
+	// Preserve insertion order within that timestamp when applying an offset
+	// issued for the first batch, even for newest-first queries.
+	idOrder, idSeek := order, seek
+	if column == "created" {
+		idOrder, idSeek = "ASC", ">"
+		if cursor.Reverse {
+			idOrder, idSeek = "DESC", "<"
+		}
+	}
 	// The only interpolated identifiers are the fixed sort choices above.
 	statement := transactionScopeSQL + fmt.Sprintf(`,
  page AS (
   SELECT id, %[1]s AS position, `+transactionDocumentSQL+` AS document
   FROM matched
   WHERE $12::%[2]s IS NULL OR %[1]s %[3]s $12
-    OR ($13::bigint > 0 AND %[1]s = $12 AND id %[3]s $13)
-  ORDER BY position %[4]s, id %[4]s OFFSET $14 LIMIT $15
+    OR ($13::bigint > 0 AND %[1]s = $12 AND id %[6]s $13)
+  ORDER BY position %[4]s, id %[7]s OFFSET $14 LIMIT $15
  )
  SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
    (SELECT count(*) FROM (SELECT id FROM matched LIMIT %[5]d) counted),
-   COALESCE((SELECT jsonb_agg(page ORDER BY position %[4]s, id %[4]s) FROM page), '[]'::jsonb)
- `, column, cast, seek, order, catalogMaxHits)
+   COALESCE((SELECT jsonb_agg(page ORDER BY position %[4]s, id %[7]s) FROM page), '[]'::jsonb)
+ `, column, cast, seek, order, catalogMaxHits, idSeek, idOrder)
 	var authenticated, allowed bool
 	var hits int
 	var items []catalogItem[T]

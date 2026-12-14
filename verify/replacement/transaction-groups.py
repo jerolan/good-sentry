@@ -117,6 +117,46 @@ def emit(total):
     return records
 
 
+def catalog_pages(url):
+    pages = []
+    for _ in range(8):
+        assert url.startswith(origin + root)
+        with client.opener.open(Request(url, headers=headers), timeout=5) as reply:
+            batch = [row["id"] for row in json.load(reply)]
+            link = reply.headers["Link"]
+        urls = dict((rel, target) for target, rel in re.findall(r'<([^>]+)>; rel="(next|previous)"; results="true"', link))
+        pages.append((batch, urls))
+        if "next" not in urls:
+            return pages
+        url = urls["next"]
+    raise AssertionError("cursor did not terminate")
+
+
+def compare_catalog(resume):
+    for order in ("-created", "created"):
+        expected = [row["id"] for row in read(root + "?sort=" + order)]
+        pages = catalog_pages(origin + root + "?sort=" + order + "&limit=2")
+        actual = [item for batch, _ in pages for item in batch]
+        print(phase, order, "complete", expected, "paged", actual, flush=True)
+        if phase == "candidate":
+            assert actual == expected and len(set(actual)) == len(expected)
+            for index in range(1, len(pages)):
+                prior = pages[index][1]["previous"]
+                assert prior.startswith(origin + root)
+                assert [r["id"] for r in read(prior.removeprefix(origin))] == pages[index-1][0]
+        if resume:
+            seen, cursor = state["cursors"][order]
+            combined = seen + [item for batch, _ in catalog_pages(cursor) for item in batch]
+            print(phase, order, "continued", combined, flush=True)
+            if phase == "candidate":
+                assert sorted(combined) == sorted(expected), (combined, expected)
+        else:
+            state.setdefault("cursors", {})[order] = [pages[0][0], pages[0][1]["next"]]
+    if not resume:
+        catalog.write_text(json.dumps(state))
+    print(phase, "checked creation cursors", flush=True)
+
+
 if os.getenv("VERIFY_PERFORMANCE_PROJECTS") == "1":
     if phase == "reference":
         state["projects"] = {str(project): "performance-check", **state["extra_names"]}
@@ -124,6 +164,8 @@ if os.getenv("VERIFY_PERFORMANCE_PROJECTS") == "1":
             subprocess.run([os.environ["GOODSENTRY_TRANSACTION_SDK"]], timeout=25, check=True,
                            env={**os.environ, "SENTRY_DSN": extra, "GOODSENTRY_TRANSACTION_VARIANT": "initial"})
     else:
+        if os.getenv("VERIFY_PERFORMANCE_TIES") == "1":
+            compare_catalog(True)
         received = read(root + "?sort=-created")
         print(phase, "catalog IDs before and after", [row["id"] for row in state["records"]],
               [row["id"] for row in received], flush=True)
@@ -135,6 +177,8 @@ if os.getenv("VERIFY_PERFORMANCE_PROJECTS") == "1":
     assert {str(row["project"]) for row in groups} == set(state["projects"])
     state["records"] = read(root + "?sort=-created")
     catalog.write_text(json.dumps(state))
+    if os.getenv("VERIFY_PERFORMANCE_TIES") == "1":
+        compare_catalog(False)
     print(phase, "verified three project catalog", flush=True)
     sys.exit(0)
 
