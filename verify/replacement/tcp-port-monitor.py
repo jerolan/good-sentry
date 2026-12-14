@@ -126,7 +126,65 @@ def switch_protocols(record):
     print(side, "active monitor conversions retained six checks", original["id"])
 
 
+def checkin(record):
+    monitor = record["monitor"]
+    endpoint = urlsplit(monitor["heartbeatEndpoint"])
+    assert (endpoint.scheme, endpoint.netloc) == (origin.scheme, origin.netloc)
+    assert endpoint.path == collection.removesuffix("monitors/") + "heartbeat_check/" + monitor["endpointID"] + "/"
+    try:
+        reply = client.document(endpoint.path, method="POST")
+    except AssertionError:
+        raise AssertionError("Converted heartbeat rejected a check-in") from None
+    assert reply["is_up"] is True
+    check = {"isUp": True, "reason": None, "responseTime": None, "startCheck": reply["start_check"]}
+    record["edits"].append(check)
+    verify(record)
+
+
+def switch_heartbeat():
+    common = {"name": side + " converted heartbeat", "interval": 86400, "timeout": 2,
+              "confirmationThreshold": 1, "expectedBody": "", "expectedStatus": None}
+    heartbeat = {**common, "monitorType": "Heartbeat", "url": ""}
+    active = [
+        {**common, "monitorType": "GET", "url": "http://" + target + "/method-switch",
+         "expectedStatus": 200, "expectedBody": "Ready from GET"},
+        {**common, "monitorType": "POST", "url": "http://" + target + "/method-switch",
+         "expectedStatus": 202, "expectedBody": "Ready from empty POST"},
+        {**common, "monitorType": "Ping", "url": "http://" + target + "/ping-to-get"},
+        {**common, "monitorType": "TCP Port", "url": target},
+    ]
+    initial = client.document(collection, 201, method="POST", payload=active[0], headers=accounts["write"])
+    assert initial["endpointID"] is None and initial["heartbeatEndpoint"] is None
+    path = monitor_path(initial)
+    record = {"monitor": initial, "checks": [], "edits": [observe(initial, True, None)]}
+    endpoint = None
+    for options in [heartbeat, active[0], heartbeat, active[1], heartbeat, active[2], heartbeat, active[3], heartbeat]:
+        client.request(path, 403, method="PUT", headers=accounts["read"], payload=options)
+        client.request(path, 404, method="PUT", headers=accounts["outside"], payload=options)
+        verify(record)
+        updated = client.document(path, method="PUT", headers=accounts["write"], payload=options)
+        if endpoint is None:
+            endpoint = {key: updated[key] for key in ("endpointID", "heartbeatEndpoint")}
+            assert all(endpoint.values())
+        expected = {**initial, **options, **endpoint}
+        check_settings(updated, expected)
+        record["monitor"] = expected
+        if options == heartbeat:
+            checkin(record)
+        else:
+            record["edits"].append(observe(expected, True, record["edits"][-1]))
+            verify(record)
+    print(side, "heartbeat conversions verified nine changes and ten checks", initial["id"])
+    return record
+
+
 if side == "return":
+    for key in ("reference", "candidate"):
+        record = state[key]["heartbeat"]
+        verify(record)
+        checkin(record)
+        assert len(record["edits"]) == 11
+    print("return heartbeat conversions verified both original endpoints")
     assert phase == "read"
     verify(state["reference"])
     verify(state["candidate"])
@@ -136,11 +194,13 @@ if side == "return":
 elif phase == "edit":
     edit_monitor(state[side])
     switch_protocols(state[side])
+    state[side]["heartbeat"] = switch_heartbeat()
     saved.write_text(json.dumps(state))
 else:
     if phase == "initial":
         if side == "candidate":
             verify(state["reference"])
+            verify(state["reference"]["heartbeat"])
         settings = {"monitorType": "TCP Port", "name": f"{side} TCP Port fixture",
                     "url": target if side == "reference" else "http://" + target,
                     "interval": 4, "timeout": 2, "confirmationThreshold": 1,

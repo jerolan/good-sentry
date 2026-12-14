@@ -203,7 +203,7 @@ func readMonitorCreateInput(fields map[string]json.RawMessage) (monitorCreateInp
 	case kind == nil:
 		input.monitorType = "Ping"
 	case json.Unmarshal(kind, &input.monitorType) != nil ||
-		(input.monitorType != "Heartbeat" && !activeMonitorType(input.monitorType)):
+		!supportedMonitorType(input.monitorType):
 		add(location, "value_error", "Only Heartbeat, Ping, HTTP GET, HTTP POST and TCP Port monitors are supported", nil)
 	}
 	project, location := (monitorInputField{name: "project"}).read(fields)

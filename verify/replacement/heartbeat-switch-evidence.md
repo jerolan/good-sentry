@@ -1,0 +1,9 @@
+# Alternar entre heartbeat y un monitor activo
+
+**Documentado.** La [edición por PUT](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/uptime/api.py#L410) conserva el monitor. El [modelo](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/uptime/models.py#L109) asigna el identificador de heartbeat si falta. En `7b960e50` el primer cambio de GET a heartbeat devolvió 422 en GoodSentry.
+
+**Referencia observada el 14 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) creó el monitor GET 61 sin endpoint. Al pasar a heartbeat se obtuvo una URL. Entre check-ins se activaron GET, POST, Ping y TCP Port contra el receptor de prueba local y se volvió a heartbeat después de cada uno. Nueve ediciones conservaron ID, fecha de creación y una sola URL de check-in desde la primera conversión. Se comprobaron diez registros, incluidos el GET inicial y cinco check-ins. Una credencial de lectura recibió 403 y una de otra organización 404.
+
+**Candidata verificada el mismo día.** GoodSentry #437 sobre `7b960e50` (`sha256:bc88f5ae2246577f1253274e78fb5c17cfb4073bd8f2824af34120382382848c`) leyó el monitor ya convertido y reprodujo el recorrido con el 72. Al volver, la referencia recuperó los historiales y registró una comprobación adicional por cada URL original. El [cliente de prueba](tcp-port-monitor.py) solo envía check-ins en modo heartbeat. La aceptación de check-ins durante los modos activos queda fuera de esta evidencia.
+
+Ejecutar `bash verify/replacement/replacement.sh 10.147.110.0/24`. Se conservó PostgreSQL 18.7, la URL base y el DSN con un escritor por turno. La huella del esquema y las migraciones permaneció en `ad8acccbe9f0fe05974bc73db6cd3c54cab765f29cade01c1209342a83878087` sin DDL adicional. Se usó tmpfs para la compilación, caché, PostgreSQL y temporales de la VM.

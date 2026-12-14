@@ -38,12 +38,14 @@ updated AS (
 	UPDATE uptime_monitor m
 	SET project_id = selected.project_id, environment_id = selected.environment_id,
 		interval = $11, timeout = $12, expected_status = $13, confirmation_threshold = $14,
-		name = $15, url = $16, expected_body = $17, monitor_type = $18
+		name = $15, url = $16, expected_body = $17, monitor_type = $18,
+        endpoint_id = CASE WHEN $18::text = 'Heartbeat' THEN COALESCE(m.endpoint_id, gen_random_uuid())
+            ELSE m.endpoint_id END
 	FROM selected_fields selected
 	WHERE m.id = selected.id AND m.organization_id = selected.organization_id
 		AND (
 			m.monitor_type = $18::text
-			OR (m.monitor_type IN ('Ping', 'GET', 'POST', 'TCP Port') AND $18::text IN ('Ping', 'GET', 'POST', 'TCP Port'))
+			OR (m.monitor_type IN ('Ping', 'GET', 'POST', 'TCP Port', 'Heartbeat') AND $18::text IN ('Ping', 'GET', 'POST', 'TCP Port', 'Heartbeat'))
 		)
 	RETURNING m.*
 ),
@@ -141,6 +143,10 @@ func (p *portal) organizationMonitorUpdateAPI(w http.ResponseWriter, r *http.Req
 	p.writeMonitorDocument(w, http.StatusOK, document, histories[int64(monitorID)], *organizationSlug, endpointID)
 }
 
+func supportedMonitorType(kind string) bool {
+	return kind == "Heartbeat" || activeMonitorType(kind)
+}
+
 func activeMonitorType(kind string) bool {
 	return monitorUsesHTTP(kind) || kind == tcpPortMonitorType
 }
@@ -155,7 +161,7 @@ func rejectMonitorUpdate(w http.ResponseWriter, access scopedOrganizationResult,
 	case kind == nil:
 		writeAPIError(w, http.StatusNotFound, "Not Found")
 	case *kind == intendedKind,
-		activeMonitorType(*kind) && activeMonitorType(intendedKind):
+		supportedMonitorType(*kind) && supportedMonitorType(intendedKind):
 		return false
 	default:
 		writeMonitorWriteRejection(w, access, []validationIssue{monitorCreateValueError("Choose the existing monitor type")})
