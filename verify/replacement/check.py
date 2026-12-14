@@ -2059,10 +2059,11 @@ def exercise_release_metadata_api(state, latest, final, *, reference=False):
     good = release_bearer(state["token"])
     sample = state["release_api"]
     existing = state["release_metadata"]
-    no_bearer = (401, 403) if reference else 401
     controls = (
-        (primary, {}, no_bearer),
-        (primary, release_bearer(sample["revoked"]), no_bearer),
+        (primary, {}, 403),
+        (primary, release_bearer(sample["revoked"]), 403),
+        (project, {}, 403),
+        (project, release_bearer(sample["revoked"]), 403),
         (project, release_bearer(sample["insufficient"]), 403),
         (project, release_bearer(sample["outsider"]), 404),
         (f"/api/0/projects/{state['org']}/synthetic-backend/releases/{quote(existing['version'], safe='')}/", good, 404),
@@ -2070,8 +2071,11 @@ def exercise_release_metadata_api(state, latest, final, *, reference=False):
     initial = {"ref": "must-not-save", "dateReleased": "2026-11-30T06:25:00Z"}
     guarded = [client.request(path, status, method="PUT", payload=initial, headers=auth)[0]
                for path, auth, status in controls]
-    if reference:
-        print(f"GlitchTip release PUT returned {guarded[0]} without a token and {guarded[1]} for a revoked token.")
+    service = "GlitchTip" if reference else "GoodSentry"
+    print(f"{service} release PUT without a token and with a revoked token, organization and project {guarded[:4]}.")
+    for path in (primary, project):
+        for headers in ({}, release_bearer(sample["revoked"])):
+            client.request(path, 401, headers=headers)
     client.request(primary, 422, method="PUT",
                    payload={"ref": "invalid-date-must-not-save", "dateReleased": "invalid"}, headers=good)
     verify_release_api_document(state, latest)

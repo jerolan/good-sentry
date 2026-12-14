@@ -13,11 +13,19 @@ import (
 // Bit 3 of the stored API token scope mask grants project:releases.
 const releaseScope = 1 << 3
 
+func rejectReleaseCredential(w http.ResponseWriter, method string) {
+	if method == http.MethodPut {
+		writeAPIError(w, http.StatusForbidden, "Permission denied.")
+		return
+	}
+	writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
+}
+
 func (s *postgresStore) releaseAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
 	token := requestAPIToken(r)
 	if token == "" {
-		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		rejectReleaseCredential(w, r.Method)
 		return
 	}
 
@@ -45,7 +53,7 @@ func (s *postgresStore) releaseAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case !authenticated:
-		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
+		rejectReleaseCredential(w, r.Method)
 	case invalid:
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = w.Write([]byte(`{"detail":[{"type":"value_error","loc":["body","payload"],"msg":"Expected an optional source reference and an ISO 8601 date or Unix timestamp."}]}`))
