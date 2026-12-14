@@ -81,6 +81,9 @@ if [[ "$mode" == receive ]]; then
     compose stop -t 30 web
 fi
 test -z "$(compose ps -q web)"
+source "$here/schema-check.sh"
+db_container="$db"
+record_cutover_schema
 compose up -d --no-deps candidate
 wait_for healthz 204
 if [[ "$mode" != receive ]]; then
@@ -95,6 +98,7 @@ if [[ "$mode" == --send ]]; then
     test "$(pending_count)" = 1
 fi
 test -z "$(compose ps -q candidate)"
+verify_cutover_schema
 compose up -d --no-deps web
 wait_for _health/ 200
 check return

@@ -26,6 +26,11 @@ func TestProjectResolutionScope(t *testing.T) {
 	if _, ok := readProjectResolution(encode(makeJob())); !ok {
 		t.Fatal("valid status continuation declined")
 	}
+	textJob := makeJob()
+	textJob.Filters.Query = "is:unresolved pears"
+	if got, ok := readProjectResolution(encode(textJob)); !ok || got.Filters.Query != textJob.Filters.Query {
+		t.Fatal("lost text selection")
+	}
 	multi := makeJob()
 	multi.Filters.Projects = []int64{2, 1, 2}
 	if got, ok := readProjectResolution(encode(multi)); !ok || len(got.Filters.Projects) != 2 ||
@@ -43,6 +48,14 @@ func TestProjectResolutionScope(t *testing.T) {
 		"invalid project":     func(j *queuedProjectResolution) { j.Filters.Projects = []int64{1, 0} },
 		"empty environments":  func(j *queuedProjectResolution) { j.Filters.Environments = []string{} },
 		"invalid environment": func(j *queuedProjectResolution) { j.Filters.Environments = []string{"qa\x00"} },
+		"multi-project text": func(j *queuedProjectResolution) {
+			j.Filters.Query = "is:unresolved pears"
+			j.Filters.Projects = []int64{1, 2}
+		},
+		"wrong source":        func(j *queuedProjectResolution) { j.Filters.Query = "is:ignored pears" },
+		"ambiguous":           func(j *queuedProjectResolution) { j.Filters.Query = "is:unresolved is:ignored pears" },
+		"no source":           func(j *queuedProjectResolution) { j.Filters.Query = "pears" },
+		"severity":            func(j *queuedProjectResolution) { j.Filters.Query = "is:unresolved level:error pears" },
 		"query":               func(j *queuedProjectResolution) { j.Filters.Query = "is:unresolved has:color" },
 		"repeated ID":         func(j *queuedProjectResolution) { j.Excluded[0] = 2 },
 		"invalid upper bound": func(j *queuedProjectResolution) { j.MaxID = 40 },

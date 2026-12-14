@@ -32,7 +32,7 @@ func requestedIssueTagsSQL(first int) string {
 }
 
 // $16 is the free-text query in both statements.
-const issueTagAndTextSQL = `
+var issueTagAndTextSQL = `
 		-- Every predicate must match the issue, possibly on different occurrences.
 		AND NOT EXISTS (
 			SELECT 1 FROM requested_tags wanted
@@ -43,9 +43,15 @@ const issueTagAndTextSQL = `
 					AND (wanted.presence_only OR tag.tag_value_id = wanted.value_id)
 			)
 		)
-		AND ($16::text = '' OR observed.fts_document @@ plainto_tsquery('english', $16)
-			OR (strpos($16, '*') > 0 AND issue.title ILIKE '%' || replace($16, '*', '%') || '%'))
-`
+` + issueTextSQL(16)
+
+// The initial selection and queued batches must agree with the list.
+func issueTextSQL(parameter int) string {
+	return fmt.Sprintf(`
+        AND ($%[1]d::text = '' OR observed.fts_document @@ plainto_tsquery('english', $%[1]d)
+            OR (strpos($%[1]d, '*') > 0 AND issue.title ILIKE '%%' || replace($%[1]d, '*', '%%') || '%%'))
+    `, parameter)
+}
 
 var issueListAccessSQL = organizationAPICredentialSQL + `,
 organization_visible AS (

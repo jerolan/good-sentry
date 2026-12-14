@@ -17,7 +17,12 @@ path = Path(scratch) / "catalog.json"
 client = Browser(base)
 slug = "batch-status"
 multiple = os.environ.get("GOODSENTRY_TEST_STATUS_PROJECTS") == "1"
+text_search = os.environ.get("GOODSENTRY_TEST_STATUS_TEXT") == "1"
 filtered = os.environ.get("GOODSENTRY_TEST_STATUS_ENVIRONMENT") == "1"
+
+
+if text_search:
+    assert not multiple and not filtered
 
 
 def capture(state, label, environment="reference-test"):
@@ -42,7 +47,7 @@ def statuses():
 
 def initial_statuses():
     rows = dict.fromkeys(state["issues"], "unresolved")
-    if filtered:
+    if filtered or text_search:
         rows[state["control"][0]] = "unresolved"
     if multiple:
         rows[state["outside"][0]] = "unresolved"
@@ -112,12 +117,15 @@ if phase == "reference":
             state[key]["reader"] = state["reader"]
     issues = {}
     for i in range(51):
+        if text_search and i == 1:
+            state["control"] = capture(state, "keep-open")
         if filtered and i == 1:
             state["control"] = capture(state, "keep-open", "qa")
         if multiple and i == 1:
             state["outside"] = capture(state["excluded"], "unselected-project")
         project = state["other"] if multiple and i % 2 else state
-        key, identifier = capture(project, "batch-item-" + str(i))
+        prefix = "pears " if text_search else ""
+        key, identifier = capture(project, prefix + "batch-item-" + str(i))
         state["roots"][key] = project["root"]
         issues[key] = identifier
     state["issues"] = issues
@@ -159,7 +167,7 @@ else:
         else:
             endpoint = state["root"] + "issues/"
             unsupported = [("?environment=reference-test&start=now-1d", "resolved"),
-                           ("?query=is:unresolved+orchard", "resolved"), ("", "ignored")]
+                           ("?query=is:unresolved+orchard&start=now-1d", "resolved"), ("", "ignored")]
         for suffix, body in unsupported:
             client.request(endpoint + suffix, 422, method="PUT",
                            payload={"status": body}, headers=state["writer"])
@@ -169,6 +177,11 @@ else:
         assert statuses() == initial_statuses()
     if phase in ("queue", "produce"):
         query = "?environment=absent&environment=reference-test" if filtered else ""
+        if text_search:
+            query = "?query=is:unresolved+pears"
+            client.request(state["root"] + "issues/" + query, 403, method="PUT",
+                           payload={"status": "resolved"}, headers=state["reader"])
+            assert statuses() == initial_statuses()
         if multiple:
             query = f"?project={state['project']}&project={state['other']['project']}&query=is:unresolved" + query.replace("?", "&")
             client.request(state["scope"] + "issues/" + query, 403, method="PUT",
@@ -193,18 +206,18 @@ else:
         print("Pending issue", pending, "SDK event", state["issues"][pending], flush=True)
     else:
         if "late" not in state:
-            late, ident = capture(state, "after-cutover")
+            late, ident = capture(state, "pears after-cutover" if text_search else "after-cutover")
             assert int(late) > max(map(int, state["issues"]))
             state["late"] = [late, ident]
             path.write_text(json.dumps(state))
         late, ident = state["late"]
         expected = dict.fromkeys(state["issues"], "resolved")
-        if filtered:
+        if filtered or text_search:
             control, control_id = state["control"]
             expected[control] = "unresolved"
             detail = client.document(state["root"] + "events/" + control_id + "/", headers=state["reader"])
             assert detail["eventID"] == control_id and str(detail["groupID"]) == control
-            print(phase, "retained excluded environment", control, control_id, flush=True)
+            print(phase, "retained excluded text" if text_search else "retained excluded environment", control, control_id, flush=True)
         if multiple:
             outside, outside_id = state["outside"]
             expected[outside] = "unresolved"

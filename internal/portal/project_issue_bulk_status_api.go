@@ -225,13 +225,13 @@ func (p *portal) projectIssueBulkStatusAPI(w http.ResponseWriter, r *http.Reques
 			input.statusArgs(arguments, []int64{projectID})...).
 			Scan(&authenticated, &allowed, &visible, &overLimit)
 		if err != nil || !overLimit || input.status != issueResolved || input.prior == nil ||
-			*input.prior != issueUnresolved || input.hasQuery || input.start != nil || input.end != nil {
+			*input.prior != issueUnresolved || !input.search.onlyStatusAndText() || input.start != nil || input.end != nil {
 			return err
 		}
 		// The over-limit branch above never writes. Commit the first 50 and
 		// their continuation together, or roll back both.
 		overLimit = false
-		return startResolution(ctx, tx, startResolutionSQL, arguments, []int64{projectID}, input.environments)
+		return startResolution(ctx, tx, startResolutionSQL, arguments, []int64{projectID}, input.environments, input.search.text)
 	})
 	switch {
 	case errors.Is(err, errResolutionTooLarge):

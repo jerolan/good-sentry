@@ -106,7 +106,7 @@ func (p *portal) organizationIssueBulkAPI(w http.ResponseWriter, r *http.Request
 				return err
 			}
 			overLimit = false
-			return startResolution(ctx, tx, startOrganizationResolutionSQL, args, ids, input.environments)
+			return startResolution(ctx, tx, startOrganizationResolutionSQL, args, ids, input.environments, input.search.text)
 		}
 		var projects []string
 		if err := tx.QueryRow(ctx, organizationIssueProjectsSQL, append(scope, input.ids)...).
