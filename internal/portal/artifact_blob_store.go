@@ -19,6 +19,7 @@ const (
 	pendingArtifactDir  = ".goodsentry-upload"
 	pendingArtifactTTL  = 15 * time.Minute
 	maxPendingArtifacts = 32
+	maxPendingBytes     = 256 << 20
 )
 
 func openPendingArtifacts(root *os.Root, create bool) (*os.Root, error) {
@@ -48,6 +49,7 @@ func stageArtifactChunk(root *os.Root, owner, checksum string, data []byte) erro
 	name := owner + checksum
 	owners := make(map[string]struct{})
 	var previous []os.FileInfo
+	pendingBytes := int64(len(data))
 	for _, item := range items {
 		if item.Name() == name {
 			continue
@@ -62,6 +64,7 @@ func stageArtifactChunk(root *os.Root, owner, checksum string, data []byte) erro
 			}
 			continue
 		}
+		pendingBytes += info.Size()
 		prefix := pendingArtifactOwner(info.Name())
 		owners[prefix] = struct{}{}
 		if prefix == owner {
@@ -73,14 +76,21 @@ func stageArtifactChunk(root *os.Root, owner, checksum string, data []byte) erro
 	}
 
 	// The CLI sends chunks in serial order. If this caller starts a new upload
-	// while an old one is pending, keep only its newest two chunk files.
+	// while an old one is pending, retain at most one bundle worth of chunks.
 	slices.SortFunc(previous, func(a, b os.FileInfo) int {
 		if order := a.ModTime().Compare(b.ModTime()); order != 0 {
 			return order
 		}
 		return strings.Compare(a.Name(), b.Name())
 	})
-	for _, stale := range previous[:max(0, len(previous)-artifactMaxChunks+1)] {
+	staleFiles := previous[:max(0, len(previous)-artifactMaxChunks+1)]
+	for _, stale := range staleFiles {
+		pendingBytes -= stale.Size()
+	}
+	if pendingBytes > maxPendingBytes {
+		return errors.New("artifact pending directory is full")
+	}
+	for _, stale := range staleFiles {
 		if err := root.Remove(stale.Name()); err != nil {
 			return err
 		}
@@ -96,7 +106,7 @@ func pendingArtifactOwner(name string) string {
 }
 
 func loadArtifactArchive(root *os.Root, owner string, checksums []string) ([]byte, []string, error) {
-	archive := make([]byte, artifactArchiveLimit)
+	archive := make([]byte, len(checksums)*artifactChunkLimit)
 	var missing []string
 	var size int
 	for _, checksum := range checksums {

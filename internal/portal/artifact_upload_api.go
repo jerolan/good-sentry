@@ -182,7 +182,7 @@ func (s *postgresStore) assembleArtifactBundle(w http.ResponseWriter, r *http.Re
 		payload.Version == "" || len(payload.Projects) != 1 || payload.Projects[0] == "" ||
 		strings.ContainsAny(payload.Projects[0], "/\x00") || !validArtifactChecksum(payload.Checksum) ||
 		!validArtifactChunks(payload.Chunks) {
-		writeAPIError(w, http.StatusBadRequest, "Expected one project, a named release, and one or two artifact chunks.")
+		writeAPIError(w, http.StatusBadRequest, "Expected one project, a named release, and one to ten artifact chunks.")
 		return
 	}
 

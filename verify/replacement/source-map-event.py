@@ -77,7 +77,7 @@ else:
         server.shutdown()
     ids = [re.search(r'<pre id="result">([0-9a-f]{32})</pre>', dom)[1]]
 for event_id in ids:
-    endpoint = "/api/0/projects/recheck-sdk/synthetic-backend/events/" + event_id + "/"
+    endpoint = "/api/0/projects/" + state["org"] + "/synthetic-backend/events/" + event_id + "/"
     for attempt in range(25):
         try:
             event = get(endpoint)

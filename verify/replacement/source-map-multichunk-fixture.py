@@ -23,7 +23,7 @@ message = "local browser source map" if args.variant == "reference" else "fresh 
 Object.assign(globalThis, {{ sourceMapFailure }});
 """, encoding="utf-8")
 rng = Random(2738 if args.variant == "reference" else 2739)
-count = 6 if args.variant == "reference" else 1
+count = 6 if args.variant == "reference" or os.environ.get("GOODSENTRY_TEST_LARGE_BUNDLE") == "1" else 1
 asset = "asset" if args.variant == "reference" else "companion"
 for index in range(count):
     data = b64encode(rng.randbytes((23 * (1 << 20)) // 4)).decode("ascii")

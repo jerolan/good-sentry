@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
@@ -45,8 +46,13 @@ proof = args.work / "candidate-artifact.json"
 expected_names = sorted(["app.min.js", *args.asset])
 
 def artifacts():
-    rows = sorted(catalog(path), key=lambda row: row["name"])
-    assert [row["name"] for row in rows] == expected_names
+    for _ in range(30):
+        rows = sorted(catalog(path), key=lambda row: row["name"])
+        if len(rows) >= len(expected_names):
+            break
+        time.sleep(1)
+    names = [row["name"] for row in rows]
+    assert names == expected_names, names
     for row in rows:
         name = row["name"]
         assert row["headers"]["sourcemap"] == name + ".map"
