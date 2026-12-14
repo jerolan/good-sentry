@@ -14,7 +14,7 @@ const browser = await chromium.launch({
   args: ["--no-sandbox", "--disable-background-networking"],
 });
 try {
-  const page = await browser.newPage({ viewport: { width: 1360, height: 850 } });
+  const page = await browser.newPage({ timezoneId:"UTC", viewport: { width: 1360, height: 850 } });
   page.setDefaultTimeout(12000);
   await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   await page.goto(origin + "/login");
@@ -107,6 +107,50 @@ try {
       if (candidate) assert.equal(await select.inputValue(), start || "");
       console.log(phase, "verified time range", label);
     }
+    const custom = async () => {
+      if (candidate) {
+        await page.getByRole("button", {name:"Custom range"}).click();
+      } else {
+        await page.getByRole("combobox", {name:"Time range"}).press("Enter");
+        await page.getByRole("option", {name:"Custom range"}).click();
+      }
+      await page.getByRole("dialog").waitFor();
+    };
+    const dialog = page.getByRole("dialog");
+    const before = page.url();
+    await custom();
+    await dialog.getByRole("button", {name:"Cancel"}).click();
+    await dialog.waitFor({state:"hidden"});
+    assert.equal(page.url(), before);
+    await custom();
+    const day = new Date().toISOString().slice(0,10);
+    const since = day + "T00:00:00.000Z";
+    const until = day + "T23:59:59.999Z";
+    const reload = page.waitForResponse(reply => {
+      const url = new URL(reply.url());
+      return url.pathname.endsWith("/transaction-groups/") && url.searchParams.get("start") === since &&
+        url.searchParams.get("end") === until;
+    });
+    await dialog.getByRole("button", {name:"Apply"}).click();
+    const refreshed = await reload;
+    assert.equal(refreshed.status(), 200);
+    assert.equal((await refreshed.json())[0].transaction, "inventory");
+    await first.getByRole("link", {name:/inventory/i}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("sort"), "count");
+    await custom();
+    if (candidate) {
+      const startInput = dialog.getByLabel("Start (UTC)");
+      const endInput = dialog.getByLabel("End (UTC)");
+      assert.equal(await startInput.inputValue(), day + "T00:00");
+      assert.equal(await endInput.inputValue(), until.slice(0,-1));
+      await startInput.fill("2000-01-01T00:00");
+      await endInput.fill("2000-01-02T00:00");
+      await dialog.getByRole("button", {name:"Apply"}).click();
+      await page.getByText("No matching transactions.").waitFor();
+    } else {
+      await dialog.getByRole("button", {name:"Cancel"}).click();
+    }
+    console.log(phase, "verified custom time range", day);
     if (candidate) {
       const catalog = origin + root;
       await page.goto(catalog + "?limit=1");

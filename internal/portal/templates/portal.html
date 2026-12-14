@@ -3239,6 +3239,7 @@
             <option value="now-14d">Last 14 days</option>
             <option value="now-30d">Last 30 days</option>
           </select>
+          <button type="button" id="performance-custom">Custom range</button>
           <label for="order">Sort by</label>
           <select id="order" name="sort">
             <option value="-avg_duration">Slowest first</option>
@@ -3249,6 +3250,19 @@
           </select>
           <button type="submit">Apply</button>
         </form>
+        <dialog class="logs-time-dialog" id="performance-dates" aria-labelledby="performance-dates-title">
+          <form method="dialog">
+            <h2 id="performance-dates-title">Custom time range</h2>
+            <label for="performance-start">Start (UTC)</label>
+            <input type="datetime-local" step="0.001" id="performance-start">
+            <label for="performance-end">End (UTC)</label>
+            <input type="datetime-local" step="0.001" id="performance-end">
+            <div class="logs-time-actions">
+              <button type="button" id="performance-cancel">Cancel</button>
+              <button type="submit">Apply</button>
+            </div>
+          </form>
+        </dialog>
         <p class="logs-status" role="status" id="status">Loading transactions…</p>
         <div class="table-wrap" id="results"></div>
         <nav class="logs-search" aria-label="Transaction pages" id="pages"></nav>

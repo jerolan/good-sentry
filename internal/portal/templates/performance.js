@@ -164,6 +164,28 @@
         formData.set("start", range.value);
       }
     });
+    const dialog = byID("performance-dates");
+    const from = byID("performance-start");
+    const to = byID("performance-end");
+    const utcField = value => value && Number.isFinite(Date.parse(value))
+      ? new Date(value).toISOString().slice(0, -1) : "";
+    byID("performance-custom").addEventListener("click", () => {
+      const today = new Date().toISOString().slice(0, 10);
+      from.value = range.value === "current" ? utcField(start) : today + "T00:00";
+      to.value = range.value === "current" ? utcField(end) : today + "T23:59:59.999";
+      dialog.showModal();
+    });
+    byID("performance-cancel").addEventListener("click", () => dialog.close());
+    dialog.querySelector("form").addEventListener("submit", event => {
+      event.preventDefault();
+      const params = new URLSearchParams(new FormData(range.form));
+      for (const [key, field] of [["start", from], ["end", to]]) {
+        if (field.value) params.set(key, new Date(field.value + "Z").toISOString());
+        else params.delete(key);
+      }
+      dialog.close();
+      location.search = params.toString();
+    });
     const response = await request(root + "?" + filters);
     const rows = await response.json();
     byID("status").textContent = rows.length ? "" : "No matching transactions.";

@@ -1,0 +1,9 @@
+# Aplicar fechas UTC desde el catálogo de rendimiento
+
+**Documentado.** El [selector de fechas fijado](https://gitlab.com/glitchtip/glitchtip-frontend/-/blob/f2d8ae690eeda6ccc7aed84e68b38938e47d57c1/src/app/list-elements/timerange-select/time-range-select.ts) admite límites personalizados además de los intervalos relativos. En `fd98b6ac` Chromium completó los seis cambios de intervalo relativo y no encontró un control para introducir fechas.
+
+**Referencia observada el 14 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) recibió de [Sentry Go 0.50.0](../reference/fixture/transaction/main.go) (blob `78de56d0bac1a69c1da92fb06b9dcc145cef9bed`) dos checkout `6e101deebda248dfaaa2c2e5e7906e30` y `dc2bea9ddee94d49845e4c04f21c31ab` y un inventory `9d92135487ab4b8393b05aae0d87518e` en performance-check. Cancelar conservó la URL. Aplicar el día en UTC envió los límites 00:00:00.000 y 23:59:59.999. El catálogo devolvió inventory primero con `sort=count`.
+
+**Candidata verificada el mismo día.** GoodSentry #395 sobre `fd98b6ac` (`sha256:1253e1d19a174c393e381de5116d2bd4190347c019d6e066b6e5de00fe04fdb0`) y la referencia al volver pasaron las mismas verificaciones de [Chromium 156.0.8078.4 con Playwright Core 1.56.1](transaction-browser.mjs). Solo en la candidata se comprobaron además los dos valores al volver a abrir el diálogo y la ausencia de resultados cambiando las fechas al 1 y 2 de enero de 2000. El ensayo terminó con nueve transacciones, PostgreSQL 18.7, URL y DSN sin cambios, un escritor por vez y sin DDL.
+
+Ejecutar `VERIFY_TRANSACTION_BROWSER=1 bash verify/replacement/transaction-groups.sh 10.147.109.0/24` con `PLAYWRIGHT_CORE_PATH` y `GOODSENTRY_TEST_CHROMIUM` locales. El compilador local usó tmpfs para sus temporales y caché. La prueba fijó UTC en el navegador y cubre intervalos con ambos límites.
