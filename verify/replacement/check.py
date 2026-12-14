@@ -6304,8 +6304,11 @@ def verify_event_data_policy(state, phase):
                 assert status == 200, (slug, transport, status)
                 records.append(event_id)
         root = f"/api/0/projects/{state['org']}/{slug}/"
+        counts = {}
         for event_id in records:
             event = read_project_event_by_path(root, event_id, headers)
+            issue = str(event["groupID"])
+            counts[issue] = counts.get(issue, 0) + 1
             assert event.get("context") == expected, (phase, slug, event_id, "context", event.get("context"))
             exported = issue_event_export(state, event)
             assert exported.get("extra") == expected, (phase, slug, event_id, "extra", exported.get("extra"))
@@ -6320,6 +6323,18 @@ def verify_event_data_policy(state, phase):
             for key, value in expected_request.items():
                 assert entries[0]["query" if key == "query_string" else key] == value, (key, entries[0])
             assert entries[0]["inferredContentType"] == "application/json"
+        for issue, count in counts.items():
+            summary = issue_tag_document(client, issue_tags_path(state, issue), headers)
+            for key in ("id", "username", "email"):
+                row = summary["user." + key]
+                assert [(item["value"], item["count"]) for item in row["topValues"]] == [(expected_user[key], count)]
+        for key in ("id", "username", "email"):
+            query = f'user.{key}:"{expected_user[key]}"'
+            actual = search_reference_issues(state, fixture["id"], query)
+            assert actual == counts, (phase, slug, key, actual, counts)
+        if slug == "tag-default":
+            assert search_reference_issues(state, fixture["id"], 'user.email:"operator@example.test"') == {}
+        print(phase, "issue user filters", slug, len(records), len(counts), flush=True)
         print(phase, "event request policy", slug, len(records), records[-1], flush=True)
         print(phase, "event user policy", slug, len(records), records[-1], flush=True)
         print(phase, "event extra policy", slug, len(records), records[-1], flush=True)

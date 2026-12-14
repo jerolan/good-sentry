@@ -1,0 +1,9 @@
+# Filtros de incidencias por datos del usuario
+
+**Documentado.** Las [etiquetas de usuario](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/event_ingest/process_event.py#L372) se derivan de ID, nombre y correo. La [prueba del evento](event-user-evidence.md) verifica la ocurrencia. Aquí se comprueba el índice que consultan el resumen de etiquetas y el listado REST de incidencias.
+
+**Referencia observada el 14 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) indexó dos eventos por proyecto, uno por envelope y otro por store. El cliente de prueba consultó las incidencias por `user.id`, `user.username` y `user.email` en cada proyecto. Con la política global encontró ambas por el valor sustituido y ninguna por el correo original. Con la política desactivada, vacía o específica de esta prueba, el correo permitido coincidió con el valor del resumen.
+
+**Candidata verificada el mismo día.** GoodSentry `d66d22a2` (`sha256:468697487c453a7bd3164f8af388d4322e15bcf71a0a39024196e61fbc8a2f4f`) agregó dos eventos por proyecto. Los tres filtros recuperaron los cuatro IDs esperados por proyecto con los mismos recuentos que las ocurrencias. La referencia leyó los 16 registros al volver y confirmó que la búsqueda del correo original seguía vacía en el proyecto con depuración global. Los eventos de control incluyen `dc6e4ba9777a4971b69a622dc8668142` y `ed8950540a68412ca0527df0d0247190`.
+
+Ejecutar `bash verify/replacement/replacement.sh 10.147.110.0/24`. El [cliente REST](check.py) usa los [eventos sintéticos](../fixtures/ingest_wire.py) en una única PostgreSQL 18.7, con URL y DSN originales y un escritor por turno. La huella de esquema y migraciones se mantuvo en `d45690981acd003fc3af755d313668fc67950f0c857da19ead28a0e2bbae1151` sin DDL adicional. La VM usó la compilación en caché y tmpfs para la base y los temporales.
