@@ -1812,6 +1812,38 @@ def verify_repository_catalog(state, phase):
     print(phase, "REST repository catalog matched by slug and ID", len(rows))
 
 
+def register_api_repositories(state, phase):
+    sample = state["repositories"]
+    client = session_check.Browser(base)
+    if phase == "reference":
+        sample["writer"] = json.loads(request("/api/0/api-tokens/", 201, payload={
+            "scopes": ["org:write"], "label": "repository fixture",
+        }))["token"]
+    writer = release_bearer(sample["writer"])
+    reader = release_bearer(state["token"])
+    route = "/api/0/organizations/{}/repos/"
+    path = route.format(state["org"])
+    denied = {"name": "example/not-saved"}
+    client.request(path, 403, method="POST", payload=denied)
+    client.request(path, 403, method="POST", payload=denied, headers=reader)
+    client.request(path, 422, method="POST", payload={"provider": {}}, headers=writer)
+    assert client.document(path, headers=reader) == sample["catalog"]
+    for selector, payload in (
+        (state["org"], {"name": "example/" + phase + "-minimal"}),
+        (state["release_api"]["org_id"], {"name": "example/" + phase + "-full",
+         "url": "https://code.example.test/" + phase, "provider": {"id": "git", "name": "Git"}}),
+    ):
+        endpoint = route.format(selector)
+        saved = client.document(endpoint, 201, method="POST", payload=payload, headers=writer)
+        assert saved["name"] == payload["name"] and saved["url"] == payload.get("url", "")
+        assert saved["provider"] == payload.get("provider", {}) and saved["status"] == "active"
+        assert saved["id"].isdigit() and saved["dateCreated"]
+        sample["catalog"].insert(0, saved)
+        client.request(endpoint, 409, method="POST", payload={"name": saved["name"]}, headers=writer)
+        assert client.document(path, headers=reader) == sample["catalog"]
+    print(phase, "REST repository registration preserved defaults, provider and duplicate identity")
+
+
 def seed_release_repository(state):
     old = {"name": "example/reference", "url": "https://code.example.test/reference",
            "provider": {"id": "gitlab", "name": "GitLab"}}
@@ -1862,7 +1894,7 @@ def seed_release_repository(state):
 
 
 def candidate_repo_id(page, name):
-    row = next(entry for entry in re.findall(r'<li data-repository-id="([^"]+)">(.*?)</li>', page, re.S) if name in entry[1])
+    row = next(entry for entry in re.findall(r'<li data-repository-id="([^"]+)">(.*?)</li>', page, re.S) if f"<strong>{name}</strong>" in entry[1])
     return row
 
 
@@ -11057,6 +11089,7 @@ elif phase == "reference":
                                                          (scratch / "mfa-seed").read_text(),
                                                          json.loads((scratch / "recovery-fixture").read_text()))
     seed_release_api(state)
+    register_api_repositories(state, "reference")
     verify_repository_catalog(state, "reference")
     seed_issue_tag_api(state)
     seed_sdk_tag_roundtrip(state)
@@ -11294,6 +11327,7 @@ elif phase == "candidate":
     verify_candidate_release_deployment(state)
     verify_candidate_release_commits(state)
     verify_repository_catalog(state, "candidate")
+    register_api_repositories(state, "candidate")
     verify_candidate_release_repository(state)
     verify_candidate_release_metadata(state)
     metadata = state["release_metadata"]

@@ -1,0 +1,9 @@
+# Registrar repositorios con la API de organización
+
+**Documentado.** La [ruta de alta](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/sourcecode/api.py#L39) recibe nombre, URL y proveedor. Requiere escritura o administración de organización. En `421b3528` el GET recuperó los tres registros de la referencia, pero POST sin credenciales devolvió 401.
+
+**Referencia observada el 14 de diciembre de 2026 UTC.** GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) devolvió 201 al crear `example/reference-minimal` por slug con nombre solamente y `example/reference-full` por ID con URL y proveedor Git. Se verificaron URL vacía, proveedor vacío y estado activo para el mínimo. El token tenía `org:write`. Sin credenciales y con token de lectura devolvió 403. Sin nombre devolvió 422. Cada duplicado devolvió 409 y el catálogo conservó los documentos originales.
+
+**Candidata verificada el mismo día.** GoodSentry #435 sobre `421b3528` (`sha256:413ba0ce2cf4885bd1782f907cfdf4082d891c12219cfae308f32764b308001b`) reprodujo las altas y rechazos con `example/candidate-minimal` y `example/candidate-full`. El portal conservó `example/reference` y registró `example/candidate`. La prueba distingue los nombres completos que comparten prefijo. Al volver, la referencia leyó los seis documentos por slug e ID con su orden, fechas, ID, URL y proveedor. El catálogo de control mantuvo un único registro.
+
+Ejecutar `bash verify/replacement/replacement.sh 10.147.110.0/24`. El [cliente Python](check.py) alternó los escritores con la misma PostgreSQL 18.7, URL y DSN. La huella del esquema y las migraciones permaneció en `b6d4cbea4cf3d9931da9ac341b23eddb95ae8717cad00a7d1204e619df4483f1` sin DDL adicional. La VM usó tmpfs para compilación, caché, PostgreSQL y temporales. El límite de entrada de la candidata es 64 KiB. La asociación de repositorios con releases sigue en #18.
