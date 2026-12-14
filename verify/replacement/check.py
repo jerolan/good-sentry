@@ -1789,10 +1789,27 @@ def verify_release_commits_on_return(state):
     print(f"GlitchTip read {len(result)} updated commits on {version} alongside both deployments")
 
 
-def reference_repos(state, org):
+def api_repos(state, org):
     headers = {"Authorization": "Bearer " + state["token"]}
     result = json.loads(request(f"/api/0/organizations/{org}/repos/", headers=headers))
     return {repo["name"]: repo for repo in result}
+
+
+def verify_repository_catalog(state, phase):
+    client = session_check.Browser(base)
+    sample = state["repositories"]
+    headers = release_bearer(state["token"])
+    route = "/api/0/organizations/{}/repos/"
+    path = route.format(state["org"])
+    rows = client.document(path, headers=headers)
+    assert rows == client.document(route.format(state["release_api"]["org_id"]), headers=headers)
+    assert rows == sample["catalog"]
+    assert client.document(path + "?limit=1", headers=headers) == rows[:1]
+    control = route.format(state["lookup_control_org"])
+    assert client.document(control, headers=headers) == [sample["repo_control"]]
+    client.request(path, 401)
+    client.request(path, 403, headers=release_bearer(state["release_api"]["insufficient"]))
+    print(phase, "REST repository catalog matched by slug and ID", len(rows))
 
 
 def seed_release_repository(state):
@@ -1801,14 +1818,14 @@ def seed_release_repository(state):
     route = f"/api/0/organizations/{state['org']}/repos/"
     old.update(json.loads(request(route, 201, payload=old)))
     request(route, 409, payload={"name": old["name"]})
-    assert reference_repos(state, state["org"])[old["name"]]["status"] == "active"
+    assert api_repos(state, state["org"])[old["name"]]["status"] == "active"
     control_org = state["lookup_control_org"]
     control_team = json.loads(request(f"/api/0/organizations/{control_org}/teams/", 201, payload={"slug": "repo-control"}))
     target = json.loads(request(f"/api/0/teams/{control_org}/{control_team['slug']}/projects/", 201, payload={
         "name": "Repository Control", "slug": "repository-control", "platform": "go",
     }))
     other = json.loads(request(f"/api/0/organizations/{control_org}/repos/", 201, payload={"name": "example/control"}))
-    assert old["name"] not in reference_repos(state, control_org)
+    assert old["name"] not in api_repos(state, control_org)
 
     org = state["org"]
     project = json.loads(request(f"/api/0/teams/{org}/backend/projects/", 201, payload={
@@ -1838,7 +1855,7 @@ def seed_release_repository(state):
     selected = AdminForm(request(path), "release_form").fields.get("repository")
     assert selected == [old["id"]], f"Expected repository {old['id']}; reference selected {selected}"
     state["repositories"] = {
-        "reference": old, "project_control": target["id"], "repo_control": other,
+        "reference": old, "catalog": [old], "project_control": target["id"], "repo_control": other,
         "admin_path": path, "version": version, "project": project["id"],
     }
     print(f"GlitchTip admin linked repository {old['id']} to {version}")
@@ -1881,16 +1898,21 @@ def verify_candidate_release_repository(state):
     assert f">{source['name']}</a>" in page
     assert 'name="repository_id"' not in page
     sample["candidate"] = candidate
+    registered = api_repos(state, state["org"])[candidate["name"]]
+    assert all(registered[key] == value for key, value in candidate.items())
+    assert registered["status"] == "active" and registered["dateCreated"]
+    sample["catalog"].insert(0, registered)
+    verify_repository_catalog(state, "registered")
     print(f"GoodSentry read the reference association and registered repository {candidate['id']}")
 
 
 def verify_release_repository_on_return(state):
     sample = state["repositories"]
     candidate = sample["candidate"]
-    repos = reference_repos(state, state["org"])
+    repos = api_repos(state, state["org"])
     assert all(repos[candidate["name"]][field] == candidate[field] for field in ("id", "name", "url", "provider"))
     assert sample["reference"]["name"] in repos
-    assert candidate["name"] not in reference_repos(state, state["lookup_control_org"])
+    assert candidate["name"] not in api_repos(state, state["lookup_control_org"])
     sign_in_reference()
     admin_fields = AdminForm(request(sample["admin_path"]), "release_form").fields
     assert admin_fields["repository"] == [sample["reference"]["id"]]
@@ -11035,6 +11057,7 @@ elif phase == "reference":
                                                          (scratch / "mfa-seed").read_text(),
                                                          json.loads((scratch / "recovery-fixture").read_text()))
     seed_release_api(state)
+    verify_repository_catalog(state, "reference")
     seed_issue_tag_api(state)
     seed_sdk_tag_roundtrip(state)
     seed_sdk_text_scrub(state)
@@ -11270,6 +11293,7 @@ elif phase == "candidate":
     verify_candidate_manual_release(state)
     verify_candidate_release_deployment(state)
     verify_candidate_release_commits(state)
+    verify_repository_catalog(state, "candidate")
     verify_candidate_release_repository(state)
     verify_candidate_release_metadata(state)
     metadata = state["release_metadata"]
@@ -11603,6 +11627,7 @@ elif phase == "return":
     verify_person_assignment_on_return(state)
     verify_issue_person_api_on_return(state)
     verify_sdk_release_on_return(state)
+    verify_repository_catalog(state, "return")
     verify_release_repository_on_return(state)
     verify_release_metadata_on_return(state)
     verify_release_api_document(state, state["release_metadata"]["candidate"])
