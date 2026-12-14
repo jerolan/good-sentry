@@ -201,6 +201,7 @@ const storedEventQuerySQL = `
 	WHERE p.id = $1 AND i.id = $2 AND NOT p.is_deleted AND NOT i.is_deleted`
 
 type storedEventPayload struct {
+	Platform string `json:"platform,omitempty"`
 	eventDetails
 	Message     string               `json:"message,omitempty"`
 	Logentry    *sentryMessage       `json:"logentry,omitempty"`
@@ -243,6 +244,7 @@ func decodeStoredEvent(item event, raw, rawTags json.RawMessage) event {
 		return item
 	}
 	if exceptions, err := decodeSentryExceptions(fields["exception"]); err == nil && len(exceptions) > 0 {
+		loadSourceExcerpts(fields["exception"], exceptions)
 		if len(exceptions) > 1 {
 			item.causes = exceptions[:len(exceptions)-1]
 		}
@@ -281,6 +283,9 @@ func (s *postgresStore) event(ctx context.Context, projectID, issueID int64, id 
 
 func eventStorageData(item event) (storedEventPayload, storedIssueAttributes, string) {
 	data := storedEventPayload{CSP: item.CSP, Environment: item.Environment, Release: item.Release}
+	if item.browserEnvelope {
+		data.Platform = "javascript"
+	}
 	if item.LogMessage != "" {
 		data.Message = item.LogMessage
 		data.Logentry = &sentryMessage{Formatted: item.LogMessage}

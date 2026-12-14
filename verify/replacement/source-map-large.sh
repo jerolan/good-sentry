@@ -61,7 +61,7 @@ import json,sys
 from pathlib import Path
 from session_check import reference_signup
 base, folder = sys.argv[1:]
-client, _ = reference_signup(base, "web-map@example.com")
+client, login = reference_signup(base, "web-map@example.com")
 org = client.document("/api/0/organizations/", 201, method="POST", payload={"name":"Map test"})["slug"]
 client.document(f"/api/0/organizations/{org}/teams/", 201, method="POST", payload={"slug":"web"})
 for name in ("synthetic-backend", "control"):
@@ -71,7 +71,7 @@ dsn = client.document(f"/api/0/projects/{org}/synthetic-backend/keys/")[0]["dsn"
 token = client.document("/api/0/api-tokens/", 201, method="POST", payload={
     "label":"Release fixture", "scopes":["event:read","project:read","project:releases","team:read","org:read"]})["token"]
 state = Path(folder) / "sdk.json"
-state.write_text(json.dumps(dict(org=org, dsn=dsn, token=token)))
+state.write_text(json.dumps(dict(org=org, dsn=dsn, token=token, login=login)))
 for side in ("reference","candidate"):
     (Path(folder)/side/"sdk.json").symlink_to(state)
 PY
@@ -96,6 +96,7 @@ wait_for() {
 }
 catalog reference upload
 event reference reference
+node "$here/source-map-view.mjs" reference "$base" "$scratch"
 compose exec -T -u root web chgrp 65532 /code/uploads/file_blobs
 compose exec -T -u root web chmod g+rwx /code/uploads/file_blobs
 compose stop -t 30 web
@@ -108,6 +109,7 @@ catalog reference readback
 event reference candidate
 catalog candidate upload
 event candidate candidate
+node "$here/source-map-view.mjs" candidate "$base" "$scratch"
 compose logs --no-log-prefix candidate | grep -F 'artifact bundle assembled'
 compose stop -t 30 candidate
 test -z "$(compose ps -q candidate)"
@@ -119,5 +121,6 @@ catalog candidate readback
 event candidate reference
 event candidate return
 event reference return
+node "$here/source-map-view.mjs" return "$base" "$scratch"
 test "$db_container" = "$(compose ps -q postgres)"
 echo "Large source-map bundles verified on the same database, file volume, URL and DSN."

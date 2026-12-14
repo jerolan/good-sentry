@@ -87,6 +87,7 @@ for event_id in ids:
             if error.code != 404 or attempt == 24:
                 raise
             time.sleep(1)
+    assert event.get("platform") == "javascript", (phase, event_id, event.get("platform"))
     exception, = [entry["data"]["values"][0] for entry in event["entries"] if entry["type"] == "exception"]
     assert exception["value"] == args.message, exception["value"]
     frames = [{k: frame.get(k) for k in ("filename", "function", "lineNo", "colNo", "absPath")} for frame in exception["stacktrace"]["frames"]]

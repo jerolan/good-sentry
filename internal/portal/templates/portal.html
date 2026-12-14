@@ -3297,23 +3297,18 @@
     <ol class="frames" data-stack-frames>
       {{range .}}
         <li>
-          <strong>
-            {{if .Function}}
-              {{.Function}}
-            {{else}}
-              Unknown function
-            {{end}}
-          </strong>
-          <code>
-            {{if .Filename}}
-              {{.Filename}}
-            {{else}}
-              Unknown file
-            {{end}}
-            {{if .Line}}
-              :{{.Line}}
-            {{end}}
-          </code>
+          {{if $lines := .SourceLines}}
+            <details class="source-frame" open>
+              <summary>{{template "frame-label" .}}</summary>
+              <div data-source-context>
+                {{range $lines}}
+                  {{if .Current}}<mark data-line="{{.Number}}"><span>{{.Number}}</span>{{.Text}}</mark>{{else}}<div><span>{{.Number}}</span>{{.Text}}</div>{{end}}
+                {{end}}
+              </div>
+            </details>
+          {{else}}
+            {{template "frame-label" .}}
+          {{end}}
         </li>
       {{end}}
     </ol>
@@ -3323,4 +3318,24 @@
       <p>This event did not include any frames.</p>
     </div>
   {{end}}
+{{end}}
+
+{{define "frame-label"}}
+  <strong>
+    {{if .Function}}
+      {{.Function}}
+    {{else}}
+      Unknown function
+    {{end}}
+  </strong>
+  <code>
+    {{if .Filename}}
+      {{.Filename}}
+    {{else}}
+      Unknown file
+    {{end}}
+    {{if .Line}}
+      :{{.Line}}
+    {{end}}
+  </code>
 {{end}}

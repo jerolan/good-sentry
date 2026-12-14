@@ -1142,3 +1142,32 @@ dd {
 #spans [aria-sort=descending] button::after {content:" ↓"}
 #spans [aria-sort=ascending] button::after {content:" ↑"}
 #spans td:nth-child(n+3) {white-space:nowrap;font-variant-numeric:tabular-nums}
+
+.source-frame summary {
+  cursor:pointer
+}
+[data-source-context] {
+  margin-top:10px;
+  overflow:auto;
+  border-radius:5px;
+  background:#f4f7fa;
+  color:#1a344b;
+  font:13px/1.7 monospace
+}
+[data-source-context] > * {
+  display:block;
+  white-space:pre;
+  min-width:max-content;
+  padding-right:12px
+}
+[data-source-context] mark {
+  background:#ffe7b2;
+  color:#432702
+}
+[data-source-context] span {
+  display:inline-block;
+  min-width:4ch;
+  margin-right:12px;
+  text-align:right;
+  user-select:none
+}

@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -63,4 +64,55 @@ func (policy EventScrubPolicy) scrubSource(source *sourceExcerpt) *sourceExcerpt
 		result.After[i] = policy.scrubStringField("post_context", text)
 	}
 	return &result
+}
+
+// Only decode saved excerpts for display. Frames coming from the SDK
+// still use the ingestion decoder and cannot inject a stored excerpt.
+func loadSourceExcerpts(raw json.RawMessage, exceptions []sentryException) {
+	if !bytes.Contains(raw, []byte(`"context_line"`)) {
+		return
+	}
+	var saved struct {
+		Values []struct {
+			Stacktrace struct {
+				Frames []json.RawMessage `json:"frames"`
+			} `json:"stacktrace"`
+		} `json:"values"`
+	}
+	if json.Unmarshal(raw, &saved) != nil || len(saved.Values) != len(exceptions) {
+		return
+	}
+	for i, value := range saved.Values {
+		frames := exceptions[i].Stacktrace.Frames
+		if len(value.Stacktrace.Frames) != len(frames) {
+			continue
+		}
+		for j, data := range value.Stacktrace.Frames {
+			var excerpt sourceExcerpt
+			if bytes.Contains(data, []byte(`"context_line"`)) && json.Unmarshal(data, &excerpt) == nil && frames[j].Line > 0 {
+				frames[j].source = &excerpt
+			}
+		}
+	}
+}
+
+type sourceLine struct {
+	Number  int
+	Text    string
+	Current bool
+}
+
+func (f frame) SourceLines() []sourceLine {
+	if f.source == nil {
+		return nil
+	}
+	lines := make([]sourceLine, 0, len(f.source.Before)+1+len(f.source.After))
+	for i, text := range f.source.Before {
+		lines = append(lines, sourceLine{Number: f.Line - len(f.source.Before) + i, Text: text})
+	}
+	lines = append(lines, sourceLine{Number: f.Line, Text: f.source.Line, Current: true})
+	for i, text := range f.source.After {
+		lines = append(lines, sourceLine{Number: f.Line + i + 1, Text: text})
+	}
+	return lines
 }

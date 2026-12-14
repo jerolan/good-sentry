@@ -25,3 +25,19 @@ func TestSourceExcerpt(t *testing.T) {
 		t.Fatalf("source scrubbing failed: %s", data)
 	}
 }
+
+func TestSavedSourceDisplay(t *testing.T) {
+	raw := json.RawMessage(`{"exception":{"values":[{"type":"Error","value":"sample","stacktrace":{"frames":[{"lineno":12,"context_line":"sample text","pre_context":["before"],"post_context":["after"]}]}}]}}`)
+	item := decodeStoredEvent(event{}, raw, nil)
+	if len(item.Frames) != 1 {
+		t.Fatal("missing frame")
+	}
+	lines := item.Frames[0].SourceLines()
+	if len(lines) != 3 || lines[0].Number != 11 || !lines[1].Current || lines[1].Text != "sample text" || lines[2].Number != 13 {
+		t.Fatalf("incorrect source lines: %+v", lines)
+	}
+	var incoming frame
+	if err := json.Unmarshal([]byte(`{"lineno":12,"context_line":"unverified"}`), &incoming); err != nil || incoming.source != nil {
+		t.Fatal("accepted stored context through incoming frame")
+	}
+}
