@@ -243,6 +243,9 @@ func decodeStoredEvent(item event, raw, rawTags json.RawMessage) event {
 		return item
 	}
 	if exceptions, err := decodeSentryExceptions(fields["exception"]); err == nil && len(exceptions) > 0 {
+		if len(exceptions) > 1 {
+			item.causes = exceptions[:len(exceptions)-1]
+		}
 		exception := exceptions[len(exceptions)-1]
 		item.Type = exception.Type
 		item.Message = exception.Value

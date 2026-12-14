@@ -94,6 +94,10 @@ type event struct {
 	debugImages     map[string]uuid.UUID
 }
 
+func (item event) Causes() []sentryException {
+	return item.causes
+}
+
 type frame struct {
 	Function string `json:"function"`
 	Filename string `json:"filename"`

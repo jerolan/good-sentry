@@ -1839,6 +1839,16 @@
               {{end}}
               {{end}}
             </section>
+            {{with .Events}}
+              {{with index . 0}}
+                {{if .Causes}}
+                <section class="card" aria-labelledby="chain-heading">
+                  <h2 id="chain-heading">Latest exception chain</h2>
+                  {{template "exception-chain" .}}
+                </section>
+                {{end}}
+              {{end}}
+            {{end}}
             <section class="card" aria-labelledby="events-heading">
               <div class="card-heading">
                 <div>
@@ -2116,36 +2126,7 @@
                   <p class="muted">Frames captured with this event.</p>
                 </div>
               </div>
-              {{if .Event.Frames}}
-                <ol class="frames">
-                  {{range .Event.Frames}}
-                    <li>
-                      <strong>
-                        {{if .Function}}
-                          {{.Function}}
-                        {{else}}
-                          Unknown function
-                        {{end}}
-                      </strong>
-                      <code>
-                        {{if .Filename}}
-                          {{.Filename}}
-                        {{else}}
-                          Unknown file
-                        {{end}}
-                        {{if .Line}}
-                          :{{.Line}}
-                        {{end}}
-                      </code>
-                    </li>
-                  {{end}}
-                </ol>
-              {{else}}
-                <div class="empty">
-                  <strong>No stack trace available</strong>
-                  <p>This event did not include any frames.</p>
-                </div>
-              {{end}}
+              {{template "exception-chain" .Event}}
             </section>
             {{end}}
           </main>
@@ -3287,4 +3268,50 @@
     </main>
   </body>
 </html>
+{{end}}
+
+{{define "exception-chain"}}
+  {{range .Causes}}
+    <h3>{{if .Type}}{{.Type}}{{else}}Exception{{end}}</h3>
+    {{with .Value}}<p>{{.}}</p>{{end}}
+    {{template "exception-frames" .Stacktrace.Frames}}
+  {{end}}
+  {{if .Causes}}
+    <h3>{{if .Type}}{{.Type}}{{else}}Exception{{end}}</h3>
+    {{with .Message}}<p>{{.}}</p>{{end}}
+  {{end}}
+  {{template "exception-frames" .Frames}}
+{{end}}
+
+{{define "exception-frames"}}
+  {{if .}}
+    <ol class="frames">
+      {{range .}}
+        <li>
+          <strong>
+            {{if .Function}}
+              {{.Function}}
+            {{else}}
+              Unknown function
+            {{end}}
+          </strong>
+          <code>
+            {{if .Filename}}
+              {{.Filename}}
+            {{else}}
+              Unknown file
+            {{end}}
+            {{if .Line}}
+              :{{.Line}}
+            {{end}}
+          </code>
+        </li>
+      {{end}}
+    </ol>
+  {{else}}
+    <div class="empty">
+      <strong>No stack trace available</strong>
+      <p>This event did not include any frames.</p>
+    </div>
+  {{end}}
 {{end}}

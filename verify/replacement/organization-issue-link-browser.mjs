@@ -199,8 +199,28 @@ try {
     const finalPath = isCandidate ? `/projects/${state.project}/issues/${event.issue}` : original;
     assert.equal(new URL(page.url()).pathname, finalPath);
     await page.getByText(/synthetic backend exception/).first().waitFor();
+    if (process.env.GOODSENTRY_FIXTURE_CHAIN === "1") {
+      await page.getByText("CatalogError", { exact: true }).first().waitFor({ timeout: 8000 });
+    }
     const text = await page.locator("body").innerText();
     assert.equal(text.includes("distinct synthetic backend exception"), key === "replacement");
+    if (process.env.GOODSENTRY_FIXTURE_CHAIN === "1") {
+      const file = key === "original" ? "orchid.go" : "dahlia.go";
+      assert.ok(text.includes("CatalogError"), "Missing cause type");
+      assert.ok(text.includes("record unavailable"), "Missing cause message");
+      assert.ok(text.includes("readCatalog"), "Missing cause function");
+      assert.ok(text.includes(file), "Missing cause file");
+      assert.match(text, /\b42\b/);
+      assert.ok(!text.includes(key === "original" ? "dahlia.go" : "orchid.go"));
+      if (isCandidate) {
+        await page.locator('a.table-link[href*="/events/"]').first().click();
+        await page.getByText("CatalogError", { exact: true }).waitFor();
+        const stack = await page.locator('[aria-labelledby="stack-heading"]').innerText();
+        assert.ok(stack.includes(file) && stack.includes("readCatalog"));
+        assert.match(stack, /record unavailable[\s\S]*synthetic backend exception/);
+      }
+      console.log(phase, "displayed chained exception and frame for", key, file);
+    }
     console.log(`${phase} opened the original organization issue link for ${key} SDK event ${event.id}.`);
   }
   if (isCandidate) {
