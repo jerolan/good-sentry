@@ -29,28 +29,62 @@ type hourlySpan struct {
 	Hour         int64   `parquet:"hour_bucket,timestamp(microsecond:local)"`
 }
 
-func summarizeHour(hour time.Time, rows []spanFileRow) []hourlySpan {
-	type key struct {
-		project               int32
-		name, op, description string
+type spanGroupKey struct {
+	project               int32
+	name, op, description string
+}
+
+type spanSamples struct {
+	durations    []float64
+	transactions map[string]struct{}
+	total        float64
+}
+
+type hourSummary struct {
+	groups    map[spanGroupKey]*spanSamples
+	remaining int
+}
+
+// Budget the data retained for exact percentiles and distinct transactions.
+// Repeated descriptions and IDs are charged only on first use. The estimates
+// include space for growing slices and maps, not the streamed raw batches.
+func newHourSummary() *hourSummary {
+	return &hourSummary{groups: make(map[spanGroupKey]*spanSamples), remaining: 80 << 20}
+}
+
+func (h *hourSummary) add(row spanFileRow) error {
+	key := spanGroupKey{row.ProjectID, row.Transaction, row.Op, row.Description}
+	group := h.groups[key]
+	cost := 16
+	if group == nil {
+		cost += 256 + len(key.name) + len(key.op) + len(key.description)
 	}
-	type samples struct {
-		durations    []float64
-		transactions map[string]struct{}
-		total        float64
+	distinct := true
+	if group != nil {
+		_, known := group.transactions[row.TransactionID]
+		distinct = !known
 	}
-	groups := make(map[key]*samples)
-	for _, row := range rows {
-		k := key{row.ProjectID, row.Transaction, row.Op, row.Description}
-		g := groups[k]
-		if g == nil {
-			g = &samples{transactions: make(map[string]struct{})}
-			groups[k] = g
-		}
-		g.transactions[row.TransactionID] = struct{}{}
-		g.total += row.Duration
-		g.durations = append(g.durations, row.Duration)
+	if distinct {
+		cost += 64 + len(row.TransactionID)
 	}
+	if cost > h.remaining {
+		return errors.New("hourly span statistics exceed local compaction capacity")
+	}
+	h.remaining -= cost
+	if group == nil {
+		group = &spanSamples{transactions: make(map[string]struct{})}
+		h.groups[key] = group
+	}
+	if distinct {
+		group.transactions[row.TransactionID] = struct{}{}
+	}
+	group.total += row.Duration
+	group.durations = append(group.durations, row.Duration)
+	return nil
+}
+
+func (h *hourSummary) rows(hour time.Time) []hourlySpan {
+	groups := h.groups
 	result := make([]hourlySpan, 0, len(groups))
 	for k, g := range groups {
 		values := g.durations
@@ -151,35 +185,40 @@ func (reader archiveReader) compactHour(org int32, hour time.Time, path, summary
 	if _, err := root.Lstat(summary); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	// Keep the original inputs intact, including for oversized hours and IO errors.
-	var rows []spanFileRow
-	bytes := 0
+	// Keep original inputs intact. A missing summary can be regenerated
+	// from the same chunks without replacing an already sealed raw hour.
+	var batch spanBatch[spanFileRow]
+	if _, err := root.Lstat(path + ".parquet"); errors.Is(err, os.ErrNotExist) {
+		batch.archive, err = stageArchive[spanFileRow](root, filepath.Dir(path), path+".parquet")
+		if err != nil {
+			return err
+		}
+		defer batch.archive.discard()
+	} else if err != nil {
+		return err
+	}
+	totals := newHourSummary()
 	err := readArchiveDay(reader, path, spanFileSchema, func(row spanFileRow) (bool, error) {
 		if row.OrganizationID != org || !time.UnixMicro(row.Timestamp).UTC().Truncate(time.Hour).Equal(hour) {
 			return false, errors.New("unexpected span scope in hourly file")
 		}
-		bytes += len(row.Transaction) + len(row.SpanID) + len(row.TransactionID) + len(row.Op) + len(row.Description)
-		if len(rows) >= 100000 || bytes > 32<<20 {
-			return false, errors.New("hour exceeds local compaction capacity")
+		if err := totals.add(row); err != nil {
+			return false, err
 		}
-		rows = append(rows, row)
-		return false, nil
+		return false, batch.add(row, row.textBytes())
 	})
-	if err != nil || len(rows) == 0 {
+	if err != nil || batch.count == 0 {
 		return err
 	}
+	rows := totals.rows(hour)
 	if err := reader.ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := root.Lstat(path + ".parquet"); errors.Is(err, os.ErrNotExist) {
-		if err := writeSpanFile(root, filepath.Dir(path), path+".parquet", rows); err != nil {
-			return err
-		}
-	} else if err != nil {
+	if err := batch.publish(); err != nil {
 		return err
 	}
 	if err := root.MkdirAll(summaryDir, 0755); err != nil {
 		return err
 	}
-	return writeSpanFile(root, summaryDir, summary, summarizeHour(hour, rows))
+	return writeSpanFile(root, summaryDir, summary, rows)
 }

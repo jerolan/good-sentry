@@ -171,7 +171,13 @@ func TestLargeSpanDay(t *testing.T) {
 		if err := writeSpanFile(root, raw, filepath.Join(raw, name), rows); err != nil {
 			t.Fatal(err)
 		}
-		if err := writeSpanFile(root, summary, filepath.Join(summary, name), summarizeHour(hour, rows)); err != nil {
+		totals := newHourSummary()
+		for _, row := range rows {
+			if err := totals.add(row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writeSpanFile(root, summary, filepath.Join(summary, name), totals.rows(hour)); err != nil {
 			t.Fatal(err)
 		}
 	}

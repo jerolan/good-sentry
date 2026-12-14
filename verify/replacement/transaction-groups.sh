@@ -108,7 +108,9 @@ print("Published spans", async_to_sync(promote_spans)())'
 print("Compacted chunks", compact_span_chunks())'
     fi
     if [[ "${VERIFY_LARGE_DAY:-}" == 1 ]]; then
-        compose exec -T web python - < "$here/large-span-day.py"
+        layout=separate
+        if [[ "${VERIFY_LARGE_HOUR:-}" == 1 ]]; then layout=one-hour; fi
+        compose exec -T web python - "$layout" < "$here/large-span-day.py"
     fi
     if [[ "${VERIFY_FLAT_SPANS:-}" == 1 ]]; then
         # Prepare historical layout in the disposable fixture before either
@@ -199,7 +201,7 @@ if [[ "${VERIFY_SPAN_ROLLUP:-}" == 1 ]]; then
         echo "Candidate sealed historical spans"
     else
         expected_hours=2
-        if [[ "${VERIFY_LARGE_DAY:-}" == 1 ]]; then expected_hours=4; fi
+        if [[ "${VERIFY_LARGE_DAY:-}" == 1 && "${VERIFY_LARGE_HOUR:-}" != 1 ]]; then expected_hours=4; fi
         test "$(sealed_files | grep -Ec '/[0-9]{8}/[0-9]{2}\.parquet$')" = "$expected_hours"
         echo "Candidate sealed $expected_hours hours"
         for prefix in performance_spans performance_spans_rollup; do

@@ -283,3 +283,52 @@ func checkSealedSpanFile(root *os.Root, path string) error {
 	_, err = parquet.Convert(spanSchema, stored.Schema())
 	return err
 }
+
+func (row spanFileRow) textBytes() int {
+	return len(row.Transaction) + len(row.SpanID) + len(row.TransactionID) + len(row.Op) + len(row.Description)
+}
+
+// Keep at most one batch in memory per output. The temporary files also
+// let us check the last summary before exposing any part of the day.
+type spanBatch[T any] struct {
+	archive *stagedArchive[T]
+	rows    []T
+	bytes   int
+	count   int64
+}
+
+func (b *spanBatch[T]) add(row T, size int) error {
+	b.count++
+	if b.archive == nil {
+		return nil
+	}
+	b.rows = append(b.rows, row)
+	b.bytes += size
+	if len(b.rows) >= 8192 || b.bytes >= 4<<20 {
+		return b.flush()
+	}
+	return nil
+}
+
+func (b *spanBatch[T]) flush() error {
+	if len(b.rows) == 0 {
+		return nil
+	}
+	if err := b.archive.write(b.rows); err != nil {
+		return err
+	}
+	clear(b.rows)
+	b.rows = b.rows[:0]
+	b.bytes = 0
+	return b.archive.writer.Flush()
+}
+
+func (b *spanBatch[T]) publish() error {
+	if b.archive == nil || b.count == 0 {
+		return nil
+	}
+	if err := b.flush(); err != nil {
+		return err
+	}
+	return b.archive.publish()
+}
