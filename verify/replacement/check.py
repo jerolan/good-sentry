@@ -6263,24 +6263,31 @@ def check_reference_sdk_event_tags(state, fixture, event_id, count):
     return issue_id
 
 
-def verify_extra_policy(state, phase):
+def verify_event_data_policy(state, phase):
     client = session_check.Browser(base)
     headers = release_bearer(state["token"])
     for fixture in state["sdk_tag_roundtrip"]:
         slug = fixture["slug"]
         extra = {"nested": {"authToken": "synthetic", "tenant_code": "orchard", "safe_token": "allowed"},
                  "items": [False, 17, {"owner": "pear@example.test"}]}
+        user = {"id": "case-42", "username": "orchard", "email": "operator@example.test",
+                "ip_address": "192.0.2.42", "geo": {"city": "Example", "country_code": "MX"},
+                "data": {"authToken": "synthetic", "safe_token": "allowed", "tenant_code": "pear"}}
+        expected_user = json.loads(json.dumps(user))
         expected = json.loads(json.dumps(extra))
         if slug == "tag-default":
+            expected_user["email"] = "[Filtered]"
+            expected_user["data"]["authToken"] = "[Filtered]"
             expected["nested"]["authToken"] = "[Filtered]"
             expected["items"][2]["owner"] = "[Filtered]"
         elif slug == "tag-override":
+            expected_user["data"]["tenant_code"] = "[Hidden]"
             expected["nested"]["tenant_code"] = "[Hidden]"
         records = fixture.setdefault("extra_records", [])
         if phase != "return":
             for transport in ("envelope", "store"):
                 marker = f"extra-{phase}-{transport}"
-                event_id, status, _, _ = send_ingest(fixture, transport, marker, extra=extra)
+                event_id, status, _, _ = send_ingest(fixture, transport, marker, extra=extra, user=user)
                 assert status == 200, (slug, transport, status)
                 records.append(event_id)
         root = f"/api/0/projects/{state['org']}/{slug}/"
@@ -6289,6 +6296,12 @@ def verify_extra_policy(state, phase):
             assert event.get("context") == expected, (phase, slug, event_id, "context", event.get("context"))
             exported = issue_event_export(state, event)
             assert exported.get("extra") == expected, (phase, slug, event_id, "extra", exported.get("extra"))
+            assert event.get("user") == expected_user, (phase, slug, event_id, "detail user", event.get("user"))
+            assert exported.get("user") == expected_user, (phase, slug, event_id, "export user", exported.get("user"))
+            tags = {item["key"]: item["value"] for item in event["tags"]}
+            for key in ("id", "username", "email"):
+                assert tags.get("user." + key) == expected_user[key], (phase, slug, key, tags.get("user." + key))
+        print(phase, "event user policy", slug, len(records), records[-1], flush=True)
         print(phase, "event extra policy", slug, len(records), records[-1], flush=True)
 
 
@@ -11122,7 +11135,7 @@ elif phase == "reference":
     verify_repository_catalog(state, "reference")
     seed_issue_tag_api(state)
     seed_sdk_tag_roundtrip(state)
-    verify_extra_policy(state, "reference")
+    verify_event_data_policy(state, "reference")
     seed_sdk_text_scrub(state)
     verify_csp_policy_roundtrip(state, "reference")
     verify_frame_policy_roundtrip(state, "reference")
@@ -11331,7 +11344,7 @@ elif phase == "candidate":
     verify_portal_issue_tags(state, recurred=True)
     verify_candidate_tag_filters(state, recurred=True)
     verify_candidate_sdk_tag_roundtrip(state)
-    verify_extra_policy(state, "candidate")
+    verify_event_data_policy(state, "candidate")
     verify_candidate_sdk_text_scrub(state)
     verify_csp_policy_roundtrip(state, "candidate")
     verify_frame_policy_roundtrip(state, "candidate")
@@ -11602,7 +11615,7 @@ elif phase == "return":
     verify_organization_log_resources(state, candidate=False)
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
-    verify_extra_policy(state, "return")
+    verify_event_data_policy(state, "return")
     verify_sdk_text_scrub_on_return(state)
     verify_csp_policy_roundtrip(state, "return")
     verify_frame_policy_roundtrip(state, "return")

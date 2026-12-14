@@ -286,12 +286,13 @@ type sentryException struct {
 }
 
 type eventDetails struct {
+	User        map[string]json.RawMessage `json:"user,omitempty"`
 	Extra       map[string]json.RawMessage `json:"extra,omitempty"`
 	Contexts    map[string]json.RawMessage `json:"contexts,omitempty"`
 	Breadcrumbs *eventBreadcrumbs          `json:"breadcrumbs,omitempty"`
 }
 
-func decodeEventDetails(contexts, breadcrumbs, extra []byte) *eventDetails {
+func decodeEventDetails(contexts, breadcrumbs, extra, user []byte) *eventDetails {
 	var details eventDetails
 	if json.Unmarshal(contexts, &details.Contexts) != nil {
 		details.Contexts = nil
@@ -302,7 +303,8 @@ func decodeEventDetails(contexts, breadcrumbs, extra []byte) *eventDetails {
 	if json.Unmarshal(extra, &details.Extra) != nil {
 		details.Extra = nil
 	}
-	if len(details.Extra) == 0 && len(details.Contexts) == 0 && (details.Breadcrumbs == nil || len(details.Breadcrumbs.Values) == 0) {
+	details.User = readEventUser(user)
+	if len(details.User) == 0 && len(details.Extra) == 0 && len(details.Contexts) == 0 && (details.Breadcrumbs == nil || len(details.Breadcrumbs.Values) == 0) {
 		return nil
 	}
 	return &details
@@ -402,6 +404,7 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		Transaction json.RawMessage `json:"transaction"`
 		Culprit     json.RawMessage `json:"culprit"`
 		Fingerprint json.RawMessage `json:"fingerprint"`
+		User        json.RawMessage `json:"user"`
 		Extra       json.RawMessage `json:"extra"`
 		Request     json.RawMessage `json:"request"`
 		Tags        json.RawMessage `json:"tags"`
@@ -447,7 +450,7 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		sdkMessage:      source,
 		searchURL:       issueSearchURL(request.URL),
 		browserEnvelope: transport == envelopeTransport && platform == "javascript",
-		Details:         decodeEventDetails(body.Contexts, body.Breadcrumbs, body.Extra),
+		Details:         decodeEventDetails(body.Contexts, body.Breadcrumbs, body.Extra, body.User),
 		Environment:     eventLabel(body.Environment),
 		Release:         eventLabel(body.Release),
 		Tags:            readSDKTags(body.Tags),

@@ -233,7 +233,7 @@ func decodeStoredEvent(item event, raw, rawTags json.RawMessage) event {
 	if json.Unmarshal(raw, &fields) != nil {
 		return item
 	}
-	item.Details = decodeEventDetails(fields["contexts"], fields["breadcrumbs"], fields["extra"])
+	item.Details = decodeEventDetails(fields["contexts"], fields["breadcrumbs"], fields["extra"], fields["user"])
 	if item.Environment == "" {
 		item.Environment = eventLabel(fields["environment"])
 	}
@@ -378,6 +378,7 @@ func (s *postgresStore) saveEvent(ctx context.Context, projectID int64, item eve
 		level := eventStorageLevel(item.Level)
 		if details := scrubPolicy.eventDetails(item.Details); details != nil {
 			data.eventDetails = *details
+			addEventUserTags(tags, details.User)
 			data.Contexts = storedSDKContexts(details.Contexts, item.browserEnvelope)
 		}
 		now := time.Now().UTC()

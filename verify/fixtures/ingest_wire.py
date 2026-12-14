@@ -45,7 +45,7 @@ def size_json(payload, length, encoding):
     return (prefix + base64.b64encode(random_bytes) + suffix).ljust(length)
 
 
-def send_ingest(fixture, transport, marker, encoding="", *, body_size=None, extra=None):
+def send_ingest(fixture, transport, marker, encoding="", *, body_size=None, extra=None, user=None):
     dsn = urlsplit(fixture["dsn"])
     assert dsn.scheme == "http" and dsn.hostname == "127.0.0.1" and dsn.port and dsn.username
     assert dsn.path[1:].isdigit() and re.fullmatch(r"[a-z0-9-]+", marker)
@@ -53,6 +53,8 @@ def send_ingest(fixture, transport, marker, encoding="", *, body_size=None, extr
     document = {"event_id": event_id, "platform": "go", "message": "local wire " + marker}
     if extra is not None:
         document["extra"] = extra
+    if user is not None:
+        document["user"] = user
     event = json.dumps(document).encode()
     url = f"http://127.0.0.1:{dsn.port}/api{dsn.path}/{transport}/"
     headers = {"X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={dsn.username}"}
