@@ -37,6 +37,7 @@ var stylesheet []byte
 var frameOrderScript []byte
 
 var views = template.Must(template.New("portal").Funcs(template.FuncMap{
+	"requestDisplayValue": requestDisplayValue,
 	"prettyJSON": func(data json.RawMessage) string {
 		var out bytes.Buffer
 		if json.Indent(&out, data, "", "  ") == nil {

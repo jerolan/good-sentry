@@ -2079,6 +2079,7 @@
             </section>
             {{end}}
             {{with .Event.Details}}
+              {{with .RequestView}}{{template "event-request" .}}{{end}}
               {{with .Extra}}
               <section class="card detail-card" aria-labelledby="event-extra-heading">
                 <h2 id="event-extra-heading">Additional Data</h2>
@@ -3363,4 +3364,48 @@
       :{{.Line}}
     {{end}}
   </code>
+{{end}}
+
+{{define "request-fields"}}
+  <dl class="details">
+    {{range $key, $value := .}}
+    <div class="break"><dt>{{$key}}</dt><dd>{{requestDisplayValue $value}}</dd></div>
+    {{end}}
+  </dl>
+{{end}}
+
+{{define "request-pairs"}}
+  <dl class="details">
+    {{range .}}
+    <div class="break"><dt>{{index . 0}}</dt><dd>{{index . 1}}</dd></div>
+    {{end}}
+  </dl>
+{{end}}
+
+{{define "event-request"}}
+  <section class="card detail-card" data-event-request aria-labelledby="request-heading">
+    <h2 id="request-heading">HTTP request</h2>
+    <p class="break" data-request-location>
+      <strong>{{.Method}}</strong>
+      {{if .Link}}<a class="table-link" href="{{.Link}}" target="_blank" rel="noreferrer">{{.URL}}</a>{{else}}{{.URL}}{{end}}
+    </p>
+    {{if .Body}}
+      <h3>Body</h3>
+      {{if .Fields}}
+        <div role="group" aria-label="Request body view" data-request-modes hidden>
+          <button type="button" aria-pressed="true">Structured</button>
+          <button type="button" aria-pressed="false" data-raw>Raw</button>
+        </div>
+        <div data-request-fields>{{template "request-fields" .Fields}}</div>
+      {{end}}
+      <div data-request-body {{if .Fields}}hidden{{end}}>
+        <pre data-request-json class="stack-text">{{prettyJSON .Body}}</pre>
+        <button type="button" data-copy-request aria-label="Copy JSON to clipboard" hidden>Copy JSON</button>
+        <span role="status"></span>
+      </div>
+    {{end}}
+    {{with .Query}}<h3>Query String</h3>{{template "request-pairs" .}}{{end}}
+    {{with .Headers}}<h3>Headers</h3>{{template "request-pairs" .}}{{end}}
+    {{with .Environment}}<h3>Environment</h3>{{template "request-fields" .}}{{end}}
+  </section>
 {{end}}

@@ -32,6 +32,9 @@ func readEventRequest(raw json.RawMessage) map[string]json.RawMessage {
 
 // Normalize pairs before applying the project policy so it can inspect each key.
 func eventRequestPairs(raw json.RawMessage, query bool) [][2]string {
+	if len(raw) == 0 {
+		return nil
+	}
 	var pairs [][2]string
 	switch raw[0] {
 	case '"':

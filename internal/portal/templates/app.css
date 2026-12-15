@@ -1191,3 +1191,20 @@ dd {
   text-align:right;
   user-select:none
 }
+
+[data-event-request] h3 {
+  margin:20px 0 10px;
+  font-size:14px
+}
+[data-request-modes] button[aria-pressed=false] {
+  color:inherit;
+  background:transparent;
+  box-shadow:inset 0 0 0 1px currentColor
+}
+[data-request-json] {
+  max-height:24rem;
+  overflow:auto;
+  padding:12px;
+  border-radius:6px;
+  background:rgba(112,140,166,.1)
+}

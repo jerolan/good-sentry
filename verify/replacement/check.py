@@ -163,12 +163,16 @@ def verify_extra_panel(state, phase):
             expected = event["context"]
             issue = str(event["groupID"])
             project = str(fixture["id"])
-            cases.append([project, issue, event_id, str(event["id"]), expected])
+            http_request = next(e["data"] for e in event["entries"] if e["type"] == "request")
+            cases.append([project, issue, event_id, str(event["id"]), expected, http_request])
             if phase == "candidate":
                 path = f"/projects/{project}/issues/{issue}/events/{event_id}"
                 page = request(path, headers=candidate_authorization())
                 panel = re.search(r'<section [^>]*aria-labelledby="event-extra-heading">(.*?)</section>', page, re.S)
                 assert panel, ("Extra panel missing", event_id)
+                body = re.search(r'<pre data-request-json[^>]*>(.*?)</pre>', page, re.S)
+                assert body, ("Request UI missing", event_id)
+                assert json.loads(html.unescape(body[1])) == http_request["data"]
                 rows = re.findall(r"<dt>(.*?)</dt><dd[^>]*><code>(.*?)</code></dd>", panel[1], re.S)
                 assert {html.unescape(k): json.loads(html.unescape(v)) for k, v in rows} == expected
     if os.environ.get("PLAYWRIGHT_CORE_PATH") and os.environ.get("GOODSENTRY_TEST_CHROMIUM"):
@@ -176,6 +180,7 @@ def verify_extra_panel(state, phase):
         subprocess.run(["node", repo / "verify/replacement/event-extra-browser.mjs", phase, base, run, state["org"]],
                        input=json.dumps([session, cases]), text=True, check=True, timeout=120)
     print("Extra panel", phase, len(cases), flush=True)
+    print("Request UI", phase, len(cases), flush=True)
 
 
 def verify_sdk_panel(state, phase):
@@ -6405,6 +6410,7 @@ def verify_event_data_policy(state, phase):
                 "data": {"authToken": "synthetic", "safe_token": "allowed", "tenant_code": "pear"}}
         request_data = {
             "method": "POST", "url": "https://app.example.test/checkout",
+            "env": {"SERVER_NAME": "test-server", "REGION": "west"},
             "headers": {"Content-Type": "application/json", "Authorization": "fixture-value"},
             "query_string": "topic=red+apple&category=orchard&topic=pear",
             "data": {"owner": "pear@example.test", "units": 2, "tenant_code": "orchard", "authToken": "synthetic"},
