@@ -16,8 +16,16 @@ var projectRESTSlugPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 func (p *portal) projectAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
-	token := requestAPIToken(r)
-	if token == "" {
+	session, token := p.accountAPICredentials(r)
+	if r.Method == http.MethodPut && session.accountID > 0 && !p.loginTransportAllowed(r) {
+		writeAPIError(w, http.StatusForbidden, "Project changes require HTTPS")
+		return
+	}
+	if token == "" && session.accountID <= 0 {
+		if r.Method == http.MethodPut {
+			writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
+			return
+		}
 		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
@@ -30,11 +38,15 @@ func (p *portal) projectAPI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := projectDetailSQL
-	params := []any{token, projectReadScopes, orgID, orgSlug, projectSlug}
-	valid := true
+	scope := projectReadScopes
 	if r.Method == http.MethodPut {
 		query = projectUpdateSQL
-		params[1] = projectWriteScopes
+		scope = projectWriteScopes
+	}
+	params := []any{session.accountID, session.passwordVersion[:], token, scope, orgID, orgSlug, projectSlug,
+		[]int64{projectReadScope, projectReadScopes, projectReadScopes, projectReadScopes}}
+	valid := true
+	if r.Method == http.MethodPut {
 		var update projectAPIUpdate
 		update, valid = readProjectAPIUpdate(readAPIFields(w, r, p.ingestLimits.requestBytes))
 		params = append(params, update.name, update.slug, update.platformSupplied, update.platform, update.rate, valid)
@@ -70,21 +82,28 @@ func (p *portal) projectAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const projectDetailSQL = projectAccessSQL + `,
+const projectMetadataAccessSQL = organizationScopedViewerSQL + `,
+reachable_project AS (
+	SELECT p.id
+	FROM projects_project p JOIN organization_scope o ON o.id = p.organization_id
+	WHERE o.viewer_allowed AND NOT p.is_deleted AND p.slug = $7
+)`
+
+const projectDetailSQL = projectMetadataAccessSQL + `,
 project_result AS (
 	SELECT p.* FROM reachable_project scope JOIN projects_project p ON p.id = scope.id
 )
 ` + projectResultSQL
 
-const projectUpdateSQL = projectAccessSQL + `,
+const projectUpdateSQL = projectMetadataAccessSQL + `,
 project_result AS (
 	UPDATE projects_project AS p
-	SET name = $6,
-		slug = COALESCE($7::text, p.slug),
-		platform = CASE WHEN $8::boolean THEN $9::text ELSE p.platform END,
-		event_throttle_rate = COALESCE($10::smallint, p.event_throttle_rate)
+	SET name = $9,
+		slug = COALESCE($10::text, p.slug),
+		platform = CASE WHEN $11::boolean THEN $12::text ELSE p.platform END,
+		event_throttle_rate = COALESCE($13::smallint, p.event_throttle_rate)
 	FROM reachable_project scope
-	WHERE p.id = scope.id AND $11::boolean
+	WHERE p.id = scope.id AND $14::boolean
 	RETURNING p.*
 )
 ` + projectResultSQL
@@ -131,8 +150,8 @@ const projectOrganizationSQL = `jsonb_build_object(` + organizationFieldsSQL + `
 const projectResultSQL = `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM membership),
-	EXISTS (SELECT 1 FROM membership WHERE permitted),
+	EXISTS (SELECT 1 FROM organization_scope),
+	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	(
 		SELECT jsonb_build_object(
 ` + projectFieldsSQL + `,

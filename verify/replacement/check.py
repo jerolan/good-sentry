@@ -7454,7 +7454,7 @@ def verify_project_key_catalog(state, phase, member=None):
         links = expect_project_key_catalog(link, token, documents[2:4], count)
         expect_project_key_catalog(links["previous"], token, documents[:2], count)
         print(f"Project key catalogue resumed the {producer} cursor in {phase}.")
-        return
+        return member
     if phase == "reference":
         state["key_catalog_api"] = {}
     first = expect_project_key_catalog(root + "?limit=2&status=active", token, documents[:2], count)
@@ -7477,6 +7477,7 @@ def verify_project_key_catalog(state, phase, member=None):
     unrelated = detail["unrelated"].rsplit("/", 2)[0] + "/"
     expect_project_key_catalog(unrelated, detail["member_read"], [], 0)
     print(f"Project key catalogue in {phase} verified documents, total, scope, and both cursor directions.")
+    return member
 
 
 def read_revocation_capture(state, fixture, phase, key, marker):
@@ -7653,7 +7654,7 @@ def record_project_api_event(state, fixture, phase, marker):
     fixture["events"].append(["envelope", event_id, marker])
 
 
-def verify_project_metadata_update(state, phase):
+def verify_project_metadata_update(state, phase, member):
     token = state["token"]
     tokens = state["deploy_api"]["tokens"]
     if phase == "reference":
@@ -7669,6 +7670,24 @@ def verify_project_metadata_update(state, phase):
     assert int(current["id"]) == int(fixture["id"]) and current["firstEvent"] is not None
     if phase != "reference":
         assert_project_rest_document(current, fixture["expected"])
+    owner = sign_in_for_account_token_catalog({"credentials": {
+        "email": "reference@example.com", "password": (run / "admin-password").read_text().strip(),
+    }}, phase)
+    assert_project_rest_document(owner.document(path), current)
+    member_view = project_rest_document(path, state["key_detail_api"]["member_read"])
+    assert_project_rest_document(member.document(path), member_view)
+    other = f"/api/0/projects/{state['org']}/control/"
+    assert owner.document(other)["slug"] == "control"
+    member.request(other, 404)
+    member.request(other, 404, method="PUT", payload={"name": "Outside"})
+    member.request(path, 403, method="PUT", payload={"name": "Denied"})
+    anonymous = session_check.Browser(base)
+    anonymous.request(path, 401)
+    anonymous.request(path, 403, method="PUT", payload={"name": "Anonymous"})
+    if phase == "candidate":
+        owner.request(path, 403, method="PUT", headers={"Origin": "https://other.invalid"}, payload={"name": "Origin"})
+    assert_project_rest_document(owner.document(path), current)
+    print("ProjectDetailSession read", phase, fixture["events"][0][1], flush=True)
     if phase == "return":
         for transport, event_id, marker in fixture["events"]:
             assert read_wire_capture_reference(scoped, fixture, transport, event_id, marker) == event_id
@@ -7732,6 +7751,14 @@ def verify_project_metadata_update(state, phase):
     request(path, 404, headers=release_bearer(token))
     fixture["slug"] = generated_slug
     final_path = root + generated_slug + "/"
+    changes = {"name": "Portal metadata " + phase, "platform": "go" if phase == "reference" else "python"}
+    saved = owner.document(final_path, method="PUT", payload=changes)
+    expected.update(changes)
+    assert_project_rest_document(saved, expected)
+    assert_project_rest_document(owner.document(final_path), expected)
+    assert_project_rest_document(project_rest_document(final_path, token), expected)
+    assert owner.document(final_path + "keys/")[0]["dsn"]["public"] == fixture["dsn"]
+    print("ProjectDetailSession saved", phase, expected["platform"], flush=True)
     keys = json.loads(request(final_path + "keys/", headers=release_bearer(token)))
     assert [item["dsn"]["public"] for item in keys] == [fixture["dsn"]]
     if phase == "reference":
@@ -11642,10 +11669,10 @@ elif phase == "reference":
     seed_deploy_api(state)
     verify_project_key_detail(state, "reference")
     key_member = verify_project_key_create(state, "reference")
-    verify_project_key_catalog(state, "reference", key_member)
+    key_member = verify_project_key_catalog(state, "reference", key_member)
     verify_project_key_revoke(state, "reference")
     verify_project_detail_read(state, "reference")
-    verify_project_metadata_update(state, "reference")
+    verify_project_metadata_update(state, "reference", key_member)
     verify_project_team_attach(state, "reference")
     verify_project_team_detach(state, "reference")
     verify_project_team_catalog(state, "reference")
@@ -11881,10 +11908,10 @@ elif phase == "candidate":
     verify_project_key_detail(state, "candidate")
     verify_project_key_catalog(state, "candidate-swap")
     verify_project_key_create(state, "candidate")
-    verify_project_key_catalog(state, "candidate")
+    key_member = verify_project_key_catalog(state, "candidate")
     verify_project_key_revoke(state, "candidate")
     verify_project_detail_read(state, "candidate")
-    verify_project_metadata_update(state, "candidate")
+    verify_project_metadata_update(state, "candidate", key_member)
     verify_project_team_attach(state, "candidate")
     verify_project_team_detach(state, "candidate")
     verify_project_team_catalog(state, "candidate")
@@ -12127,10 +12154,10 @@ elif phase == "return":
     verify_partial_throttle(state, "return")
     verify_project_key_detail(state, "return")
     verify_project_key_create(state, "return")
-    verify_project_key_catalog(state, "return")
+    key_member = verify_project_key_catalog(state, "return")
     verify_project_key_revoke(state, "return")
     verify_project_detail_read(state, "return")
-    verify_project_metadata_update(state, "return")
+    verify_project_metadata_update(state, "return", key_member)
     verify_project_team_attach(state, "return")
     verify_project_team_detach(state, "return")
     verify_project_team_catalog(state, "return")

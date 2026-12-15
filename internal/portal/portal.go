@@ -238,7 +238,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.Handle("POST /api/0/api-tokens/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.createAccountToken), true)))
 	mux.Handle("DELETE /api/0/api-tokens/{token}/{$}", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.revokeAccountToken), true)))
 	mux.HandleFunc("GET /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
-	mux.HandleFunc("PUT /api/0/projects/{organization}/{project}/{$}", p.projectAPI)
+	mux.Handle("PUT /api/0/projects/{organization}/{project}/{$}", crossOrigin.Handler(http.HandlerFunc(p.projectAPI)))
 	mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/{$}", p.deleteProjectAPI)
 	mux.HandleFunc("POST /api/0/projects/{organization}/{project}/teams/{team}/{$}", p.projectTeamAPI)
 	mux.HandleFunc("DELETE /api/0/projects/{organization}/{project}/teams/{team}/{$}", p.projectTeamAPI)
