@@ -8380,6 +8380,10 @@ def verify_account_profile_project_alerts(state, phase):
 def scoped_created_project(state, root, org, team, payload, write_token, expected_slug, member, rate):
     client = session_check.Browser(base)
     document = client.document(root, 201, method="POST", payload=payload, headers=release_bearer(write_token))
+    return check_created_project(state, org, team, payload, document, expected_slug, member, rate)
+
+
+def check_created_project(state, org, team, payload, document, expected_slug, member, rate):
     assert document["name"] == payload["name"] and document["slug"] == expected_slug
     assert document["platform"] == payload.get("platform") and document["eventThrottleRate"] == rate
     assert document["isMember"] is member and document["firstEvent"] is None and "organization" not in document
@@ -8412,12 +8416,16 @@ def verify_scoped_created_project(state, fixture, phase):
             assert read_wire_capture_reference({**state, "org": fixture["org"]}, fixture, transport, event_id, marker) == event_id
 
 
-def verify_team_project_create(state, phase):
+def verify_team_project_create(state, phase, member=None):
     if phase == "reference":
         state["team_project_create_api"] = {"projects": [], "role_projects": [], "name_projects": []}
     fixtures = state["team_project_create_api"]
     for old in fixtures["projects"] + fixtures["role_projects"] + fixtures["name_projects"]:
         verify_scoped_created_project(state, old, phase)
+    sessions = fixtures.setdefault("session_projects", [])
+    for project in sessions:
+        verify_scoped_created_project(state, project, phase)
+        print("ProjectSession read", phase, project["slug"], project["events"][0][1], flush=True)
     if phase == "return":
         recent = fixtures["projects"][-1]
         record_project_api_event({**state, "org": recent["org"]}, recent, phase, "rest-project-returned-dsn")
@@ -8452,6 +8460,26 @@ def verify_team_project_create(state, phase):
         record_project_api_event({**state, "org": org}, prior, phase, "rest-project-candidate-original-dsn")
     for project in fixtures["projects"]:
         verify_wire_capture_totals({**state, "org": org}, project, phase)
+
+    session_payload = {"name": "Session " + phase, "platform": "go"}
+    if phase == "reference":
+        created = json.loads(request(root, 201, payload=session_payload))
+    else:
+        owner = sign_in_for_account_token_catalog({"credentials": {
+            "email": "reference@example.com", "password": (run / "admin-password").read_text().strip(),
+        }}, phase)
+        member = sign_in_for_account_token_catalog({"credentials": {
+            "email": "deployment-member@example.com", "password": (scratch / "deploy-member-password").read_text().strip(),
+        }}, phase)
+        owner.request(root, 403, method="POST", payload=session_payload, headers={"Origin": "https://other.invalid"})
+        created = owner.document(root, 201, method="POST", payload=session_payload)
+    session_project = check_created_project(state, org, team, session_payload, created, "session-" + phase, True, 0)
+    record_project_api_event({**state, "org": org}, session_project, phase, "session-created-" + phase)
+    sessions.append(session_project)
+    member.request(root, 403, method="POST", payload=session_payload)
+    member.request(f"/api/0/teams/{state['org']}/backend/projects/", 404, method="POST", payload=session_payload)
+    client.request(root, 403, method="POST", payload=session_payload)
+    print("ProjectSession created", phase, session_project["slug"], session_project["events"][0][1], flush=True)
 
     role_payload = {"name": "New", "slug": None, "platform": None, "event_throttle_rate": 23}
     role_slug = "new-1" if phase == "reference" else "new-1-2"
@@ -11601,7 +11629,7 @@ elif phase == "reference":
     verify_account_project_alert_preferences(state, "reference")
     verify_account_project_alert_preference_write(state, "reference")
     verify_account_profile_project_alerts(state, "reference")
-    verify_team_project_create(state, "reference")
+    verify_team_project_create(state, "reference", key_member)
     verify_project_delete(state, "reference")
     verify_project_portal_metadata(state, "reference")
     verify_project_portal_team_link(state, "reference")

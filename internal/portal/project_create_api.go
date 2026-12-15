@@ -13,9 +13,13 @@ import (
 
 func (p *portal) createTeamProjectAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
-	token := requestAPIToken(r)
-	if token == "" {
-		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
+	session, token := p.accountAPICredentials(r)
+	if token == "" && session.accountID <= 0 {
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		return
+	}
+	if session.accountID > 0 && !p.loginTransportAllowed(r) {
+		writeAPIError(w, http.StatusForbidden, "Project creation requires HTTPS")
 		return
 	}
 	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
@@ -32,7 +36,8 @@ func (p *portal) createTeamProjectAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, p.db, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, projectCreateAccessSQL,
-			token, projectWriteScopes, orgID, orgSlug, teamSlug,
+			session.accountID, session.passwordVersion[:], token, projectWriteScopes, orgID, orgSlug, teamSlug,
+			[]int64{0, projectWriteScopes, projectWriteScopes, projectWriteScopes},
 		).Scan(&actorID, &scoped, &member, &permitted, &teamID, &organizationID)
 		if err != nil || teamID == 0 || !valid {
 			return err
@@ -67,17 +72,17 @@ func (p *portal) createTeamProjectAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const projectCreateAccessSQL = organizationAccessSQL + `,
+const projectCreateAccessSQL = organizationScopedViewerSQL + `,
 team_target AS (
 	SELECT t.id, t.organization_id
-	FROM membership m
-	JOIN teams_team t ON t.organization_id = m.organization_id AND t.slug = $5
-	WHERE m.permitted
+	FROM organization_scope m
+	JOIN teams_team t ON t.organization_id = m.id AND t.slug = $7
+	WHERE m.viewer_allowed
 )
 SELECT COALESCE((SELECT user_id FROM credential), 0),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM membership),
-	EXISTS (SELECT 1 FROM membership WHERE permitted),
+	EXISTS (SELECT 1 FROM organization_scope),
+	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	COALESCE((SELECT id FROM team_target), 0),
 	COALESCE((SELECT organization_id FROM team_target), 0)`
 
