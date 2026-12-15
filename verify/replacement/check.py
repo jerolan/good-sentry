@@ -154,6 +154,34 @@ def read_glitchtip(state, event_id, slug=project_slug):
     )
 
 
+def verify_sdk_panel(state, phase):
+    project = str(state["projects"][project_slug])
+    cases = []
+    keys = ("before",) if phase == "reference" else ("before", "after")
+    for key in keys:
+        for event_id in (state[key], *state["browser_" + key].values()):
+            event = project_event_detail_document(state, event_id)
+            sdk = event["sdk"]
+            issue = str(event["groupID"])
+            cases.append([issue, event_id, str(event["id"]), sdk["name"], sdk["version"]])
+            if phase == "candidate":
+                path = f"/projects/{project}/issues/{issue}/events/{event_id}"
+                page = request(path, headers=candidate_authorization())
+                panel = re.search(r'<section [^>]*aria-labelledby="event-sdk-heading">(.*?)</section>', page, re.S)
+                assert panel, ("SDK panel missing", event_id)
+                assert [html.unescape(v) for v in re.findall(r"<dd[^>]*>(.*?)</dd>", panel[1])] == [sdk["name"], sdk["version"]]
+        if phase == "candidate":
+            legacy = project_event_detail_document(state, state["legacy_" + key])
+            assert not legacy.get("sdk")
+            path = f"/projects/{project}/issues/{legacy['groupID']}/events/{legacy['eventID']}"
+            assert "event-sdk-heading" not in request(path, headers=candidate_authorization())
+    if os.environ.get("PLAYWRIGHT_CORE_PATH") and os.environ.get("GOODSENTRY_TEST_CHROMIUM"):
+        session = "" if phase == "candidate" else next(c.value for c in cookies if c.name == "sessionid")
+        subprocess.run(["node", repo / "verify/replacement/event-sdk-browser.mjs", phase, base, run,
+                        state["org"], project, json.dumps(cases)], input=session, text=True, check=True, timeout=90)
+    print("SDK panel", phase, len(cases), flush=True)
+
+
 def sdk_provenance(state, key):
     event = project_event_detail_document(state, state[key])
     issue = issue_event_detail_document(state, event)
@@ -11393,6 +11421,7 @@ elif phase == "reference":
     state["csp_before"] = read_glitchtip_csp(state, "reference")
     state["browser_before"] = send_browser_events(state, "reference")
     read_browser_reference(state, state["browser_before"], "reference")
+    verify_sdk_panel(state, "reference")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_before"] = send_browser_events(opt_out, "policyoff")
     read_browser_reference(state, opt_out["browser_before"], "policyoff", opt_out["slug"], scrubbed=False)
@@ -11670,6 +11699,7 @@ elif phase == "candidate":
             detail = json.loads(request(resource, headers=release_bearer(state["token"])))
             check_web_contexts(state, detail, issue_event_detail_document(state, detail), issue_event_export(state, detail), kind)
     state["reports_after"] = send_reports(state, "candidate")
+    verify_sdk_panel(state, "candidate")
     for label, events in (("reference", state["reports_before"]), ("candidate", state["reports_after"])):
         for mode, event_id in events.items():
             expected = f"goodsentry feedback {label} {mode}"
@@ -11866,6 +11896,7 @@ elif phase == "return":
     verify_sdk_release_on_return(state)
     verify_repository_catalog(state, "return")
     verify_release_repository_on_return(state)
+    verify_sdk_panel(state, "return")
     verify_frame_policy_roundtrip(state, "return")
     verify_release_metadata_on_return(state)
     verify_release_api_document(state, state["release_metadata"]["candidate"])

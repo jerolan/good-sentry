@@ -2079,6 +2079,15 @@
             </section>
             {{end}}
             {{with .Event.Details}}
+              {{with .SDK}}
+              <section class="card detail-card" aria-labelledby="event-sdk-heading">
+                <h2 id="event-sdk-heading">SDK</h2>
+                <dl class="details">
+                  <div><dt>Name</dt><dd class="break">{{.Name}}</dd></div>
+                  <div><dt>Version</dt><dd class="break">{{.Version}}</dd></div>
+                </dl>
+              </section>
+              {{end}}
               {{with .Contexts}}
               <section class="card detail-card" aria-labelledby="context-heading">
                 <h2 id="context-heading">Context</h2>
