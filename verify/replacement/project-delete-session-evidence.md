@@ -1,0 +1,11 @@
+# Baja de proyecto por REST con sesión · #463
+
+**Documentado.** Los [contratos de proyectos](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/api.py) y [permisos](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/api/permissions.py) de GlitchTip 7.0.0 exponen `DELETE /api/0/projects/{organización}/{proyecto}/`. Esta prueba amplía #96 con la sesión del portal.
+
+**Referencia observada el 15 de diciembre de 2026 UTC.** En linux/amd64, digest `sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`, se crearon dos proyectos desechables y uno de control. El miembro y el visitante anónimo recibieron 403 al intentar retirar el primero. El propietario pudo leerlo, retirarlo con 204 y obtuvo 404 en la consulta y baja posteriores. El proyecto salió del catálogo del equipo y el DSN dejó de aceptar eventos. El control mantuvo la captura `3ee822dfc0974c1cb737d2b87a3d4193`.
+
+**Candidata verificada el mismo día.** GoodSentry conservó esa baja y reprodujo el recorrido con el segundo proyecto. También rechazó la petición desde otro origen. La baja lógica ocultó el proyecto y su clave al instante. El vínculo de equipo quedó pendiente de limpieza. Al volver, la referencia completó la limpieza de ambos proyectos y dejó de exponer sus eventos. El control conservó el evento inicial y `2b99736cb3f2429ab96e51b03b7d91b6` de GoodSentry. El mismo DSN recibió `bbc342ca5a1142ebae05ef036cc0d139` tras el retorno.
+
+En Chromium local el cliente REST con sesión del propietario pasó de 401 en `6d18417c` a 204. Repetir la baja y volver a consultar devolvió 404. El navegador abrió Alerts en el proyecto que seguía activo. Todo el recorrido de baja se limita a entornos de prueba.
+
+Ejecutar `bash verify/replacement/replacement.sh 10.147.110.0/24` en una subred libre. Un escritor por turno usó la misma PostgreSQL 18.7, URL y DSN de control. Esquema e historial conservaron la huella `b9f565f67f39e88ffe95485f1f7db1b636d4fdd016b3c835e09d800acd09f428`. La regresión con sentry-go 0.50.0 y fixture `12d730d20c69e7952e8522f85f04bca38bc0d233` recuperó el evento `1712720b14384e97827ae9e4fb955d5e`. Por espacio se montó en solo lectura el ejecutable local con SHA-256 `1ba92ae9fd19a8daae07eda792644400e22ec9e83256675c099717fe121eed1d`. CI construye la imagen habitual.

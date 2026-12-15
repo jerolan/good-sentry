@@ -8722,6 +8722,35 @@ def verify_project_delete_visibility(state, fixture, phase, *, cleaned, pending=
     rejected_key(fixture["dsn"])
 
 
+def verify_session_delete(state, phase, owner, member):
+    if phase == "reference":
+        state["session_delete"] = seed_project_delete_targets(state, "session-delete")
+    fixtures = state["session_delete"]
+    control = fixtures["control"]
+    scoped = {**state, "org": control["org"]}
+    verify_scoped_created_project(state, control, phase)
+    if phase != "reference":
+        verify_project_delete_visibility(state, fixtures["reference"], phase, cleaned=phase == "return")
+        record_project_api_event(scoped, control, phase, "session-delete-control-" + phase)
+    if phase == "return":
+        verify_project_delete_visibility(state, fixtures["candidate"], phase, cleaned=True)
+    else:
+        target = fixtures[phase]
+        path = target["detail"]
+        member.request(path, 403, method="DELETE")
+        session_check.Browser(base).request(path, 403, method="DELETE")
+        if phase == "candidate":
+            owner.request(path, 403, method="DELETE", headers={"Origin": "https://other.invalid"})
+        assert str(owner.document(path)["id"]) == str(target["id"])
+        owner.request(path, 204, method="DELETE")
+        owner.request(path, 404)
+        owner.request(path, 404, method="DELETE")
+        verify_project_delete_visibility(state, target, phase, cleaned=phase == "reference", pending=phase == "candidate")
+    assert str(owner.document(control["detail"])["id"]) == str(control["id"])
+    verify_wire_capture_totals(scoped, control, phase)
+    print("SessionDelete", phase, "control", [e[1] for e in control["events"]], flush=True)
+
+
 def verify_project_delete(state, phase):
     if phase == "reference":
         state["project_delete_api"] = seed_project_delete(state)
@@ -11798,6 +11827,7 @@ elif phase == "reference":
     verify_account_profile_project_alerts(state, "reference")
     verify_team_project_create(state, "reference", key_member)
     verify_project_delete(state, "reference")
+    verify_session_delete(state, "reference", project_owner, key_member)
     verify_project_portal_metadata(state, "reference")
     verify_project_portal_team_link(state, "reference")
     verify_project_portal_team_unlink(state, "reference")
@@ -12039,6 +12069,7 @@ elif phase == "candidate":
     verify_account_profile_project_alerts(state, "candidate")
     verify_team_project_create(state, "candidate")
     verify_project_delete(state, "candidate")
+    verify_session_delete(state, "candidate", project_owner, key_member)
     verify_project_portal_metadata(state, "candidate")
     verify_project_portal_team_link(state, "candidate")
     verify_project_portal_team_unlink(state, "candidate")
@@ -12287,6 +12318,7 @@ elif phase == "return":
     verify_account_profile_project_alerts(state, "return")
     verify_team_project_create(state, "return")
     verify_project_delete(state, "return")
+    verify_session_delete(state, "return", project_owner, key_member)
     verify_project_portal_metadata(state, "return")
     verify_project_portal_team_link(state, "return")
     verify_project_portal_team_unlink(state, "return")

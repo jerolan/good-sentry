@@ -7,9 +7,13 @@ import (
 
 func (p *portal) deleteProjectAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
-	token := requestAPIToken(r)
-	if token == "" {
-		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
+	session, token := p.accountAPICredentials(r)
+	if session.accountID > 0 && !p.loginTransportAllowed(r) {
+		writeAPIError(w, http.StatusForbidden, "Project deletion requires HTTPS")
+		return
+	}
+	if token == "" && session.accountID <= 0 {
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
 		return
 	}
 	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
@@ -21,7 +25,8 @@ func (p *portal) deleteProjectAPI(w http.ResponseWriter, r *http.Request) {
 
 	var authenticated, scoped, member, permitted, deleted bool
 	err := p.db.QueryRow(r.Context(), projectDeleteSQL,
-		token, projectAdminScope, orgID, orgSlug, projectSlug,
+		session.accountID, session.passwordVersion[:], token, projectAdminScope, orgID, orgSlug, projectSlug,
+		[]int64{projectReadScope, projectReadScopes, projectReadScopes, projectReadScopes},
 	).Scan(&authenticated, &scoped, &member, &permitted, &deleted)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project deletion failed")
@@ -77,9 +82,9 @@ queued AS (
 )
 `
 
-const projectDeleteSQL = projectAccessSQL + projectDeletionSQL + `
+const projectDeleteSQL = scopedProjectAccessSQL + projectDeletionSQL + `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM membership),
-	EXISTS (SELECT 1 FROM membership WHERE permitted),
+	EXISTS (SELECT 1 FROM organization_scope),
+	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	EXISTS (SELECT 1 FROM queued)`
