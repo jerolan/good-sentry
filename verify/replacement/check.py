@@ -6311,12 +6311,19 @@ def verify_network_ip(state, phase):
         slug = fixture["slug"]
         root = f"/api/0/projects/{fixture['org']}/{slug}/"
         if phase != "return":
-            for transport in ("envelope", "store"):
+            for transport in ("envelope", "store", "security"):
                 for version, address in (("v4", "93.184.216.34"), ("v6", "2606:2800:220:1:248:1893:25c8:1946")):
-                    user = {"id": "sample", "ip_address": "192.0.2.42"} if version == "v4" else None
+                    user = {"id": "sample", "ip_address": "192.0.2.42"} if version == "v4" and transport != "security" else None
                     marker = f"network-{phase}-{transport}-{version}"
                     event_id, status, _, _ = send_ingest(fixture, transport, marker, client_ip=address, user=user)
-                    assert status == 200
+                    if transport == "security":
+                        assert status == 201
+                        if phase == "reference":
+                            event_id = read_glitchtip_csp({**state, "org": fixture["org"]}, marker, slug)
+                        else:
+                            event_id = read_wire_capture_candidate(fixture, transport, event_id, marker)
+                    else:
+                        assert status == 200
                     fixture["events"].append((event_id, transport, version))
         for event_id, transport, version in fixture["events"]:
             event = read_project_event_by_path(root, event_id, release_bearer(state["token"]))
@@ -6329,7 +6336,7 @@ def verify_network_ip(state, phase):
                 expected = "93.184.216.34" if version == "v4" else "2606:2800:220:1:248:1893:25c8:1946"
             else:
                 expected = "93.184.216.0" if version == "v4" else "2606:2800:220:1::"
-            if version == "v4":
+            if version == "v4" and transport != "security":
                 assert user["id"] == "sample"
             assert ip == expected, (phase, slug, transport, version, ip, expected)
 

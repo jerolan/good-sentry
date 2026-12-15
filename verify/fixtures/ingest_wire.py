@@ -60,8 +60,6 @@ def send_ingest(fixture, transport, marker, encoding="", *, body_size=None, extr
     event = json.dumps(document).encode()
     url = f"http://127.0.0.1:{dsn.port}/api{dsn.path}/{transport}/"
     headers = {"X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={dsn.username}"}
-    if client_ip:
-        headers["X-Forwarded-For"] = client_ip
     if transport == "envelope":
         headers["Content-Type"] = "application/x-sentry-envelope"
         envelope = (json.dumps({"event_id": event_id}) + "\n").encode()
@@ -86,6 +84,8 @@ def send_ingest(fixture, transport, marker, encoding="", *, body_size=None, extr
             "effective-directive": "style-src-elem", "disposition": "report", "status-code": 200,
             "original-policy": "style-src 'self'",
         }}).encode()
+    if client_ip:
+        headers["X-Forwarded-For"] = client_ip
     if body_size is not None:
         if transport != "envelope":
             payload = size_json(payload, body_size, encoding)

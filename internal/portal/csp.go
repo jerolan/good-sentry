@@ -64,6 +64,7 @@ func (p *portal) captureCSP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
 	}
+	item.clientAddress = p.loginTransport.ingestClientAddress(r)
 	_, err = p.saveEvent(r.Context(), projectID, item)
 	if err != nil {
 		readError(w, r, "save CSP report", err)
