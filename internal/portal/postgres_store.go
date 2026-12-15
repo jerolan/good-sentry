@@ -233,7 +233,15 @@ func decodeStoredEvent(item event, raw, rawTags json.RawMessage) event {
 	if json.Unmarshal(raw, &fields) != nil {
 		return item
 	}
-	item.Details = decodeEventDetails(fields["contexts"], fields["breadcrumbs"], fields["extra"], fields["user"], fields["request"])
+	item.Details = (rawEventDetails{
+		Contexts:    fields["contexts"],
+		Breadcrumbs: fields["breadcrumbs"],
+		Extra:       fields["extra"],
+		User:        fields["user"],
+		Request:     fields["request"],
+		SDK:         fields["sdk"],
+		Modules:     fields["modules"],
+	}).decode()
 	if item.Environment == "" {
 		item.Environment = eventLabel(fields["environment"])
 	}

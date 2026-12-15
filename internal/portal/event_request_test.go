@@ -11,7 +11,7 @@ func TestRequestPolicyAppliesToDecodedQueryKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"query_string":"topic=pear&tenant_code=orchard&topic=red+apple","headers":{"Content-Type":["application/json"]}}`)
-	details := policy.eventDetails(decodeEventDetails(nil, nil, nil, nil, raw))
+	details := policy.eventDetails((rawEventDetails{Request: raw}).decode())
 	var pairs [][2]string
 	if json.Unmarshal(details.Request["query_string"], &pairs) != nil || len(pairs) != 3 ||
 		pairs[0] != [2]string{"tenant_code", "[Filtered]"} ||

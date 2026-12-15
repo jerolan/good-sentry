@@ -12,7 +12,7 @@ func TestExtraPolicyKeepsNumbersAndWithholdsUnvisitedData(t *testing.T) {
 		t.Fatal(err)
 	}
 	extra := `{"count":9007199254740993,"branch":` + strings.Repeat(`{"child":`, 52) + `{"authToken":"synthetic"}` + strings.Repeat("}", 52) + "}"
-	details := decodeEventDetails(nil, nil, []byte(extra), nil, nil)
+	details := (rawEventDetails{Extra: []byte(extra)}).decode()
 	data, err := json.Marshal(policy.eventDetails(details))
 	if err != nil {
 		t.Fatal(err)

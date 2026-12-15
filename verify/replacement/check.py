@@ -154,6 +154,20 @@ def read_glitchtip(state, event_id, slug=project_slug):
     )
 
 
+def sdk_provenance(state, key):
+    event = project_event_detail_document(state, state[key])
+    issue = issue_event_detail_document(state, event)
+    raw = issue_event_export(state, event)
+    sdk, modules = raw.get("sdk") or {}, raw.get("modules") or {}
+    print("SDK provenance", key, sdk.get("name"), sdk.get("version"), len(modules),
+          len(sdk.get("integrations") or []), len(sdk.get("packages") or []), flush=True)
+    assert sdk.get("name") == "sentry.go" and sdk.get("version") == "0.50.0"
+    assert sdk.get("integrations") and sdk.get("packages") and modules
+    for detail in (event, issue):
+        assert detail["sdk"] == sdk and detail["packages"] == modules, "inconsistent SDK provenance"
+    return {"sdk": sdk, "modules": modules}
+
+
 def project_event_detail_document(state, event_id):
     headers = {"Authorization": "Bearer " + state["token"]}
     root = f"/api/0/projects/{state['org']}/{project_slug}/events/"
@@ -11269,6 +11283,7 @@ elif phase == "reference":
     seed_person_assignment(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
+    state["sdk_origin"] = sdk_provenance(state, "before")
     state["legacy_before"] = send_legacy_exception(state)
     read_glitchtip(state, state["legacy_before"])
     send_csp_report(state, "reference")
@@ -11525,6 +11540,7 @@ elif phase == "candidate":
     verify_candidate_recovery_delivery(state["password_recovery"]["browser_delivery"], browser_form=True)
     verify_candidate_recovery_delivery(state["password_recovery"]["promoted_delivery"])
     read_candidate(state, state["before"])
+    assert sdk_provenance(state, "before") == state["sdk_origin"]
     read_candidate(state, state["legacy_before"])
     linked_issue = state["before_event_document"]["groupID"]
     issue_link = f"/{state['org']}/issues/{linked_issue}"
@@ -11534,6 +11550,7 @@ elif phase == "candidate":
     print("GoodSentry opened the original authenticated organization issue link and rejected a different organization.")
     state["after"] = send_exception(state)
     read_candidate(state, state["after"])
+    assert sdk_provenance(state, "after") == state["sdk_origin"]
     state["legacy_after"] = send_legacy_exception(state)
     read_candidate(state, state["legacy_after"])
     send_csp_report(state, "candidate")
@@ -11570,6 +11587,8 @@ elif phase == "return":
     wait_for("/_health/", 200)
     read_glitchtip(state, state["before"])
     read_glitchtip(state, state["after"])
+    for key in ("before", "after"):
+        assert sdk_provenance(state, key) == state["sdk_origin"]
     read_glitchtip(state, state["legacy_before"])
     read_glitchtip(state, state["legacy_after"])
     assert project_event_detail_document(state, state["legacy_after"]) == state["after_event_document"]

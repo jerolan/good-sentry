@@ -285,7 +285,29 @@ type sentryException struct {
 	RawStacktrace *sentryStackTrace `json:"raw_stacktrace,omitempty"`
 }
 
+type rawEventDetails struct {
+	Contexts    json.RawMessage `json:"contexts"`
+	Breadcrumbs json.RawMessage `json:"breadcrumbs"`
+	Extra       json.RawMessage `json:"extra"`
+	User        json.RawMessage `json:"user"`
+	Request     json.RawMessage `json:"request"`
+	SDK         json.RawMessage `json:"sdk"`
+	Modules     json.RawMessage `json:"modules"`
+}
+
+type eventSDK struct {
+	Name         string    `json:"name"`
+	Version      string    `json:"version"`
+	Integrations []*string `json:"integrations,omitempty"`
+	Packages     []struct {
+		Name    string `json:"name,omitempty"`
+		Version string `json:"version,omitempty"`
+	} `json:"packages,omitempty"`
+}
+
 type eventDetails struct {
+	SDK         *eventSDK                  `json:"sdk,omitempty"`
+	Modules     map[string]*string         `json:"modules,omitempty"`
 	Request     map[string]json.RawMessage `json:"request,omitempty"`
 	User        map[string]json.RawMessage `json:"user,omitempty"`
 	Extra       map[string]json.RawMessage `json:"extra,omitempty"`
@@ -293,20 +315,30 @@ type eventDetails struct {
 	Breadcrumbs *eventBreadcrumbs          `json:"breadcrumbs,omitempty"`
 }
 
-func decodeEventDetails(contexts, breadcrumbs, extra, user, request []byte) *eventDetails {
+func (raw rawEventDetails) decode() *eventDetails {
 	var details eventDetails
-	if json.Unmarshal(contexts, &details.Contexts) != nil {
+	if json.Unmarshal(raw.Contexts, &details.Contexts) != nil {
 		details.Contexts = nil
 	}
-	if json.Unmarshal(breadcrumbs, &details.Breadcrumbs) != nil {
+	if json.Unmarshal(raw.Breadcrumbs, &details.Breadcrumbs) != nil {
 		details.Breadcrumbs = nil
 	}
-	if json.Unmarshal(extra, &details.Extra) != nil {
+	if json.Unmarshal(raw.Extra, &details.Extra) != nil {
 		details.Extra = nil
 	}
-	details.User = readEventUser(user)
-	details.Request = readEventRequest(request)
-	if len(details.Request) == 0 && len(details.User) == 0 && len(details.Extra) == 0 && len(details.Contexts) == 0 && (details.Breadcrumbs == nil || len(details.Breadcrumbs.Values) == 0) {
+	details.User = readEventUser(raw.User)
+	details.Request = readEventRequest(raw.Request)
+	var sdk eventSDK
+	if json.Unmarshal(raw.SDK, &sdk) == nil && sdk.Name != "" && sdk.Version != "" {
+		details.SDK = &sdk
+	}
+	if json.Unmarshal(raw.Modules, &details.Modules) != nil {
+		details.Modules = nil
+	}
+	if details.SDK == nil && len(details.Modules) == 0 &&
+		len(details.Request) == 0 && len(details.User) == 0 &&
+		len(details.Extra) == 0 && len(details.Contexts) == 0 &&
+		(details.Breadcrumbs == nil || len(details.Breadcrumbs.Values) == 0) {
 		return nil
 	}
 	return &details
@@ -393,22 +425,18 @@ func eventLabel(raw json.RawMessage) string {
 
 func parseEvent(content []byte, transport ingestTransport) (event, error) {
 	var body struct {
+		rawEventDetails
 		ID          string          `json:"event_id"`
 		Exception   json.RawMessage `json:"exception"`
 		Message     json.RawMessage `json:"message"`
 		Logentry    json.RawMessage `json:"logentry"`
 		Level       json.RawMessage `json:"level"`
-		Contexts    json.RawMessage `json:"contexts"`
-		Breadcrumbs json.RawMessage `json:"breadcrumbs"`
 		Environment json.RawMessage `json:"environment"`
 		Release     json.RawMessage `json:"release"`
 		Platform    json.RawMessage `json:"platform"`
 		Transaction json.RawMessage `json:"transaction"`
 		Culprit     json.RawMessage `json:"culprit"`
 		Fingerprint json.RawMessage `json:"fingerprint"`
-		User        json.RawMessage `json:"user"`
-		Extra       json.RawMessage `json:"extra"`
-		Request     json.RawMessage `json:"request"`
 		Tags        json.RawMessage `json:"tags"`
 		DebugMeta   json.RawMessage `json:"debug_meta"`
 	}
@@ -452,7 +480,7 @@ func parseEvent(content []byte, transport ingestTransport) (event, error) {
 		sdkMessage:      source,
 		searchURL:       issueSearchURL(request.URL),
 		browserEnvelope: transport == envelopeTransport && platform == "javascript",
-		Details:         decodeEventDetails(body.Contexts, body.Breadcrumbs, body.Extra, body.User, body.Request),
+		Details:         body.rawEventDetails.decode(),
 		Environment:     eventLabel(body.Environment),
 		Release:         eventLabel(body.Release),
 		Tags:            readSDKTags(body.Tags),
