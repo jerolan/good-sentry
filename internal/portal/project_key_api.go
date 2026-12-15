@@ -12,8 +12,18 @@ import (
 
 func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
-	token := requestAPIToken(r)
-	if token == "" {
+	session, token := p.accountAPICredentials(r)
+	if r.Method == http.MethodPost || r.Method == http.MethodDelete {
+		if session.accountID > 0 && !p.loginTransportAllowed(r) {
+			writeAPIError(w, http.StatusForbidden, "Project key changes require HTTPS")
+			return
+		}
+		if token == "" && session.accountID <= 0 {
+			writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
+			return
+		}
+	}
+	if token == "" && session.accountID <= 0 {
 		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
@@ -44,7 +54,8 @@ func (p *portal) projectKeyAPI(w http.ResponseWriter, r *http.Request) {
 			query, scopes = projectKeyDeleteSQL, projectAdminScope
 		}
 	}
-	params := []any{token, scopes, orgID, orgSlug, projectSlug, keyID}
+	params := []any{session.accountID, session.passwordVersion[:], token, scopes, orgID, orgSlug, projectSlug,
+		[]int64{projectReadScope, projectReadScopes, projectReadScopes, projectReadScopes}, keyID}
 	if creating {
 		params = append(params, creation.name, creation.count, creation.window, valid)
 	}
@@ -104,29 +115,29 @@ func (p *portal) projectKeyDocument(record projectKeyAPIRecord, created time.Tim
 	}
 }
 
-const projectKeyDetailSQL = projectAccessSQL + `,
+const projectKeyDetailSQL = scopedProjectAccessSQL + `,
 key_result AS (
 	SELECT k.project_id, k.public_key, k.name, k.created, k.rate_limit_count, k.rate_limit_window
 	FROM projects_projectkey k
 	JOIN reachable_project p ON p.id = k.project_id
-	WHERE k.public_key = $6::text::uuid
+	WHERE k.public_key = $9::text::uuid
 )
 ` + projectKeyResultSQL
 
-const projectKeyCreateSQL = projectAccessSQL + `,
+const projectKeyCreateSQL = scopedProjectAccessSQL + `,
 key_result AS (
 	INSERT INTO projects_projectkey (project_id, public_key, name, created, is_active, rate_limit_count, rate_limit_window)
-	SELECT p.id, $6::text::uuid, $7, CURRENT_TIMESTAMP, true, $8::smallint, $9::smallint
-	FROM reachable_project p WHERE $10::boolean
+	SELECT p.id, $9::text::uuid, $10, CURRENT_TIMESTAMP, true, $11::smallint, $12::smallint
+	FROM reachable_project p WHERE $13::boolean
 	RETURNING project_id, public_key, name, created, rate_limit_count, rate_limit_window
 )
 ` + projectKeyResultSQL
 
-const projectKeyDeleteSQL = projectAccessSQL + `,
+const projectKeyDeleteSQL = scopedProjectAccessSQL + `,
 key_result AS (
 	DELETE FROM projects_projectkey AS k
 	USING reachable_project p
-	WHERE p.id = k.project_id AND k.public_key = $6::text::uuid
+	WHERE p.id = k.project_id AND k.public_key = $9::text::uuid
 	RETURNING k.project_id, k.public_key, k.name, k.created, k.rate_limit_count, k.rate_limit_window
 )
 ` + projectKeyResultSQL
@@ -134,8 +145,8 @@ key_result AS (
 const projectKeyResultSQL = `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM membership),
-	EXISTS (SELECT 1 FROM membership WHERE permitted),
+	EXISTS (SELECT 1 FROM organization_scope),
+	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	COALESCE(k.project_id, 0), COALESCE(k.public_key::text, ''), COALESCE(k.name, ''), k.created,
 	` + projectKeyRateLimitJSON + `
 FROM (VALUES (1)) AS result(singleton)

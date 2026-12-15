@@ -7550,6 +7550,63 @@ def verify_project_key_revoke(state, phase):
     print(f"REST key revocation in {phase} preserved historical captures and the control key.")
 
 
+def verify_session_keys(state, phase, owner, member):
+    if phase == "reference":
+        item = ingest_fixture_project("tied-catalog", "key-detail", "session-key-rotation")
+        item.update(events=[], revoked=[])
+        state["session_key_rotation"] = item
+    item = state["session_key_rotation"]
+    scoped = {**state, "org": item["org"]}
+    root = f"/api/0/projects/{item['org']}/{item['slug']}/keys/"
+    if phase == "reference":
+        item["original"], = owner.document(root)
+    original = item["original"]
+    assert original["dsn"]["public"] == item["dsn"]
+    assert_project_key_document(owner.document(root + original["id"] + "/"), original)
+    for transport, event_id, marker in item["events"]:
+        if phase == "candidate":
+            assert read_wire_capture_candidate(item, transport, event_id, marker) == event_id
+        else:
+            assert read_wire_capture_reference(scoped, item, transport, event_id, marker) == event_id
+    if phase != "reference":
+        old = item.pop("secondary")
+        path = root + old["id"] + "/"
+        for actor in (owner, member):
+            assert_project_key_document(actor.document(path), old)
+        member.request(path, 403, method="DELETE")
+        session_check.Browser(base).request(path, 403, method="DELETE")
+        other = state["key_detail_api"]["root"] + old["id"] + "/"
+        owner.request(other, 404)
+        owner.request(other, 404, method="DELETE")
+        if phase == "candidate":
+            owner.request(path, 403, method="DELETE", headers={"Origin": "https://other.invalid"})
+        assert_project_key_document(owner.document(path), old)
+        owner.request(path, 204, method="DELETE")
+        owner.request(path, 404, method="DELETE")
+        item["revoked"].append(old)
+    for key in item["revoked"]:
+        owner.request(root + key["id"] + "/", 404)
+        rejected_key(key["dsn"]["public"])
+    remaining, = owner.document(root)
+    assert_project_key_document(remaining, original)
+    record_project_api_event(scoped, item, phase, "session-original-" + phase)
+    if phase != "return":
+        data = {"name": "Session " + phase, "rateLimit": {"count": 15, "window": 60}}
+        member.request(root, 403, method="POST", payload=data)
+        session_check.Browser(base).request(root, 403, method="POST", payload=data)
+        if phase == "candidate":
+            owner.request(root, 403, method="POST", payload=data, headers={"Origin": "https://other.invalid"})
+        key = owner.document(root, 201, method="POST", payload=data)
+        assert key["name"] == data["name"] and key["rateLimit"] == data["rateLimit"]
+        assert key["projectID"] == int(item["id"]) and key["dsn"]["public"] != item["dsn"]
+        assert_project_key_document(owner.document(root + key["id"] + "/"), key)
+        assert len(owner.document(root)) == 2
+        item["secondary"] = key
+        read_revocation_capture(scoped, item, phase, key, "session-secondary-" + phase)
+    verify_wire_capture_totals(scoped, item, phase)
+    print("SessionKeys", phase, "revoked", len(item["revoked"]), [e[1] for e in item["events"]], flush=True)
+
+
 def project_rest_document(path, token):
     return json.loads(request(path, headers=release_bearer(token)))
 
@@ -11727,6 +11784,7 @@ elif phase == "reference":
     verify_project_key_revoke(state, "reference")
     verify_project_detail_read(state, "reference")
     project_owner = verify_project_metadata_update(state, "reference", key_member)
+    verify_session_keys(state, "reference", project_owner, key_member)
     verify_project_team_attach(state, "reference")
     verify_session_project_teams(state, "reference", project_owner, key_member)
     verify_project_team_detach(state, "reference")
@@ -11967,6 +12025,7 @@ elif phase == "candidate":
     verify_project_key_revoke(state, "candidate")
     verify_project_detail_read(state, "candidate")
     project_owner = verify_project_metadata_update(state, "candidate", key_member)
+    verify_session_keys(state, "candidate", project_owner, key_member)
     verify_project_team_attach(state, "candidate")
     verify_session_project_teams(state, "candidate", project_owner, key_member)
     verify_project_team_detach(state, "candidate")
@@ -12214,6 +12273,7 @@ elif phase == "return":
     verify_project_key_revoke(state, "return")
     verify_project_detail_read(state, "return")
     project_owner = verify_project_metadata_update(state, "return", key_member)
+    verify_session_keys(state, "return", project_owner, key_member)
     verify_project_team_attach(state, "return")
     verify_session_project_teams(state, "return", project_owner, key_member)
     verify_project_team_detach(state, "return")
