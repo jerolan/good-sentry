@@ -8981,14 +8981,14 @@ def verify_account_token_catalog(state, phase):
         session_check.reference_logout(first)
     first.request(root, 401)
     print(f"API token catalogue in {phase} preserved account isolation, cursor exchange and exact token digests.")
+    return empty
 
 
 
-def verify_account_token_creation(state, phase):
+def verify_account_token_creation(state, phase, other):
     root = "/api/0/api-tokens/"
     account = state["session_fixture"]["account"]
     owner = sign_in_for_account_token_catalog(account, phase)
-    other = sign_in_for_account_token_catalog(state["account_token_catalog"]["empty"], phase)
     own_project = f"/api/0/projects/{account['org']}/{account['project']['slug']}/"
     foreign_project = state.get("token_create_foreign_project",
                                 f"/api/0/projects/{state['org']}/synthetic-backend/")
@@ -9064,13 +9064,12 @@ def seed_account_token_revocation(email="token-revoke-owner@example.com", name="
     return {"owner": {"credentials": credentials}, "org": org, "project": project, "tokens": tokens}
 
 
-def verify_account_token_revocation(state, phase):
+def verify_account_token_revocation(state, phase, observer):
     root = "/api/0/api-tokens/"
     if phase == "reference":
         state["account_token_revocation"] = seed_account_token_revocation()
     fixture = state["account_token_revocation"]
     owner = sign_in_for_account_token_catalog(fixture["owner"], phase)
-    observer = sign_in_for_account_token_catalog(state["account_token_catalog"]["empty"], phase)
     public = session_check.Browser(base)
     if phase != "candidate":
         public.request(session_check.SESSION_API, 401)
@@ -9165,7 +9164,7 @@ def seed_account_token_portal_creation():
     return {"owner": {"credentials": credentials}, "project": project, "org": org}
 
 
-def verify_account_token_portal_creation(state, phase):
+def verify_account_token_portal_creation(state, phase, observer):
     tokens = "/api/0/api-tokens/"
     root = "/profile/auth-tokens"
     form = root + "/new"
@@ -9173,7 +9172,6 @@ def verify_account_token_portal_creation(state, phase):
         state["account_token_portal_creation"] = seed_account_token_portal_creation()
     fixture = state["account_token_portal_creation"]
     owner = sign_in_for_account_token_catalog(fixture["owner"], phase)
-    observer = sign_in_for_account_token_catalog(state["account_token_catalog"]["empty"], phase)
     public = session_check.Browser(base)
     project = fixture["project"]
     project_path = f"/api/0/projects/{fixture['org']}/{project['slug']}/"
@@ -9212,7 +9210,7 @@ def verify_account_token_portal_creation(state, phase):
 
 
 
-def verify_account_token_portal_revocation(state, phase):
+def verify_account_token_portal_revocation(state, phase, observer):
     tokens = "/api/0/api-tokens/"
     root = "/profile/auth-tokens"
     if phase == "reference":
@@ -9220,7 +9218,6 @@ def verify_account_token_portal_revocation(state, phase):
             "token-portal-revoke-owner@example.com", "Account Token Portal Revocation")
     fixture = state["account_token_portal_revocation"]
     owner = sign_in_for_account_token_catalog(fixture["owner"], phase)
-    observer = sign_in_for_account_token_catalog(state["account_token_catalog"]["empty"], phase)
     public = session_check.Browser(base)
     project = fixture["project"]
     project_path = f"/api/0/projects/{fixture['org']}/{project['slug']}/"
@@ -11610,11 +11607,11 @@ elif phase == "reference":
     verify_project_portal_team_link(state, "reference")
     verify_project_portal_team_unlink(state, "reference")
     verify_project_portal_delete(state, "reference")
-    verify_account_token_catalog(state, "reference")
-    verify_account_token_creation(state, "reference")
-    verify_account_token_revocation(state, "reference")
-    verify_account_token_portal_creation(state, "reference")
-    verify_account_token_portal_revocation(state, "reference")
+    token_observer = verify_account_token_catalog(state, "reference")
+    verify_account_token_creation(state, "reference", token_observer)
+    verify_account_token_revocation(state, "reference", token_observer)
+    verify_account_token_portal_creation(state, "reference", token_observer)
+    verify_account_token_portal_revocation(state, "reference", token_observer)
     profile_details = verify_account_profile_details(state, "reference")
     profile_edit_owner, profile_edit_other = verify_account_profile_update(state, "reference")
     profile_name_owner = verify_account_profile_portal_name(state, "reference")
@@ -11849,12 +11846,12 @@ elif phase == "candidate":
     verify_project_portal_team_link(state, "candidate")
     verify_project_portal_team_unlink(state, "candidate")
     verify_project_portal_delete(state, "candidate")
-    verify_account_token_catalog(state, "candidate")
-    verify_account_token_creation(state, "candidate")
-    verify_account_token_revocation(state, "candidate")
+    token_observer = verify_account_token_catalog(state, "candidate")
+    verify_account_token_creation(state, "candidate", token_observer)
+    verify_account_token_revocation(state, "candidate", token_observer)
     verify_account_token_portal(state)
-    verify_account_token_portal_creation(state, "candidate")
-    verify_account_token_portal_revocation(state, "candidate")
+    verify_account_token_portal_creation(state, "candidate", token_observer)
+    verify_account_token_portal_revocation(state, "candidate", token_observer)
     profile_details = verify_account_profile_details(state, "candidate")
     profile_edit_owner, profile_edit_other = verify_account_profile_update(state, "candidate")
     profile_name_owner = verify_account_profile_portal_name(state, "candidate")
@@ -12095,11 +12092,11 @@ elif phase == "return":
     verify_project_portal_team_link(state, "return")
     verify_project_portal_team_unlink(state, "return")
     verify_project_portal_delete(state, "return")
-    verify_account_token_catalog(state, "return")
-    verify_account_token_creation(state, "return")
-    verify_account_token_revocation(state, "return")
-    verify_account_token_portal_creation(state, "return")
-    verify_account_token_portal_revocation(state, "return")
+    token_observer = verify_account_token_catalog(state, "return")
+    verify_account_token_creation(state, "return", token_observer)
+    verify_account_token_revocation(state, "return", token_observer)
+    verify_account_token_portal_creation(state, "return", token_observer)
+    verify_account_token_portal_revocation(state, "return", token_observer)
     profile_details = verify_account_profile_details(state, "return")
     profile_edit_owner, profile_edit_other = verify_account_profile_update(state, "return")
     profile_name_owner = verify_account_profile_portal_name(

@@ -1,5 +1,6 @@
 """Verify isolated browser accounts on the same disposable database."""
 import base64
+from collections import deque
 import hmac
 from http.cookiejar import CookieJar
 import json
@@ -21,6 +22,20 @@ RECOVERY_CODES = AUTHENTICATORS + "/recovery-codes"
 MFA_PROFILE = "/profile/multi-factor-auth"
 
 
+# The pinned reference permits 30 browser logins per IP per minute.
+# Leave room for the administrator signing in outside this client.
+_login_times = deque(maxlen=28)
+
+
+def pace_reference_login():
+    if len(_login_times) == _login_times.maxlen:
+        remaining = _login_times[0] + 61 - time.monotonic()
+        if remaining > 0:
+            print(f"Spacing local browser logins by {remaining:.1f}s", flush=True)
+            time.sleep(remaining)
+    _login_times.append(time.monotonic())
+
+
 class Browser:
     def __init__(self, base):
         self.base = base
@@ -28,6 +43,8 @@ class Browser:
         self.opener = build_opener(ProxyHandler({}), HTTPCookieProcessor(self.cookies))
 
     def request(self, path, expected=200, *, method="GET", payload=None, form=None, headers=None):
+        if method == "POST" and path == ACCOUNT_API + "/login":
+            pace_reference_login()
         headers = dict(headers or {})
         data = None
         if method != "GET" and path.startswith(("/_allauth/", "/api/0/")):
