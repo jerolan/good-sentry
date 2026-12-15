@@ -82,20 +82,20 @@ func (p *portal) projectAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const projectMetadataAccessSQL = organizationScopedViewerSQL + `,
+const scopedProjectAccessSQL = organizationScopedViewerSQL + `,
 reachable_project AS (
 	SELECT p.id
 	FROM projects_project p JOIN organization_scope o ON o.id = p.organization_id
 	WHERE o.viewer_allowed AND NOT p.is_deleted AND p.slug = $7
 )`
 
-const projectDetailSQL = projectMetadataAccessSQL + `,
+const projectDetailSQL = scopedProjectAccessSQL + `,
 project_result AS (
 	SELECT p.* FROM reachable_project scope JOIN projects_project p ON p.id = scope.id
 )
 ` + projectResultSQL
 
-const projectUpdateSQL = projectMetadataAccessSQL + `,
+const projectUpdateSQL = scopedProjectAccessSQL + `,
 project_result AS (
 	UPDATE projects_project AS p
 	SET name = $9,

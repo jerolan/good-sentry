@@ -8,9 +8,13 @@ import (
 
 func (p *portal) projectTeamAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
-	token := requestAPIToken(r)
-	if token == "" {
-		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
+	session, token := p.accountAPICredentials(r)
+	if token == "" && session.accountID <= 0 {
+		writeAPIError(w, http.StatusForbidden, "CSRF check Failed")
+		return
+	}
+	if session.accountID > 0 && !p.loginTransportAllowed(r) {
+		writeAPIError(w, http.StatusForbidden, "Project team changes require HTTPS")
 		return
 	}
 	orgID, orgSlug := parseOrganizationSelector(r.PathValue("organization"))
@@ -28,7 +32,7 @@ func (p *portal) projectTeamAPI(w http.ResponseWriter, r *http.Request) {
 	var authenticated, scoped, member, permitted bool
 	var document json.RawMessage
 	err := p.db.QueryRow(r.Context(), query,
-		token, organizationWriteScope, orgID, orgSlug, projectSlug, teamSlug).
+		session.accountID, session.passwordVersion[:], token, organizationWriteScope, orgID, orgSlug, projectSlug, organizationDetailScopeByRole[:], teamSlug).
 		Scan(&authenticated, &scoped, &member, &permitted, &document)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "project team update failed")
@@ -52,12 +56,12 @@ func (p *portal) projectTeamAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const projectTeamTargetSQL = projectAccessSQL + `,
+const projectTeamTargetSQL = scopedProjectAccessSQL + `,
 team_target AS (
 	SELECT p.id AS project_id, t.id AS team_id
 	FROM reachable_project scope
 	JOIN projects_project p ON p.id = scope.id
-	JOIN teams_team t ON t.organization_id = p.organization_id AND t.slug = $6
+	JOIN teams_team t ON t.organization_id = p.organization_id AND t.slug = $9
 )
 `
 
@@ -103,8 +107,8 @@ project_result AS (
 const projectTeamResultSQL = `
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
-	EXISTS (SELECT 1 FROM membership),
-	EXISTS (SELECT 1 FROM membership WHERE permitted),
+	EXISTS (SELECT 1 FROM organization_scope),
+	EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
 	(
 		SELECT jsonb_build_object(` + projectFieldsSQL + `,
 			'isMember', EXISTS (

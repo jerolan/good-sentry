@@ -7696,7 +7696,7 @@ def verify_project_metadata_update(state, phase, member):
         record_project_api_event(scoped, fixture, phase, "project-metadata-returned")
         verify_wire_capture_totals(scoped, fixture, phase)
         print("GlitchTip reused the original DSN and read all metadata-update captures after switching back.")
-        return
+        return owner
 
     client = session_check.Browser(base)
     denied_payload = {"name": "Unexpected fixture name", "slug": "unexpected-metadata-slug"}
@@ -7769,6 +7769,7 @@ def verify_project_metadata_update(state, phase, member):
     fixture["expected"] = expected
     verify_wire_capture_totals(scoped, fixture, phase)
     print(f"REST project metadata in {phase} preserved the project ID, original DSN and prior capture.")
+    return owner
 
 
 def team_identity(team):
@@ -7853,6 +7854,59 @@ def verify_project_team_attach(state, phase):
         record_project_api_event(scoped, fixture, phase, "project-team-attach-candidate")
     verify_wire_capture_totals(scoped, fixture, phase)
     print(f"REST project team attach in {phase} was repeatable, scoped and reflected membership.")
+
+
+def verify_session_project_teams(state, phase, owner, member):
+    attach = state["project_team_attach_api"]
+    org = attach["org"]
+    scoped = {**state, "org": org}
+    if phase == "reference":
+        item = ingest_fixture_project(org, attach["initial"]["slug"], "session-team-links")
+        item.update(events=[], team=attach["initial"])
+        state["session_team_links"] = item
+    item = state["session_team_links"]
+    path = f"/api/0/projects/{org}/{item['slug']}/"
+    root = path + "teams/"
+
+    def verify_links(expected):
+        rows, _, total = read_catalog_page_with(owner.opener, root, {}, no_store=phase == "candidate")
+        assert total == len(expected)
+        assert_team_identities([team_identity(row) for row in rows], expected)
+        assert rows == read_catalog_page(root, state["token"])[0]
+        assert_team_identities([team_identity(row) for row in member.document(root)], expected)
+        assert owner.document(path + "keys/")[0]["dsn"]["public"] == item["dsn"]
+        assert owner.document(path)["id"] == str(item["id"])
+
+    verify_links([item["team"]])
+    for transport, event_id, marker in item["events"]:
+        if phase == "candidate":
+            assert read_wire_capture_candidate(item, transport, event_id, marker) == event_id
+        else:
+            assert read_wire_capture_reference(scoped, item, transport, event_id, marker) == event_id
+    if phase != "return":
+        target = attach[phase + "_team"]
+        add = root + target["slug"] + "/"
+        remove = root + item["team"]["slug"] + "/"
+        anonymous = session_check.Browser(base)
+        anonymous.request(root, 401)
+        for action, method in ((add, "POST"), (remove, "DELETE")):
+            member.request(action, 403, method=method)
+            anonymous.request(action, 403, method=method)
+            if phase == "candidate":
+                owner.request(action, 403, method=method, headers={"Origin": "https://other.invalid"})
+        owner.request(root + attach["outside_team"] + "/", 404, method="POST")
+        verify_links([item["team"]])
+        for _ in range(2):
+            updated = owner.document(add, 201, method="POST")
+            assert_team_identities(updated["teams"], [item["team"], target])
+        verify_links([item["team"], target])
+        assert owner.document(remove, method="DELETE")["teams"] == [target]
+        owner.request(remove, 404, method="DELETE")
+        item["team"] = target
+        verify_links([target])
+        record_project_api_event(scoped, item, phase, "session-team-" + phase)
+    verify_wire_capture_totals(scoped, item, phase)
+    print("ProjectTeamsSession", phase, item["team"]["slug"], [e[1] for e in item["events"]], flush=True)
 
 
 def seed_project_team_detach(state):
@@ -11672,8 +11726,9 @@ elif phase == "reference":
     key_member = verify_project_key_catalog(state, "reference", key_member)
     verify_project_key_revoke(state, "reference")
     verify_project_detail_read(state, "reference")
-    verify_project_metadata_update(state, "reference", key_member)
+    project_owner = verify_project_metadata_update(state, "reference", key_member)
     verify_project_team_attach(state, "reference")
+    verify_session_project_teams(state, "reference", project_owner, key_member)
     verify_project_team_detach(state, "reference")
     verify_project_team_catalog(state, "reference")
     verify_team_member_catalog(state, "reference")
@@ -11911,8 +11966,9 @@ elif phase == "candidate":
     key_member = verify_project_key_catalog(state, "candidate")
     verify_project_key_revoke(state, "candidate")
     verify_project_detail_read(state, "candidate")
-    verify_project_metadata_update(state, "candidate", key_member)
+    project_owner = verify_project_metadata_update(state, "candidate", key_member)
     verify_project_team_attach(state, "candidate")
+    verify_session_project_teams(state, "candidate", project_owner, key_member)
     verify_project_team_detach(state, "candidate")
     verify_project_team_catalog(state, "candidate")
     verify_team_member_catalog(state, "candidate")
@@ -12157,8 +12213,9 @@ elif phase == "return":
     key_member = verify_project_key_catalog(state, "return")
     verify_project_key_revoke(state, "return")
     verify_project_detail_read(state, "return")
-    verify_project_metadata_update(state, "return", key_member)
+    project_owner = verify_project_metadata_update(state, "return", key_member)
     verify_project_team_attach(state, "return")
+    verify_session_project_teams(state, "return", project_owner, key_member)
     verify_project_team_detach(state, "return")
     verify_project_team_catalog(state, "return")
     verify_team_member_catalog(state, "return")

@@ -10,8 +10,8 @@ import (
 
 func (p *portal) projectTeamCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
-	token := requestAPIToken(r)
-	if token == "" {
+	session, token := p.accountAPICredentials(r)
+	if token == "" && session.accountID <= 0 {
 		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
@@ -30,22 +30,22 @@ func (p *portal) projectTeamCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
-	query := organizationAccessSQL + fmt.Sprintf(`,
+	query := organizationScopedViewerSQL + fmt.Sprintf(`,
 visible_teams AS NOT MATERIALIZED (
 	SELECT t.id, t.slug, t.created, t.organization_id
-	FROM membership m
+	FROM organization_scope o
 	-- List links to a soft-deleted project until cleanup removes them.
-	JOIN projects_project p ON p.organization_id = m.organization_id AND p.slug = $5
+	JOIN projects_project p ON p.organization_id = o.id AND p.slug = $7
 	JOIN teams_team_projects tp ON tp.project_id = p.id
-	JOIN teams_team t ON t.id = tp.team_id AND t.organization_id = m.organization_id
-	WHERE m.permitted
+	JOIN teams_team t ON t.id = tp.team_id AND t.organization_id = o.id
+	WHERE o.viewer_allowed
 ),
 page AS (
 	SELECT t.* FROM visible_teams t
-	WHERE ($9::timestamptz IS NULL AND ($6::timestamptz IS NULL OR t.created %s $6))
-		OR ($9 IS NOT NULL AND (t.created, t.id) %s ($9, $10::bigint))
+	WHERE ($12::timestamptz IS NULL AND ($9::timestamptz IS NULL OR t.created %s $9))
+		OR ($12 IS NOT NULL AND (t.created, t.id) %s ($12, $13::bigint))
 	ORDER BY t.created %s, t.id %s
-	OFFSET $7 LIMIT $8
+	OFFSET $10 LIMIT $11
 )
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -69,7 +69,7 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	var authenticated, scoped bool
 	var hits int
 	var items []datedCatalogItem
-	err := p.db.QueryRow(r.Context(), query, token, teamCatalogReadScopes, orgID, orgSlug, projectSlug,
+	err := p.db.QueryRow(r.Context(), query, session.accountID, session.passwordVersion[:], token, teamCatalogReadScopes, orgID, orgSlug, projectSlug, organizationTeamCatalogScopesByRole[:],
 		cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
 	).Scan(&authenticated, &scoped, &hits, &items)
 	if err != nil {
