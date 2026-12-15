@@ -11,8 +11,8 @@ import (
 
 func (p *portal) projectKeyCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
-	token := requestAPIToken(r)
-	if token == "" {
+	session, token := p.accountAPICredentials(r)
+	if token == "" && session.accountID <= 0 {
 		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
@@ -31,17 +31,19 @@ func (p *portal) projectKeyCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	if cursor.Keyset.Position != nil {
 		offset = 0
 	}
-	query := projectAccessSQL + fmt.Sprintf(`,
+	query := organizationScopedViewerSQL + fmt.Sprintf(`,
 visible_keys AS NOT MATERIALIZED (
 	SELECT k.id, k.project_id, k.public_key, k.name, k.created, k.rate_limit_count, k.rate_limit_window
-	FROM projects_projectkey k JOIN reachable_project p ON p.id = k.project_id
+	FROM projects_projectkey k JOIN projects_project p ON p.id = k.project_id
+	JOIN organization_scope o ON o.id = p.organization_id
+	WHERE o.viewer_allowed AND NOT p.is_deleted AND p.slug = $7
 ),
 page AS (
 	SELECT k.* FROM visible_keys k
-	WHERE ($9::timestamptz IS NULL AND ($6::timestamptz IS NULL OR k.created %s $6))
-		OR ($9 IS NOT NULL AND (k.created, k.id) %s ($9, $10::bigint))
+	WHERE ($12::timestamptz IS NULL AND ($9::timestamptz IS NULL OR k.created %s $9))
+		OR ($12 IS NOT NULL AND (k.created, k.id) %s ($12, $13::bigint))
 	ORDER BY k.created %s, k.id %s
-	OFFSET $7 LIMIT $8
+	OFFSET $10 LIMIT $11
 )
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -59,7 +61,8 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	var hits int
 	var items []datedCatalogItem
 	err := p.db.QueryRow(r.Context(), query,
-		token, projectReadScopes, orgID, orgSlug, projectSlug,
+		session.accountID, session.passwordVersion[:], token, projectReadScopes, orgID, orgSlug, projectSlug,
+		[]int64{projectReadScope, projectReadScopes, projectReadScopes, projectReadScopes},
 		cursor.Position, offset, limit+1, cursor.Keyset.Position, cursor.Keyset.ID,
 	).Scan(&authenticated, &scoped, &hits, &items)
 	if err != nil {

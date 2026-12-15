@@ -7401,6 +7401,8 @@ def verify_project_key_create(state, phase):
         fixture["events"].append(["envelope", event_id, marker])
     verify_wire_capture_totals(scoped, fixture, phase)
     print(f"REST key creation in {phase} persisted quota metadata and all three ordinary captures.")
+    if phase == "reference":
+        return member
 
 
 def expect_project_key_catalog(path, token, documents, count):
@@ -7411,16 +7413,44 @@ def expect_project_key_catalog(path, token, documents, count):
     return links
 
 
-def verify_project_key_catalog(state, phase):
+def verify_project_key_catalog(state, phase, member=None):
     detail = state["key_detail_api"]
     root = detail["root"]
     token = state["token"]
     tokens = state["deploy_api"]["tokens"]
     documents = list(reversed(state["key_create_api"]["keys"]))
     count = len(documents)
+    service = "candidate" if phase == "candidate-swap" else phase
+    def login(email, password):
+        return sign_in_for_account_token_catalog({"credentials": {
+            "email": email, "password": password.read_text().strip(),
+        }}, service)
+
+    owner = http if phase == "reference" else login("reference@example.com", run / "admin-password").opener
+    if member is None:
+        member = login("deployment-member@example.com", scratch / "deploy-member-password")
+    for opener, path in ((owner, root), (member.opener, detail["numeric_root"])):
+        rows, _, hits = read_catalog_page_with(opener, path, {}, no_store=service == "candidate")
+        assert len(rows) == hits == count
+        for observed, expected in zip(rows, documents):
+            assert_project_key_document(observed, expected)
+    other = detail["unrelated"].rsplit("/", 2)[0] + "/"
+    assert read_catalog_page_with(owner, other, {})[0]
+    assert member.document(other) == []
+    read_catalog_page_with(build_opener(ProxyHandler({})), root, {}, 401)
+    print("KeySession", phase, "verified", count, flush=True)
     if phase in ("candidate-swap", "return"):
         producer = "reference" if phase == "candidate-swap" else "candidate"
         link = state["key_catalog_api"][producer]
+        page, cursors, total = read_catalog_page_with(member.opener, link, {})
+        assert len(page) == 2 and total == count
+        for observed, expected in zip(page, documents[2:4]):
+            assert_project_key_document(observed, expected)
+        previous = read_catalog_page_with(owner, cursors["previous"], {})[0]
+        assert len(previous) == 2
+        for observed, expected in zip(previous, documents[:2]):
+            assert_project_key_document(observed, expected)
+        print("KeySession cursor", producer, "to", phase, flush=True)
         links = expect_project_key_catalog(link, token, documents[2:4], count)
         expect_project_key_catalog(links["previous"], token, documents[:2], count)
         print(f"Project key catalogue resumed the {producer} cursor in {phase}.")
@@ -11559,8 +11589,8 @@ elif phase == "reference":
     seed_release_catalog(state)
     seed_deploy_api(state)
     verify_project_key_detail(state, "reference")
-    verify_project_key_create(state, "reference")
-    verify_project_key_catalog(state, "reference")
+    key_member = verify_project_key_create(state, "reference")
+    verify_project_key_catalog(state, "reference", key_member)
     verify_project_key_revoke(state, "reference")
     verify_project_detail_read(state, "reference")
     verify_project_metadata_update(state, "reference")

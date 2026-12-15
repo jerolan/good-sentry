@@ -1,0 +1,11 @@
+# Catálogo de claves con sesión del portal · #457
+
+**Documentado.** El [catálogo de proyectos](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/api.py) y los [permisos](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/api/permissions.py) de GlitchTip 7.0.0 delimitan la lectura por organización y proyecto. [#85](project-key-catalog-evidence.md) cubrió los tokens. Durante [#456](heartbeat-email-evidence.md), la sesión del propietario recibió 401 en GoodSentry cuando la referencia devolvía las claves.
+
+**Referencia observada el 15 de diciembre de 2026 UTC.** La imagen linux/amd64 `sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc` devolvió cuatro documentos en `GET /api/0/projects/tied-catalog/client-key-detail/keys/` al propietario por slug y a un miembro por ID de organización. Se usaron sesiones de HTTP con cookies y sin token. La sesión del miembro recibió una lista vacía en un proyecto de otra organización que sí contenía claves para el propietario. La consulta anónima recibió 401.
+
+**Candidata verificada el mismo día.** GoodSentry leyó las cuatro claves y después las seis, incluidas dos creadas por su API. Las dos sesiones coincidieron en orden, total, fechas, cuotas y DSN. GoodSentry respondió con `Cache-Control: no-store`. Se repitieron los controles de acceso y la regresión de permisos de tokens. En cada relevo, la sesión del miembro siguió el cursor del servicio anterior y la del propietario volvió a la primera página. Los cursores se probaron con fechas distintas.
+
+La referencia recuperó las seis claves y los eventos de ambas generaciones. El ensayo general también recuperó el evento SDK `814483339344443ca8539b7066d7ba11` con sentry-go 0.50.0 y el fixture `12d730d20c69e7952e8522f85f04bca38bc0d233`. Un solo escritor por turno usó la misma PostgreSQL 18.7, URL y DSN. Esquema e historial de migraciones conservaron la huella `8c2995d919faec2985d90d9555c2d8ad6fc1f9aff8c031ac7ca6f1b20ccf8cc4`.
+
+Ejecutar `bash verify/replacement/replacement.sh 10.147.110.0/24` con una subred disponible. Por espacio, la corrida local usó compilación en memoria y un binario montado en solo lectura con SHA-256 `faf45e115e97b3f0d47d3f7df73845597c8b75ee89a330edfe8f0c52011a982e`. CI construye la imagen habitual. La cobertura de sesión aquí corresponde al listado.
