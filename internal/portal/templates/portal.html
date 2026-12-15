@@ -3309,6 +3309,12 @@
           {{else}}
             {{template "frame-label" .}}
           {{end}}
+          {{with .Variables}}
+            <details class="frame-variables">
+              <summary>Local variables</summary>
+              <pre>{{prettyJSON .}}</pre>
+            </details>
+          {{end}}
         </li>
       {{end}}
     </ol>

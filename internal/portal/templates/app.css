@@ -1143,6 +1143,26 @@ dd {
 #spans [aria-sort=ascending] button::after {content:" ↑"}
 #spans td:nth-child(n+3) {white-space:nowrap;font-variant-numeric:tabular-nums}
 
+.frame-variables {
+  margin-top:10px
+}
+.frame-variables summary {
+  width:fit-content;
+  padding:4px 0;
+  cursor:pointer;
+  font-weight:600
+}
+.frame-variables pre {
+  margin:6px 0 0;
+  padding:12px;
+  background:rgba(112,140,166,.1);
+  border-radius:6px;
+  font:13px/1.6 monospace;
+  max-height:24rem;
+  overflow:auto;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere
+}
 .source-frame summary {
   cursor:pointer
 }

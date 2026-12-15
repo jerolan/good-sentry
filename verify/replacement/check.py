@@ -6694,6 +6694,16 @@ def verify_frame_variables(state, phase):
                 entry = next(item["data"] for item in doc["entries"] if item["type"] == "exception")
                 frame = entry["values"][0]["stacktrace"]["frames"][0]
                 assert frame.get("vars") == variables, ("Frame variables", phase, slug, event_id, "detail", sorted(frame))
+            if phase == "candidate":
+                path = f"/projects/{fixture['id']}/issues/{detail['groupID']}/events/{event_id}"
+                page = request(path, headers=candidate_authorization())
+                panel = re.search(r'<details class="frame-variables">.*?<pre>(.*?)</pre>', page, re.S)
+                assert panel and json.loads(html.unescape(panel[1])) == variables, ("Variables UI", slug, event_id)
+        if slug == "tag-default" and os.environ.get("PLAYWRIGHT_CORE_PATH") and os.environ.get("GOODSENTRY_TEST_CHROMIUM"):
+            session = "" if phase == "candidate" else next(c.value for c in cookies if c.name == "sessionid")
+            subprocess.run(["node", repo / "verify/replacement/frame-vars-browser.mjs", phase, base, run,
+                            state["org"], str(fixture["id"]), str(detail["groupID"]), records[-1], str(detail["id"])],
+                           input=session, text=True, check=True, timeout=60)
         print("Frame variables", phase, slug, len(records), records[-1], flush=True)
 
 
@@ -11767,7 +11777,6 @@ elif phase == "return":
     verify_network_ip(state, "return")
     verify_sdk_text_scrub_on_return(state)
     verify_csp_policy_roundtrip(state, "return")
-    verify_frame_policy_roundtrip(state, "return")
     verify_frame_search(state, "return")
     verify_hard_pause(state, "return")
     verify_compressed_roundtrip(state, "return")
@@ -11857,6 +11866,7 @@ elif phase == "return":
     verify_sdk_release_on_return(state)
     verify_repository_catalog(state, "return")
     verify_release_repository_on_return(state)
+    verify_frame_policy_roundtrip(state, "return")
     verify_release_metadata_on_return(state)
     verify_release_api_document(state, state["release_metadata"]["candidate"])
     verify_registered_release_on_return(state)
