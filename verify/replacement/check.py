@@ -945,6 +945,82 @@ def read_reference_environment_event(state, event_id, environment):
     assert {"key": "environment", "value": environment} in detail["tags"]
 
 
+def verify_project_environments(state, phase):
+    if phase == "reference":
+        org = json.loads(request("/api/0/organizations/", 201, payload={"name": "Project environments"}))
+        slug = org["slug"]
+        team = json.loads(request(f"/api/0/organizations/{slug}/teams/", 201, payload={"slug": "orchard"}))
+        fixture = state["project_env"] = {"org": slug, "id": org["id"]}
+        for name in ("east", "west"):
+            project = ingest_fixture_project(slug, team["slug"], name)
+            for environment in (("qa", "beta", "stage") if name == "east" else ("qa",)):
+                event_id = send_exception(project, environment)
+                check_environment_tag(project, event_id, environment, state["token"])
+    fixture = state["project_env"]
+    root = reference_environment_path(fixture, "east")
+    control = reference_environment_path(fixture, "west")
+    numeric = root.replace("/" + fixture["org"] + "/", "/" + str(fixture["id"]) + "/")
+    reader, writer = state["token"], state["key_token"]
+    client = session_check.Browser(base)
+    viewer = sign_in_for_account_token_catalog({"credentials": {
+        "email": "reference@example.com", "password": (run / "admin-password").read_text().strip(),
+    }}, phase)
+
+    def update(name, body, status=200, token=writer):
+        return client.document(root + name + "/", status, method="PUT", payload=body, headers=release_bearer(token))
+
+    def verify_lists(rows):
+        for visibility in ("all", "hidden", "visible", ""):
+            suffix = "?visibility=" + visibility if visibility else ""
+            expected = [r for r in rows if visibility == "all" or r["isHidden"] == (visibility == "hidden")]
+            page, links, count = read_catalog_page(root + suffix, reader)
+            assert page == expected and count == len(expected) and not any(links.values())
+            assert viewer.document(numeric + suffix) == expected
+        assert read_catalog_page(control, reader)[0] == fixture["control"]
+
+    if phase == "reference":
+        rows = read_catalog_page(root, reader)[0]
+        assert [r["name"] for r in rows] == ["stage", "beta", "qa"]
+        assert all(set(r) == {"name", "id", "isHidden"} and type(r["id"]) is int and r["isHidden"] is False for r in rows)
+        fixture["control"] = read_catalog_page(control, reader)[0]
+        assert len(fixture["control"]) == 1 and fixture["control"][0]["name"] == "qa"
+        assert fixture["control"][0]["id"] != rows[-1]["id"]
+        fixture["rows"] = rows
+    rows = fixture["rows"]
+    verify_lists(rows)
+    if phase != "reference":
+        page, links, hits = read_catalog_page(fixture["next"], reader)
+        assert page == rows[1:2] and hits == 3
+        assert read_catalog_page(links["previous"], reader)[0] == rows[:1]
+        assert read_catalog_page(links["next"], reader)[0] == rows[2:]
+    body = {"name": "stage", "isHidden": True}
+    update("stage", body, 403, reader)
+    update("absent", body, 404)
+    for field in body:
+        error = update("stage", {k: v for k, v in body.items() if k != field}, 422)
+        assert error["detail"][0]["loc"] == ["body", "payload", field]
+    read_catalog_page(root, state["project_team_catalog_api"]["tokens"]["org"], 403)
+    foreign = state["account_project_catalog_api"]
+    assert read_catalog_page(root, foreign["outsider"])[0] == []
+    update("stage", body, 404, foreign["without_read"])
+    read_catalog_page(root + "?visibility=invalid", reader, 422)
+    read_catalog_page_with(build_opener(ProxyHandler({})), root, {}, 401)
+    assert read_catalog_page(reference_environment_path(fixture, "absent"), reader)[0] == []
+    verify_lists(rows)
+    if phase != "return":
+        hidden = phase == "reference"
+        rows[2]["isHidden"] = hidden
+        assert update("qa", {"name": "different", "is_hidden": hidden}) == rows[2]
+        rows[1]["isHidden"] = not hidden
+        assert viewer.document(numeric + "beta/", method="PUT",
+                               payload={"name": "beta", "isHidden": not hidden}) == rows[1]
+        verify_lists(rows)
+        first, links, count = read_catalog_page(root + "?visibility=all&limit=1", reader)
+        assert first == rows[:1] and count == 3
+        fixture["next"] = links["next"]
+    print("ProjectEnv", phase, "verified", [(r["id"], r["isHidden"]) for r in rows], flush=True)
+
+
 def verify_organization_environments(state, phase):
     if phase == "reference":
         org = json.loads(request("/api/0/organizations/", 201, payload={"name": "Environment catalog"}))
@@ -11602,6 +11678,7 @@ elif phase == "reference":
     verify_next_issue_resolution_api(state, candidate=False)
     verify_mixed_sdk_envelopes(base, "reference", state)
     verify_organization_environments(state, "reference")
+    verify_project_environments(state, "reference")
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -11868,6 +11945,7 @@ elif phase == "candidate":
         state, state["issue_event_after"], state["issue_event_json_after"])
     verify_mixed_sdk_envelopes(base, "candidate", state)
     verify_organization_environments(state, "candidate")
+    verify_project_environments(state, "candidate")
     verify_browser_logs_shell(state)
     state_path.write_text(json.dumps(state))
 elif phase == "return":
@@ -12085,5 +12163,6 @@ elif phase == "return":
     verify_organization_member_removal_on_return(state)
     verify_mixed_sdk_envelopes(base, "return", state)
     verify_organization_environments(state, "return")
+    verify_project_environments(state, "return")
 else:
     raise SystemExit("Unknown replacement phase")
