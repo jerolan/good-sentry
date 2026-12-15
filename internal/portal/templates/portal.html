@@ -3424,3 +3424,36 @@
 </section>
 {{end}}
 {{end}}
+
+{{define "monitor-status"}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{.Name}} · GoodSentry</title>
+    <link rel="stylesheet" href="/app.css">
+  </head>
+  <body>
+    <main class="content status-page">
+      <header class="page-heading">
+        <p class="eyebrow">{{.Kind}} monitor</p>
+        <h1>{{.Name}}</h1>
+      </header>
+      <section class="card detail-card" aria-labelledby="monitor-state">
+        <h2 id="monitor-state" class="status-page-state status-page-state-{{.Status}}">
+          {{if eq .Status "up"}}Up{{else if eq .Status "down"}}Down{{else}}No checks yet{{end}}
+        </h2>
+        <dl class="details">
+          {{if .LastChange}}<div><dt>Last change</dt><dd><time datetime="{{.Timestamp}}">{{.ChangedAt}}</time></dd></div>{{end}}
+          {{if .Project}}<div><dt>Project</dt><dd>{{.Project}}</dd></div>{{end}}
+          {{if .Environment}}<div><dt>Environment</dt><dd>{{.Environment}}</dd></div>{{end}}
+          <div><dt>Check interval</dt><dd>{{.Interval}} seconds</dd></div>
+          <div><dt>Failures to confirm downtime</dt><dd>{{.Threshold}}</dd></div>
+        </dl>
+      </section>
+      <a href="/profile/notifications">Notification settings</a>
+    </main>
+  </body>
+</html>
+{{end}}

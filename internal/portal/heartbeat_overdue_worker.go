@@ -58,12 +58,15 @@ SET cached_is_up = overdue.current_state,
 	cached_consecutive_down = overdue.consecutive
 FROM missed overdue JOIN recorded ON recorded.monitor_id = overdue.id
 WHERE m.id = overdue.id AND m.organization_id = recorded.organization_id
+RETURNING m.id, overdue.current_state IS FALSE AND overdue.cached_is_up IS DISTINCT FROM false,
+ uuid_extract_timestamp(recorded.id)
 `
 
 // RecordOverdueHeartbeats staggers checks using the configured interval and the stored creation time.
-func RecordOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool, from, tick time.Time) error {
+func RecordOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool, from, tick time.Time, mail *HeartbeatMail) error {
 	tick = tick.UTC()
-	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+	var changes []heartbeatChange
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, dueHeartbeatMonitorsSQL, from.UTC(), tick)
 		if err != nil {
 			return err
@@ -76,7 +79,28 @@ func RecordOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool, from, tick t
 		// Read the check history after locking the monitors so a check-in that already committed is visible.
 		// The oldest supported interval is one day. Bound the UUID range to prune older weekly partitions.
 		recent := organizationLogTimeBound(tick.Add(-24 * time.Hour)).String()
-		_, err = tx.Exec(ctx, storeOverdueHeartbeatChecksSQL, monitorIDs, tick, recent)
-		return err
+		results, err := tx.Query(ctx, storeOverdueHeartbeatChecksSQL, monitorIDs, tick, recent)
+		if err != nil {
+			return err
+		}
+		defer results.Close()
+		for results.Next() {
+			var change heartbeatChange
+			var wentDown bool
+			if err := results.Scan(&change.MonitorID, &wentDown, &change.Checked); err != nil {
+				return err
+			}
+			if wentDown {
+				changes = append(changes, change)
+			}
+		}
+		return results.Err()
 	})
+	if err != nil {
+		return err
+	}
+	for _, change := range changes {
+		mail.enqueue(change)
+	}
+	return nil
 }

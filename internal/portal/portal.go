@@ -85,6 +85,7 @@ type portal struct {
 	db                 *pgxpool.Pool
 	sessions           *sessionRegistry
 	sharedAccounts     *postgresStore
+	heartbeatMail      *HeartbeatMail
 	activeHTTP         *ActiveHTTPWorker
 	alertWebhookClient *http.Client
 	loginTransport     LoginTransport
@@ -105,9 +106,10 @@ type portal struct {
 }
 
 // New serves the authenticated operator portal and public SDK ingestion endpoint.
-func New(db *pgxpool.Pool, publicURL url.URL, user, password string, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir, sourceMapBlobDir string, sourceMapUploads bool, activeHTTP *ActiveHTTPWorker) http.Handler {
+func New(db *pgxpool.Pool, publicURL url.URL, user, password string, operatorEmail string, loginTransport LoginTransport, scrubPolicy EventScrubPolicy, ingestLimits IngestLimits, accounts AccountConfig, otlpLogs OTLPLogConfig, logArchiveDir, sourceMapBlobDir string, sourceMapUploads bool, activeHTTP *ActiveHTTPWorker, heartbeatMail *HeartbeatMail) http.Handler {
 	p := &portal{
 		db:                 db,
+		heartbeatMail:      heartbeatMail,
 		activeHTTP:         activeHTTP,
 		alertWebhookClient: newProjectAlertWebhookClient(),
 		sessions:           newSessionRegistry(),
@@ -373,6 +375,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.Handle("PUT "+organizationIssueListPath, crossOrigin.Handler(http.HandlerFunc(p.organizationIssueBulkAPI)))
 	mux.HandleFunc("GET "+organizationIssueMergeScriptPath, serveOrganizationIssueMergeScript)
 	mux.HandleFunc("GET "+organizationLogDetailPath, p.organizationLogDetailAPI)
+	organizationPages.Handle("GET /{organization}/uptime-monitors/{monitor}", p.authenticate(http.HandlerFunc(p.showMonitorStatus), false))
 	issueLink := p.authenticate(http.HandlerFunc(p.showOrganizationIssueLink), false)
 	organizationPages.Handle("GET "+organizationIssueLinkPath, issueLink)
 	organizationPages.Handle("GET "+organizationIssueLinkPath+"/{$}", issueLink)

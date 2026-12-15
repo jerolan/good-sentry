@@ -167,7 +167,8 @@ func run(ctx context.Context, args []string) error {
 	if sourceMapUploads && sourceMapDir == "" {
 		return errors.New("source-map uploads require GOODSENTRY_SOURCE_MAP_BLOBS_DIR")
 	}
-	handler := portal.New(db, *publicURL, user, password, os.Getenv("GOODSENTRY_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir, sourceMapDir, sourceMapUploads, activeHTTP)
+	heartbeatMail := portal.NewHeartbeatMail(accounts.Email.SMTP, *publicURL)
+	handler := portal.New(db, *publicURL, user, password, os.Getenv("GOODSENTRY_OPERATOR_EMAIL"), loginTransport, scrubPolicy, ingestLimits, accounts, otlpLogs, logArchiveDir, sourceMapDir, sourceMapUploads, activeHTTP, heartbeatMail)
 	server := &http.Server{
 		Addr:              net.JoinHostPort("", port),
 		Handler:           handler,
@@ -183,9 +184,10 @@ func run(ctx context.Context, args []string) error {
 	if logArchiveDir != "" {
 		go portal.RunSpanPublication(partitionCtx, db, logArchiveDir)
 	}
+	go heartbeatMail.Run(partitionCtx, db)
 	go portal.RunProjectAlertWorker(partitionCtx, db, *publicURL, accounts.Email.SMTP)
 	if envBool("GOODSENTRY_ENABLE_UPTIME", true) {
-		go monitorOverdueHeartbeats(partitionCtx, db)
+		go monitorOverdueHeartbeats(partitionCtx, db, heartbeatMail)
 		if activeHTTP != nil {
 			go activeHTTP.Run(partitionCtx)
 		}
@@ -238,7 +240,7 @@ func ensureSharedPartitions(ctx context.Context, db *pgxpool.Pool) {
 	}
 }
 
-func monitorOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool) {
+func monitorOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool, mail *portal.HeartbeatMail) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	previous := time.Now()
@@ -249,7 +251,7 @@ func monitorOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool) {
 			return
 		case tick := <-ticker.C:
 			attempt, cancel := context.WithTimeout(ctx, time.Second)
-			err := portal.RecordOverdueHeartbeats(attempt, db, previous, tick)
+			err := portal.RecordOverdueHeartbeats(attempt, db, previous, tick, mail)
 			cancel()
 			if err == nil {
 				previous = tick

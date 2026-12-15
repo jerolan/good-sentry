@@ -36,12 +36,12 @@ updated AS (
 	UPDATE uptime_monitor m SET cached_is_up = true,
 		cached_last_change = CASE WHEN r.is_change THEN uuid_extract_timestamp(r.id) ELSE m.cached_last_change END,
 		cached_consecutive_down = 0
-	FROM recorded r
+	FROM recorded r JOIN monitor prior ON prior.id = r.monitor_id
 	WHERE m.id = r.monitor_id AND m.organization_id = r.organization_id
-	RETURNING r.id
+	RETURNING r.id, m.id AS monitor_id, prior.cached_is_up IS FALSE AS recovered
 )
 SELECT jsonb_build_object('is_up', true, 'reason', NULL,
-	'start_check', %s)
+	'start_check', %s), monitor_id, recovered, uuid_extract_timestamp(id)
 FROM updated
 `, fmt.Sprintf(accountProfileDateSQL, "uuid_extract_timestamp(id)"))
 
@@ -55,13 +55,18 @@ func (p *portal) organizationHeartbeatCheckinAPI(w http.ResponseWriter, r *http.
 	}
 
 	var document json.RawMessage
-	err := p.db.QueryRow(r.Context(), heartbeatCheckinSQL, r.PathValue("organization"), id).Scan(&document)
+	var recovered bool
+	change := heartbeatChange{Up: true}
+	err := p.db.QueryRow(r.Context(), heartbeatCheckinSQL, r.PathValue("organization"), id).Scan(&document, &change.MonitorID, &recovered, &change.Checked)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		writeAPIError(w, http.StatusNotFound, "Not Found")
 	case err != nil:
 		writeMonitorDatabaseError(w, r, err)
 	default:
+		if recovered {
+			p.heartbeatMail.enqueue(change)
+		}
 		_, _ = w.Write(document)
 	}
 }

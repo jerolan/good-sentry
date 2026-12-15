@@ -3,7 +3,9 @@ set -euo pipefail
 umask 077
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.."
-[[ $# -le 1 ]] || { echo "Usage: $0 [PRIVATE_SUBNET]" >&2; exit 2; }
+client=project-alert-email.py
+if [[ "${1:-}" == --heartbeat ]]; then client=heartbeat-email.py; shift; fi
+[[ $# -le 1 ]] || { echo "Usage: $0 [--heartbeat] [PRIVATE_SUBNET]" >&2; exit 2; }
 scratch="$(mktemp -d /tmp/goodsentry-alert-email.XXXXXXXX)"
 run=""
 export SDK_FIXTURE="$scratch/fixture"
@@ -51,7 +53,7 @@ wait_for() {
 db_container="$db"
 source "$here/direct-start.sh"
 source "$here/schema-check.sh"
-check() { python3 -B "$here/project-alert-email.py" "$1" "$base" "$scratch" "$run" "$(compose ps -q smtp)"; }
+check() { python3 -B "$here/$client" "$1" "$base" "$scratch" "$run" "$(compose ps -q smtp)"; }
 compose stop -t 30 web
 compose up -d --wait --no-deps smtp
 compose up -d --no-deps web
