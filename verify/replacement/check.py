@@ -945,6 +945,90 @@ def read_reference_environment_event(state, event_id, environment):
     assert {"key": "environment", "value": environment} in detail["tags"]
 
 
+def verify_organization_environments(state, phase):
+    if phase == "reference":
+        org = json.loads(request("/api/0/organizations/", 201, payload={"name": "Environment catalog"}))
+        slug = org["slug"]
+        team = json.loads(request(f"/api/0/organizations/{slug}/teams/", 201, payload={"slug": "orchard"}))
+        main, other = [ingest_fixture_project(slug, team["slug"], name) for name in ("north", "south")]
+        fixture = state["org_env"] = {"org": slug, "id": org["id"], "main": main}
+        for project, names in ((main, ("mixed", "private", "shared")), (other, ("mixed", "shared"))):
+            for name in names:
+                event_id = send_exception(project, name)
+                check_environment_tag(project, event_id, name, state["token"])
+        for project, name in ((main, "private"), (other, "mixed")):
+            request(reference_environment_path(fixture, project["slug"]) + name + "/", method="PUT",
+                    payload={"name": name, "isHidden": True})
+    fixture = state["org_env"]
+    token = state["token"]
+    path = f"/api/0/organizations/{fixture['org']}/environments/"
+    numeric = f"/api/0/organizations/{fixture['id']}/environments/"
+    viewer = sign_in_for_account_token_catalog({"credentials": {
+        "email": "reference@example.com", "password": (run / "admin-password").read_text().strip(),
+    }}, phase)
+
+    def catalog(suffix, names):
+        rows, links, hits = read_catalog_page(path + suffix, token)
+        assert hits == len(names) and not any(links.values()), (phase, suffix, hits)
+        assert [r["name"] for r in rows] == names, (phase, suffix, rows)
+        assert all(set(r) == {"id", "name"} and isinstance(r["id"], int) for r in rows)
+        assert viewer.document(numeric + suffix) == rows
+        return rows
+
+    if phase != "return":
+        rows = catalog("?visibility=all", ["shared", "private", "mixed"])
+        if phase == "reference":
+            fixture["original"] = rows
+        assert rows == fixture["original"]
+        expected = [rows[0], rows[0], rows[2]]
+        assert catalog("", ["shared", "shared", "mixed"]) == expected
+        assert catalog("?visibility=visible", ["shared", "shared", "mixed"]) == expected
+        assert catalog("?visibility=hidden", ["private", "mixed"]) == rows[1:]
+        first, links, hits = read_catalog_page(path + "?limit=1", token)
+        assert first == expected[:1] and hits == 2
+        second, links, hits = read_catalog_page(links["next"], token)
+        assert second == expected[1:2] and hits == 2
+        assert read_catalog_page(links["next"], token)[0] == expected[2:]
+        _, links, _ = read_catalog_page(path + "?limit=1&visibility=all", token)
+        if phase == "reference":
+            fixture["next"] = links["next"]
+        assert read_catalog_page(fixture["next"], token)[0] == rows[1:2]
+    if phase == "candidate":
+        project = fixture["main"]
+        route = "/projects/" + str(project["id"])
+        action = environment_action(candidate_environments(route, "hidden"), "private", "Show environment")
+        set_candidate_environment(action, False)
+        fixture["event"] = send_exception(project, "newest")
+    if phase != "reference":
+        check_environment_tag(fixture["main"], fixture["event"], "newest", token)
+        rows = catalog("?visibility=all", ["newest", "shared", "private", "mixed"])
+        assert rows[1:] == fixture["original"]
+        assert catalog("", ["newest", "shared", "shared", "private", "mixed"]) == [rows[0], rows[1], *rows[1:]]
+        assert catalog("?visibility=hidden", ["mixed"]) == rows[-1:]
+        if phase == "candidate":
+            fixture["after"] = rows
+            fixture["back"] = read_catalog_page(path + "?visibility=all&limit=2", token)[1]["next"]
+        assert rows == fixture["after"]
+        tail, links, hits = read_catalog_page(fixture["back"], token)
+        assert tail == rows[2:] and hits == 4 and links["next"] is None
+        assert read_catalog_page(links["previous"], token)[0] == rows[:2]
+    read_catalog_page_with(build_opener(ProxyHandler({})), path, {}, 401)
+    read_catalog_page(path, state["key_token"], 403)
+    outsider = state["project_team_catalog_api"]["tokens"]["member"]
+    assert read_catalog_page(path, outsider)[0] == []
+    admin = state["project_team_catalog_api"]["tokens"]["admin"]
+    assert read_catalog_page(path + "?visibility=all", admin)[0] == rows
+    read_catalog_page(path + "?visibility=other", token, 422)
+    assert read_catalog_page("/api/0/organizations/no-such-env-org/environments/", token)[0] == []
+    print("OrgEnv", phase, "verified", [r["id"] for r in rows], fixture.get("event", ""), flush=True)
+
+
+def check_environment_tag(project, event_id, name, token):
+    path = f"/api/0/projects/{project['org']}/{project['slug']}/"
+    event = read_project_event_by_path(path, event_id, release_bearer(token))
+    assert {"key": "environment", "value": name} in event["tags"]
+
+
 def seed_environment(state):
     name = "reference-preprod"
     event_id = send_exception(state, name)
@@ -11517,6 +11601,7 @@ elif phase == "reference":
     seed_issue_named_release_status(state)
     verify_next_issue_resolution_api(state, candidate=False)
     verify_mixed_sdk_envelopes(base, "reference", state)
+    verify_organization_environments(state, "reference")
     state_path.write_text(json.dumps(state))
 elif phase == "candidate":
     state = json.loads(state_path.read_text())
@@ -11782,6 +11867,7 @@ elif phase == "candidate":
     state["issue_hash_after"] = issue_grouping_hashes(
         state, state["issue_event_after"], state["issue_event_json_after"])
     verify_mixed_sdk_envelopes(base, "candidate", state)
+    verify_organization_environments(state, "candidate")
     verify_browser_logs_shell(state)
     state_path.write_text(json.dumps(state))
 elif phase == "return":
@@ -11998,5 +12084,6 @@ elif phase == "return":
     verify_reference_existing_organization_invite(state)
     verify_organization_member_removal_on_return(state)
     verify_mixed_sdk_envelopes(base, "return", state)
+    verify_organization_environments(state, "return")
 else:
     raise SystemExit("Unknown replacement phase")
