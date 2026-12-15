@@ -154,6 +154,40 @@ def read_glitchtip(state, event_id, slug=project_slug):
     )
 
 
+def verify_user_summary(state, phase):
+    cases = []
+
+    def check(org, fixture, event_id, field):
+        root = f"/api/0/projects/{org}/{fixture['slug']}/"
+        event = read_project_event_by_path(root, event_id, release_bearer(state["token"]))
+        user = event["user"]
+        title, secondary = user[field], user.get("id")
+        project, issue = str(fixture["id"]), str(event["groupID"])
+        cases.append([org, project, issue, event_id, str(event["id"]), title, secondary])
+        if phase == "candidate":
+            path = f"/projects/{project}/issues/{issue}/events/{event_id}"
+            page = request(path, headers=candidate_authorization())
+            summary = re.search(r'<div data-event-user>(.*?)</div>', page, re.S)
+            assert summary, ("User summary missing", event_id)
+            expected = [title] + (["ID: " + secondary] if secondary else [])
+            assert [html.unescape(value) for value in re.findall(r'<(?:strong|span)>([^<]*)<', summary[1])] == expected
+
+    for fixture in state["sdk_tag_roundtrip"]:
+        for event_id in fixture["extra_records"]:
+            check(state["org"], fixture, event_id, "email")
+    for fixture in state["network_ip"]:
+        if fixture["slug"] in ("network-off-off", "network-on-on"):
+            for event_id, transport, _ in fixture["events"]:
+                if transport == "envelope":
+                    check(fixture["org"], fixture, event_id, "ip_address")
+    assert len(cases) == (12 if phase == "reference" else 24)
+    if os.environ.get("PLAYWRIGHT_CORE_PATH") and os.environ.get("GOODSENTRY_TEST_CHROMIUM"):
+        session = "" if phase == "candidate" else next(c.value for c in cookies if c.name == "sessionid")
+        subprocess.run(["node", repo / "verify/replacement/event-user-browser.mjs", phase, base, run],
+                       input=json.dumps([session, cases]), text=True, check=True, timeout=120)
+    print("User summary", phase, len(cases), flush=True)
+
+
 def verify_extra_panel(state, phase):
     cases = []
     for fixture in state["sdk_tag_roundtrip"]:
@@ -11453,6 +11487,7 @@ elif phase == "reference":
     read_browser_reference(state, state["browser_before"], "reference")
     verify_sdk_panel(state, "reference")
     verify_extra_panel(state, "reference")
+    verify_user_summary(state, "reference")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_before"] = send_browser_events(opt_out, "policyoff")
     read_browser_reference(state, opt_out["browser_before"], "policyoff", opt_out["slug"], scrubbed=False)
@@ -11732,6 +11767,7 @@ elif phase == "candidate":
     state["reports_after"] = send_reports(state, "candidate")
     verify_sdk_panel(state, "candidate")
     verify_extra_panel(state, "candidate")
+    verify_user_summary(state, "candidate")
     for label, events in (("reference", state["reports_before"]), ("candidate", state["reports_after"])):
         for mode, event_id in events.items():
             expected = f"goodsentry feedback {label} {mode}"
@@ -11930,6 +11966,7 @@ elif phase == "return":
     verify_release_repository_on_return(state)
     verify_sdk_panel(state, "return")
     verify_extra_panel(state, "return")
+    verify_user_summary(state, "return")
     verify_frame_policy_roundtrip(state, "return")
     verify_release_metadata_on_return(state)
     verify_release_api_document(state, state["release_metadata"]["candidate"])

@@ -48,3 +48,27 @@ func addEventUserTags(tags map[string]string, user map[string]json.RawMessage) {
 		}
 	}
 }
+
+type eventUserSummary struct {
+	Title, Label, Detail string
+}
+
+func (details *eventDetails) UserSummary() *eventUserSummary {
+	if len(details.User) == 0 {
+		return nil
+	}
+	summary := &eventUserSummary{Title: "Unknown User"}
+	for _, key := range []string{"email", "ip_address", "id", "username"} {
+		if text := sdkTagText(details.User[key]); text != "" {
+			summary.Title = text
+			break
+		}
+	}
+	for _, field := range []struct{ key, label string }{{"id", "ID"}, {"username", "Username"}} {
+		if text := sdkTagText(details.User[field.key]); text != "" && text != summary.Title {
+			summary.Label, summary.Detail = field.label, text
+			break
+		}
+	}
+	return summary
+}

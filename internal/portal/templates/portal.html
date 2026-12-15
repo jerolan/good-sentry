@@ -2079,6 +2079,7 @@
             </section>
             {{end}}
             {{with .Event.Details}}
+              {{template "event-user" .}}
               {{with .RequestView}}{{template "event-request" .}}{{end}}
               {{with .Extra}}
               <section class="card detail-card" aria-labelledby="event-extra-heading">
@@ -3408,4 +3409,18 @@
     {{with .Headers}}<h3>Headers</h3>{{template "request-pairs" .}}{{end}}
     {{with .Environment}}<h3>Environment</h3>{{template "request-fields" .}}{{end}}
   </section>
+{{end}}
+
+{{define "event-user"}}
+{{with .UserSummary}}
+<section class="card detail-card" aria-labelledby="event-user-heading">
+  <h2 id="event-user-heading">User</h2>
+  <div class="break">
+    <div data-event-user>
+      <strong>{{.Title}}</strong>
+      {{if .Detail}}<br><span>{{.Label}}: {{.Detail}}</span>{{end}}
+    </div>
+  </div>
+</section>
+{{end}}
 {{end}}
