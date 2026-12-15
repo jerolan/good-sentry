@@ -458,7 +458,15 @@ def send_browser_events(state, marker):
     ], text=True, env={**os.environ, "SENTRY_DSN": state["dsn"]}, timeout=65))
 
 
-def check_web_contexts(project, issue, exported, kind):
+def check_web_contexts(state, project, issue, exported, kind):
+    sdk = exported.get("sdk") or {}
+    print("Browser SDK metadata", kind, sdk.get("name"), sdk.get("version"),
+          len(sdk.get("integrations") or []), len(sdk.get("packages") or []), flush=True)
+    assert sdk.get("name") and sdk.get("version") == "11.7.0"
+    assert sdk.get("integrations") and sdk.get("packages")
+    assert sdk == project["sdk"] == issue["sdk"]
+    assert sdk == state.setdefault("browser_sdk_metadata", {}).setdefault(kind, sdk)
+
     expected = {
         "secondary": {"type": "device", "model": "External", "online": False},
         "upstream": {"type": "response", "status_code": 204},
@@ -536,7 +544,7 @@ def read_browser_reference(state, ids, marker, slug=project_slug, scrubbed=True)
         assert status == 200, f"Missing browser SDK {kind} {event_id}"
         detail = json.loads(body)
         assert detail["eventID"] == event_id
-        check_web_contexts(detail, issue_event_detail_document(state, detail), issue_event_export(state, detail), kind)
+        check_web_contexts(state, detail, issue_event_detail_document(state, detail), issue_event_export(state, detail), kind)
         entries = {entry["type"]: entry["data"] for entry in detail["entries"]}
         text = f"goodsentry browser {kind} {marker} " + ("[Filtered]" if scrubbed else "é@exemple.test")
         if kind == "exception":
@@ -11564,7 +11572,7 @@ elif phase == "candidate":
             read_candidate(state, event_id, browser_kind=kind, browser_marker=label)
             resource = f"/api/0/projects/{state['org']}/{project_slug}/events/{event_id}/"
             detail = json.loads(request(resource, headers=release_bearer(state["token"])))
-            check_web_contexts(detail, issue_event_detail_document(state, detail), issue_event_export(state, detail), kind)
+            check_web_contexts(state, detail, issue_event_detail_document(state, detail), issue_event_export(state, detail), kind)
     state["reports_after"] = send_reports(state, "candidate")
     for label, events in (("reference", state["reports_before"]), ("candidate", state["reports_after"])):
         for mode, event_id in events.items():

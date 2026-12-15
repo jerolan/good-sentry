@@ -1,0 +1,9 @@
+# Identificación del SDK en excepciones y mensajes web
+
+**Documentado.** El [contrato de ingesta](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/ff0d7bb2f6fb312305ee23792b14d0f3d751956b/apps/event_ingest/schema.py#L348) admite el nombre, la versión, integraciones y paquetes del SDK. El [cliente de prueba](../fixtures/browser_sdk.py) ejecuta en Chromium el paquete oficial Sentry Browser 11.7.0 (`sha256:a4a58750ed3cc8294182d70fd1681214bc98c84be0d91107318d57d0273240ee`).
+
+**Referencia observada.** El 15 de diciembre de 2026 UTC, GlitchTip 7.0.0 Linux amd64 (`sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`) recibió una excepción y un mensaje en cada uno de dos proyectos, con depuración predeterminada y desactivada. El objeto `sdk` de cada detalle por proyecto, detalle por incidencia y JSON autenticado identificó `sentry.javascript.browser` 11.7.0, doce integraciones y un paquete.
+
+**Candidata verificada.** GoodSentry `4ddbd2c5` leyó las dos ocurrencias anteriores del proyecto predeterminado y dos nuevas. Al volver, la referencia leyó las ocho ocurrencias de los dos proyectos, incluidas las dos nuevas del proyecto sin depuración. El [ensayo](check.py) comparó en cada una de las 16 lecturas el objeto completo con el de la primera ocurrencia del mismo tipo. La comprobación del proyecto sin depuración en esta prueba se limita a los turnos de la referencia.
+
+Ejecutar `bash verify/replacement/replacement.sh`. El ensayo local usó la subred `10.147.110.0/24`, un escritor por turno, la misma base PostgreSQL 18.7, URL y DSN por proyecto. Se usaron archivos temporales y PostgreSQL en memoria y el mismo binario estático de #443 empaquetado localmente (`sha256:f97088ebadf1f815c7862e8895c34556293dcfade776cdc0abf7e02c5466c24e`). CI construye con el Dockerfile del repositorio.
