@@ -66,7 +66,7 @@ func TestProjectAlertWebhookBrowserFixture(t *testing.T) {
 	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if os.Getenv("GOODSENTRY_LOCAL_ALERT_FIXTURE_MODE") == "automatic" {
-		go runProjectAlertWorker(ctx, db, *publicURL, client)
+		go runProjectAlertWorker(ctx, db, *publicURL, client, nil)
 	}
 	go func() {
 		<-ctx.Done()

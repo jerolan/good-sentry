@@ -1,0 +1,5 @@
+services:
+  web:
+    environment:
+      EMAIL_URL: smtp://smtp:1025
+      DEFAULT_FROM_EMAIL: sender@example.com

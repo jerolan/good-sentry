@@ -183,7 +183,7 @@ func run(ctx context.Context, args []string) error {
 	if logArchiveDir != "" {
 		go portal.RunSpanPublication(partitionCtx, db, logArchiveDir)
 	}
-	go portal.RunProjectAlertWorker(partitionCtx, db, *publicURL)
+	go portal.RunProjectAlertWorker(partitionCtx, db, *publicURL, accounts.Email.SMTP)
 	if envBool("GOODSENTRY_ENABLE_UPTIME", true) {
 		go monitorOverdueHeartbeats(partitionCtx, db)
 		if activeHTTP != nil {
