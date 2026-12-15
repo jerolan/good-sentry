@@ -154,6 +154,30 @@ def read_glitchtip(state, event_id, slug=project_slug):
     )
 
 
+def verify_extra_panel(state, phase):
+    cases = []
+    for fixture in state["sdk_tag_roundtrip"]:
+        root = f"/api/0/projects/{state['org']}/{fixture['slug']}/"
+        for event_id in fixture["extra_records"]:
+            event = read_project_event_by_path(root, event_id, release_bearer(state["token"]))
+            expected = event["context"]
+            issue = str(event["groupID"])
+            project = str(fixture["id"])
+            cases.append([project, issue, event_id, str(event["id"]), expected])
+            if phase == "candidate":
+                path = f"/projects/{project}/issues/{issue}/events/{event_id}"
+                page = request(path, headers=candidate_authorization())
+                panel = re.search(r'<section [^>]*aria-labelledby="event-extra-heading">(.*?)</section>', page, re.S)
+                assert panel, ("Extra panel missing", event_id)
+                rows = re.findall(r"<dt>(.*?)</dt><dd[^>]*><code>(.*?)</code></dd>", panel[1], re.S)
+                assert {html.unescape(k): json.loads(html.unescape(v)) for k, v in rows} == expected
+    if os.environ.get("PLAYWRIGHT_CORE_PATH") and os.environ.get("GOODSENTRY_TEST_CHROMIUM"):
+        session = "" if phase == "candidate" else next(c.value for c in cookies if c.name == "sessionid")
+        subprocess.run(["node", repo / "verify/replacement/event-extra-browser.mjs", phase, base, run, state["org"]],
+                       input=json.dumps([session, cases]), text=True, check=True, timeout=120)
+    print("Extra panel", phase, len(cases), flush=True)
+
+
 def verify_sdk_panel(state, phase):
     project = str(state["projects"][project_slug])
     cases = []
@@ -11422,6 +11446,7 @@ elif phase == "reference":
     state["browser_before"] = send_browser_events(state, "reference")
     read_browser_reference(state, state["browser_before"], "reference")
     verify_sdk_panel(state, "reference")
+    verify_extra_panel(state, "reference")
     opt_out = next(item for item in state["sdk_tag_roundtrip"] if item["slug"] == "tag-opt-out")
     opt_out["browser_before"] = send_browser_events(opt_out, "policyoff")
     read_browser_reference(state, opt_out["browser_before"], "policyoff", opt_out["slug"], scrubbed=False)
@@ -11700,6 +11725,7 @@ elif phase == "candidate":
             check_web_contexts(state, detail, issue_event_detail_document(state, detail), issue_event_export(state, detail), kind)
     state["reports_after"] = send_reports(state, "candidate")
     verify_sdk_panel(state, "candidate")
+    verify_extra_panel(state, "candidate")
     for label, events in (("reference", state["reports_before"]), ("candidate", state["reports_after"])):
         for mode, event_id in events.items():
             expected = f"goodsentry feedback {label} {mode}"
@@ -11897,6 +11923,7 @@ elif phase == "return":
     verify_repository_catalog(state, "return")
     verify_release_repository_on_return(state)
     verify_sdk_panel(state, "return")
+    verify_extra_panel(state, "return")
     verify_frame_policy_roundtrip(state, "return")
     verify_release_metadata_on_return(state)
     verify_release_api_document(state, state["release_metadata"]["candidate"])

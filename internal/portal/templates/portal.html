@@ -2079,6 +2079,16 @@
             </section>
             {{end}}
             {{with .Event.Details}}
+              {{with .Extra}}
+              <section class="card detail-card" aria-labelledby="event-extra-heading">
+                <h2 id="event-extra-heading">Additional Data</h2>
+                <dl class="details">
+                  {{range $name, $value := .}}
+                  <div class="full"><dt>{{$name}}</dt><dd class="break"><code>{{prettyJSON $value}}</code></dd></div>
+                  {{end}}
+                </dl>
+              </section>
+              {{end}}
               {{with .SDK}}
               <section class="card detail-card" aria-labelledby="event-sdk-heading">
                 <h2 id="event-sdk-heading">SDK</h2>

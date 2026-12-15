@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE_PATH);
-export async function withEventPage(phase, origin, run, check) {
+export async function withEventPage(phase, origin, run, check, session = "") {
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const candidate = phase === "candidate";
   const browser = await chromium.launch({
@@ -23,8 +23,9 @@ export async function withEventPage(phase, origin, run, check) {
       await page.getByRole("button", {name: /^(log in|login|sign in)$/i}).click();
       await page.waitForURL(url => url.pathname !== "/login");
     } else {
-      let session = "";
-      for await (const chunk of process.stdin) session += chunk;
+      if (!session) {
+        for await (const chunk of process.stdin) session += chunk;
+      }
       assert.ok(session);
       await page.context().addCookies([{name:"sessionid", value:session, url:origin, httpOnly:true}]);
     }
