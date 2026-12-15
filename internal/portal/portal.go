@@ -441,6 +441,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 		mux.HandleFunc("GET "+path, shared.releaseCommitAPI)
 		mux.HandleFunc("POST "+path, shared.releaseCommitAPI)
 	}
+	mux.Handle("POST /organizations/{organization}/projects/new", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.createOrganizationProject), true)))
 	if shared.operatorEmail != "" {
 		p.projectManager = shared
 		p.projectEditor = shared
@@ -611,12 +612,15 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var teams []projectTeam
-	if p.projectManager != nil && !sharedAccount {
+	if selected != nil {
+		session, _ := currentBrowserSession(r.Context())
+		teams, err = p.organizationProjectTeams(r.Context(), session, selected.Slug)
+	} else if p.projectManager != nil && !sharedAccount {
 		teams, err = p.projectManager.projectTeams(r.Context())
-		if err != nil {
-			readError(w, r, "list teams", err)
-			return
-		}
+	}
+	if err != nil {
+		readError(w, r, "list teams", err)
+		return
 	}
 	_, signedIn := currentBrowserSession(r.Context())
 	render(w, "projects", struct {

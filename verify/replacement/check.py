@@ -8646,6 +8646,28 @@ def verify_team_project_create(state, phase, member=None):
     client.request(root, 403, method="POST", payload=session_payload)
     print("ProjectSession created", phase, session_project["slug"], session_project["events"][0][1], flush=True)
 
+    if phase == "candidate":
+        action = f"/organizations/{org}/projects/new"
+        _, page = owner.request("/?organization=" + org)
+        assert f'action="{action}"' in page
+        assert f'<option value="{attached["initial"]["id"]}">' in page
+        assert "role-base-team" not in page
+        assert action not in member.request("/?organization=" + org)[1]
+        form = {"team_id": attached["initial"]["id"], "name": "Portal Browser", "platform": "go"}
+        member.request(action, 404, method="POST", form=form)
+        owner.request(action, 403, method="POST", form=form, headers={"Origin": "https://other.invalid"})
+        owner.request(action, 404, method="POST", form={**form, "team_id": attached["role_base"]["id"]})
+        owner.request(action, 422, method="POST", form={**form, "name": "x" * 65})
+        owner.request(f"/api/0/projects/{org}/portal-browser/", 404)
+        _, detail_page = owner.request(action, method="POST", form=form)
+        assert "Portal Browser" in detail_page
+        detail = owner.document(f"/api/0/projects/{org}/portal-browser/")
+        detail.pop("organization")
+        portal_project = check_created_project(state, org, team, form, detail, "portal-browser", True, 0)
+        record_project_api_event({**state, "org": org}, portal_project, phase, "portal-browser-created")
+        sessions.append(portal_project)
+        print("PortalProject candidate", portal_project["id"], portal_project["events"][0][1], flush=True)
+
     role_payload = {"name": "New", "slug": None, "platform": None, "event_throttle_rate": 23}
     role_slug = "new-1" if phase == "reference" else "new-1-2"
     role_fixture = scoped_created_project(state, role_root, role_org, role_team, role_payload,

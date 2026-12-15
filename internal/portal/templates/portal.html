@@ -939,17 +939,19 @@
             <section class="card create-card" aria-labelledby="create-heading">
               <h2 id="create-heading">Create a project</h2>
               <p class="muted">Add a project to start collecting events.</p>
-              <form action="/projects" method="post" class="create-form project-create-form">
+              <form action="{{if .ActiveOrganization}}/organizations/{{.ActiveOrganization.Slug}}/projects/new{{else}}/projects{{end}}" method="post" class="create-form project-create-form">
                 <label for="name">Project name</label>
-                <input id="name" name="name" type="text" required placeholder="My application" maxlength="80">
+                <input id="name" name="name" type="text" required placeholder="My application" maxlength="{{if .ActiveOrganization}}64{{else}}80{{end}}">
                 <label for="team">Team</label>
                 <select id="team" name="team_id" required>
                   {{range .Teams}}
                   <option value="{{.ID}}">{{.Organization}} / {{.Slug}}</option>
                   {{end}}
                 </select>
+                {{if not .ActiveOrganization}}
                 <label for="slug">Slug</label>
                 <input id="slug" name="slug" type="text" maxlength="50" placeholder="Generated if blank">
+                {{end}}
                 <label for="platform">Platform</label>
                 <input id="platform" name="platform" type="text" maxlength="64" placeholder="go">
                 <button type="submit">Create project</button>
