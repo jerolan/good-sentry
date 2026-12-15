@@ -101,14 +101,15 @@ func (item event) Causes() []sentryException {
 }
 
 type frame struct {
-	source   *sourceExcerpt
-	Function string `json:"function"`
-	Filename string `json:"filename"`
-	Line     int    `json:"lineno"`
-	Column   int    `json:"colno,omitempty"`
-	AbsPath  string `json:"abs_path,omitempty"`
-	Module   string `json:"module,omitempty"`
-	InApp    bool   `json:"in_app,omitempty"`
+	Variables json.RawMessage `json:"vars,omitempty"`
+	source    *sourceExcerpt
+	Function  string `json:"function"`
+	Filename  string `json:"filename"`
+	Line      int    `json:"lineno"`
+	Column    int    `json:"colno,omitempty"`
+	AbsPath   string `json:"abs_path,omitempty"`
+	Module    string `json:"module,omitempty"`
+	InApp     bool   `json:"in_app,omitempty"`
 }
 
 // The optional JavaScript coordinates do not affect normal SDK ingestion.
@@ -116,12 +117,14 @@ func (f *frame) UnmarshalJSON(data []byte) error {
 	type frameFields frame
 	body := struct {
 		*frameFields
-		Column  json.RawMessage `json:"colno"`
-		AbsPath json.RawMessage `json:"abs_path"`
+		Variables json.RawMessage `json:"vars"`
+		Column    json.RawMessage `json:"colno"`
+		AbsPath   json.RawMessage `json:"abs_path"`
 	}{frameFields: (*frameFields)(f)}
 	if err := json.Unmarshal(data, &body); err != nil {
 		return err
 	}
+	f.Variables = readFrameVariables(body.Variables)
 	_ = json.Unmarshal(body.Column, &f.Column)
 	_ = json.Unmarshal(body.AbsPath, &f.AbsPath)
 	return nil

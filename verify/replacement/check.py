@@ -6670,7 +6670,35 @@ def read_candidate_frame_policy(fixture, event_id, value):
     return event_id
 
 
+def verify_frame_variables(state, phase):
+    for fixture in state["sdk_tag_roundtrip"]:
+        slug = fixture["slug"]
+        variables = {"step": "checkout", "cart": {"tenant_code": "pear", "authToken": "sample"},
+                     "rows": ["user@example.test", 3, True], "large": "a" * 16385}
+        records = fixture.setdefault("frame_variables", [])
+        if phase != "return":
+            records.append(send_legacy_exception(fixture, frame_vars=json.dumps(variables), value="sample frame variables"))
+        variables["large"] = "[Truncated: 16385 bytes]"
+        if slug == "tag-default":
+            variables["cart"]["authToken"] = "[Filtered]"
+            variables["rows"][0] = "[Filtered]"
+        if slug == "tag-override":
+            variables["cart"]["tenant_code"] = "[Hidden]"
+        root = f"/api/0/projects/{state['org']}/{slug}/"
+        for event_id in records:
+            detail = read_project_event_by_path(root, event_id, release_bearer(state["token"]))
+            exported = issue_event_export(state, detail)
+            raw = exported["exception"]["values"][0]["stacktrace"]["frames"][0]
+            assert raw.get("vars") == variables, ("Frame variables", phase, slug, event_id, "export", sorted(raw.get("vars") or {}))
+            for doc in (detail, issue_event_detail_document(state, detail)):
+                entry = next(item["data"] for item in doc["entries"] if item["type"] == "exception")
+                frame = entry["values"][0]["stacktrace"]["frames"][0]
+                assert frame.get("vars") == variables, ("Frame variables", phase, slug, event_id, "detail", sorted(frame))
+        print("Frame variables", phase, slug, len(records), records[-1], flush=True)
+
+
 def verify_frame_policy_roundtrip(state, phase):
+    verify_frame_variables(state, phase)
     fixtures = [item for item in state["sdk_tag_roundtrip"] if item["slug"] != "tag-empty-policy"]
     reference_value = "firstframe@example.test"
     for fixture in fixtures:

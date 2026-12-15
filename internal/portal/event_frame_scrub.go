@@ -24,6 +24,13 @@ func (policy EventScrubPolicy) scrubFrames(frames []frame) []frame {
 		current.Filename = policy.scrubStringField("filename", current.Filename)
 		current.AbsPath = policy.scrubStringField("abs_path", current.AbsPath)
 		current.Module = policy.scrubStringField("module", current.Module)
+		if policy.enabled && len(current.Variables) > 0 {
+			if policy.sensitiveKey("vars") {
+				current.Variables = nil
+			} else {
+				current.Variables = policy.scrubDetail(current.Variables)
+			}
+		}
 		current.source = policy.scrubSource(current.source)
 	}
 	return result

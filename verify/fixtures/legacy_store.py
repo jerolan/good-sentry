@@ -52,6 +52,8 @@ if request_url := os.environ.get("GOODSENTRY_LEGACY_REQUEST_URL"):
         del exception["stacktrace"]
     else:
         assert stack == "framed"
+if variables := os.environ.get("GOODSENTRY_LEGACY_FRAME_VARS"):
+    body["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"] = json.loads(variables)
 if tags := os.environ.get("GOODSENTRY_LEGACY_TAGS"):
     body["tags"] = json.loads(tags)
 origin = f"http://127.0.0.1:{dsn.port}"

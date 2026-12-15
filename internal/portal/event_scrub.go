@@ -26,7 +26,7 @@ var fallbackEventPolicy = EventScrubPolicy{
 	enabled: true, placeholder: "[Filtered]",
 	wholeKeys: tagKeySet([]string{
 		"blocked_uri", "document_uri", "effective_directive", "original_policy", "script_sample",
-		"function", "filename", "module",
+		"function", "filename", "module", "vars",
 	}),
 }
 
