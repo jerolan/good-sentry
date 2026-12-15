@@ -1045,6 +1045,7 @@ func (p *portal) ingest(w http.ResponseWriter, r *http.Request, transport ingest
 		occurrence := captured.Event
 		var issueID int64
 		if occurrence.ID != "" {
+			occurrence.clientAddress = p.loginTransport.ingestClientAddress(r)
 			issueID, err = p.saveEvent(r.Context(), projectID, occurrence)
 			if err != nil {
 				readError(w, r, "save occurrence", err)

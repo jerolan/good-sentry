@@ -425,13 +425,7 @@ func (p *portal) loginTransportAllowed(r *http.Request) bool {
 	}
 	peer, _ := netip.ParseAddrPort(r.RemoteAddr)
 	ip := peer.Addr().Unmap()
-	knownProxy := false
-	for _, network := range p.loginTransport.ProxyCIDRs {
-		if network.Contains(ip) {
-			knownProxy = true
-			break
-		}
-	}
+	knownProxy := p.loginTransport.trustsProxy(ip)
 	if p.publicURL.Scheme == "https" {
 		railwayEdge := p.loginTransport.RailwayEdge && r.Header.Get("X-Railway-Edge") != ""
 		return r.TLS != nil || ((knownProxy || railwayEdge) && r.Header.Get("X-Forwarded-Proto") == "https")

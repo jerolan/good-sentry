@@ -45,7 +45,7 @@ def size_json(payload, length, encoding):
     return (prefix + base64.b64encode(random_bytes) + suffix).ljust(length)
 
 
-def send_ingest(fixture, transport, marker, encoding="", *, body_size=None, extra=None, user=None, request_data=None):
+def send_ingest(fixture, transport, marker, encoding="", *, body_size=None, extra=None, user=None, request_data=None, client_ip=None):
     dsn = urlsplit(fixture["dsn"])
     assert dsn.scheme == "http" and dsn.hostname == "127.0.0.1" and dsn.port and dsn.username
     assert dsn.path[1:].isdigit() and re.fullmatch(r"[a-z0-9-]+", marker)
@@ -60,6 +60,8 @@ def send_ingest(fixture, transport, marker, encoding="", *, body_size=None, extr
     event = json.dumps(document).encode()
     url = f"http://127.0.0.1:{dsn.port}/api{dsn.path}/{transport}/"
     headers = {"X-Sentry-Auth": f"Sentry sentry_version=7, sentry_key={dsn.username}"}
+    if client_ip:
+        headers["X-Forwarded-For"] = client_ip
     if transport == "envelope":
         headers["Content-Type"] = "application/x-sentry-envelope"
         envelope = (json.dumps({"event_id": event_id}) + "\n").encode()

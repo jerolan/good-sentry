@@ -344,9 +344,13 @@ func (s *postgresStore) saveEvent(ctx context.Context, projectID int64, item eve
 		// Serialize GoodSentry writes in this project before checking for an SDK retry.
 		var orgID int64
 		var projectScrub json.RawMessage
+		var anonymizeIP bool
 		err := tx.QueryRow(ctx, `
-			SELECT organization_id, scrub_config FROM projects_project WHERE id = $1 AND NOT is_deleted FOR UPDATE`,
-			projectID).Scan(&orgID, &projectScrub)
+			SELECT p.organization_id, p.scrub_config, p.scrub_ip_addresses OR o.scrub_ip_addresses
+			FROM projects_project p
+			JOIN organizations_ext_organization o ON o.id = p.organization_id
+			WHERE p.id = $1 AND NOT p.is_deleted FOR UPDATE OF p`,
+			projectID).Scan(&orgID, &projectScrub, &anonymizeIP)
 		if err != nil {
 			return err
 		}
@@ -361,6 +365,7 @@ func (s *postgresStore) saveEvent(ctx context.Context, projectID int64, item eve
 			return err
 		}
 
+		item.applyClientAddress(anonymizeIP)
 		scrubPolicy := s.scrubPolicy
 		if len(projectScrub) > 0 && string(projectScrub) != "null" {
 			scrubPolicy, err = ParseEventScrubPolicy(string(projectScrub))

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
@@ -71,6 +72,7 @@ type issue struct {
 }
 
 type event struct {
+	clientAddress   netip.Addr
 	ArchivedID      string
 	ID              string
 	Type            string

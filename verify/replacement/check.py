@@ -6251,7 +6251,7 @@ def save_reference_admin_fields(path, form, fields):
     return AdminForm(request(path), form).fields
 
 
-def configure_reference_project(project_id, changes):
+def configure_reference_project(project_id, changes, *, disable_ip_scrub=False):
     path = f"/admin/projects/project/{project_id}/change/"
     fields = AdminForm(request(path), "project_form").fields
     assert set(changes).issubset(fields)
@@ -6260,6 +6260,8 @@ def configure_reference_project(project_id, changes):
         # The reference admin requires this split date/time even on a new project.
         fields.update(first_event_0="2026-11-30", first_event_1="00:00:00")
     fields.update(changes)
+    if disable_ip_scrub:
+        assert fields.pop("scrub_ip_addresses") == "on"
     return save_reference_admin_fields(path, "project_form", fields)
 
 
@@ -6283,6 +6285,53 @@ def check_reference_sdk_event_tags(state, fixture, event_id, count):
         assert observed.get(key) == expected, (fixture["slug"], key, observed.get(key), expected)
         assert [(value["value"], value["count"]) for value in summary[key]["topValues"]] == [(expected, count)]
     return issue_id
+
+
+def verify_network_ip(state, phase):
+    if phase == "reference":
+        state["network_ip"] = []
+        for org_mode in ("on", "off"):
+            org = json.loads(request("/api/0/organizations/", 201, payload={"name": "Network IP " + org_mode}))["slug"]
+            if org_mode == "off":
+                org_id = json.loads(request(f"/api/0/organizations/{org}/"))["id"]
+                path = f"/admin/organizations_ext/organization/{org_id}/change/"
+                fields = AdminForm(request(path), "organization_form").fields
+                assert fields.pop("scrub_ip_addresses") == "on"
+                assert "scrub_ip_addresses" not in save_reference_admin_fields(path, "organization_form", fields)
+            team = json.loads(request(f"/api/0/organizations/{org}/teams/", 201, payload={"slug": "network"}))["slug"]
+            for project_mode in ("on", "off"):
+                slug = f"network-{org_mode}-{project_mode}"
+                fixture = ingest_fixture_project(org, team, slug)
+                if project_mode == "off":
+                    saved = configure_reference_project(fixture["id"], {}, disable_ip_scrub=True)
+                    assert "scrub_ip_addresses" not in saved
+                state["network_ip"].append({**fixture, "events": []})
+
+    for fixture in state["network_ip"]:
+        slug = fixture["slug"]
+        root = f"/api/0/projects/{fixture['org']}/{slug}/"
+        if phase != "return":
+            for transport in ("envelope", "store"):
+                for version, address in (("v4", "93.184.216.34"), ("v6", "2606:2800:220:1:248:1893:25c8:1946")):
+                    user = {"id": "sample", "ip_address": "192.0.2.42"} if version == "v4" else None
+                    marker = f"network-{phase}-{transport}-{version}"
+                    event_id, status, _, _ = send_ingest(fixture, transport, marker, client_ip=address, user=user)
+                    assert status == 200
+                    fixture["events"].append((event_id, transport, version))
+        for event_id, transport, version in fixture["events"]:
+            event = read_project_event_by_path(root, event_id, release_bearer(state["token"]))
+            exported = issue_event_export({**state, "org": fixture["org"]}, event)
+            user = event.get("user") or {}
+            ip = user.get("ip_address")
+            print("Network IP", phase, slug, transport, version, ip, event_id, flush=True)
+            assert ip == (exported.get("user") or {}).get("ip_address")
+            if slug == "network-off-off":
+                expected = "93.184.216.34" if version == "v4" else "2606:2800:220:1:248:1893:25c8:1946"
+            else:
+                expected = "93.184.216.0" if version == "v4" else "2606:2800:220:1::"
+            if version == "v4":
+                assert user["id"] == "sample"
+            assert ip == expected, (phase, slug, transport, version, ip, expected)
 
 
 def verify_event_data_policy(state, phase):
@@ -11193,6 +11242,7 @@ elif phase == "reference":
     seed_issue_tag_api(state)
     seed_sdk_tag_roundtrip(state)
     verify_event_data_policy(state, "reference")
+    verify_network_ip(state, "reference")
     seed_sdk_text_scrub(state)
     verify_csp_policy_roundtrip(state, "reference")
     verify_frame_policy_roundtrip(state, "reference")
@@ -11403,6 +11453,7 @@ elif phase == "candidate":
     verify_candidate_tag_filters(state, recurred=True)
     verify_candidate_sdk_tag_roundtrip(state)
     verify_event_data_policy(state, "candidate")
+    verify_network_ip(state, "candidate")
     verify_candidate_sdk_text_scrub(state)
     verify_csp_policy_roundtrip(state, "candidate")
     verify_frame_policy_roundtrip(state, "candidate")
@@ -11678,6 +11729,7 @@ elif phase == "return":
     verify_reference_tag_filters(state, recurred=True)
     verify_sdk_tag_roundtrip_on_return(state)
     verify_event_data_policy(state, "return")
+    verify_network_ip(state, "return")
     verify_sdk_text_scrub_on_return(state)
     verify_csp_policy_roundtrip(state, "return")
     verify_frame_policy_roundtrip(state, "return")
