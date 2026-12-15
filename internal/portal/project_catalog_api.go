@@ -11,8 +11,8 @@ import (
 
 func (p *portal) projectCatalogAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
-	token := requestAPIToken(r)
-	if token == "" {
+	session, token := p.accountAPICredentials(r)
+	if token == "" && session.accountID <= 0 {
 		writeAPIError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
@@ -60,14 +60,14 @@ visible_projects AS NOT MATERIALIZED (
 	SELECT p.*
 	FROM membership m
 	JOIN projects_project p ON p.organization_id = m.organization_id
-	WHERE m.permitted AND NOT p.is_deleted `+visibilitySQL+`
+	WHERE NOT p.is_deleted `+visibilitySQL+`
 ),
 page AS (
 	SELECT p.* FROM visible_projects p
-	WHERE ($6::text IS NULL AND ($3::text IS NULL OR p.name %s $3))
-		OR ($6 IS NOT NULL AND (p.name, p.id) %s ($6, $7::bigint))
+	WHERE ($8::text IS NULL AND ($5::text IS NULL OR p.name %s $5))
+		OR ($8 IS NOT NULL AND (p.name, p.id) %s ($8, $9::bigint))
 	ORDER BY p.name %s, p.id %s
-	OFFSET $4 LIMIT $5
+	OFFSET $6 LIMIT $7
 )
 SELECT EXISTS (SELECT 1 FROM credential),
 	EXISTS (SELECT 1 FROM credential WHERE allowed),
@@ -85,7 +85,8 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	var authenticated, scoped bool
 	var hits int
 	var items []catalogItem[string]
-	args := []any{token, requestedScope, cursor.Position, offset, limit + 1, cursor.Keyset.Position, cursor.Keyset.ID}
+	args := []any{session.accountID, session.passwordVersion[:], token, requestedScope,
+		cursor.Position, offset, limit + 1, cursor.Keyset.Position, cursor.Keyset.ID}
 	err := p.db.QueryRow(r.Context(), query, append(args, scopeArgs...)...).
 		Scan(&authenticated, &scoped, &hits, &items)
 	if err != nil {
@@ -117,22 +118,31 @@ SELECT EXISTS (SELECT 1 FROM credential),
 	_ = json.NewEncoder(w).Encode(result)
 }
 
-const projectCatalogAccountAccessSQL = organizationMembershipSQL + "\n)\n"
+const projectCatalogMembershipSQL = organizationAPICredentialSQL + `,
+membership AS (
+	SELECT o.id AS organization_id
+	FROM credential c
+	JOIN organizations_ext_organizationuser m ON m.user_id = c.user_id
+	JOIN organizations_ext_organization o ON o.id = m.organization_id
+	WHERE c.allowed AND NOT o.is_deleted AND m.role IN (0, 1, 2, 3)
+`
 
-const projectCatalogScopedAccessSQL = organizationMembershipSQL + `
-		AND (($8 <> 0 AND o.id = $8) OR ($8 = 0 AND $9 <> '' AND o.slug = $9))
+const projectCatalogAccountAccessSQL = projectCatalogMembershipSQL + "\n)\n"
+
+const projectCatalogScopedAccessSQL = projectCatalogMembershipSQL + `
+		AND (($10 <> 0 AND o.id = $10) OR ($10 = 0 AND $11 <> '' AND o.slug = $11))
 )`
 
 const projectCatalogForTeamSQL = `
 	AND EXISTS (
 		SELECT 1 FROM teams_team_projects tp
 		JOIN teams_team t ON t.id = tp.team_id
-		WHERE tp.project_id = p.id AND t.organization_id = p.organization_id AND t.slug = $10
+		WHERE tp.project_id = p.id AND t.organization_id = p.organization_id AND t.slug = $12
 	)`
 
 const projectCatalogForOrganizationSQL = `
 	AND NOT EXISTS (
-		SELECT 1 FROM unnest($10::text[]) AS included(slug)
+		SELECT 1 FROM unnest($12::text[]) AS included(slug)
 		WHERE NOT EXISTS (
 			SELECT 1 FROM teams_team_projects tp
 			JOIN teams_team t ON t.id = tp.team_id
@@ -142,7 +152,7 @@ const projectCatalogForOrganizationSQL = `
 	AND NOT EXISTS (
 		SELECT 1 FROM teams_team_projects tp
 		JOIN teams_team t ON t.id = tp.team_id
-		WHERE tp.project_id = p.id AND t.organization_id = p.organization_id AND t.slug = ANY($11::text[])
+		WHERE tp.project_id = p.id AND t.organization_id = p.organization_id AND t.slug = ANY($13::text[])
 	)`
 
 const projectCatalogTeamFieldsSQL = `,

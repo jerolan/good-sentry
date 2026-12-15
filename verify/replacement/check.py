@@ -8170,8 +8170,8 @@ def verify_org_project_catalog(state, phase):
 
 
 def seed_account_project_catalog():
-    actor, _ = session_check.reference_signup(base, "isolated-project-catalog@example.com")
-    outsider, _ = session_check.reference_signup(base, "empty-project-catalog@example.com")
+    actor, credentials = session_check.reference_signup(base, "isolated-project-catalog@example.com")
+    outsider, outside = session_check.reference_signup(base, "empty-project-catalog@example.com")
 
     def issue_token(browser, scope):
         return browser.document("/api/0/api-tokens/", 201, method="POST", payload={
@@ -8198,7 +8198,8 @@ def seed_account_project_catalog():
             documents.append(doc)
     docs = sorted(documents, key=lambda doc: doc["name"])
     assert len({doc["organization"]["id"] for doc in docs}) == 2
-    return {"projects": docs, "token": token, "without_read": issue_token(actor, "project:write"),
+    return {"credentials": credentials, "outside": {"credentials": outside}, "session_cursors": {},
+            "projects": docs, "token": token, "without_read": issue_token(actor, "project:write"),
             "outsider": issue_token(outsider, "project:read"), "cursors": {}}
 
 
@@ -8208,6 +8209,32 @@ def verify_account_project_catalog(state, phase):
     fixture = state["account_project_catalog_api"]
     root = "/api/0/projects/"
     token, projects = fixture["token"], fixture["projects"]
+    actor = sign_in_for_account_token_catalog(fixture, phase)
+    outsider = sign_in_for_account_token_catalog(fixture["outside"], phase)
+    org = projects[0]["organization"]
+    team_root = f"/api/0/teams/{org['slug']}/catalog-actor/projects/"
+    org_root = f"/api/0/organizations/{org['id']}/projects/?query=team:catalog-actor"
+    for path, count in ((root, 3), (team_root, 2), (org_root, 2)):
+        rows, _, total = read_catalog_page_with(actor.opener, path, {}, no_store=phase == "candidate")
+        expected = read_catalog_page(path, token)[0]
+        assert len(rows) == total == count
+        assert rows == expected
+        assert read_catalog_page_with(outsider.opener, path, {})[::2] == ([], 0)
+        read_catalog_page_with(build_opener(ProxyHandler({})), path, {}, 401)
+    assert actor.document(org_root.replace("team:", "!team:")) == []
+    if phase != "reference":
+        source = "reference" if phase == "candidate" else "candidate"
+        last, links, total = read_catalog_page_with(actor.opener, fixture["session_cursors"][source], {})
+        assert total == 3 and len(last) == 1
+        assert_project_rest_document(last[0], projects[-1])
+        before = actor.document(links["previous"])
+        assert len(before) == 2
+        for row, expected in zip(before, projects[:2]):
+            assert_project_rest_document(row, expected)
+    first_rows, links, total = read_catalog_page_with(actor.opener, root + "?limit=2", {})
+    assert len(first_rows) == 2 and total == 3 and links["next"]
+    fixture["session_cursors"][phase] = links["next"]
+    print("ProjectListSession", phase, "verified", total, flush=True)
     if phase != "reference":
         producer = "reference" if phase == "candidate" else "candidate"
         links = expect_team_project_catalog(fixture["cursors"][producer], token, projects[2:], 3)
