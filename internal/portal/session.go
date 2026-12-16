@@ -539,7 +539,11 @@ func (p *portal) completeBrowserSignIn(w http.ResponseWriter, r *http.Request, a
 	}
 	http.SetCookie(w, p.browserCookie(token, int(browserSessionTTL/time.Second)))
 	p.clearTOTPSignIn(w, r)
-	http.Redirect(w, r, destination, http.StatusSeeOther)
+	status := http.StatusSeeOther
+	if destination == oidcFinalizePath {
+		status = http.StatusFound
+	}
+	http.Redirect(w, r, destination, status)
 }
 
 func (p *portal) signOut(w http.ResponseWriter, r *http.Request) {

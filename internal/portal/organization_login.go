@@ -44,6 +44,9 @@ func (p *portal) organizationLoginSettings(w http.ResponseWriter, r *http.Reques
 		readError(w, r, "read organization login options", err)
 		return
 	}
+	if len(options) > 0 {
+		p.issueProviderCSRF(w, r)
+	}
 	_ = json.NewEncoder(w).Encode(struct {
 		SocialApps []loginOption `json:"socialApps"`
 	}{options})

@@ -21,16 +21,24 @@ async function login(browser, expected) {
     await page.context().close();
     return;
   }
-  const callback = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/login/callback/'));
-  if (['candidate', 'tenant'].includes(phase)) {
+  const callback = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/login/callback/')).catch(() => null);
+  if (['candidate', 'tenant'].includes(phase) && expected !== 'api') {
     await sign.click();
     await page.getByRole('link', {name: 'Continue to provider'}).click();
   } else {
-    // The pinned frontend doesn't show private providers. Submit its public browser API.
+    // Model a separate same-origin frontend. Only its blank document is
+    // supplied here. All settings, form, issuer and callback requests are real.
+    const client = origin + '/test-client.html';
+    await page.route(client, route => route.fulfill({
+      contentType: 'text/html', body: '<!doctype html><title>OIDC client</title><body></body>',
+    }));
+    await page.goto(client);
     const settings = await (await page.request.get(origin + '/api/settings/pilot-lab/')).json();
     const provider = settings.socialApps[0].provider;
     const csrf = (await page.context().cookies()).find(c => c.name === 'csrftoken');
+    console.log(phase, 'browser csrf cookie', Boolean(csrf));
     assert(csrf);
+    const redirect = page.waitForResponse(r => new URL(r.url()).pathname === '/_allauth/browser/v1/auth/provider/redirect');
     await page.evaluate(fields => {
       const form = document.createElement('form');
       form.method = 'post';
@@ -45,12 +53,25 @@ async function login(browser, expected) {
       document.body.appendChild(form);
       form.submit();
     }, {provider, process: 'login', callback_url: '/login/finalize', csrfmiddlewaretoken: csrf.value});
+    const entry = await redirect;
+    assert.equal(entry.request().headers().origin, origin);
+    console.log(phase, 'provider form', entry.status(), new URL(entry.headers().location, origin).pathname);
+    assert.equal(entry.status(), 302);
+    assert.equal(new URL(entry.headers().location, origin).pathname, '/authorize');
   }
-  const status = (await callback).status();
-  if (['linked', 'new', 'tenant'].includes(expected)) {
-    assert.equal(status, ['candidate', 'tenant'].includes(phase) ? 303 : 302);
+  const reply = await callback;
+  if (!reply) throw new Error('callback missing');
+  const status = reply.status();
+  if (expected === 'api' || phase === 'reference' || phase === 'return') {
+    assert.equal(new URL(reply.headers().location, origin).pathname, '/login/finalize');
+    console.log(phase, 'callback', status, new URL(reply.headers().location, origin).pathname);
+  }
+  if (['linked', 'new', 'tenant', 'api'].includes(expected)) {
+    assert.equal(status, ['candidate', 'tenant'].includes(phase) && expected !== 'api' ? 303 : 302);
     await page.waitForURL(u => u.origin === origin && u.pathname === '/');
-    if (['candidate', 'tenant'].includes(phase)) {
+    if (expected === 'api') {
+      await page.getByRole('heading', {name: 'Projects', exact: true}).waitFor();
+    } else if (['candidate', 'tenant'].includes(phase)) {
       await page.getByRole('heading', {name: 'Pilot Lab', exact: true}).waitFor();
       assert.equal(new URL(page.url()).searchParams.get('organization'), 'pilot-lab');
     }
@@ -94,6 +115,7 @@ async function login(browser, expected) {
     if (phase === 'return') await login(browser, 'new');
     await login(browser, 'linked');
     if (['candidate', 'tenant'].includes(phase)) {
+      await login(browser, 'api');
       await login(browser, 'new');
       await login(browser, 'new');
     }

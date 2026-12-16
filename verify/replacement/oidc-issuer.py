@@ -22,7 +22,7 @@ key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 codes = {}
 # The reference creates the link first. Six negative cases precede the
 # candidate login, then the returning reference logs in again.
-scenarios = iter(["linked", "issuer", "audience", "expiry", "nonce", "signature", "unlinked", "linked", "new", "new", "tenant", "new", "linked"])
+scenarios = iter(["linked", "issuer", "audience", "expiry", "nonce", "signature", "unlinked", "linked", "linked", "new", "new", "tenant", "new", "linked"])
 alternate_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 profile = dict(sub="linked-user", name="Casey Test", email="linked@example.com", email_verified=True)
 

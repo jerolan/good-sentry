@@ -26,6 +26,7 @@ type oidcApp struct {
 }
 
 type oidcAttempt struct {
+	browserAPI             bool
 	loginIdentity          [sha256.Size]byte
 	app                    oidcApp
 	state, nonce, verifier string
@@ -112,6 +113,11 @@ func (p *portal) beginOrganizationOIDC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid sign-in request", 403)
 		return
 	}
+	api := r.URL.Path == oidcRedirectPath
+	if api && !p.validProviderForm(r) {
+		http.Error(w, "Invalid provider form", http.StatusForbidden)
+		return
+	}
 	provider := r.PostForm.Get("provider")
 	if provider == "" || strings.ContainsAny(provider, "/?#\\") || !validAPIText(provider, 200) {
 		http.NotFound(w, r)
@@ -123,7 +129,7 @@ func (p *portal) beginOrganizationOIDC(w http.ResponseWriter, r *http.Request) {
 	if err != nil || len(browser.Value) != 43 {
 		browser = p.browserCookie(oidcRandom(), int(loginAttemptWindow/time.Second))
 		browser.Name = "goodsentry_oidc_window"
-		browser.Path = "/login/"
+		browser.Path = "/"
 		http.SetCookie(w, browser)
 	}
 	identity := sha256.Sum256([]byte("oidc:" + browser.Value))
@@ -133,7 +139,15 @@ func (p *portal) beginOrganizationOIDC(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	app, _, err := p.oidcConfiguration(ctx, r.PathValue("loginOrg"), provider)
+	slug := r.PathValue("loginOrg")
+	if api {
+		slug, err = p.providerOrganization(ctx, provider)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	app, _, err := p.oidcConfiguration(ctx, slug, provider)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -145,7 +159,7 @@ func (p *portal) beginOrganizationOIDC(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	p.clearOIDC(w, r)
-	attempt := oidcAttempt{loginIdentity: identity, app: app, state: oidcRandom(), nonce: oidcRandom(), verifier: oauth2.GenerateVerifier(), expires: now.Add(oidcLifetime)}
+	attempt := oidcAttempt{browserAPI: api, loginIdentity: identity, app: app, state: oidcRandom(), nonce: oidcRandom(), verifier: oauth2.GenerateVerifier(), expires: now.Add(oidcLifetime)}
 	key := p.sessions.startOIDC(attempt, now)
 	if key == "" {
 		http.Error(w, "Try again shortly", 429)
@@ -153,6 +167,10 @@ func (p *portal) beginOrganizationOIDC(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, p.oidcCookie(key, int(oidcLifetime/time.Second)))
 	target := config.AuthCodeURL(attempt.state, oidc.Nonce(attempt.nonce), oauth2.S256ChallengeOption(attempt.verifier))
+	if api {
+		http.Redirect(w, r, target, http.StatusFound)
+		return
+	}
 	endpoint, _ := url.Parse(config.Endpoint.AuthURL)
 	render(w, "oidc-continue", struct{ Host, URL string }{endpoint.Host, target})
 }
@@ -215,7 +233,11 @@ func (p *portal) finishOrganizationOIDC(w http.ResponseWriter, r *http.Request) 
 		fail()
 		return
 	}
-	p.completeBrowserSignIn(w, r, actor, attempt.loginIdentity, "/?organization="+url.QueryEscape(app.Org))
+	destination := "/?organization=" + url.QueryEscape(app.Org)
+	if attempt.browserAPI {
+		destination = oidcFinalizePath
+	}
+	p.completeBrowserSignIn(w, r, actor, attempt.loginIdentity, destination)
 }
 
 // Never link by email. The stored issuer remains authoritative if a manager
