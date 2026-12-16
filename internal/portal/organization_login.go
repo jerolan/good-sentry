@@ -56,6 +56,7 @@ func (p *portal) organizationLoginSettings(w http.ResponseWriter, r *http.Reques
 	}
 	settings := map[string]any{"socialApps": options}
 	if r.PathValue("loginOrg") == "" {
+		settings["enableOrganizationCreation"] = p.allowOrgCreate
 		settings["enableUserRegistration"] = p.allowSignup
 		settings["enableSocialAppsUserRegistration"] = p.allowSocialSignup
 	}

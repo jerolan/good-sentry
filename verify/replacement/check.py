@@ -8140,8 +8140,10 @@ def verify_org_providers(state, phase, owner, member):
             assert item["callbackUrl"] not in login and item["serverUrl"] not in login
             assert html.escape(item["name"]) not in global_login
         assert secret not in login
-    else:
-        assert anonymous.document("/api/settings/")["socialApps"] == []
+    settings = anonymous.document("/api/settings/")
+    assert settings["socialApps"] == []
+    assert settings["enableOrganizationCreation"] is True
+    print("OrganizationCreationPolicy", phase, "enabled", flush=True)
     check_provider_flows(expected)
     print("ProviderFlows", phase, len(expected), "session provider IDs", flush=True)
     print("OrgLoginSettings", phase, len(options), "scoped public options", flush=True)

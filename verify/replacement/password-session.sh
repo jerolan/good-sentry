@@ -2,8 +2,9 @@
 # Run from a Linux Docker host with Python 3 and OpenSSL.
 set -euo pipefail
 umask 077
-[[ $# == 0 || ($# == 1 && $1 == --webauthn) ]] || exit 2
-keys=${1:-}
+[[ $# == 0 || ($# == 1 && ($1 == --webauthn || $1 == --organization-policy)) ]] || exit 2
+keys=
+if [[ ${1:-} == --webauthn ]]; then keys=1; fi
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
 reference=$(awk '/image: glitchtip/{print $2}' verify/reference/compose.yaml)
@@ -62,7 +63,7 @@ ref=("${common[@]}" -e DATABASE_URL -e SECRET_KEY -e EMAIL_URL=consolemail:// \
 start_reference() {
   app=$(docker run "${ref[@]}" -d \
     -e ENABLE_USER_REGISTRATION="$signup" -e ENABLE_SOCIAL_APPS_USER_REGISTRATION="$signup" \
-    -e ENABLE_ORGANIZATION_CREATION=true -e ALLOWED_HOSTS=127.0.0.1,localhost "$reference")
+    -e ENABLE_ORGANIZATION_CREATION="${creation:-true}" -e ALLOWED_HOSTS=127.0.0.1,localhost "$reference")
   wait_http ""
 }
 for i in {1..40}; do docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break; sleep 1; done
@@ -71,6 +72,32 @@ docker run "${ref[@]}" "$reference" ./bin/run-migrate.sh >/dev/null 2>&1
 docker run "${ref[@]}" "$reference" ./manage.py migrate --check >/dev/null 2>&1
 before=$(schema)
 signup=true
+gateway=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.Gateway}}' "$db")
+start_candidate() {
+app=$(docker run "${common[@]}" -d --read-only \
+  -e GOODSENTRY_SIGNIN_PROXY_CIDRS="$gateway/32" -e DATABASE_URL -e PUBLIC_URL \
+  -e ENABLE_ORGANIZATION_CREATION="${creation:-true}" -e GOODSENTRY_ENABLE_USER_REGISTRATION=false -e PORT=8000 -e PORTAL_USER=local -e PORTAL_PASSWORD "$candidate" serve)
+wait_http healthz
+}
+if [[ ${1:-} == --organization-policy ]]; then
+  creation=false
+  start_reference
+  node "$here/organization-policy.cjs" reference
+  stop_writer
+  signup=false
+  start_candidate
+  node "$here/organization-policy.cjs" closed
+  stop_writer
+  creation=true
+  start_candidate
+  node "$here/organization-policy.cjs" open
+  stop_writer
+  start_reference
+  node "$here/organization-policy.cjs" return
+  test "$before" = "$(schema)"
+  echo "Schema unchanged $before"
+  exit 0
+fi
 RECOVERY_FIXTURE=$(openssl rand -hex 24)
 export RECOVERY_FIXTURE
 export MFA_SEED=$(python3 -c "import base64,secrets;print(base64.b32encode(secrets.token_bytes(20)).decode())")
@@ -109,13 +136,6 @@ if [[ -n "$keys" ]]; then
 fi
 check_session reference
 stop_writer
-gateway=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.Gateway}}' "$db")
-start_candidate() {
-app=$(docker run "${common[@]}" -d --read-only \
-  -e GOODSENTRY_SIGNIN_PROXY_CIDRS="$gateway/32" -e DATABASE_URL -e PUBLIC_URL \
-  -e GOODSENTRY_ENABLE_USER_REGISTRATION=false -e PORT=8000 -e PORTAL_USER=local -e PORTAL_PASSWORD "$candidate" serve)
-wait_http healthz
-}
 start_candidate
 check_session candidate
 stop_writer

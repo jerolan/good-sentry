@@ -651,15 +651,24 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 		readError(w, r, "list teams", err)
 		return
 	}
-	_, signedIn := currentBrowserSession(r.Context())
+	session, signedIn := currentBrowserSession(r.Context())
+	canCreate := p.allowOrgCreate || len(organizations) == 0
+	if sharedAccount && !canCreate {
+		canCreate, err = p.canShowOrganizationForm(r.Context(), session)
+		if err != nil {
+			readError(w, r, "read organization creation availability", err)
+			return
+		}
+	}
 	render(w, "projects", struct {
-		Projects           []project
-		Teams              []projectTeam
-		Organizations      []issueOrganization
-		ActiveOrganization *issueOrganization
-		SignedIn           bool
-		SharedAccount      bool
-	}{projects, teams, organizations, selected, signedIn, sharedAccount})
+		Projects              []project
+		Teams                 []projectTeam
+		Organizations         []issueOrganization
+		ActiveOrganization    *issueOrganization
+		SignedIn              bool
+		SharedAccount         bool
+		CanCreateOrganization bool
+	}{projects, teams, organizations, selected, signedIn, sharedAccount, canCreate})
 }
 
 func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {

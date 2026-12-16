@@ -976,7 +976,7 @@
             <section class="card" aria-labelledby="organizations-heading">
               <div class="card-heading">
                 <h2 id="organizations-heading">Organizations</h2>
-                <a href="/organizations/new">New organization</a>
+                {{if .CanCreateOrganization}}<a href="/organizations/new">New organization</a>{{end}}
               </div>
               {{if .Organizations}}
                 <ul class="item-list">

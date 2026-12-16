@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -30,6 +31,17 @@ SELECT u.is_superuser, EXISTS (
 )
 FROM current_account a JOIN users_user u ON u.id = a.id`
 
+// The form also serves accounts with no memberships. The write transaction
+// checks whether the first organization has already been claimed.
+func (p *portal) canShowOrganizationForm(ctx context.Context, session browserSession) (bool, error) {
+	var superuser, hasOrganizations bool
+	err := p.db.QueryRow(ctx, organizationCreatePortalContextSQL, session.accountID, session.passwordVersion[:]).Scan(&superuser, &hasOrganizations)
+	if err != nil {
+		return false, err
+	}
+	return p.allowOrgCreate || superuser || !hasOrganizations, nil
+}
+
 func resumeOrganizationCreate(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login?continue="+organizationCreateContinuation, http.StatusSeeOther)
 }
@@ -41,9 +53,7 @@ func (p *portal) showOrganizationCreate(w http.ResponseWriter, r *http.Request) 
 		resumeOrganizationCreate(w, r)
 		return
 	}
-	var superuser, hasOrganizations bool
-	err := p.db.QueryRow(r.Context(), organizationCreatePortalContextSQL, session.accountID,
-		session.passwordVersion[:]).Scan(&superuser, &hasOrganizations)
+	canCreate, err := p.canShowOrganizationForm(r.Context(), session)
 	if errors.Is(err, pgx.ErrNoRows) {
 		resumeOrganizationCreate(w, r)
 		return
@@ -53,7 +63,7 @@ func (p *portal) showOrganizationCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	render(w, "organization-create", organizationCreatePortalPage{
-		CanCreate: p.allowOrgCreate || superuser || !hasOrganizations,
+		CanCreate: canCreate,
 	})
 }
 
