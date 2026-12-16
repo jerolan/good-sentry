@@ -9,6 +9,14 @@ async function login(browser, expected) {
   page.setDefaultTimeout(12000);
   await page.goto(origin + '/login/pilot-lab');
   await page.waitForLoadState('networkidle');
+  const providers = origin + '/_allauth/browser/v1/account/providers';
+  const anon = await page.request.get(providers, {maxRedirects: 0});
+  assert.equal(anon.status(), 401);
+  const unauth = await anon.json();
+  assert.equal(unauth.status, 401);
+  assert.equal(unauth.meta.is_authenticated, false);
+  assert(Array.isArray(unauth.data.flows));
+  console.log(phase, 'anonymous providers 401');
   const sign = page.getByRole('button', {name: /Zephyr/i});
   console.log(phase, 'provider buttons', await sign.count());
   if (expected === 'cancel') {
@@ -78,6 +86,19 @@ async function login(browser, expected) {
     const me = await page.request.get(origin + '/api/0/users/me/');
     assert.equal(me.status(), 200);
     const user = await me.json();
+    const accounts = await page.request.get(providers, {maxRedirects: 0});
+    assert.equal(accounts.status(), 200);
+    const doc = await accounts.json();
+    const opts = (await (await page.request.get(origin + '/api/settings/pilot-lab/')).json()).socialApps[0];
+    const uid = expected === 'tenant' ? 'tenant-member' : expected === 'new' ? 'new-member' : 'linked-user';
+    assert.deepEqual(doc, {status: 200, data: [{
+      display: user.email, uid, provider: {
+        id: opts.provider, name: 'Zephyr', client_id: 'isolated-client',
+        flows: ['provider_redirect', 'provider_token'],
+        openid_configuration_url: 'https://idp.example.test:' + process.env.ISSUER_PORT + '/.well-known/openid-configuration',
+      },
+    }]});
+    console.log(phase, 'scoped provider metadata', user.id);
     if (expected === 'tenant') {
       assert.equal(user.email, 'tenant@example.com');
     } else if (expected === 'new') {

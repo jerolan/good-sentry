@@ -110,6 +110,7 @@ app=$(docker run "${common[@]}" -d --read-only -e GOODSENTRY_OIDC_TRUSTED_EMAIL_
 wait_http healthz
 }
 start_candidate "https://idp.example.test:$ISSUER_PORT"
+OIDC_EMPTY_CHECK=candidate python3 -B "$here/oidc-seed.py"
 node "$here/oidc-linked.cjs" candidate
 NEW_ID=$(sql "SELECT id FROM users_user WHERE email='member@example.com'")
 [[ "$NEW_ID" =~ ^[0-9]+$ ]]
@@ -122,6 +123,7 @@ test "$(sql "SELECT count(*) FROM account_emailaddress WHERE email='tenant@examp
 echo "Tenant issuer granted membership without verifying a global address"
 stop_writer
 start_reference
+OIDC_EMPTY_CHECK=return python3 -B "$here/oidc-seed.py"
 node "$here/oidc-linked.cjs" return
 test "$(sql "SELECT count(*) FROM socialaccount_socialaccount WHERE user_id=$LINKED_ID")" = 1
 check_member "$NEW_ID"

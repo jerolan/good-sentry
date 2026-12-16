@@ -157,6 +157,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.HandleFunc("GET /account-webauthn-signin.js", serveSecurityKeySignInScript)
 	mux.HandleFunc("GET /account-security-key-setup.js", serveAccountSecurityKeySetupScript)
 	mux.HandleFunc("GET /account-security-key-removal.js", serveAccountSecurityKeyRemovalScript)
+	mux.HandleFunc("GET /_allauth/browser/v1/account/providers", p.accountProviders)
 	mux.HandleFunc("GET "+accountAuthenticatorsPath, p.accountAuthenticators)
 	mux.HandleFunc("GET "+accountWebAuthnRegistrationPath, p.beginSecurityKeyRegistration)
 	mux.Handle("POST "+accountWebAuthnRegistrationPath, crossOrigin.Handler(http.HandlerFunc(p.completeSecurityKeyRegistration)))
