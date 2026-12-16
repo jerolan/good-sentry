@@ -224,8 +224,8 @@ func (p *portal) finishOrganizationOIDC(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	actor, err := p.linkedOIDCAccount(ctx, app, id.Subject)
-	if app.Org != "" && errors.Is(err, pgx.ErrNoRows) {
-		if err = p.registerOIDCMember(ctx, app, id); err == nil {
+	if (app.Org != "" || p.allowSocialSignup) && errors.Is(err, pgx.ErrNoRows) {
+		if err = p.registerOIDCAccount(ctx, app, id); err == nil {
 			actor, err = p.linkedOIDCAccount(ctx, app, id.Subject)
 		}
 	}

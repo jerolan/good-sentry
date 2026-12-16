@@ -132,6 +132,10 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("GOODSENTRY_ENABLE_USER_REGISTRATION must be true or false")
 		}
 	}
+	accounts.SocialRegistrationEnabled, err = socialRegistration(accounts.RegistrationEnabled)
+	if err != nil {
+		return err
+	}
 	if enabled := strings.TrimSpace(os.Getenv("ENABLE_ORGANIZATION_CREATION")); enabled != "" {
 		accounts.OrganizationCreationEnabled, err = strconv.ParseBool(enabled)
 		if err != nil {
@@ -275,6 +279,18 @@ func monitorOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool, mail *porta
 			}
 		}
 	}
+}
+
+func socialRegistration(registration bool) (bool, error) {
+	raw := strings.TrimSpace(os.Getenv("ENABLE_SOCIAL_APPS_USER_REGISTRATION"))
+	if raw == "" {
+		return registration, nil
+	}
+	enabled, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, errors.New("ENABLE_SOCIAL_APPS_USER_REGISTRATION must be true or false")
+	}
+	return enabled, nil
 }
 
 func envBool(name string, fallback bool) bool {

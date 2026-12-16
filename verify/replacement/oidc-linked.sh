@@ -71,7 +71,7 @@ ref=("${common[@]}" -e DATABASE_URL -e SECRET_KEY -e EMAIL_URL=consolemail:// \
   -e GLITCHTIP_DOMAIN="$PUBLIC_URL" -e VALKEY_URL=)
 start_reference() {
   app=$(docker run "${ref[@]}" -d -v "$tls/idp.crt:/idp.crt:ro" -e SSL_CERT_FILE=/idp.crt \
-    -e SOCIAL_AUTH_BLOCK_PRIVATE_IPS=false -e ENABLE_USER_REGISTRATION="$signup" -e ENABLE_SOCIAL_APPS_USER_REGISTRATION="$signup" \
+    -e SOCIAL_AUTH_BLOCK_PRIVATE_IPS=false -e ENABLE_USER_REGISTRATION="$signup" -e ENABLE_SOCIAL_APPS_USER_REGISTRATION="${social:-$signup}" \
     -e ENABLE_ORGANIZATION_CREATION=true -e ALLOWED_HOSTS=127.0.0.1 "$reference")
   wait_http ""
 }
@@ -89,7 +89,7 @@ start_candidate() {
 app=$(docker run "${common[@]}" -d --read-only -e GOODSENTRY_OIDC_TRUSTED_EMAIL_ISSUER="$1" -v "$tls/idp.crt:/idp.crt:ro" -e SSL_CERT_FILE=/idp.crt \
   -e GOODSENTRY_OIDC_PRIVATE_ORIGIN="https://idp.example.test:$ISSUER_PORT" \
   -e GOODSENTRY_SIGNIN_PROXY_CIDRS="$gateway/32" -e DATABASE_URL -e PUBLIC_URL \
-  -e GOODSENTRY_ENABLE_USER_REGISTRATION=false -e PORT=8000 -e PORTAL_USER=local -e PORTAL_PASSWORD "$candidate" serve)
+  -e ENABLE_SOCIAL_APPS_USER_REGISTRATION="${2:-false}" -e GOODSENTRY_ENABLE_USER_REGISTRATION=false -e PORT=8000 -e PORTAL_USER=local -e PORTAL_PASSWORD "$candidate" serve)
 wait_http healthz
 }
 if [[ -n "$OIDC_GLOBAL_TEST" ]]; then
@@ -102,6 +102,8 @@ apps.get_model("socialaccount", "SocialApp").objects.create(
     client_id="isolated-client", secret=os.environ["OIDC_FIXTURE_SECRET"],
     settings={"server_url": "https://idp.example.test:" + os.environ["ISSUER_PORT"]})
 PY
+  signup=false
+  social=true
   start_reference
   unset LINKED_ID
   node "$here/oidc-linked.cjs" reference
@@ -111,14 +113,26 @@ PY
   stop_writer
   start_candidate ""
   node "$here/oidc-linked.cjs" candidate
+  test "$(sql "SELECT count(*) FROM users_user")" = 2
   stop_writer
-  signup=false
+  start_candidate "https://idp.example.test:$ISSUER_PORT" true
+  GLOBAL_SIGNUP=1 node "$here/oidc-linked.cjs" candidate
+  NEW_ID=$(sql "SELECT id FROM users_user WHERE email='member@example.com'")
+  [[ "$NEW_ID" =~ ^[0-9]+$ ]]
+  export NEW_ID
+  stop_writer
+  social=false
   start_reference
   node "$here/oidc-linked.cjs" return
   test "$(sql "SELECT count(*) FROM socialaccount_socialaccount WHERE user_id=$LINKED_ID AND provider='nimbus'")" = 1
   test "$(sql "SELECT count(*) FROM organizations_ext_organizationuser WHERE user_id=$LINKED_ID")" = 0
   test "$before" = "$(schema)"
-  test "$(sql "SELECT count(*) FROM users_user")" = 2
+  test "$(sql "SELECT count(*) FROM users_user")" = 3
+  test "$(sql "SELECT count(*) FROM organizations_ext_organizationuser WHERE user_id=$NEW_ID")" = 0
+  test "$(sql "SELECT count(*) FROM users_user u JOIN account_emailaddress e ON e.user_id=u.id AND e.email=u.email
+     JOIN socialaccount_socialaccount s ON s.user_id=u.id AND s.provider='nimbus'
+     WHERE u.id IN ($LINKED_ID,$NEW_ID) AND e.primary AND e.verified AND left(u.password,1)='!'
+     AND u.is_active AND NOT u.is_staff AND NOT u.is_superuser")" = 2
   echo "Global account retained without membership, Schema unchanged $before"
   exit 0
 fi

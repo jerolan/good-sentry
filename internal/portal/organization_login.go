@@ -54,7 +54,10 @@ func (p *portal) organizationLoginSettings(w http.ResponseWriter, r *http.Reques
 	if len(options) > 0 {
 		p.issueProviderCSRF(w, r)
 	}
-	_ = json.NewEncoder(w).Encode(struct {
-		SocialApps []loginOption `json:"socialApps"`
-	}{options})
+	settings := map[string]any{"socialApps": options}
+	if r.PathValue("loginOrg") == "" {
+		settings["enableUserRegistration"] = p.allowSignup
+		settings["enableSocialAppsUserRegistration"] = p.allowSocialSignup
+	}
+	_ = json.NewEncoder(w).Encode(settings)
 }

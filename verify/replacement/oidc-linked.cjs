@@ -46,6 +46,9 @@ async function checkProviderFlows(page, doc, stage) {
     console.log(phase, 'global options', response.status());
     assert.equal(response.status(), 200);
     const options = await response.json();
+    assert.equal(options.enableUserRegistration, false);
+    assert.equal(options.enableSocialAppsUserRegistration, phase === 'reference' || Boolean(process.env.GLOBAL_SIGNUP));
+    console.log(phase, 'signup settings', options.enableUserRegistration, options.enableSocialAppsUserRegistration);
     assert.deepEqual(options.socialApps, [{
       name: 'Nimbus', client_id: 'isolated-client', provider: 'nimbus',
       scopes: ['openid', 'profile', 'email'], brand: 'openid_connect',
@@ -166,6 +169,7 @@ async function login(browser, expected) {
   }
   const reply = await callback;
   if (!reply) throw new Error('callback missing');
+  if (globalLogin) console.log(phase, expected, 'global callback', reply.status());
   if (expected === 'factor') return checkFactor(page, reply, started);
   const status = reply.status();
   if (expected === 'api' || phase === 'reference' || phase === 'return') {
@@ -225,6 +229,7 @@ async function login(browser, expected) {
       assert.equal(String(user.id), process.env.LINKED_ID || String(user.id));
     }
     if (globalLogin) {
+      assert.equal(session.data.user.has_usable_password, false);
       const orgs = await page.request.get(origin + '/api/0/organizations/');
       assert.equal(orgs.status(), 200);
       assert.deepEqual(await orgs.json(), []);
@@ -252,7 +257,14 @@ async function login(browser, expected) {
   });
   try {
     if (globalLogin) {
+      if (phase === 'candidate' && !process.env.GLOBAL_SIGNUP) await login(browser, 'closed');
       if (phase === 'candidate') await login(browser, 'unlinked');
+      if (process.env.GLOBAL_SIGNUP) {
+        await login(browser, 'new');
+        await login(browser, 'new');
+        return;
+      }
+      if (phase === 'return') await login(browser, 'new');
       await login(browser, 'linked');
       if (phase === 'candidate') await login(browser, 'api');
       return;

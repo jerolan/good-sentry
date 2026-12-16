@@ -24,7 +24,7 @@ codes = {}
 # candidate login, then the returning reference logs in again.
 scenarios = iter(["linked", "issuer", "audience", "expiry", "nonce", "signature", "unlinked", "linked", "linked", "new", "new", "tenant", "new", "linked", "linked", "linked", "linked"])
 if os.environ.get("OIDC_GLOBAL_TEST"):
-    scenarios = iter(["linked", "unlinked", "linked", "linked", "linked"])
+    scenarios = iter(["linked", "new", "unlinked", "linked", "linked", "unlinked", "new", "new", "new", "linked"])
 alternate_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 profile = dict(sub="linked-user", name="Casey Test", email="linked@example.com", email_verified=True)
 

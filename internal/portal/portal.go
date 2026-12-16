@@ -70,6 +70,7 @@ type AccountConfig struct {
 	TrustedEmailIssuer          string
 	Email                       AccountEmailConfig
 	RegistrationEnabled         bool
+	SocialRegistrationEnabled   bool
 	OrganizationCreationEnabled bool
 	InviteRequiresVerified      bool
 }
@@ -94,6 +95,7 @@ type portal struct {
 	verifyInviter      bool
 	accountEmailSMTP   *AccountEmailSMTP
 	allowSignup        bool
+	allowSocialSignup  bool
 	allowOrgCreate     bool
 	ingestLimits       IngestLimits
 	otlpLogs           OTLPLogConfig
@@ -176,6 +178,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.Handle("POST "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.activateAccountTOTP)))
 	mux.Handle("DELETE "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.removeAccountTOTP)))
 	p.allowSignup = accounts.RegistrationEnabled
+	p.allowSocialSignup = accounts.SocialRegistrationEnabled
 	p.allowOrgCreate = accounts.OrganizationCreationEnabled
 	p.privateOIDCOrigin = accounts.PrivateOIDCOrigin
 	p.trustedEmailIssuer = accounts.TrustedEmailIssuer
