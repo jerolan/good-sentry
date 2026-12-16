@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/oauth2"
 )
 
@@ -205,6 +206,11 @@ func (p *portal) finishOrganizationOIDC(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	actor, err := p.linkedOIDCAccount(ctx, app, id.Subject)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err = p.registerOIDCMember(ctx, app, id); err == nil {
+			actor, err = p.linkedOIDCAccount(ctx, app, id.Subject)
+		}
+	}
 	if err != nil {
 		fail()
 		return

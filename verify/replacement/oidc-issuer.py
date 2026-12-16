@@ -22,7 +22,7 @@ key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 codes = {}
 # The reference creates the link first. Six negative cases precede the
 # candidate login, then the returning reference logs in again.
-scenarios = iter(["linked", "issuer", "audience", "expiry", "nonce", "signature", "unlinked", "linked", "linked"])
+scenarios = iter(["linked", "issuer", "audience", "expiry", "nonce", "signature", "unlinked", "linked", "new", "new", "tenant", "new", "linked"])
 alternate_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 profile = dict(sub="linked-user", name="Casey Test", email="linked@example.com", email_verified=True)
 
@@ -63,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.document({"keys": [dict(kty="RSA", kid="fixture", use="sig", alg="RS256",
                                                n=b64(n.to_bytes(256, "big")), e="AQAB")]})
         if url.path == "/userinfo":
-            return self.document(profile)
+            return self.document(self.server.current)
         if url.path != "/authorize":
             return self.send_error(404)
         q = dict(parse_qsl(url.query))
@@ -92,8 +92,13 @@ class Handler(BaseHTTPRequestHandler):
         if "nonce" in q:
             claims["nonce"] = q["nonce"]
         scenario = next(scenarios)
-        if scenario != "linked" or "nonce" in q:
+        if scenario not in ("linked", "new") or "nonce" in q:
             assert q.get("code_challenge_method") == "S256" and q.get("nonce")
+        if scenario == "new":
+            claims.update(sub="new-member", email="member@example.com", name="Robin Green")
+        if scenario == "tenant":
+            claims.update(sub="tenant-member", email="tenant@example.com")
+        self.server.current = {k: claims[k] for k in profile}
         changes = {
             "issuer": {"iss": "https://different.example.test"},
             "audience": {"aud": "another-client"},

@@ -22,7 +22,7 @@ async function login(browser, expected) {
     return;
   }
   const callback = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/login/callback/'));
-  if (phase === 'candidate') {
+  if (['candidate', 'tenant'].includes(phase)) {
     await sign.click();
     await page.getByRole('link', {name: 'Continue to provider'}).click();
   } else {
@@ -47,20 +47,28 @@ async function login(browser, expected) {
     }, {provider, process: 'login', callback_url: '/login/finalize', csrfmiddlewaretoken: csrf.value});
   }
   const status = (await callback).status();
-  if (expected === 'linked') {
-    assert.equal(status, phase === 'candidate' ? 303 : 302);
+  if (['linked', 'new', 'tenant'].includes(expected)) {
+    assert.equal(status, ['candidate', 'tenant'].includes(phase) ? 303 : 302);
     await page.waitForURL(u => u.origin === origin && u.pathname === '/');
-    if (phase === 'candidate') {
+    if (['candidate', 'tenant'].includes(phase)) {
       await page.getByRole('heading', {name: 'Pilot Lab', exact: true}).waitFor();
       assert.equal(new URL(page.url()).searchParams.get('organization'), 'pilot-lab');
     }
     const me = await page.request.get(origin + '/api/0/users/me/');
     assert.equal(me.status(), 200);
     const user = await me.json();
-    assert.equal(user.email, 'linked@example.com');
-    assert.equal(String(user.id), process.env.LINKED_ID || String(user.id));
+    if (expected === 'tenant') {
+      assert.equal(user.email, 'tenant@example.com');
+    } else if (expected === 'new') {
+      assert.equal(user.email, 'member@example.com');
+      assert.notEqual(String(user.id), process.env.LINKED_ID);
+      if (phase === 'return') assert.equal(String(user.id), process.env.NEW_ID);
+    } else {
+      assert.equal(user.email, 'linked@example.com');
+      assert.equal(String(user.id), process.env.LINKED_ID || String(user.id));
+    }
     assert.equal((await page.request.get(origin + '/api/0/organizations/pilot-lab/')).status(), 200);
-    console.log(phase, 'linked account and organization', user.id);
+    console.log(phase, expected + ' account and organization', user.id);
   } else {
     assert.equal(status, 401);
     assert.equal((await page.request.get(origin + '/api/0/users/me/')).status(), 401);
@@ -77,12 +85,18 @@ async function login(browser, expected) {
       '--ignore-certificate-errors-spki-list=' + process.env.PIN],
   });
   try {
+    if (phase === 'tenant') return await login(browser, 'tenant');
     if (phase === 'candidate') {
       for (const scenario of ['cancel', 'issuer', 'audience', 'expiry', 'nonce', 'signature', 'unlinked']) {
         await login(browser, scenario);
       }
     }
+    if (phase === 'return') await login(browser, 'new');
     await login(browser, 'linked');
+    if (['candidate', 'tenant'].includes(phase)) {
+      await login(browser, 'new');
+      await login(browser, 'new');
+    }
   } finally {
     await browser.close();
   }

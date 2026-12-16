@@ -67,6 +67,7 @@ type projectEditor interface {
 // AccountConfig controls account registration, organization creation and verified invitations.
 type AccountConfig struct {
 	PrivateOIDCOrigin           string
+	TrustedEmailIssuer          string
 	Email                       AccountEmailConfig
 	RegistrationEnabled         bool
 	OrganizationCreationEnabled bool
@@ -74,7 +75,8 @@ type AccountConfig struct {
 }
 
 type portal struct {
-	privateOIDCOrigin string
+	privateOIDCOrigin  string
+	trustedEmailIssuer string
 	eventStore
 	projectManager     projectManager
 	projectEditor      projectEditor
@@ -171,6 +173,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	p.allowSignup = accounts.RegistrationEnabled
 	p.allowOrgCreate = accounts.OrganizationCreationEnabled
 	p.privateOIDCOrigin = accounts.PrivateOIDCOrigin
+	p.trustedEmailIssuer = accounts.TrustedEmailIssuer
 	mux.Handle("POST "+accountSignupPath, crossOrigin.Handler(http.HandlerFunc(p.signupAccount)))
 	mux.HandleFunc("GET "+accountSignupPortalPath, p.showAccountSignup)
 	mux.Handle("POST "+accountSignupPortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitAccountSignup)))

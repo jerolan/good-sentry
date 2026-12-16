@@ -112,6 +112,13 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	var accounts portal.AccountConfig
+	if raw := strings.TrimSpace(os.Getenv("GOODSENTRY_OIDC_TRUSTED_EMAIL_ISSUER")); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("GOODSENTRY_OIDC_TRUSTED_EMAIL_ISSUER must be an HTTPS issuer URL")
+		}
+		accounts.TrustedEmailIssuer = raw
+	}
 	if raw := strings.TrimSpace(os.Getenv("GOODSENTRY_OIDC_PRIVATE_ORIGIN")); raw != "" {
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || raw != "https://"+u.Host {

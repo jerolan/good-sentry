@@ -68,7 +68,7 @@ ref=("${common[@]}" -e DATABASE_URL -e SECRET_KEY -e EMAIL_URL=consolemail:// \
   -e GLITCHTIP_DOMAIN="$PUBLIC_URL" -e VALKEY_URL=)
 start_reference() {
   app=$(docker run "${ref[@]}" -d -v "$tls/idp.crt:/idp.crt:ro" -e SSL_CERT_FILE=/idp.crt \
-    -e SOCIAL_AUTH_BLOCK_PRIVATE_IPS=false -e ENABLE_USER_REGISTRATION=true \
+    -e SOCIAL_AUTH_BLOCK_PRIVATE_IPS=false -e ENABLE_USER_REGISTRATION="$signup" -e ENABLE_SOCIAL_APPS_USER_REGISTRATION="$signup" \
     -e ENABLE_ORGANIZATION_CREATION=true -e ALLOWED_HOSTS=127.0.0.1 "$reference")
   wait_http ""
 }
@@ -77,25 +77,55 @@ test "$(sql "SELECT count(*) FROM pg_tables WHERE schemaname='public'")" = 0
 docker run "${ref[@]}" "$reference" ./bin/run-migrate.sh >/dev/null 2>&1
 docker run "${ref[@]}" "$reference" ./manage.py migrate --check >/dev/null 2>&1
 before=$(schema)
+signup=true
 start_reference
 python3 -B "$here/oidc-seed.py"
+stop_writer
+signup=false
+start_reference
 unset LINKED_ID
 node "$here/oidc-linked.cjs" reference
 LINKED_ID=$(sql "SELECT id FROM users_user WHERE email='linked@example.com'")
 [[ "$LINKED_ID" =~ ^[0-9]+$ ]]
 export LINKED_ID
+check_member() {
+  [[ "$1" =~ ^[0-9]+$ ]]
+  test "$(sql "SELECT count(*) FROM users_user u
+    JOIN account_emailaddress e ON e.user_id=u.id AND e.email=u.email AND e.verified AND e.primary
+    JOIN organizations_ext_organizationuser m ON m.user_id=u.id AND m.role=0
+    JOIN organizations_ext_organization o ON o.id=m.organization_id AND o.slug='pilot-lab'
+    JOIN socialaccount_socialaccount s ON s.user_id=u.id AND s.uid=s.extra_data->'id_token'->>'sub'
+    WHERE u.id=$1 AND u.is_active AND NOT u.is_staff AND NOT u.is_superuser
+    AND left(u.password,1)='!' AND u.name=''")" = 1
+  echo "Verified ordinary member $1 with primary verified address and unusable password"
+}
+check_member "$LINKED_ID"
 stop_writer
 gateway=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.Gateway}}' "$db")
-app=$(docker run "${common[@]}" -d --read-only -v "$tls/idp.crt:/idp.crt:ro" -e SSL_CERT_FILE=/idp.crt \
+start_candidate() {
+app=$(docker run "${common[@]}" -d --read-only -e GOODSENTRY_OIDC_TRUSTED_EMAIL_ISSUER="$1" -v "$tls/idp.crt:/idp.crt:ro" -e SSL_CERT_FILE=/idp.crt \
   -e GOODSENTRY_OIDC_PRIVATE_ORIGIN="https://idp.example.test:$ISSUER_PORT" \
   -e GOODSENTRY_SIGNIN_PROXY_CIDRS="$gateway/32" -e DATABASE_URL -e PUBLIC_URL \
-  -e PORT=8000 -e PORTAL_USER=local -e PORTAL_PASSWORD "$candidate" serve)
+  -e GOODSENTRY_ENABLE_USER_REGISTRATION=false -e PORT=8000 -e PORTAL_USER=local -e PORTAL_PASSWORD "$candidate" serve)
 wait_http healthz
+}
+start_candidate "https://idp.example.test:$ISSUER_PORT"
 node "$here/oidc-linked.cjs" candidate
+NEW_ID=$(sql "SELECT id FROM users_user WHERE email='member@example.com'")
+[[ "$NEW_ID" =~ ^[0-9]+$ ]]
+export NEW_ID
+check_member "$NEW_ID"
+stop_writer
+start_candidate ""
+node "$here/oidc-linked.cjs" tenant
+test "$(sql "SELECT count(*) FROM account_emailaddress WHERE email='tenant@example.com' AND NOT verified")" = 1
+echo "Tenant issuer granted membership without verifying a global address"
 stop_writer
 start_reference
 node "$here/oidc-linked.cjs" return
 test "$(sql "SELECT count(*) FROM socialaccount_socialaccount WHERE user_id=$LINKED_ID")" = 1
-test "$(sql "SELECT count(*) FROM users_user")" = 2
+check_member "$NEW_ID"
+test "$(sql "SELECT count(*) FROM socialaccount_socialaccount")" = 3
+test "$(sql "SELECT count(*) FROM users_user")" = 4
 test "$before" = "$(schema)"
-echo "One linked identity on return, Schema unchanged $before"
+echo "Three distinct linked identities on return, Schema unchanged $before"
