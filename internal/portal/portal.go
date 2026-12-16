@@ -393,6 +393,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.Handle("DELETE "+issueHashListPath, crossOrigin.Handler(http.HandlerFunc(p.issueHashRemoveAPI)))
 	mux.HandleFunc("GET "+projectIssueBulkStatusPath, p.projectIssueListAPI)
 	mux.HandleFunc("GET "+organizationIssueListPath, p.organizationIssueListAPI)
+	mux.HandleFunc("GET /api/0/organizations/{organization}/stats_v2/{$}", p.projectStatsAPI)
 	mux.HandleFunc("GET /api/0/organizations/{organization}/issues-stats/{$}", p.organizationIssueStatsAPI)
 	mux.HandleFunc("GET /api/0/organizations/{organization}/span-groups/{$}", p.organizationSpanGroupsAPI)
 	mux.HandleFunc("GET /api/0/organizations/{organization}/n-plus-one/{$}", p.organizationSpanGroupsAPI)

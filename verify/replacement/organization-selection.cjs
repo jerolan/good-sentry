@@ -85,7 +85,11 @@ async function projectActivity(page) {
     const response = await page.request.put(base + '/api/0/issues/' + group + '/', {headers, data:{status:'resolved'}});
     assert.equal(response.status(), 200);
     await checkCount(0);
+    await checkVolume();
     send('alternate');
+    const env = {SENTRY_DSN: dsn, GOODSENTRY_FIXTURE_VERIFY_RECEIPT: '1', GOODSENTRY_FIXTURE_VARIANT: 'alternate',
+      GOODSENTRY_FIXTURE_EVENT_ID: state.events[2]};
+    assert.equal(execFileSync(process.env.PROJECT_FIXTURE, [], {env}).toString().trim(), state.events[2]);
   }
   if (phase !== 'reference') {
     const nextGroup = await inspect(state.events[2], true);
@@ -103,6 +107,66 @@ async function projectActivity(page) {
   await page.goto(base + '/south-lab/projects');
   await page.getByText('No events yet', {exact:true}).or(page.getByText(/^No events yet · Go$/)).first().waitFor();
   assert(!(await page.locator('body').innerText()).includes('unresolved'));
+  await checkVolume();
+  async function checkVolume() {
+    const projectID = new URL(dsn).pathname.split('/').pop();
+    const end = new Date();
+    const start = new Date(end.getTime() - 3 * 3600 * 1000);
+    start.setUTCMinutes(0, 0, 0);
+    const query = new URLSearchParams({category:'error', interval:'1h', field:'sum(quantity)',
+      project:projectID, start:start.toISOString(), end:end.toISOString()});
+    const endpoint = orgs + 'north-lab/stats_v2/?';
+    const stats = await page.request.get(endpoint + query);
+    console.log(phase, 'hourly status', stats.status());
+    assert.equal(stats.status(), 200);
+    const body = await stats.json();
+    const series = body.groups[0].series['sum(quantity)'];
+    assert.equal(series.length, body.intervals.length);
+    assert.equal(series.length, 5);
+    assert.equal(series[0], null);
+    assert.equal(series.at(-1), null);
+    assert.deepEqual(body.intervals.map(Date.parse), series.map((_, i) => start.getTime() + i * 3600000));
+    const total = series.reduce((sum, n) => sum + n, 0);
+    console.log(phase, 'hourly events', total, 'expected', state.events.length);
+    assert.equal(total, state.events.length);
+    const alternate = new URLSearchParams(query);
+    alternate.delete('interval');
+    alternate.set('field', 'sum(times_seen)');
+    const other = await (await page.request.get(endpoint + alternate)).json();
+    assert.deepEqual(other.groups[0].series['sum(times_seen)'], series);
+    for (const [interval, length] of [['1m', 241], ['1d', 1]]) {
+      alternate.set('interval', interval);
+      const result = await page.request.get(endpoint + alternate);
+      assert.equal(result.status(), 200);
+      const doc = await result.json();
+      assert.equal(doc.intervals.length, length);
+      assert.equal(doc.groups[0].series['sum(times_seen)'].length, length);
+    }
+    alternate.set('category', 'transaction');
+    alternate.set('interval', '1h');
+    const transactions = await page.request.get(endpoint + alternate);
+    assert.equal(transactions.status(), 200);
+    assert.deepEqual((await transactions.json()).groups[0].series['sum(times_seen)'], Array(5).fill(null));
+    console.log(phase, 'alternate intervals and empty transaction series verified');
+    query.append('project', projectID);
+    assert.deepEqual(await (await page.request.get(endpoint + query)).json(), body);
+    assert.equal((await page.request.get(orgs + 'south-lab/stats_v2/?' + query)).status(), 404);
+    query.set('interval', '10m');
+    assert.equal((await page.request.get(endpoint + query)).status(), 422);
+    if (phase === 'candidate') {
+      await page.goto(base + '/north-lab/projects');
+      const chart = page.getByRole('img', {name: 'Daily errors for Polar, last 14 days UTC'});
+      await chart.waitFor();
+      assert.equal(await chart.locator('rect').count(), 14);
+      const heights = await chart.locator('rect').evaluateAll(bars => bars.map(b => Number(b.getAttribute('height'))));
+      assert.equal(Math.max(...heights), 34);
+      await page.getByText(total + ' errors in 14 days', {exact:true}).click();
+      const cells = page.locator('.project-activity table tbody tr td:last-child');
+      await cells.first().waitFor();
+      assert.equal((await cells.allTextContents()).reduce((sum, n) => sum + Number(n), 0), total);
+      console.log(phase, 'hourly chart', total);
+    }
+  }
   console.log(phase, 'activity verified');
 }
 async function run(browser) {

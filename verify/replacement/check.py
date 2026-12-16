@@ -12040,6 +12040,20 @@ def verify_browser_logs_shell(state):
 
 
 state_path = scratch / "state.json"
+def project_error_volume(state):
+    end = datetime.now(timezone.utc)
+    start = end.replace(minute=0, second=0, microsecond=0) - timedelta(hours=3)
+    params = urlencode({"project": state["projects"][project_slug], "category": "error", "interval": "1h",
+                        "field": "sum(quantity)", "start": start.isoformat(), "end": end.isoformat()})
+    route = f"/api/0/organizations/{state['org']}/stats_v2/?{params}"
+    data = json.loads(request(route, headers={"Authorization": "Bearer " + state["token"]}))
+    series = data["groups"][0]["series"]["sum(quantity)"]
+    assert len(series) == len(data["intervals"]) and series
+    total = sum(value or 0 for value in series)
+    print("ProjectHourly", phase, total, flush=True)
+    return total
+
+
 if phase == "maintenance-seed":
     state = seed_state()
     state["written_logs"] = []
@@ -12198,6 +12212,7 @@ elif phase == "reference":
     seed_person_assignment(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
+    assert project_error_volume(state) >= 1
     state["sdk_origin"] = sdk_provenance(state, "before")
     state["legacy_before"] = send_legacy_exception(state)
     read_glitchtip(state, state["legacy_before"])
@@ -12473,8 +12488,11 @@ elif phase == "candidate":
     assert expected_message in html.unescape(body)
     request(f"/unrelated-organization/issues/{linked_issue}", 404, headers=candidate_authorization())
     print("GoodSentry opened the original authenticated organization issue link and rejected a different organization.")
+    prior_volume = project_error_volume(state)
     state["after"] = send_exception(state)
     read_candidate(state, state["after"])
+    state["hourly_volume"] = project_error_volume(state)
+    assert state["hourly_volume"] == prior_volume + 1
     assert sdk_provenance(state, "after") == state["sdk_origin"]
     state["legacy_after"] = send_legacy_exception(state)
     read_candidate(state, state["legacy_after"])
@@ -12517,6 +12535,7 @@ elif phase == "return":
     wait_for("/_health/", 200)
     read_glitchtip(state, state["before"])
     read_glitchtip(state, state["after"])
+    assert project_error_volume(state) >= state["hourly_volume"]
     for key in ("before", "after"):
         assert sdk_provenance(state, key) == state["sdk_origin"]
     read_glitchtip(state, state["legacy_before"])

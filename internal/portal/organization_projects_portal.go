@@ -13,6 +13,7 @@ type organizationProjectRow struct {
 	ID                   int64
 	Name, Slug, Platform string
 	Created              time.Time
+	Hours                []projectHour
 	HasEvents            bool
 	LastEvent            *time.Time
 	Unresolved           int64
@@ -45,8 +46,14 @@ func (p *portal) organizationProjects(w http.ResponseWriter, r *http.Request, se
 		http.NotFound(w, r)
 		return
 	}
+	start := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -13)
 	rows, err := p.db.Query(r.Context(), sharedAccountSessionSQL+`
- SELECT p.id, p.name, p.slug, COALESCE(p.platform, ''), p.created, p.first_event IS NOT NULL,
+ SELECT p.id, p.name, p.slug, COALESCE(p.platform, ''), p.created,
+   COALESCE((SELECT jsonb_agg(jsonb_build_object('hour', h.date, 'count', h.count) ORDER BY h.date)
+             FROM projects_issueeventprojecthourlystatistic h
+             WHERE NOT $6::boolean AND h.organization_id = o.id AND h.project_id = p.id
+               AND h.date >= $5::timestamptz AND h.date < $5 + interval '336 hours'), '[]'::jsonb),
+   p.first_event IS NOT NULL,
    activity.last_event, activity.unresolved,
    ARRAY(SELECT t.slug FROM teams_team_projects link JOIN teams_team t ON t.id = link.team_id
          WHERE link.project_id = p.id AND t.organization_id = o.id ORDER BY t.slug),
@@ -57,7 +64,7 @@ func (p *portal) organizationProjects(w http.ResponseWriter, r *http.Request, se
    JOIN issue_events_issueindex x ON x.issue_id = i.id AND x.organization_id = p.organization_id
    WHERE i.project_id = p.id AND NOT i.is_deleted
  ) activity ON true`+organizationProjectsFilter+" ORDER BY p.name, p.id",
-		session.accountID, session.passwordVersion[:], slug, issueUnresolved)
+		session.accountID, session.passwordVersion[:], slug, issueUnresolved, start, section == "settings/projects")
 	if err != nil {
 		readError(w, r, "list organization projects", err)
 		return
@@ -77,11 +84,12 @@ func (p *portal) organizationProjects(w http.ResponseWriter, r *http.Request, se
 		setPortalScriptPolicy(w, organizationNavigationScript)
 	}
 	render(w, "organization-projects", struct {
+		Start               time.Time
 		Organization        issueOrganization
 		Switcher            organizationSwitcher
 		Projects            []organizationProjectRow
 		Settings, CanCreate bool
-	}{organizations[index], switcher, projects, section == "settings/projects", len(teams) > 0})
+	}{start, organizations[index], switcher, projects, section == "settings/projects", len(teams) > 0})
 }
 
 func (p *portal) organizationProjectSettings(w http.ResponseWriter, r *http.Request) {
@@ -142,4 +150,43 @@ func projectEventAge(elapsed time.Duration) string {
 		}
 	}
 	return "0 seconds ago"
+}
+
+type projectHour struct {
+	Hour  time.Time
+	Count int64
+}
+
+type projectTrendDay struct {
+	Day          string
+	Count        int64
+	X, Y, Height int
+}
+
+type projectTrend struct {
+	Total int64
+	Days  [14]projectTrendDay
+}
+
+func (p organizationProjectRow) Trend(start time.Time) projectTrend {
+	var trend projectTrend
+	var peak int64
+	for _, h := range p.Hours {
+		if h.Hour.Before(start) || !h.Hour.Before(start.AddDate(0, 0, len(trend.Days))) {
+			continue
+		}
+		day := &trend.Days[int(h.Hour.Sub(start)/(24*time.Hour))]
+		day.Count += h.Count
+		trend.Total += h.Count
+		peak = max(peak, day.Count)
+	}
+	for i := range trend.Days {
+		day := &trend.Days[i]
+		day.Day = start.AddDate(0, 0, i).Format("Jan 2")
+		if day.Count > 0 {
+			day.Height = max(1, int(34*day.Count/peak))
+		}
+		day.X, day.Y = i*12+1, 35-day.Height
+	}
+	return trend
 }

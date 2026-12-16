@@ -37,6 +37,7 @@ func CheckExistingSchema(ctx context.Context, db *pgxpool.Pool) error {
 				('organizations_ext_organization', ARRAY['id', 'slug', 'is_deleted']),
 				('organizations_ext_organizationuser', ARRAY['user_id', 'organization_id', 'role']),
 				('projects_project', ARRAY['id', 'organization_id', 'slug', 'is_deleted', 'scrub_config']),
+				('projects_issueeventprojecthourlystatistic', ARRAY['project_id', 'organization_id', 'date', 'count']),
 				('issue_events_issueindex', ARRAY['status']),
 				('alerts_projectalert', ARRAY['id', 'project_id', 'created', 'name', 'quantity', 'timespan_minutes', 'uptime', 'environments']),
 				('alerts_alertrecipient', ARRAY['id', 'alert_id', 'recipient_type', 'url', 'config', 'tags_to_add']),
@@ -422,6 +423,14 @@ func (s *postgresStore) saveEvent(ctx context.Context, projectID int64, item eve
 			VALUES ($1, $2, $3, 1)
 			ON CONFLICT (issue_id, organization_id, date) DO UPDATE
 			SET count = issue_events_issueaggregate.count + 1`, issueID, orgID, now.UTC().Truncate(time.Hour))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO projects_issueeventprojecthourlystatistic AS hourly (project_id, organization_id, date, count)
+			VALUES ($1, $2, $3, 1)
+			ON CONFLICT (project_id, organization_id, date) DO UPDATE
+			SET count = COALESCE(hourly.count, 0) + 1`, projectID, orgID, now.UTC().Truncate(time.Hour))
 		if err != nil {
 			return err
 		}
