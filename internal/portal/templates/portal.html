@@ -441,6 +441,24 @@
             <p>{{.Name}}</p>
           {{end}}
         </section>
+        {{if .CanEdit}}
+          <section class="card" aria-labelledby="providers-heading">
+            <div class="card-heading"><h2 id="providers-heading">Sign-in providers</h2></div>
+            {{range .Providers}}
+              <article class="detail-card break">
+                <h3>{{.Name}}</h3>
+                <dl class="details">
+                  <div><dt>Provider</dt><dd>{{.Brand}}</dd></div>
+                  {{if .ServerURL}}<div><dt>Issuer</dt><dd>{{.ServerURL}}</dd></div>{{end}}
+                  <div class="full"><dt>Organization login URL</dt><dd><code>{{.LoginURL}}</code></dd></div>
+                  {{if .CallbackURL}}<div class="full"><dt>Callback URL</dt><dd><code>{{.CallbackURL}}</code></dd></div>{{end}}
+                </dl>
+              </article>
+            {{else}}
+              <p class="detail-card">No sign-in providers configured for this organization.</p>
+            {{end}}
+          </section>
+        {{end}}
       </main>
     </body>
   </html>

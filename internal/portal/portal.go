@@ -251,6 +251,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.HandleFunc("GET /api/0/organizations/{$}", p.organizationCatalogAPI)
 	mux.HandleFunc("GET /api/0/organizations/{organization}/repos/{$}", p.repositoryCatalogAPI)
 	mux.Handle("POST /api/0/organizations/{organization}/repos/{$}", crossOrigin.Handler(http.HandlerFunc(p.createRepositoryAPI)))
+	mux.HandleFunc("GET /api/0/organizations/{organization}/social-apps/{$}", p.organizationProvidersAPI)
 	mux.HandleFunc("GET "+organizationDetailPath, p.organizationDetailAPI)
 	mux.HandleFunc("GET "+organizationMonitorDetailPath, p.organizationMonitorDetailAPI)
 	mux.Handle("PUT "+organizationMonitorDetailPath, crossOrigin.Handler(http.HandlerFunc(p.organizationMonitorUpdateAPI)))

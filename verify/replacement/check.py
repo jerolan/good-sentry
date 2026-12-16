@@ -7976,6 +7976,48 @@ def verify_project_team_attach(state, phase):
     print(f"REST project team attach in {phase} was repeatable, scoped and reflected membership.")
 
 
+def verify_org_providers(state, phase, owner, member):
+    slug = "tied-catalog"
+    root = f"/api/0/organizations/{slug}/social-apps/"
+    org_id = owner.document(f"/api/0/organizations/{slug}/")["id"]
+    numeric = f"/api/0/organizations/{org_id}/social-apps/"
+    if phase == "reference":
+        assert owner.document(root) == []
+        rows = []
+        for name, brand in (("Zephyr", "openid_connect"), ("Acorn", "google")):
+            secret = token_urlsafe(32)
+            data = {"name": name, "provider": brand, "clientID": "example-client",
+                    "clientSecret": secret, "serverUrl": "https://identity.example.org/"}
+            _, body = owner.request(root, 201, method="POST", payload=data)
+            assert secret not in body
+            row = json.loads(body)
+            assert set(row) == {"id", "name", "provider", "providerID", "clientID", "brand",
+                                "serverUrl", "callbackUrl", "loginUrl"}
+            assert row["brand"] == brand and row["name"] == name
+            assert row["provider"] == "openid_connect" and row["clientID"] == data["clientID"]
+            assert row["loginUrl"] == base + "/login/" + slug
+            assert row["providerID"] in row["callbackUrl"]
+            rows.append(row)
+        state["org_providers"] = rows[::-1]
+    expected = state["org_providers"]
+    assert owner.document(root) == owner.document(numeric) == expected
+    assert owner.document(f"/api/0/organizations/{state['org']}/social-apps/") == []
+    member.request(root, 403)
+    anonymous = session_check.Browser(base)
+    anonymous.request(root, 401)
+    anonymous.request(root, 403, headers=release_bearer(state["key_detail_api"]["member_read"]))
+    for token in (state["token"], state["project_team_attach_api"]["writer"]):
+        assert anonymous.document(root, headers=release_bearer(token)) == expected
+    if phase == "candidate":
+        _, page = owner.request(f"/{slug}/settings")
+        for row in expected:
+            for key in ("name", "callbackUrl", "loginUrl", "serverUrl"):
+                assert html.escape(row[key]) in page
+        _, limited = member.request(f"/{slug}/settings")
+        assert "Sign-in providers" not in limited and expected[0]["callbackUrl"] not in limited
+    print("OrgProviders", phase, len(expected), "ordered, scoped, no client secret", flush=True)
+
+
 def verify_session_project_teams(state, phase, owner, member):
     attach = state["project_team_attach_api"]
     org = attach["org"]
@@ -11935,6 +11977,7 @@ elif phase == "reference":
     verify_session_keys(state, "reference", project_owner, key_member)
     verify_project_team_attach(state, "reference")
     verify_session_project_teams(state, "reference", project_owner, key_member)
+    verify_org_providers(state, "reference", project_owner, key_member)
     verify_project_team_detach(state, "reference")
     verify_project_team_catalog(state, "reference")
     verify_team_member_catalog(state, "reference")
@@ -12177,6 +12220,7 @@ elif phase == "candidate":
     verify_session_keys(state, "candidate", project_owner, key_member)
     verify_project_team_attach(state, "candidate")
     verify_session_project_teams(state, "candidate", project_owner, key_member)
+    verify_org_providers(state, "candidate", project_owner, key_member)
     verify_project_team_detach(state, "candidate")
     verify_project_team_catalog(state, "candidate")
     verify_team_member_catalog(state, "candidate")
@@ -12426,6 +12470,7 @@ elif phase == "return":
     verify_session_keys(state, "return", project_owner, key_member)
     verify_project_team_attach(state, "return")
     verify_session_project_teams(state, "return", project_owner, key_member)
+    verify_org_providers(state, "return", project_owner, key_member)
     verify_project_team_detach(state, "return")
     verify_project_team_catalog(state, "return")
     verify_team_member_catalog(state, "return")

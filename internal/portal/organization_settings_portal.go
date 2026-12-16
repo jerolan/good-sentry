@@ -7,14 +7,19 @@ import (
 
 const organizationSettingsPortalPath = "/{organization}/settings"
 
+type signInProvider struct {
+	Name, Brand, ServerURL, CallbackURL, LoginURL string
+}
+
 type organizationSettingsPage struct {
-	Name     string
-	Slug     string
-	Projects []json.RawMessage
-	Teams    []json.RawMessage
-	CanEdit  bool
-	Draft    string
-	Error    string
+	Providers []signInProvider
+	Name      string
+	Slug      string
+	Projects  []json.RawMessage
+	Teams     []json.RawMessage
+	CanEdit   bool
+	Draft     string
+	Error     string
 }
 
 func (p *portal) organizationSettings(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +49,21 @@ func (p *portal) organizationSettings(w http.ResponseWriter, r *http.Request) {
 	role := organization.viewerRole
 	page.CanEdit = role >= 0 && role < len(organizationDetailScopeByRole) &&
 		organizationDetailScopeByRole[role]&organizationDetailTokenWriteScopes != 0
+	if page.CanEdit {
+		providers, err := p.organizationProviders(r.Context(), session, "", orgID, slug)
+		if err != nil {
+			readError(w, r, "load sign-in providers", err)
+			return
+		}
+		if !providers.roleAllowed {
+			http.NotFound(w, r)
+			return
+		}
+		if err := json.Unmarshal(providers.document, &page.Providers); err != nil {
+			readError(w, r, "decode sign-in providers", err)
+			return
+		}
+	}
 	page.Draft = page.Name
 	if r.Method == http.MethodPost {
 		p.submitOrganizationSettings(w, r, session, orgID, slug, page)
