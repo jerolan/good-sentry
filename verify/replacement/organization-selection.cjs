@@ -68,6 +68,29 @@ async function run(browser) {
     await selector.filter({hasText: "South Lab"}).waitFor();
     assert.equal((await selector.innerText()).trim(), 'South Lab');
   }
+  const sections = [
+    ['settings', 'form[action="/south-lab/settings"]'],
+    ['settings/teams', 'a[href="/south-lab/settings/teams/new"]'],
+    ['settings/members', 'a[href="/south-lab/settings/members/new"]'],
+    ['performance/transaction-groups', 'main[data-org="south-lab"] #catalog[href="/south-lab/performance/transaction-groups"]'],
+  ];
+  for (const [route, target] of sections) {
+    await page.goto(base + '/north-lab/' + route);
+    await page.waitForLoadState('networkidle');
+    console.log(phase, route, 'selectors', await selector.count());
+    await switchSouth();
+    await page.waitForURL(url => url.pathname === '/south-lab/' + route);
+    await page.reload();
+    await selector.waitFor();
+    if (phase === 'candidate') {
+      assert.equal(await selector.inputValue(), 'south-lab');
+      await page.locator(target).waitFor();
+      assert.equal(await page.locator('form[action^="/north-lab/"]').count(), 0);
+    } else {
+      await selector.filter({hasText: 'South Lab'}).waitFor();
+    }
+    console.log(phase, route, 'verified');
+  }
   console.log(phase, 'selection verified');
 }
 (async () => {

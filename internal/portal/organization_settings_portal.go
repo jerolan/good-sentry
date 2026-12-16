@@ -15,6 +15,7 @@ type signInProvider struct {
 }
 
 type organizationSettingsPage struct {
+	Switcher  organizationSwitcher `json:"-"`
 	Providers []signInProvider
 	Editing   *signInProvider
 	Name      string
@@ -79,6 +80,10 @@ func (p *portal) organizationSettings(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+	}
+	page.Switcher, allowed = p.settingsSwitcher(w, r, page.Slug, "settings")
+	if !allowed {
+		return
 	}
 	page.Draft = page.Name
 	if r.Method == http.MethodPost {

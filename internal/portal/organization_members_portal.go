@@ -24,6 +24,7 @@ type organizationMemberRow struct {
 }
 
 type organizationMembersPage struct {
+	Switcher         organizationSwitcher `json:"-"`
 	OrganizationName string
 	OrganizationSlug string
 	CanInvite        bool
@@ -83,7 +84,12 @@ func (p *portal) showOrganizationMembers(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	items, previous, next := datedCatalogPage(data.items, limit, cursor)
+	switcher, ok := p.settingsSwitcher(w, r, data.organizationSlug, "settings/members")
+	if !ok {
+		return
+	}
 	page := organizationMembersPage{
+		Switcher:         switcher,
 		OrganizationName: data.organizationName,
 		OrganizationSlug: data.organizationSlug,
 		CanInvite:        data.viewerRole >= 2,

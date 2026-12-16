@@ -1158,9 +1158,15 @@ func portalScriptIntegrity(body []byte) string {
 	return "sha256-" + base64.StdEncoding.EncodeToString(digest[:])
 }
 
-func setPortalScriptPolicy(w http.ResponseWriter, body []byte) string {
+func setPortalScriptPolicy(w http.ResponseWriter, body []byte, additional ...string) string {
 	integrity := portalScriptIntegrity(body)
-	w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy+"; script-src '"+integrity+"'")
+	policy := portalContentSecurityPolicy + "; script-src '" + integrity + "'"
+	for _, hash := range additional {
+		if hash != "" {
+			policy += " '" + hash + "'"
+		}
+	}
+	w.Header().Set("Content-Security-Policy", policy)
 	return integrity
 }
 

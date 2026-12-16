@@ -24,6 +24,7 @@ type organizationTeamTable struct {
 }
 
 type organizationTeamsPage struct {
+	Switcher         organizationSwitcher `json:"-"`
 	OrganizationName string
 	OrganizationSlug string
 	Joined           organizationTeamTable
@@ -60,7 +61,12 @@ func (p *portal) showOrganizationTeams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items, previous, next := datedCatalogPage(data.items, limit, cursor)
+	switcher, ok := p.settingsSwitcher(w, r, data.organizationSlug, "settings/teams")
+	if !ok {
+		return
+	}
 	page := organizationTeamsPage{
+		Switcher:         switcher,
 		OrganizationName: data.organizationName,
 		OrganizationSlug: data.organizationSlug,
 		CanCreate:        canCreateOrganizationTeam(data.viewerRole),

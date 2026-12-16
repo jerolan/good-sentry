@@ -98,6 +98,15 @@
     </table>
   </div>
 {{end}}
+{{define "organization-switcher"}}
+  {{if .Integrity}}
+    <label for="current-organization">Organization</label>
+    <select id="current-organization" data-section="{{.Section}}">
+      {{range .Organizations}}<option value="{{.Slug}}"{{if eq $.Current .Slug}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+    <script defer src="/organization-navigation.js" integrity="{{.Integrity}}"></script>
+  {{end}}
+{{end}}
 {{define "organization-teams"}}
   <!doctype html>
   <html lang="en">
@@ -113,6 +122,7 @@
           <div>
             <p><a href="/?organization={{.OrganizationSlug | urlquery}}">{{if .OrganizationName}}{{.OrganizationName}}{{else}}Projects{{end}}</a></p>
             <h1>Teams</h1>
+            {{template "organization-switcher" .Switcher}}
           </div>
           {{if .CanCreate}}<a href="/{{.OrganizationSlug}}/settings/teams/new">New team</a>{{end}}
         </div>
@@ -431,6 +441,7 @@
           <div>
             <p><a href="/?organization={{.Slug | urlquery}}">{{if .Name}}{{.Name}}{{else}}Projects{{end}}</a></p>
             <h1>General settings</h1>
+            {{template "organization-switcher" .Switcher}}
             <p>
               <span>{{len .Projects}} {{if eq (len .Projects) 1}}project{{else}}projects{{end}}</span>
               <span>{{len .Teams}} {{if eq (len .Teams) 1}}team{{else}}teams{{end}}</span>
@@ -530,6 +541,7 @@
           <div>
             <p><a href="/?organization={{.OrganizationSlug | urlquery}}">{{.OrganizationName}}</a></p>
             <h1>Members</h1>
+            {{template "organization-switcher" .Switcher}}
           </div>
         </div>
         {{if .CanInvite}}<p><a href="/{{.OrganizationSlug}}/settings/members/new">Invite Member</a></p>{{end}}
@@ -2838,12 +2850,7 @@
           <div>
             <p><a href="/?organization={{.OrganizationSlug | urlquery}}">{{.OrganizationName}}</a></p>
             <h1>Logs</h1>
-            {{if gt (len .Organizations) 1}}
-              <label for="current-organization">Organization</label>
-              <select id="current-organization">
-                {{range .Organizations}}<option value="{{.Slug}}"{{if eq $.OrganizationSlug .Slug}} selected{{end}}>{{.Name}}</option>{{end}}
-              </select>
-            {{end}}
+            {{template "organization-switcher" .Switcher}}
           </div>
         </div>
         <section class="card" data-organization-logs data-endpoint="/api/0/organizations/{{.OrganizationSlug}}/logs/" aria-label="Organization logs">
@@ -3315,6 +3322,7 @@
         <div>
           <p class="eyebrow"><a href="/?organization={{.Organization.Slug | urlquery}}">{{.Organization.Name}}</a> / <a id="catalog" href="/{{.Organization.Slug}}/performance/transaction-groups">Performance</a></p>
           <h1>{{if .Group}}Transaction details{{else}}Transaction groups{{end}}</h1>
+            {{template "organization-switcher" .Switcher}}
           <p class="subtitle" id="summary"></p>
         </div>
       </div>

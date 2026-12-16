@@ -34,12 +34,14 @@ func (p *portal) showPerformance(w http.ResponseWriter, r *http.Request) {
 	for _, project := range projects {
 		names[project.ID] = project.Name
 	}
-	integrity := setPortalScriptPolicy(w, performanceScript)
+	switcher := newOrganizationSwitcher(organizations, slug, "performance/transaction-groups")
+	integrity := setPortalScriptPolicy(w, performanceScript, switcher.Integrity)
 	const csp = "Content-Security-Policy"
 	w.Header().Set(csp, w.Header().Get(csp)+"; connect-src 'self'")
 	render(w, "performance", struct {
+		Switcher         organizationSwitcher
 		Organization     issueOrganization
 		Group, Integrity string
 		Projects         map[int64]string
-	}{organizations[i], group, integrity, names})
+	}{switcher, organizations[i], group, integrity, names})
 }

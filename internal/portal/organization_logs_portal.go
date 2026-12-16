@@ -34,7 +34,7 @@ type organizationLogProjectFilter struct {
 }
 
 type organizationLogsPage struct {
-	Organizations    []issueOrganization
+	Switcher         organizationSwitcher
 	OrganizationName string
 	OrganizationSlug string
 	Query            string
@@ -83,15 +83,16 @@ func (p *portal) showOrganizationLogs(w http.ResponseWriter, r *http.Request) {
 	if organizationLogScalarSelector(query["end"]) != "" {
 		timePreset = "custom"
 	}
+	switcher := newOrganizationSwitcher(organizations, orgSlug, "logs")
 	page := organizationLogsPage{
-		Organizations:    organizations,
+		Switcher:         switcher,
 		OrganizationName: organizations[index].Name,
 		OrganizationSlug: orgSlug,
 		Query:            query.Get("query"),
 		Service:          service,
 		TimePreset:       timePreset,
 		HasFilters:       query.Get("query") != "" || len(levelSelection) != 0 || service != "" || len(selectedProjects) != 0 || timePreset != "",
-		Integrity:        setPortalScriptPolicy(w, organizationLogsScript),
+		Integrity:        setPortalScriptPolicy(w, organizationLogsScript, switcher.Integrity),
 	}
 	for index, level := range structuredLogLevels {
 		page.Levels = append(page.Levels, organizationLogLevelFilter{
