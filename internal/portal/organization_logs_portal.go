@@ -34,6 +34,7 @@ type organizationLogProjectFilter struct {
 }
 
 type organizationLogsPage struct {
+	Organizations    []issueOrganization
 	OrganizationName string
 	OrganizationSlug string
 	Query            string
@@ -83,6 +84,7 @@ func (p *portal) showOrganizationLogs(w http.ResponseWriter, r *http.Request) {
 		timePreset = "custom"
 	}
 	page := organizationLogsPage{
+		Organizations:    organizations,
 		OrganizationName: organizations[index].Name,
 		OrganizationSlug: orgSlug,
 		Query:            query.Get("query"),

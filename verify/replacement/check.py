@@ -10971,6 +10971,13 @@ def verify_candidate_organization_creation(state):
     assert 'id="organization-name"' in form and "Create organization" in form
     _, selected = owner.request("/?organization=" + organization["slug"])
     assert "<h1>Replacement Owner Organization</h1>" in selected and "No projects yet" in selected
+    assert 'id="current-organization" data-scoped' in selected
+    _, dashboard = owner.request("/")
+    assert 'id="current-organization"' in dashboard
+    assert f'href="/{organization["slug"]}/logs"' in dashboard
+    _, navigation = owner.request("/organization-navigation.js")
+    digest = "sha256-" + base64.b64encode(sha256(navigation.encode()).digest()).decode()
+    assert f'integrity="{digest}"' in html.unescape(dashboard)
     browser_roster = f"/{organization['slug']}/settings/members"
     assert f'href="{browser_roster}"' in selected
     _, member_page = owner.request(browser_roster)

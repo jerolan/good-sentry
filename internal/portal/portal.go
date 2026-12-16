@@ -33,6 +33,9 @@ var templateFiles embed.FS
 //go:embed templates/app.css
 var stylesheet []byte
 
+//go:embed templates/organization-navigation.js
+var organizationNavigationScript []byte
+
 //go:embed templates/frame-order.js
 var frameOrderScript []byte
 
@@ -401,6 +404,11 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 		organizationPages.Handle("GET "+route, performance)
 		organizationPages.Handle("GET "+route+"/{$}", performance)
 	}
+	mux.HandleFunc("GET /organization-navigation.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(organizationNavigationScript)
+	})
 	mux.HandleFunc("GET /frame-order.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -660,7 +668,12 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var navigationIntegrity string
+	if sharedAccount && len(organizations) > 0 {
+		navigationIntegrity = setPortalScriptPolicy(w, organizationNavigationScript)
+	}
 	render(w, "projects", struct {
+		NavigationIntegrity   string
 		Projects              []project
 		Teams                 []projectTeam
 		Organizations         []issueOrganization
@@ -668,7 +681,7 @@ func (p *portal) listProjects(w http.ResponseWriter, r *http.Request) {
 		SignedIn              bool
 		SharedAccount         bool
 		CanCreateOrganization bool
-	}{projects, teams, organizations, selected, signedIn, sharedAccount, canCreate})
+	}{navigationIntegrity, projects, teams, organizations, selected, signedIn, sharedAccount, canCreate})
 }
 
 func (p *portal) addProject(w http.ResponseWriter, r *http.Request) {

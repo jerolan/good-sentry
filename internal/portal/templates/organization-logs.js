@@ -1,6 +1,10 @@
 (() => {
   const region = document.querySelector("[data-organization-logs]");
   if (!region) return;
+  const organization = document.querySelector("#current-organization");
+  organization?.addEventListener("change", () => {
+    window.location.assign("/" + encodeURIComponent(organization.value) + "/logs");
+  });
   const rows = region.querySelector("#logs-rows");
   const table = region.querySelector("#logs-table");
   const status = region.querySelector("#logs-status");

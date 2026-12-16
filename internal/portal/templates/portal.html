@@ -935,6 +935,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title>Projects · GoodSentry</title>
+      {{if .NavigationIntegrity}}<script defer src="/organization-navigation.js" integrity="{{.NavigationIntegrity}}"></script>{{end}}
       <link rel="stylesheet" href="/app.css">
     </head>
     <body>
@@ -969,7 +970,16 @@
               <div>
                 <h1>{{if .ActiveOrganization}}{{.ActiveOrganization.Name}}{{else}}Projects{{end}}</h1>
                 {{if not .ActiveOrganization}}<p class="subtitle">Monitor application errors across your projects.</p>{{end}}
-                {{if .ActiveOrganization}}<p><a href="/{{.ActiveOrganization.Slug}}/logs">Logs</a> · <a href="/{{.ActiveOrganization.Slug}}/performance/transaction-groups">Performance</a> · <a href="/{{.ActiveOrganization.Slug}}/settings/members">Members</a> · <a href="/{{.ActiveOrganization.Slug}}/settings/teams">Teams</a> · <a href="/{{.ActiveOrganization.Slug}}/settings">Organization settings</a></p>{{end}}
+                {{if .NavigationIntegrity}}
+                  {{$current := or .ActiveOrganization (index .Organizations 0)}}
+                  <nav aria-label="Organization navigation">
+                    <label for="current-organization">Organization</label>
+                    <select id="current-organization" {{if .ActiveOrganization}}data-scoped{{end}}>
+                      {{range .Organizations}}<option value="{{.Slug}}"{{if eq $current.Slug .Slug}} selected{{end}}>{{.Name}}</option>{{end}}
+                    </select>
+                    <p><a href="/{{$current.Slug}}/logs">Logs</a> · <a href="/{{$current.Slug}}/performance/transaction-groups">Performance</a> · <a href="/{{$current.Slug}}/settings/members">Members</a> · <a href="/{{$current.Slug}}/settings/teams">Teams</a> · <a href="/{{$current.Slug}}/settings">Organization settings</a></p>
+                  </nav>
+                {{end}}
               </div>
             </div>
             {{if .SharedAccount}}
@@ -993,7 +1003,7 @@
             <section class="card create-card" aria-labelledby="lookup-heading">
               <h2 id="lookup-heading">Find an issue by ID</h2>
               <form action="/issues/lookup" method="get" class="create-form project-create-form">
-                <label for="lookup-organization">Organization</label>
+                <label for="lookup-organization">Organization for issue lookup</label>
                 <select id="lookup-organization" name="organization" required>
                   {{range .Organizations}}
                   <option value="{{.Slug}}">{{.Name}}</option>
@@ -2828,6 +2838,12 @@
           <div>
             <p><a href="/?organization={{.OrganizationSlug | urlquery}}">{{.OrganizationName}}</a></p>
             <h1>Logs</h1>
+            {{if gt (len .Organizations) 1}}
+              <label for="current-organization">Organization</label>
+              <select id="current-organization">
+                {{range .Organizations}}<option value="{{.Slug}}"{{if eq $.OrganizationSlug .Slug}} selected{{end}}>{{.Name}}</option>{{end}}
+              </select>
+            {{end}}
           </div>
         </div>
         <section class="card" data-organization-logs data-endpoint="/api/0/organizations/{{.OrganizationSlug}}/logs/" aria-label="Organization logs">

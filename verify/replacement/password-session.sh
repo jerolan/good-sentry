@@ -2,7 +2,7 @@
 # Run from a Linux Docker host with Python 3 and OpenSSL.
 set -euo pipefail
 umask 077
-[[ $# == 0 || ($# == 1 && ($1 == --webauthn || $1 == --organization-policy)) ]] || exit 2
+[[ $# == 0 || ($# == 1 && ($1 == --webauthn || $1 == --organization-selection || $1 == --organization-policy)) ]] || exit 2
 keys=
 if [[ ${1:-} == --webauthn ]]; then keys=1; fi
 here=$(cd "$(dirname "$0")" && pwd)
@@ -79,6 +79,20 @@ app=$(docker run "${common[@]}" -d --read-only \
   -e ENABLE_ORGANIZATION_CREATION="${creation:-true}" -e GOODSENTRY_ENABLE_USER_REGISTRATION=false -e PORT=8000 -e PORTAL_USER=local -e PORTAL_PASSWORD "$candidate" serve)
 wait_http healthz
 }
+if [[ ${1:-} == --organization-selection ]]; then
+  start_reference
+  node "$here/organization-selection.cjs" reference
+  stop_writer
+  signup=false
+  start_candidate
+  node "$here/organization-selection.cjs" candidate
+  stop_writer
+  start_reference
+  node "$here/organization-selection.cjs" return
+  test "$before" = "$(schema)"
+  echo "Schema unchanged $before"
+  exit 0
+fi
 if [[ ${1:-} == --organization-policy ]]; then
   creation=false
   start_reference
