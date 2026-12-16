@@ -1,0 +1,11 @@
+# Editar un proveedor de organización · #470
+
+**Documentado.** La [API de v7](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/organizations_ext/social_app_api.py) y su [esquema](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/organizations_ext/schema.py) admiten cambiar nombre, cliente, emisor propio y secreto mediante PUT. El identificador que determina el retorno permanece fijo. Omitir el secreto conserva el valor actual.
+
+**Observado el 16 de diciembre de 2026 UTC.** La imagen GlitchTip 7.0.0 fijada en `sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01` editó Acorn y Zephyr por ID de organización. Conservó el emisor de Google y normalizó el emisor de OpenID Connect. El miembro y el token de lectura recibieron 403. Un secreto vacío explícito devolvió 422 y omitir el emisor propio devolvió 400.
+
+**Verificado.** En [verify_org_providers](check.py), GoodSentry leyó los dos documentos modificados por la referencia, completó el catálogo hasta diez y editó ambos proveedores con los mismos resultados. Al volver, la referencia leyó los diez documentos completos por ID y slug, incluidas las URL de retorno originales. El catálogo nunca devolvió secretos.
+
+En Chromium local, la revisión 18bb47ba permitía crear North pero carecía del enlace Edit North. Con la nueva versión la propietaria abrió Organization settings a 320 píxeles, cambió nombre, cliente y emisor, dejó vacío el campo del secreto y guardó. Al recargar comprobó la identidad y el retorno. Luego reemplazó el secreto de Zephyr sin cambiar sus datos públicos. Se compararon en memoria las huellas de los dos valores sintéticos esperados con lecturas de PostgreSQL. Ambas coincidieron. Sin contacto con emisores. Quedan pendientes la retirada y el inicio federado.
+
+Ejecutar `bash verify/replacement/replacement.sh 10.147.110.0/24` en una subred libre. Un escritor por turno, una PostgreSQL 18.7, misma URL y DSN. Huella de esquema e historial `7bb8e299755fe2e97cca62a842e3b883ebbc689ba1bd38d5422c4af007552578`. La referencia recuperó el evento SDK `4e80d67b454b48af8c166ff4131136c7`. Por espacio se montó el binario local `f70984c0ca76b3e3bff37d39b0e7a1a268c7247923f8476f5410762c8ffdfa54` en solo lectura en la imagen `sha256:2f2886ac534fd2065e5649a32ee2aabb11f80256a4ed3a148b3c5c8c9ec16f78`. CI construye la imagen habitual.

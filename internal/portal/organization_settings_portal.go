@@ -3,16 +3,20 @@ package portal
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 )
 
 const organizationSettingsPortalPath = "/{organization}/settings"
 
 type signInProvider struct {
+	ID                                            int64
+	Provider, ClientID                            string
 	Name, Brand, ServerURL, CallbackURL, LoginURL string
 }
 
 type organizationSettingsPage struct {
 	Providers []signInProvider
+	Editing   *signInProvider
 	Name      string
 	Slug      string
 	Projects  []json.RawMessage
@@ -61,6 +65,18 @@ func (p *portal) organizationSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := json.Unmarshal(providers.document, &page.Providers); err != nil {
 			readError(w, r, "decode sign-in providers", err)
+			return
+		}
+	}
+	if selection := r.URL.Query().Get("editProvider"); selection != "" {
+		for i, provider := range page.Providers {
+			if provider.Provider == "openid_connect" && strconv.FormatInt(provider.ID, 10) == selection {
+				page.Editing = &page.Providers[i]
+				break
+			}
+		}
+		if page.Editing == nil {
+			http.NotFound(w, r)
 			return
 		}
 	}

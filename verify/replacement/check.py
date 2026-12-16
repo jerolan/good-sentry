@@ -8057,6 +8057,26 @@ def verify_org_providers(state, phase, owner, member):
         owner.request(root, 400, method="POST", payload=data)
         assert owner.document(root) == expected
         print("OrgProviderCreate", phase, len(expected), "stable callbacks and limit", flush=True)
+    if phase != "return":
+        for row in (expected[0], expected[-1]):
+            suffix = str(row["id"]) + "/"
+            update = {"name": row["name"] + " II", "clientID": "updated-" + phase,
+                      "serverUrl": f"https://identity.example.org/{phase}/"}
+            member.request(root + suffix, 403, method="PUT", payload=update)
+            anonymous.request(root + suffix, 403, method="PUT", payload=update,
+                              headers=release_bearer(state["token"]))
+            owner.request(root + suffix, 422, method="PUT", payload={**update, "clientSecret": ""})
+            if row["brand"] != "google":
+                owner.request(root + suffix, 400, method="PUT", payload={**update, "serverUrl": None})
+                update["clientSecret"] = token_urlsafe(32)
+            assert owner.document(root) == expected
+            _, response = owner.request(numeric + suffix, 200, method="PUT", payload=update)
+            row.update(name=update["name"], clientID=update["clientID"])
+            if row["brand"] != "google":
+                row["serverUrl"] = update["serverUrl"].rstrip("/")
+            assert json.loads(response) == row
+    assert owner.document(root) == expected
+    print("OrgProviderEdit", phase, len(expected), "stable callback and brand", flush=True)
 
 
 

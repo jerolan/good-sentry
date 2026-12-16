@@ -3,9 +3,11 @@ package portal
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -15,7 +17,7 @@ type providerInput struct {
 	name, brand, client, secret, issuer string
 }
 
-func (p *portal) createProviderPage(w http.ResponseWriter, r *http.Request) {
+func (p *portal) saveProviderPage(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.organizationBrowserSession(w, r)
 	if !ok {
 		return
@@ -30,10 +32,10 @@ func (p *portal) createProviderPage(w http.ResponseWriter, r *http.Request) {
 	if !f.Has("provider") {
 		input.brand = "openid_connect"
 	}
-	p.registerProvider(w, r, session, "", input, true)
+	p.saveProvider(w, r, session, "", input, true)
 }
 
-func (p *portal) createProviderAPI(w http.ResponseWriter, r *http.Request) {
+func (p *portal) saveProviderAPI(w http.ResponseWriter, r *http.Request) {
 	setAPIHeaders(w)
 	session, token := p.accountAPICredentials(r)
 	if session.accountID <= 0 && token == "" {
@@ -54,11 +56,21 @@ func (p *portal) createProviderAPI(w http.ResponseWriter, r *http.Request) {
 	if _, ok := fields["provider"]; !ok {
 		input.brand = "openid_connect"
 	}
-	p.registerProvider(w, r, session, token, input, false)
+	if r.Method == http.MethodPut && input.secret == "" {
+		raw, ok := fields["clientSecret"]
+		if !ok {
+			raw = fields["client_secret"]
+		}
+		if raw != nil && string(raw) != "null" {
+			writeAPIError(w, 422, "Omit the secret to keep the current value.")
+			return
+		}
+	}
+	p.saveProvider(w, r, session, token, input, false)
 }
 
-func (input providerInput) settings() (map[string]string, int, string) {
-	if input.name == "" || input.client == "" || input.secret == "" || !validAPIText(input.name, 40) ||
+func (input providerInput) settings(edit bool) (map[string]string, int, string) {
+	if input.name == "" || input.client == "" || (!edit && input.secret == "") || !validAPIText(input.name, 40) ||
 		!validAPIText(input.client, 191) || !validAPIText(input.secret, 191) || !validAPIText(input.issuer, 500) ||
 		(input.brand != "openid_connect" && input.brand != "google") {
 		return nil, 422, "Check the provider name, type, client ID and secret."
@@ -111,7 +123,7 @@ SELECT ` + organizationProviderDocumentSQL + ` FROM added a
 JOIN linked l ON l.social_app_id=a.id
 JOIN organizations_ext_organization o ON o.id=l.organization_id`
 
-func (p *portal) registerProvider(w http.ResponseWriter, r *http.Request, session browserSession, token string, input providerInput, form bool) {
+func (p *portal) saveProvider(w http.ResponseWriter, r *http.Request, session browserSession, token string, input providerInput, form bool) {
 	reject := func(status int, message string) {
 		if form {
 			http.Error(w, message, status)
@@ -120,13 +132,13 @@ func (p *portal) registerProvider(w http.ResponseWriter, r *http.Request, sessio
 		}
 	}
 	if !p.loginTransportAllowed(r) {
-		reject(403, "Provider registration requires HTTPS")
+		reject(403, "Provider changes requires HTTPS")
 		return
 	}
 	ctx := r.Context()
 	tx, err := p.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		readError(w, r, "begin provider registration", err)
+		readError(w, r, "begin provider changes", err)
 		return
 	}
 	defer tx.Rollback(ctx)
@@ -139,7 +151,7 @@ func (p *portal) registerProvider(w http.ResponseWriter, r *http.Request, sessio
 		organizationDetailTokenWriteScopes, id, slug, 2, organizationDetailScopeByRole[:]).Scan(&authenticated, &scoped, &role, &orgID, &orgSlug)
 	switch {
 	case err != nil:
-		readError(w, r, "authorize provider registration", err)
+		readError(w, r, "authorize provider changes", err)
 		return
 	case !authenticated:
 		reject(401, "Unauthorized")
@@ -154,57 +166,105 @@ func (p *portal) registerProvider(w http.ResponseWriter, r *http.Request, sessio
 		reject(403, "forbidden")
 		return
 	}
-	settings, code, message := input.settings()
+	var appID int64
+	edit := r.PathValue("appID") != ""
+	if edit {
+		appID, err = strconv.ParseInt(r.PathValue("appID"), 10, 64)
+		if err != nil || appID <= 0 {
+			reject(404, "Provider not found")
+			return
+		}
+		var provider string
+		err = tx.QueryRow(ctx, `SELECT a.provider,COALESCE(a.settings->>'brand','openid_connect')
+            FROM socialaccount_socialapp a JOIN organizations_ext_organizationsocialapp l ON l.social_app_id=a.id
+            WHERE l.organization_id=$1 AND a.id=$2 FOR UPDATE OF a,l`, *orgID, appID).Scan(&provider, &input.brand)
+		if errors.Is(err, pgx.ErrNoRows) {
+			reject(404, "Provider not found")
+			return
+		}
+		if err != nil {
+			readError(w, r, "load sign-in provider", err)
+			return
+		}
+		if provider != "openid_connect" {
+			reject(400, "Only OpenID Connect providers can be edited")
+			return
+		}
+		if input.brand != "google" {
+			input.brand = "openid_connect"
+		}
+	}
+	settings, code, message := input.settings(edit)
 	if code != 0 {
 		reject(code, message)
 		return
 	}
-	var count int
-	err = tx.QueryRow(ctx, "SELECT count(*) FROM organizations_ext_organizationsocialapp WHERE organization_id=$1", *orgID).Scan(&count)
-	if err != nil {
-		readError(w, r, "count organization providers", err)
-		return
-	}
-	if count >= 10 {
-		reject(400, "Maximum number of SSO providers reached")
-		return
-	}
-	prefix := []rune(*orgSlug)
-	if len(prefix) > 150 {
-		prefix = prefix[:150]
-	}
-	var providerID string
-	for i := 0; i < 10; i++ {
-		candidate := string(prefix) + "-" + hex.EncodeToString(randomBytes(3))
-		var exists bool
-		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM socialaccount_socialapp WHERE provider_id=$1)", candidate).Scan(&exists)
+	var document json.RawMessage
+	publicURL := strings.TrimRight(p.publicURL.String(), "/")
+	if edit {
+		err = tx.QueryRow(ctx, updateProviderSQL, input.name, input.client, input.secret, settings["server_url"], appID, *orgID, publicURL).Scan(&document)
+	} else {
+		var count int
+		err = tx.QueryRow(ctx, "SELECT count(*) FROM organizations_ext_organizationsocialapp WHERE organization_id=$1", *orgID).Scan(&count)
 		if err != nil {
-			readError(w, r, "check provider ID", err)
+			readError(w, r, "count organization providers", err)
 			return
 		}
-		if !exists {
-			providerID = candidate
-			break
+		if count >= 10 {
+			reject(400, "Maximum number of SSO providers reached")
+			return
 		}
+		prefix := []rune(*orgSlug)
+		if len(prefix) > 150 {
+			prefix = prefix[:150]
+		}
+		var providerID string
+		for i := 0; i < 10; i++ {
+			candidate := string(prefix) + "-" + hex.EncodeToString(randomBytes(3))
+			var exists bool
+			err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM socialaccount_socialapp WHERE provider_id=$1)", candidate).Scan(&exists)
+			if err != nil {
+				readError(w, r, "check provider ID", err)
+				return
+			}
+			if !exists {
+				providerID = candidate
+				break
+			}
+		}
+		if providerID == "" {
+			reject(500, "Unable to generate a unique provider id")
+			return
+		}
+
+		err = tx.QueryRow(ctx, insertProviderSQL, input.name, providerID, input.client, input.secret, settings, *orgID, publicURL).Scan(&document)
 	}
-	if providerID == "" {
-		reject(500, "Unable to generate a unique provider id")
-		return
-	}
-	var document json.RawMessage
-	err = tx.QueryRow(ctx, insertProviderSQL, input.name, providerID, input.client, input.secret, settings, *orgID, strings.TrimRight(p.publicURL.String(), "/")).Scan(&document)
 	if err != nil {
-		readError(w, r, "register organization provider", err)
+		readError(w, r, "save organization provider", err)
 		return
 	}
 	if err = tx.Commit(ctx); err != nil {
-		readError(w, r, "commit provider registration", err)
+		readError(w, r, "commit provider changes", err)
 		return
 	}
 	if form {
 		http.Redirect(w, r, "/"+url.PathEscape(*orgSlug)+"/settings", http.StatusSeeOther)
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
+	if !edit {
+		w.WriteHeader(http.StatusCreated)
+	}
 	_ = json.NewEncoder(w).Encode(document)
 }
+
+const updateProviderSQL = `WITH changed AS (
+ UPDATE socialaccount_socialapp a
+ SET name=$1,client_id=$2,secret=COALESCE(NULLIF($3::text,''),a.secret),
+ settings=CASE WHEN a.settings->>'brand'='google' THEN a.settings
+ ELSE COALESCE(a.settings,'{}'::jsonb) || jsonb_build_object('server_url',$4::text) END
+ FROM organizations_ext_organizationsocialapp l
+ WHERE a.id=$5 AND l.social_app_id=a.id AND l.organization_id=$6
+ RETURNING a.id,a.name,a.provider,a.provider_id,a.client_id,a.settings
+)
+SELECT ` + organizationProviderDocumentSQL + ` FROM changed a
+JOIN organizations_ext_organization o ON o.id=$6`
