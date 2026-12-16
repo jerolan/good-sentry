@@ -940,6 +940,51 @@
     </body>
   </html>
 {{end}}
+{{define "organization-projects"}}
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Projects · {{.Organization.Name}} · GoodSentry</title>
+      <link rel="stylesheet" href="/app.css">
+    </head>
+    <body>
+      <main class="content">
+        <div class="page-heading">
+          <div>
+            <p><a href="/?organization={{.Organization.Slug | urlquery}}">{{.Organization.Name}}</a>{{if .Settings}} / Settings{{end}}</p>
+            <h1>Projects</h1>
+            {{template "organization-switcher" .Switcher}}
+          </div>
+          {{if .CanCreate}}<a href="/?organization={{.Organization.Slug | urlquery}}#create-heading">New project</a>{{end}}
+        </div>
+        <section class="card" aria-label="Organization projects">
+          <div class="card-heading">
+            <h2>{{len .Projects}} {{if eq (len .Projects) 1}}project{{else}}projects{{end}}</h2>
+            {{if .Settings}}<a href="/{{.Organization.Slug}}/projects">View projects</a>{{else}}<a href="/{{.Organization.Slug}}/settings/projects">Project settings</a>{{end}}
+          </div>
+          <ul class="item-list">
+            {{range .Projects}}
+              <li>
+                <div class="item-link">
+                  <span>
+                    <strong><a href="/projects/{{.ID}}">{{.Name}}</a></strong>
+                    <small>{{if .HasEvents}}Events received{{else}}No events yet{{end}}{{if .Platform}} · {{if eq .Platform "go"}}Go{{else}}{{.Platform}}{{end}}{{end}}</small>
+                    {{if $.Settings}}<small>{{range .Teams}}#{{.}} · {{end}}Created {{.Created.Format "Jan 2, 2006"}}</small>{{end}}
+                  </span>
+                  {{if .CanEdit}}<a class="arrow" aria-label="Settings for {{.Name}}" href="/{{$.Organization.Slug}}/settings/projects/{{.Slug}}">Settings</a>{{end}}
+                </div>
+              </li>
+            {{else}}
+              <li class="empty">No projects yet</li>
+            {{end}}
+          </ul>
+        </section>
+      </main>
+    </body>
+  </html>
+{{end}}
 {{define "projects"}}
   <!doctype html>
   <html lang="en">
@@ -989,7 +1034,7 @@
                     <select id="current-organization" {{if .ActiveOrganization}}data-scoped{{end}}>
                       {{range .Organizations}}<option value="{{.Slug}}"{{if eq $current.Slug .Slug}} selected{{end}}>{{.Name}}</option>{{end}}
                     </select>
-                    <p><a href="/{{$current.Slug}}/logs">Logs</a> · <a href="/{{$current.Slug}}/performance/transaction-groups">Performance</a> · <a href="/{{$current.Slug}}/settings/members">Members</a> · <a href="/{{$current.Slug}}/settings/teams">Teams</a> · <a href="/{{$current.Slug}}/settings">Organization settings</a></p>
+                    <p><a href="/{{$current.Slug}}/projects">Projects</a> · <a href="/{{$current.Slug}}/settings/projects">Project settings</a> · <a href="/{{$current.Slug}}/logs">Logs</a> · <a href="/{{$current.Slug}}/performance/transaction-groups">Performance</a> · <a href="/{{$current.Slug}}/settings/members">Members</a> · <a href="/{{$current.Slug}}/settings/teams">Teams</a> · <a href="/{{$current.Slug}}/settings">Organization settings</a></p>
                   </nav>
                 {{end}}
               </div>

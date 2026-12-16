@@ -10975,6 +10975,13 @@ def verify_candidate_organization_creation(state):
     _, dashboard = owner.request("/")
     assert 'id="current-organization"' in dashboard
     assert f'href="/{organization["slug"]}/logs"' in dashboard
+    for section in ("projects", "settings/projects"):
+        path = f'/{organization["slug"]}/{section}'
+        assert f'href="{path}"' in dashboard
+        _, empty_catalog = owner.request(path)
+        assert "No projects yet" in empty_catalog and "0 projects" in empty_catalog
+        owner.request(path + "/", 200)
+    owner.request(f'/{organization["slug"]}/settings/projects/nonexistent', 404)
     _, navigation = owner.request("/organization-navigation.js")
     digest = "sha256-" + base64.b64encode(sha256(navigation.encode()).digest()).decode()
     assert f'integrity="{digest}"' in html.unescape(dashboard)

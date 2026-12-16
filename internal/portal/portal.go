@@ -293,6 +293,17 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.HandleFunc("GET /api/0/organizations/{organization}/members/{$}", p.organizationMemberCatalogAPI)
 	mux.HandleFunc("GET /api/0/organizations/{organization}/teams/{$}", p.organizationTeamCatalogAPI)
 	mux.HandleFunc("GET /api/0/organizations/{organization}/environments/{$}", p.environmentCatalogAPI)
+	for _, section := range []string{"projects", "settings/projects"} {
+		handler := p.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p.organizationProjects(w, r, section)
+		}), false)
+		path := "GET /{organization}/" + section
+		organizationPages.Handle(path, handler)
+		organizationPages.Handle(path+"/{$}", handler)
+	}
+	projectSettings := p.authenticate(http.HandlerFunc(p.organizationProjectSettings), false)
+	organizationPages.Handle("GET /{organization}/settings/projects/{project}", projectSettings)
+	organizationPages.Handle("GET /{organization}/settings/projects/{project}/{$}", projectSettings)
 	organizationPages.Handle("GET "+organizationTeamsPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeams), false))
 	organizationPages.Handle("GET "+organizationTeamCreatePortalPath, p.authenticate(http.HandlerFunc(p.organizationTeamCreatePortal), false))
 	organizationPages.Handle("GET "+organizationTeamMembersPortalPath, p.authenticate(http.HandlerFunc(p.showOrganizationTeamMembers), false))

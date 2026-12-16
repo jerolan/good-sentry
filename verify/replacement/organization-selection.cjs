@@ -25,6 +25,13 @@ async function run(browser) {
   if (phase === 'reference') {
     for (const name of ['North Lab', 'South Lab']) {
       assert.equal((await post(page, orgs, {name})).status(), 201);
+      const slug = name === 'North Lab' ? 'north-lab' : 'south-lab';
+      assert.equal((await post(page, orgs + slug + '/teams/', {slug: 'web'})).status(), 201);
+      const project = await post(page, base + '/api/0/teams/' + slug + '/web/projects/', {
+        name: name === 'North Lab' ? 'Polar' : 'Solar', platform: 'go',
+      });
+      console.log('create', project.status());
+      assert.equal(project.status(), 201);
     }
   }
   await page.goto(base + '/');
@@ -90,6 +97,38 @@ async function run(browser) {
       await selector.filter({hasText: 'South Lab'}).waitFor();
     }
     console.log(phase, route, 'verified');
+  }
+  for (const section of ['projects', 'settings/projects']) {
+    await page.goto(base + '/');
+    await page.waitForLoadState('networkidle');
+    const link = page.locator('a[href$="/north-lab/' + section + '"]');
+    console.log(phase, section, 'links', await link.count());
+    if (phase !== "candidate" && section === "settings/projects" && !await link.first().isVisible()) {
+      await page.getByText("Organization", {exact: true}).first().click();
+      await page.locator("button:visible").filter({hasText: "Projects"}).click();
+    } else {
+      await link.first().click();
+    }
+    await page.waitForURL(url => url.pathname === '/north-lab/' + section);
+    await page.getByText('Polar', {exact: true}).first().waitFor();
+    assert.equal(await page.getByText('Solar', {exact: true}).count(), 0);
+    await switchSouth();
+    await page.waitForURL(url => url.pathname === '/south-lab/' + section);
+    await page.reload();
+    await page.getByText('Solar', {exact: true}).first().waitFor();
+    assert.equal(await page.getByText('Polar', {exact: true}).count(), 0);
+    const text = await page.locator('body').innerText();
+    assert(text.includes('No events yet') && text.includes('Go'));
+    if (section === 'settings/projects') assert(text.includes('#web') && text.includes('Created'));
+    await page.locator('a[href$="/south-lab/settings/projects/solar"]').first().click();
+    await page.waitForURL(url => url.pathname.startsWith('/south-lab/settings/projects/solar'));
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('input')).some(input => input.value === 'Solar'));
+    console.log(phase, section, 'project scope verified');
+  }
+  if (phase === 'candidate') {
+    for (const path of ['/north-lab/settings/projects/solar', '/outside/projects', '/outside/settings/projects']) {
+      assert.equal((await page.request.get(base + path)).status(), 404);
+    }
   }
   console.log(phase, 'selection verified');
 }
