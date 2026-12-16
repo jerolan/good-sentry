@@ -49,9 +49,6 @@ var views = template.Must(template.New("portal").Funcs(template.FuncMap{
 
 type projectEditor interface {
 	canEditProject(context.Context, int64) (bool, error)
-	projectTeamLinks(context.Context, int64) ([]projectTeamLink, bool, error)
-	linkProjectTeam(context.Context, int64, int64) error
-	unlinkProjectTeam(context.Context, int64, int64) error
 	setEnvironmentHidden(context.Context, int64, int64, bool) error
 	hasProjectOperatorMembership(context.Context, int64) (bool, error)
 	createRelease(context.Context, int64, releaseRegistration) error
@@ -453,11 +450,11 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.Handle("POST /projects/{project}/settings", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.projectSettings), true)))
 	mux.Handle("POST /projects/{project}/keys", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.addProjectKey), true)))
 	mux.Handle("POST /projects/{project}/keys/{key}/revoke", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.revokeProjectKey), true)))
+	operator.HandleFunc("GET /projects/{project}/teams", p.projectTeamsPage)
+	operator.HandleFunc("GET /projects/{project}/teams/{team}/unlink", p.unlinkProjectTeamPage)
+	mux.Handle("POST /projects/{project}/teams", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.projectTeamsPage), true)))
+	mux.Handle("POST /projects/{project}/teams/{team}/unlink", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.unlinkProjectTeamPage), true)))
 	if p.projectEditor != nil {
-		operator.HandleFunc("GET /projects/{project}/teams", p.projectTeamsPage)
-		operator.HandleFunc("POST /projects/{project}/teams", p.projectTeamsPage)
-		operator.HandleFunc("GET /projects/{project}/teams/{team}/unlink", p.unlinkProjectTeamPage)
-		operator.HandleFunc("POST /projects/{project}/teams/{team}/unlink", p.unlinkProjectTeamPage)
 		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/status", p.setIssueStatus)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/resolve-in-release", p.resolveIssueInRelease)
@@ -767,21 +764,10 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	var canEditProject bool
-	if p.projectEditor != nil && currentAccountID(r.Context()) == 0 {
-		canEditProject, err = p.projectEditor.canEditProject(r.Context(), projectID)
-		if err != nil {
-			readError(w, r, "check project edit permissions", err)
-			return
-		}
-	}
-	canManageSettings := canEditProject
-	if currentAccountID(r.Context()) > 0 {
-		canManageSettings, err = p.sharedAccounts.canManageProjectSettings(r.Context(), projectID)
-		if err != nil {
-			readError(w, r, "check project settings permissions", err)
-			return
-		}
+	canManageSettings, err := p.sharedAccounts.canManageProjectSettings(r.Context(), projectID)
+	if err != nil {
+		readError(w, r, "check project settings permissions", err)
+		return
 	}
 	var issueActionsIntegrity, bulkStatusEndpoint, mergeEndpoint string
 	if currentAccountID(r.Context()) > 0 && selectedProject.OrganizationID != 0 && len(issues) != 0 {
@@ -797,7 +783,6 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 	render(w, "project", struct {
 		Project               project
 		Keys                  []projectKeyView
-		CanEditProject        bool
 		CanManageSettings     bool
 		Issues                []issue
 		Environments          []projectEnvironment
@@ -815,7 +800,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		SelectionLimit        int
 		ResultsQuery          string
 		CanUpdateResults      bool
-	}{selectedProject, keyViews, canEditProject, canManageSettings, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, resultsQuery, canUpdate})
+	}{selectedProject, keyViews, canManageSettings, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, resultsQuery, canUpdate})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

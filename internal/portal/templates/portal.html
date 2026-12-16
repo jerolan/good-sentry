@@ -1028,8 +1028,6 @@
             <nav class="project-settings" aria-label="Project settings">
               {{if .CanManageSettings}}
                 <a href="/projects/{{.Project.ID}}/settings">General settings</a>
-              {{end}}
-              {{if .CanEditProject}}
                 <a href="/projects/{{.Project.ID}}/teams">Teams</a>
               {{end}}
               <a href="/projects/{{.Project.ID}}/environments">Environments</a>

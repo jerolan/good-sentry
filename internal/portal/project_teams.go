@@ -40,7 +40,7 @@ func (p *portal) projectTeamsPage(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Select a team", http.StatusBadRequest)
 			return
 		}
-		if err := p.projectEditor.linkProjectTeam(r.Context(), view.Project.ID, teamID); err != nil {
+		if err := p.sharedAccounts.linkProjectTeam(r.Context(), view.Project.ID, teamID); err != nil {
 			readError(w, r, "link project team", err)
 			return
 		}
@@ -73,7 +73,7 @@ func (p *portal) unlinkProjectTeamPage(w http.ResponseWriter, r *http.Request) {
 		}{view.Project, view.Linked[index]})
 		return
 	}
-	if err := p.projectEditor.unlinkProjectTeam(r.Context(), view.Project.ID, teamID); err != nil {
+	if err := p.sharedAccounts.unlinkProjectTeam(r.Context(), view.Project.ID, teamID); err != nil {
 		readError(w, r, "unlink project team", err)
 		return
 	}
@@ -81,8 +81,8 @@ func (p *portal) unlinkProjectTeamPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *portal) loadProjectTeamLinks(w http.ResponseWriter, r *http.Request) (projectTeamLinksView, bool) {
-	if currentAccountID(r.Context()) != 0 {
-		http.Error(w, "This account has read access", http.StatusForbidden)
+	if r.Method == http.MethodPost && currentAccountID(r.Context()) > 0 && !p.loginTransportAllowed(r) {
+		http.Error(w, "Project changes require HTTPS", http.StatusForbidden)
 		return projectTeamLinksView{}, false
 	}
 	ctx := r.Context()
@@ -92,7 +92,7 @@ func (p *portal) loadProjectTeamLinks(w http.ResponseWriter, r *http.Request) (p
 		readError(w, r, "read project", err)
 		return projectTeamLinksView{}, false
 	}
-	allowed, err := p.projectEditor.canEditProject(ctx, id)
+	allowed, err := p.sharedAccounts.canManageProjectSettings(ctx, id)
 	if err != nil {
 		readError(w, r, "check project edit permissions", err)
 		return projectTeamLinksView{}, false
@@ -101,7 +101,7 @@ func (p *portal) loadProjectTeamLinks(w http.ResponseWriter, r *http.Request) (p
 		http.Error(w, "You do not have permission to view project teams", http.StatusForbidden)
 		return projectTeamLinksView{}, false
 	}
-	links, canLink, err := p.projectEditor.projectTeamLinks(ctx, id)
+	links, canLink, err := p.sharedAccounts.projectTeamLinks(ctx, id)
 	if err != nil {
 		readError(w, r, "read project teams", err)
 		return projectTeamLinksView{}, false
@@ -117,12 +117,13 @@ func (p *portal) loadProjectTeamLinks(w http.ResponseWriter, r *http.Request) (p
 	return view, true
 }
 
-const portalTeamLinkScope = projectEditScope + " AND m.role IN (2, 3)"
+const portalTeamLinkScope = "SELECT id FROM editable_project WHERE role IN (2, 3)"
 
 func (s *postgresStore) projectTeamLinks(ctx context.Context, projectID int64) ([]projectTeamLink, bool, error) {
 	var links []projectTeamLink
 	var canLink bool
-	err := s.db.QueryRow(ctx, `
+	session, _ := currentBrowserSession(ctx)
+	err := s.db.QueryRow(ctx, projectSettingsTargetSQL+`
 		SELECT COALESCE((
 			SELECT jsonb_agg(jsonb_build_object(
 				'id', t.id, 'slug', t.slug, 'linked', EXISTS (
@@ -132,20 +133,21 @@ func (s *postgresStore) projectTeamLinks(ctx context.Context, projectID int64) (
 			FROM teams_team t WHERE t.organization_id = p.organization_id
 		), '[]'::jsonb), EXISTS (`+portalTeamLinkScope+`)
 		FROM projects_project p
-		WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (`+projectEditScope+`)`,
-		projectID, s.operatorEmail).Scan(&links, &canLink)
+		WHERE p.id IN (SELECT id FROM editable_project)`,
+		session.accountID, session.passwordVersion[:], projectID, s.operatorEmail).Scan(&links, &canLink)
 	return links, canLink, err
 }
 
-const portalTeamTargetSQL = `
-	WITH target AS (
+const portalTeamTargetSQL = projectSettingsTargetSQL + `,
+	target AS (
 		SELECT p.id AS project_id, t.id AS team_id FROM projects_project p
-		JOIN teams_team t ON t.organization_id = p.organization_id AND t.id = $3
-		WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (` + portalTeamLinkScope + `)
+		JOIN teams_team t ON t.organization_id = p.organization_id AND t.id = $5
+		WHERE NOT p.is_deleted AND p.id IN (` + portalTeamLinkScope + `)
 		FOR SHARE OF p
 	)`
 
 func (s *postgresStore) linkProjectTeam(ctx context.Context, projectID, teamID int64) error {
+	session, _ := currentBrowserSession(ctx)
 	var found int64
 	return s.db.QueryRow(ctx, portalTeamTargetSQL+`,
 		linked AS (
@@ -153,13 +155,16 @@ func (s *postgresStore) linkProjectTeam(ctx context.Context, projectID, teamID i
 			SELECT team_id, project_id FROM target
 			ON CONFLICT (team_id, project_id) DO NOTHING
 		)
-		SELECT project_id FROM target`, projectID, s.operatorEmail, teamID).Scan(&found)
+		SELECT project_id FROM target`,
+		session.accountID, session.passwordVersion[:], projectID, s.operatorEmail, teamID).Scan(&found)
 }
 
 func (s *postgresStore) unlinkProjectTeam(ctx context.Context, projectID, teamID int64) error {
+	session, _ := currentBrowserSession(ctx)
 	var found int64
 	return s.db.QueryRow(ctx, portalTeamTargetSQL+`
 		DELETE FROM teams_team_projects tp USING target
 		WHERE tp.project_id = target.project_id AND tp.team_id = target.team_id
-		RETURNING tp.team_id`, projectID, s.operatorEmail, teamID).Scan(&found)
+		RETURNING tp.team_id`,
+		session.accountID, session.passwordVersion[:], projectID, s.operatorEmail, teamID).Scan(&found)
 }

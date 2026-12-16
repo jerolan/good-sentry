@@ -58,7 +58,7 @@ func (s *postgresStore) canEditProject(ctx context.Context, projectID int64) (bo
 // a configured operator. Recheck membership in the statement that writes.
 const projectSettingsTargetSQL = sharedAccountSessionSQL + `,
 editable_project AS (
- SELECT p.id FROM projects_project p
+ SELECT p.id, m.role FROM projects_project p
  JOIN organizations_ext_organization o ON o.id = p.organization_id
  JOIN organizations_ext_organizationuser m ON m.organization_id = o.id
  JOIN users_user u ON u.id = m.user_id

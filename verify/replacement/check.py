@@ -7865,7 +7865,7 @@ def verify_project_metadata_update(state, phase, member):
         settings = project + "/settings"
         form = {"name": "From general settings", "platform": "go"}
         _, page = owner.request(project)
-        assert f'href="{settings}"' in page and f'href="{project}/teams"' not in page
+        assert f'href="{settings}"' in page and f'href="{project}/teams"' in page
         _, edit = owner.request(settings)
         assert 'value="Portal metadata candidate"' in edit and 'value="python"' in edit
         assert "Review deletion" not in edit
@@ -7997,7 +7997,11 @@ def verify_session_project_teams(state, phase, owner, member):
         assert owner.document(path + "keys/")[0]["dsn"]["public"] == item["dsn"]
         assert owner.document(path)["id"] == str(item["id"])
 
-    verify_links([item["team"]])
+    if phase == "return":
+        verify_links([item["team"], attach["initial"]])
+        print("PortalTeams return", item["events"][0][1], flush=True)
+    else:
+        verify_links([item["team"]])
     for transport, event_id, marker in item["events"]:
         if phase == "candidate":
             assert read_wire_capture_candidate(item, transport, event_id, marker) == event_id
@@ -8025,6 +8029,36 @@ def verify_session_project_teams(state, phase, owner, member):
         item["team"] = target
         verify_links([target])
         record_project_api_event(scoped, item, phase, "session-team-" + phase)
+    if phase == "candidate":
+        project = f"/projects/{item['id']}"
+        teams = project + "/teams"
+        initial = attach["initial"]
+        previous = attach["reference_team"]
+        unlink = teams + "/" + str(previous["id"]) + "/unlink"
+        foreign = {"Origin": "https://other.invalid"}
+        form = {"team_id": initial["id"]}
+        _, page = owner.request(project)
+        assert f'href="{teams}"' in page
+        _, limited = member.request(project)
+        assert f'href="{teams}"' not in limited
+        member.request(teams, 403)
+        member.request(teams, 403, method="POST", form=form)
+        owner.request(teams, 403, method="POST", form=form, headers=foreign)
+        owner.request(teams, 404, method="POST", form={"team_id": attach["role_base"]["id"]})
+        owner.request(teams, 400, method="POST", form={"team_id": "0"})
+        verify_links([target])
+        for team in (initial, initial, previous):
+            owner.request(teams, method="POST", form={"team_id": team["id"]})
+        verify_links([target, initial, previous])
+        _, confirmation = owner.request(unlink)
+        assert f'href="{teams}">Cancel</a>' in confirmation
+        member.request(unlink, 403, method="POST", form={})
+        owner.request(unlink, 403, method="POST", form={}, headers=foreign)
+        verify_links([target, initial, previous])
+        owner.request(unlink, method="POST", form={})
+        owner.request(unlink, 404, method="POST", form={})
+        verify_links([target, initial])
+        print("PortalTeams saved", item["events"][0][1], flush=True)
     verify_wire_capture_totals(scoped, item, phase)
     print("ProjectTeamsSession", phase, item["team"]["slug"], [e[1] for e in item["events"]], flush=True)
 
