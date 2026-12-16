@@ -528,6 +528,8 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.HandleFunc("GET /login", p.showLogin)
 	mux.Handle("POST /accounts/oidc/cancel", crossOrigin.Handler(http.HandlerFunc(p.cancelOIDC)))
 	mux.Handle("POST "+oidcRedirectPath, crossOrigin.Handler(http.HandlerFunc(p.beginOrganizationOIDC)))
+	mux.HandleFunc("GET /api/settings/{$}", p.organizationLoginSettings)
+	mux.Handle("POST /login/oidc", crossOrigin.Handler(http.HandlerFunc(p.beginOrganizationOIDC)))
 	mux.Handle("POST /login/{loginOrg}/oidc", crossOrigin.Handler(http.HandlerFunc(p.beginOrganizationOIDC)))
 	mux.HandleFunc("GET /accounts/oidc/{provider}/login/callback/{$}", p.finishOrganizationOIDC)
 	mux.HandleFunc("GET /api/settings/{loginOrg}/{$}", p.organizationLoginSettings)

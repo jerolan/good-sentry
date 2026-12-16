@@ -45,10 +45,8 @@ func (p *portal) validProviderForm(r *http.Request) bool {
 // The browser API supplies a provider identifier without the organization.
 // Do not choose arbitrarily if the identifier matches more than one binding.
 func (p *portal) providerOrganization(ctx context.Context, provider string) (string, error) {
-	rows, err := p.db.Query(ctx, `SELECT o.slug FROM socialaccount_socialapp a
- JOIN organizations_ext_organizationsocialapp l ON l.social_app_id=a.id
- JOIN organizations_ext_organization o ON o.id=l.organization_id
- WHERE a.provider_id=$1 AND a.provider='openid_connect' AND o.is_active AND NOT o.is_deleted LIMIT 2`, provider)
+	rows, err := p.db.Query(ctx, `SELECT COALESCE(o.slug,'') FROM socialaccount_socialapp a`+oidcBindingsSQL+`
+ WHERE a.provider_id=$1 AND a.provider='openid_connect' AND `+activeOIDCScopeSQL+` LIMIT 2`, provider)
 	if err != nil {
 		return "", err
 	}

@@ -2,6 +2,8 @@
 # Run from a Linux Docker host with Chromium, Playwright Core and OpenSSL.
 set -euo pipefail
 umask 077
+[[ $# == 0 || ($# == 1 && $1 == --global) ]] || exit 2
+export OIDC_GLOBAL_TEST=${1:-}
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
 reference=$(awk '/image: glitchtip/{print $2}' verify/reference/compose.yaml)
@@ -42,7 +44,7 @@ PUBLIC_URL=http://$(docker port "$db" 8000/tcp)
 export PUBLIC_URL DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres?sslmode=disable"
 common=(--rm --pull never --network "container:$db" --tmpfs /tmp --log-driver none)
 issuer=$(docker run "${common[@]}" -d --user "$(id -u):$(id -g)" --read-only \
-  -e ISSUER_PORT -e OIDC_FIXTURE_SECRET -e PUBLIC_URL -v "$tls:/fixture:ro" \
+  -e ISSUER_PORT -e OIDC_FIXTURE_SECRET -e OIDC_GLOBAL_TEST -e PUBLIC_URL -v "$tls:/fixture:ro" \
   -v "$here/oidc-issuer.py:/issuer.py:ro" --entrypoint python "$reference" -B /issuer.py)
 curl --noproxy '*' --cacert "$tls/idp.crt" --resolve "idp.example.test:$ISSUER_PORT:127.0.0.1" \
   --retry 6 --retry-delay 1 --retry-all-errors -fsS "https://idp.example.test:$ISSUER_PORT/.well-known/openid-configuration" -o /dev/null
@@ -82,6 +84,44 @@ signup=true
 start_reference
 python3 -B "$here/oidc-seed.py"
 stop_writer
+gateway=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.Gateway}}' "$db")
+start_candidate() {
+app=$(docker run "${common[@]}" -d --read-only -e GOODSENTRY_OIDC_TRUSTED_EMAIL_ISSUER="$1" -v "$tls/idp.crt:/idp.crt:ro" -e SSL_CERT_FILE=/idp.crt \
+  -e GOODSENTRY_OIDC_PRIVATE_ORIGIN="https://idp.example.test:$ISSUER_PORT" \
+  -e GOODSENTRY_SIGNIN_PROXY_CIDRS="$gateway/32" -e DATABASE_URL -e PUBLIC_URL \
+  -e GOODSENTRY_ENABLE_USER_REGISTRATION=false -e PORT=8000 -e PORTAL_USER=local -e PORTAL_PASSWORD "$candidate" serve)
+wait_http healthz
+}
+if [[ -n "$OIDC_GLOBAL_TEST" ]]; then
+  # Configure the global provider only in the disposable reference.
+  docker run "${ref[@]}" -i -e OIDC_FIXTURE_SECRET -e ISSUER_PORT "$reference" ./manage.py shell <<'PY'
+from django.apps import apps
+import os
+apps.get_model("socialaccount", "SocialApp").objects.create(
+    name="Nimbus", provider="openid_connect", provider_id="nimbus",
+    client_id="isolated-client", secret=os.environ["OIDC_FIXTURE_SECRET"],
+    settings={"server_url": "https://idp.example.test:" + os.environ["ISSUER_PORT"]})
+PY
+  start_reference
+  unset LINKED_ID
+  node "$here/oidc-linked.cjs" reference
+  LINKED_ID=$(sql "SELECT id FROM users_user WHERE email='linked@example.com'")
+  [[ "$LINKED_ID" =~ ^[0-9]+$ ]]
+  export LINKED_ID
+  stop_writer
+  start_candidate ""
+  node "$here/oidc-linked.cjs" candidate
+  stop_writer
+  signup=false
+  start_reference
+  node "$here/oidc-linked.cjs" return
+  test "$(sql "SELECT count(*) FROM socialaccount_socialaccount WHERE user_id=$LINKED_ID AND provider='nimbus'")" = 1
+  test "$(sql "SELECT count(*) FROM organizations_ext_organizationuser WHERE user_id=$LINKED_ID")" = 0
+  test "$before" = "$(schema)"
+  test "$(sql "SELECT count(*) FROM users_user")" = 2
+  echo "Global account retained without membership, Schema unchanged $before"
+  exit 0
+fi
 signup=false
 start_reference
 unset LINKED_ID
@@ -102,14 +142,6 @@ check_member() {
 }
 check_member "$LINKED_ID"
 stop_writer
-gateway=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.Gateway}}' "$db")
-start_candidate() {
-app=$(docker run "${common[@]}" -d --read-only -e GOODSENTRY_OIDC_TRUSTED_EMAIL_ISSUER="$1" -v "$tls/idp.crt:/idp.crt:ro" -e SSL_CERT_FILE=/idp.crt \
-  -e GOODSENTRY_OIDC_PRIVATE_ORIGIN="https://idp.example.test:$ISSUER_PORT" \
-  -e GOODSENTRY_SIGNIN_PROXY_CIDRS="$gateway/32" -e DATABASE_URL -e PUBLIC_URL \
-  -e GOODSENTRY_ENABLE_USER_REGISTRATION=false -e PORT=8000 -e PORTAL_USER=local -e PORTAL_PASSWORD "$candidate" serve)
-wait_http healthz
-}
 start_candidate "https://idp.example.test:$ISSUER_PORT"
 OIDC_EMPTY_CHECK=candidate python3 -B "$here/oidc-seed.py"
 node "$here/oidc-linked.cjs" candidate

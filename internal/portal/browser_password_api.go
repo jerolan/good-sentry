@@ -62,12 +62,13 @@ func (p *portal) writeLoginFlows(w http.ResponseWriter, r *http.Request, pending
 		flows = append(flows, map[string]any{"id": "signup"})
 	}
 	// The public session lists provider IDs only. Names and client settings
-	// remain scoped to the organization's login page.
+	// remain scoped to the relevant login page.
 	const query = `SELECT a.provider_id FROM socialaccount_socialapp a
  WHERE a.provider='openid_connect' AND a.provider_id <> ''
- AND EXISTS (SELECT 1 FROM organizations_ext_organizationsocialapp l
+ AND (NOT EXISTS (SELECT 1 FROM organizations_ext_organizationsocialapp l WHERE l.social_app_id=a.id)
+ OR EXISTS (SELECT 1 FROM organizations_ext_organizationsocialapp l
  JOIN organizations_ext_organization o ON o.id=l.organization_id
- WHERE l.social_app_id=a.id AND o.is_active AND NOT o.is_deleted)
+ WHERE l.social_app_id=a.id AND o.is_active AND NOT o.is_deleted))
  ORDER BY a.id`
 	rows, err := p.db.Query(r.Context(), query)
 	if err != nil {

@@ -90,13 +90,13 @@ func oidcIssuer(raw string) string {
 	return strings.TrimSuffix(strings.TrimRight(raw, "/"), "/.well-known/openid-configuration")
 }
 
-// Only use app settings that still belong to this live organization.
+// Require the same scope at authorization and callback.
 const oidcAppSQL = `SELECT a.id,a.client_id,a.settings->>'server_url',a.secret
- FROM socialaccount_socialapp a
- JOIN organizations_ext_organizationsocialapp l ON l.social_app_id=a.id
- JOIN organizations_ext_organization o ON o.id=l.organization_id
- WHERE a.provider_id=$1 AND a.provider='openid_connect' AND o.slug=$2
- AND o.is_active AND NOT o.is_deleted`
+ FROM socialaccount_socialapp a` + oidcBindingsSQL + `
+ WHERE a.provider_id=$1 AND a.provider='openid_connect' AND COALESCE(o.slug,'')=$2
+ AND ` + activeOIDCScopeSQL + `
+ AND NOT EXISTS (SELECT 1 FROM socialaccount_socialapp other
+ WHERE other.provider_id=a.provider_id AND other.id<>a.id)`
 
 func (p *portal) oidcConfiguration(ctx context.Context, slug, provider string) (oidcApp, string, error) {
 	app := oidcApp{Provider: provider, Org: slug}
@@ -224,7 +224,7 @@ func (p *portal) finishOrganizationOIDC(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	actor, err := p.linkedOIDCAccount(ctx, app, id.Subject)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if app.Org != "" && errors.Is(err, pgx.ErrNoRows) {
 		if err = p.registerOIDCMember(ctx, app, id); err == nil {
 			actor, err = p.linkedOIDCAccount(ctx, app, id.Subject)
 		}
@@ -234,7 +234,10 @@ func (p *portal) finishOrganizationOIDC(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	actor.oidc = oidcLogin{provider: app.Provider, subject: id.Subject, at: time.Now()}
-	destination := "/?organization=" + url.QueryEscape(app.Org)
+	destination := "/"
+	if app.Org != "" {
+		destination += "?organization=" + url.QueryEscape(app.Org)
+	}
 	if attempt.browserAPI {
 		destination = oidcFinalizePath
 	}
@@ -249,13 +252,13 @@ func (p *portal) linkedOIDCAccount(ctx context.Context, app oidcApp, subject str
  EXISTS(SELECT 1 FROM mfa_authenticator k WHERE k.user_id=u.id AND k.type='recovery_codes')
  FROM socialaccount_socialaccount s JOIN users_user u ON u.id=s.user_id ` + accountTOTPJoinSQL + `
  JOIN socialaccount_socialapp a ON a.provider_id=s.provider AND a.id=$1
- JOIN organizations_ext_organizationsocialapp l ON l.social_app_id=a.id
- JOIN organizations_ext_organization o ON o.id=l.organization_id
- JOIN organizations_ext_organizationuser member ON member.organization_id=o.id AND member.user_id=u.id
+ AND a.provider='openid_connect'` + oidcBindingsSQL + `
+ LEFT JOIN organizations_ext_organizationuser member ON member.organization_id=o.id AND member.user_id=u.id
  WHERE s.provider=$2 AND s.uid=$3 AND s.extra_data->'id_token'->>'iss'=$4
- AND s.extra_data->'id_token'->>'sub'=$3 AND a.client_id=$5 AND o.slug=$6
+ AND s.extra_data->'id_token'->>'sub'=$3 AND a.client_id=$5 AND COALESCE(o.slug,'')=$6
  AND a.settings->>'server_url' IN ($4,$4::text || '/.well-known/openid-configuration')
- AND u.is_active AND NOT o.is_deleted AND o.is_active`
+ AND u.is_active AND ` + activeOIDCScopeSQL + `
+ AND (l.social_app_id IS NULL OR member.id IS NOT NULL)`
 	var actor browserAccountLogin
 	var version []byte
 	err := p.db.QueryRow(ctx, query, app.ID, app.Provider, subject, app.Issuer, app.Client, app.Org).Scan(&actor.accountID, &version, &actor.TOTP, &actor.WebAuthn, &actor.Recovery)

@@ -451,11 +451,11 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var options []loginOption
-	if slug := r.PathValue("loginOrg"); slug != "" {
+	if slug := r.PathValue("loginOrg"); p.sharedAccounts != nil {
 		var err error
 		options, err = p.organizationLoginOptions(r.Context(), slug)
 		if err != nil {
-			readError(w, r, "load organization login options", err)
+			readError(w, r, "load login options", err)
 			return
 		}
 	}

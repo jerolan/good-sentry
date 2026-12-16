@@ -14,8 +14,8 @@
           <h1 id="signin-heading">Sign in</h1>
           {{if .Options}}
             <section class="break" aria-labelledby="organization-providers">
-              <h2 id="organization-providers">Organization providers</h2>
-              <form method="post" class="signin-form" action="/login/{{.LoginOrg}}/oidc">
+              <h2 id="organization-providers">{{if .LoginOrg}}Organization providers{{else}}Sign-in providers{{end}}</h2>
+              <form method="post" class="signin-form" action="/login{{if .LoginOrg}}/{{.LoginOrg}}{{end}}/oidc">
                 {{range .Options}}<button name="provider" value="{{.Provider}}">Sign in with {{.Name}}</button>{{end}}
               </form>
               <p class="muted">Use an existing linked account or sign in with your password below.</p>

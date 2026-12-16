@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const origin = process.env.PUBLIC_URL;
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 const phase = process.argv[2];
+const globalLogin = process.env.OIDC_GLOBAL_TEST === '--global';
+const settingsURL = origin + (globalLogin ? '/api/settings/' : '/api/settings/pilot-lab/');
 
 const fs = require('node:fs');
 const factorFile = process.env.OIDC_FACTOR_FILE;
@@ -39,6 +41,18 @@ async function checkProviderFlows(page, doc, stage) {
   const settings = await (await page.request.get(origin + '/api/settings/pilot-lab/')).json();
   const providers = settings.socialApps.map(app => app.provider);
   assert.equal(providers.length, 1);
+  if (globalLogin) {
+    const response = await page.request.get(settingsURL, {maxRedirects: 0});
+    console.log(phase, 'global options', response.status());
+    assert.equal(response.status(), 200);
+    const options = await response.json();
+    assert.deepEqual(options.socialApps, [{
+      name: 'Nimbus', client_id: 'isolated-client', provider: 'nimbus',
+      scopes: ['openid', 'profile', 'email'], brand: 'openid_connect',
+    }]);
+    assert.equal(settings.socialApps[0].name, 'Zephyr');
+    providers.push('nimbus');
+  }
   const entries = doc.data.flows.filter(f => f.id.startsWith('provider_'));
   console.log(phase, stage, 'provider flows', entries.length);
   assert.deepEqual(entries, ['provider_redirect', 'provider_token'].map(id => ({id, providers})));
@@ -82,7 +96,7 @@ async function checkFactor(page, reply, started) {
 async function login(browser, expected) {
   const page = await browser.newPage({viewport: {width: 360, height: 800}});
   page.setDefaultTimeout(12000);
-  await page.goto(origin + '/login/pilot-lab');
+  await page.goto(origin + (globalLogin ? '/login' : '/login/pilot-lab'));
   await page.waitForLoadState('networkidle');
   const initial = await page.request.get(auth + '/session');
   assert.equal(initial.status(), 401);
@@ -95,7 +109,11 @@ async function login(browser, expected) {
   assert.equal(unauth.meta.is_authenticated, false);
   assert(Array.isArray(unauth.data.flows));
   console.log(phase, 'anonymous providers 401');
-  const sign = page.getByRole('button', {name: /Zephyr/i});
+  const sign = page.getByRole('button', {name: globalLogin ? /Nimbus/i : /Zephyr/i});
+  if (globalLogin && phase === 'candidate') {
+    assert.equal(await page.getByRole('button', {name: /Zephyr/i}).count(), 0);
+    assert.equal(await sign.count(), 1);
+  }
   console.log(phase, 'provider buttons', await sign.count());
   if (expected === 'cancel') {
     await sign.click();
@@ -120,7 +138,7 @@ async function login(browser, expected) {
       contentType: 'text/html', body: '<!doctype html><title>OIDC client</title><body></body>',
     }));
     await page.goto(client);
-    const settings = await (await page.request.get(origin + '/api/settings/pilot-lab/')).json();
+    const settings = await (await page.request.get(settingsURL)).json();
     const provider = settings.socialApps[0].provider;
     const csrf = (await page.context().cookies()).find(c => c.name === 'csrftoken');
     console.log(phase, 'browser csrf cookie', Boolean(csrf));
@@ -156,8 +174,10 @@ async function login(browser, expected) {
   }
   if (['linked', 'new', 'tenant', 'api'].includes(expected)) {
     assert.equal(status, ['candidate', 'tenant'].includes(phase) && expected !== 'api' ? 303 : 302);
-    await page.waitForURL(u => u.origin === origin && u.pathname === '/');
-    if (expected === 'api') {
+    if (!globalLogin || phase === 'candidate') await page.waitForURL(u => u.origin === origin && u.pathname === '/');
+    if (globalLogin && phase === 'candidate') {
+      await page.getByText('No organizations yet', {exact: true}).waitFor();
+    } else if (expected === 'api') {
       await page.getByRole('heading', {name: 'Projects', exact: true}).waitFor();
     } else if (['candidate', 'tenant'].includes(phase)) {
       await page.getByRole('heading', {name: 'Pilot Lab', exact: true}).waitFor();
@@ -169,11 +189,11 @@ async function login(browser, expected) {
     const accounts = await page.request.get(providers, {maxRedirects: 0});
     assert.equal(accounts.status(), 200);
     const doc = await accounts.json();
-    const opts = (await (await page.request.get(origin + '/api/settings/pilot-lab/')).json()).socialApps[0];
+    const opts = (await (await page.request.get(settingsURL)).json()).socialApps[0];
     const uid = expected === 'tenant' ? 'tenant-member' : expected === 'new' ? 'new-member' : 'linked-user';
     assert.deepEqual(doc, {status: 200, data: [{
       display: user.email, uid, provider: {
-        id: opts.provider, name: 'Zephyr', client_id: 'isolated-client',
+        id: opts.provider, name: globalLogin ? 'Nimbus' : 'Zephyr', client_id: 'isolated-client',
         flows: ['provider_redirect', 'provider_token'],
         openid_configuration_url: 'https://idp.example.test:' + process.env.ISSUER_PORT + '/.well-known/openid-configuration',
       },
@@ -204,6 +224,14 @@ async function login(browser, expected) {
       assert.equal(user.email, 'linked@example.com');
       assert.equal(String(user.id), process.env.LINKED_ID || String(user.id));
     }
+    if (globalLogin) {
+      const orgs = await page.request.get(origin + '/api/0/organizations/');
+      assert.equal(orgs.status(), 200);
+      assert.deepEqual(await orgs.json(), []);
+      console.log(phase, expected, 'global OIDC verified', user.id);
+      await page.context().close();
+      return;
+    }
     assert.equal((await page.request.get(origin + '/api/0/organizations/pilot-lab/')).status(), 200);
     if (phase === 'return' && expected === 'linked') await enroll(page);
     console.log(phase, expected + ' account and organization', user.id);
@@ -223,6 +251,12 @@ async function login(browser, expected) {
       '--ignore-certificate-errors-spki-list=' + process.env.PIN],
   });
   try {
+    if (globalLogin) {
+      if (phase === 'candidate') await login(browser, 'unlinked');
+      await login(browser, 'linked');
+      if (phase === 'candidate') await login(browser, 'api');
+      return;
+    }
     if (phase.startsWith('mfa-')) return await login(browser, 'factor');
     if (phase === 'tenant') return await login(browser, 'tenant');
     if (phase === 'candidate') {
