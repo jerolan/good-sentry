@@ -18,6 +18,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./...
+      - name: Use a clean Docker client for public images
+        run: echo "DOCKER_CONFIG=$(mktemp -d)" >> "$GITHUB_ENV"
       - run: bash verify/candidate/smoke.sh
       - run: bash verify/replacement/project-alert-webhook-test.sh
       - run: bash verify/replacement/replacement.sh
