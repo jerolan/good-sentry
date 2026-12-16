@@ -457,6 +457,29 @@
             {{else}}
               <p class="detail-card">No sign-in providers configured for this organization.</p>
             {{end}}
+            {{if lt (len .Providers) 10}}
+              <form method="post" action="/{{.Slug}}/settings/social-apps" class="detail-card signin-form organization-member-form">
+                <h3>Add a sign-in provider</h3>
+                <p class="muted">This saves the configuration for this organization. Federated sign-in is not yet available.</p>
+                <label for="provider-name">Provider name</label>
+                <input id="provider-name" name="name" required maxlength="40">
+                <label for="provider-type">Provider type</label>
+                <select id="provider-type" name="provider">
+                  <option value="openid_connect">OpenID Connect</option>
+                  <option value="google">Google</option>
+                </select>
+                <label for="provider-issuer">Issuer URL</label>
+                <input type="url" id="provider-issuer" name="serverUrl" maxlength="500" placeholder="https://id.example.org" aria-describedby="issuer-help">
+                <small id="issuer-help">Required for OpenID Connect. Google uses its own issuer.</small>
+                <label for="provider-client">Client ID</label>
+                <input id="provider-client" name="clientID" required maxlength="191" autocomplete="off">
+                <label for="provider-secret">Client secret</label>
+                <input id="provider-secret" type="password" name="clientSecret" required maxlength="191" autocomplete="new-password">
+                <button type="submit">Add provider</button>
+              </form>
+            {{else}}
+              <p class="detail-card">This organization has reached the limit of 10 providers.</p>
+            {{end}}
           </section>
         {{end}}
       </main>

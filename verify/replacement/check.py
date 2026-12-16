@@ -8016,6 +8016,48 @@ def verify_org_providers(state, phase, owner, member):
         _, limited = member.request(f"/{slug}/settings")
         assert "Sign-in providers" not in limited and expected[0]["callbackUrl"] not in limited
     print("OrgProviders", phase, len(expected), "ordered, scoped, no client secret", flush=True)
+    secret = token_urlsafe(32)
+    data = {"name": "North", "clientID": "sample", "clientSecret": secret,
+            "serverUrl": "https://identity.example.org/north/"}
+    if phase != "return":
+        member.request(root, 403, method="POST", payload=data)
+        anonymous.request(root, 403, method="POST", payload=data, headers=release_bearer(state["token"]))
+        for change, code in (({"serverUrl": None}, 400), ({"serverUrl": "http://identity.example.org"}, 400),
+                             ({"clientSecret": ""}, 422), ({"provider": "unknown"}, 422)):
+            _, error = owner.request(root, code, method="POST", payload={**data, **change})
+            assert secret not in error
+        assert owner.document(root) == expected
+    if phase == "candidate":
+        other = {"Origin": "https://other.invalid"}
+        owner.request(root, 403, method="POST", payload=data, headers=other)
+        form_path = f"/{slug}/settings/social-apps"
+        member.request(form_path, 403, method="POST", form=data)
+        owner.request(form_path, 403, method="POST", form=data, headers=other)
+        _, page = owner.request(form_path, method="POST", form=data)
+        assert secret not in page and "North" in page
+        saved = owner.document(root)
+        north, = [app for app in saved if app["name"] == "North"]
+        assert north["serverUrl"] == data["serverUrl"].rstrip("/") and north["brand"] == "openid_connect"
+        expected.append(north)
+        writer = release_bearer(state["project_team_attach_api"]["writer"])
+        for index in range(7):
+            google = index == 0
+            payload = {**data, "name": f"Provider {index}", "provider": "google" if google else "openid_connect"}
+            client, auth = (anonymous, writer) if google else (owner, {})
+            _, response_body = client.request(numeric, 201, method="POST", payload=payload, headers=auth)
+            assert secret not in response_body
+            app = json.loads(response_body)
+            assert app["brand"] == payload["provider"]
+            assert app["serverUrl"] == ("https://accounts.google.com" if google else north["serverUrl"])
+            assert app["callbackUrl"] == base + "/accounts/oidc/" + app["providerID"] + "/login/callback/"
+            expected.append(app)
+        expected.sort(key=lambda row: row["name"])
+    if phase != "reference":
+        assert len({app["providerID"] for app in expected}) == 10
+        owner.request(root, 400, method="POST", payload=data)
+        assert owner.document(root) == expected
+        print("OrgProviderCreate", phase, len(expected), "stable callbacks and limit", flush=True)
+
 
 
 def verify_session_project_teams(state, phase, owner, member):

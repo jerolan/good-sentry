@@ -9,12 +9,7 @@ import (
 
 // Only managers and owners can inspect organization-managed sign-in providers.
 // Never fetch a client's secret, key, or unfiltered settings.
-const organizationProvidersSQL = organizationScopedViewerSQL + `
-SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
- COALESCE((SELECT viewer_role FROM organization_scope), -1),
- EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
- COALESCE((
-  SELECT jsonb_agg(jsonb_build_object(
+const organizationProviderDocumentSQL = `jsonb_build_object(
    'id', a.id, 'name', a.name, 'clientID', a.client_id,
    'provider', a.provider, 'providerID', a.provider_id,
    'brand', COALESCE(NULLIF(a.settings->>'brand',''), a.provider),
@@ -24,7 +19,14 @@ SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE
     THEN $7::text || '/accounts/oidc/' || a.provider_id || '/login/callback/'
     WHEN a.provider IN ('digitalocean','gitea','github','gitlab','google','microsoft','nextcloud','okta')
     THEN $7::text || '/accounts/' || a.provider || '/login/callback/' END
-  ) ORDER BY a.name, a.id)
+  )`
+
+const organizationProvidersSQL = organizationScopedViewerSQL + `
+SELECT EXISTS (SELECT 1 FROM credential), EXISTS (SELECT 1 FROM credential WHERE allowed),
+ COALESCE((SELECT viewer_role FROM organization_scope), -1),
+ EXISTS (SELECT 1 FROM organization_scope WHERE viewer_allowed),
+ COALESCE((
+  SELECT jsonb_agg(` + organizationProviderDocumentSQL + ` ORDER BY a.name, a.id)
   FROM organization_scope o
   JOIN organizations_ext_organizationsocialapp link ON link.organization_id = o.id
   JOIN socialaccount_socialapp a ON a.id = link.social_app_id
