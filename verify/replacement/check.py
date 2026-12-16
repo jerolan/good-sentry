@@ -8109,6 +8109,23 @@ def verify_org_providers(state, phase, owner, member):
             expected.sort(key=lambda row: row["name"])
     assert owner.document(numeric) == expected
     print("OrgProviderRemove", phase, len(expected), "scoped removal and retained catalog", flush=True)
+    public = anonymous.document(f"/api/settings/{slug}/")
+    options = [{"name": item["name"], "client_id": item["clientID"], "provider": item["providerID"],
+                "brand": item["brand"], "scopes": ["openid", "profile", "email"]} for item in expected]
+    assert public == {"socialApps": options}
+    assert anonymous.document("/api/settings/no-such-login-org/") == {"socialApps": []}
+    assert anonymous.document(f"/api/settings/{state['org']}/") == {"socialApps": []}
+    if phase == "candidate":
+        _, login = anonymous.request(f"/login/{slug}")
+        _, global_login = anonymous.request("/login")
+        for item in expected:
+            assert html.escape(item["name"]) in login
+            assert item["callbackUrl"] not in login and item["serverUrl"] not in login
+            assert html.escape(item["name"]) not in global_login
+        assert secret not in login
+    else:
+        assert anonymous.document("/api/settings/")["socialApps"] == []
+    print("OrgLoginSettings", phase, len(options), "scoped public options", flush=True)
 
 
 

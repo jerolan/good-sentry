@@ -145,7 +145,6 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	}
 	mux.HandleFunc("POST /v1/logs", p.ingestOTLPLogs)
 	mux.HandleFunc("POST /v1/logs/{$}", p.ingestOTLPLogs)
-	mux.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)
 	mux.Handle("POST "+totpSignInPath, crossOrigin.Handler(http.HandlerFunc(p.submitTOTPSignIn)))
 	mux.HandleFunc("GET "+accountWebAuthnSignInPath, p.beginSecurityKeyChallenge)
 	mux.Handle("POST "+accountWebAuthnSignInPath, crossOrigin.Handler(http.HandlerFunc(p.completeSecurityKeyChallenge)))
@@ -516,6 +515,10 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.HandleFunc("GET "+feedbackWidgetPath+"{$}", p.embedFeedback)
 	mux.HandleFunc("POST "+feedbackWidgetPath+"{$}", p.embedFeedback)
 	mux.HandleFunc("GET /login", p.showLogin)
+	mux.HandleFunc("GET /api/settings/{loginOrg}/{$}", p.organizationLoginSettings)
+	loginPages := http.NewServeMux()
+	loginPages.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)
+	loginPages.HandleFunc("GET /login/{loginOrg}", p.showLogin)
 	mux.Handle("POST /login", crossOrigin.Handler(http.HandlerFunc(p.signIn)))
 	mux.Handle("POST /logout", crossOrigin.Handler(http.HandlerFunc(p.signOut)))
 	mux.Handle("/", crossOrigin.Handler(p.authenticate(operator, false)))
@@ -524,6 +527,10 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", portalContentSecurityPolicy)
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			if _, pattern := loginPages.Handler(r); pattern != "" {
+				loginPages.ServeHTTP(w, r)
+				return
+			}
 			// Organization pages overlap the untyped project and invitation patterns.
 			if _, pattern := organizationPages.Handler(r); pattern != "" {
 				organizationPages.ServeHTTP(w, r)

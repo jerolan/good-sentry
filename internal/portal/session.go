@@ -396,11 +396,21 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Sign-in requires HTTPS", http.StatusForbidden)
 		return
 	}
+	var options []loginOption
+	if slug := r.PathValue("loginOrg"); slug != "" {
+		var err error
+		options, err = p.organizationLoginOptions(r.Context(), slug)
+		if err != nil {
+			readError(w, r, "load organization login options", err)
+			return
+		}
+	}
 	var invitationID int64
 	if p.sharedAccounts != nil && r.URL.Query().Get("continue") == organizationInviteContinuation {
 		invitationID = positiveID(r.URL.Query().Get("invitation"))
 	}
 	render(w, "signin", struct {
+		Options                    []loginOption
 		ResumeEmailConfirmation    bool
 		ResumeOrganizationCreation bool
 		SignupEnabled              bool
@@ -409,6 +419,7 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		PasswordChanged            bool
 		BackupCodeUsed             bool
 	}{
+		Options:                    options,
 		ResumeEmailConfirmation:    p.sharedAccounts != nil && r.URL.Query().Get("continue") == "email-confirmation",
 		ResumeOrganizationCreation: p.sharedAccounts != nil && r.URL.Query().Get("continue") == organizationCreateContinuation,
 		SignupEnabled:              p.sharedAccounts != nil && p.allowSignup,
