@@ -14,6 +14,97 @@ async function post(page, url, data) {
   return reply;
 }
 
+async function projectActivity(page) {
+  const {execFileSync} = require('node:child_process');
+  const {readFileSync, writeFileSync} = require('node:fs');
+  const {createHash} = require('node:crypto');
+  const root = base + '/api/0/projects/north-lab/polar/';
+  const keys = await page.request.get(root + 'keys/');
+  assert.equal(keys.status(), 200);
+  const dsn = (await keys.json())[0].dsn.public;
+  const digest = createHash('sha256').update(dsn).digest('hex');
+  const file = process.env.PROJECT_ACTIVITY;
+  const state = phase === 'reference' ? {digest, events: []} : JSON.parse(readFileSync(file));
+  assert.equal(digest, state.digest);
+
+  function send(variant) {
+    const env = {SENTRY_DSN: dsn, GOODSENTRY_FIXTURE_VERIFY_RECEIPT: '1', GOODSENTRY_FIXTURE_VARIANT: variant};
+    const id = execFileSync(process.env.PROJECT_FIXTURE, [], {env}).toString().trim();
+    assert.match(id, /^[0-9a-f]{32}$/);
+    state.events.push(id);
+    writeFileSync(file, JSON.stringify(state));
+  }
+  async function inspect(id, alternate) {
+    for (let retry = 0; retry < 30; retry++) {
+      const response = await page.request.get(root + 'events/' + id + '/');
+      if (response.status() === 404) {
+        await page.waitForTimeout(400);
+        continue;
+      }
+      assert.equal(response.status(), 200);
+      const data = await response.json();
+      assert.equal(data.eventID, id);
+      const message = 'goodsentry reference: ' + (alternate ? 'distinct ' : '') + 'synthetic backend exception';
+      assert(JSON.stringify(data).includes(message) && JSON.stringify(data).includes('captureSyntheticException'));
+      assert(data.groupID);
+      console.log(phase, 'Polar event', id, 'group', data.groupID);
+      return String(data.groupID);
+    }
+    throw new Error('Event not visible in project');
+  }
+  async function checkCount(count, expectedGroup) {
+    await page.goto(base + '/north-lab/projects');
+    await page.getByText(count + ' unresolved', {exact: true}).first().waitFor();
+    await page.getByText(/last event .*ago/i).first().waitFor();
+    if (phase === 'candidate') {
+      await page.getByRole('link', {name: count + ' unresolved', exact: true}).click();
+      assert.equal(await page.locator('#issue-status-filter').inputValue(), 'unresolved');
+      const issues = page.locator('a.table-link[href*="/issues/"]');
+      assert.equal(await issues.count(), count);
+      if (count) assert((await issues.first().getAttribute('href')).endsWith('/issues/' + expectedGroup));
+      else await page.getByText('No issues match these filters', {exact: true}).waitFor();
+      console.log(phase, 'filtered catalog', count);
+    }
+    console.log(phase, 'Polar unresolved', count);
+  }
+  const platforms = {python:'Python', javascript:'JavaScript', 'javascript-react':'React', node:'Node.js', csharp:'C#', java:'Java'};
+  if (phase === 'reference') {
+    for (const platform of Object.keys(platforms)) {
+      const project = await post(page, base + '/api/0/teams/north-lab/web/projects/', {name:'Test ' + platform, platform});
+      assert.equal(project.status(), 201);
+    }
+    send('');
+    send('');
+  }
+  const group = await inspect(state.events[0], false);
+  assert.equal(await inspect(state.events[1], false), group);
+  if (phase !== 'return') await checkCount(1, group);
+  if (phase === 'candidate') {
+    const csrf = (await page.context().cookies(base)).find(c => c.name === 'csrftoken');
+    const headers = {Origin: base, Referer: base + '/', 'X-CSRFToken': csrf.value};
+    const response = await page.request.put(base + '/api/0/issues/' + group + '/', {headers, data:{status:'resolved'}});
+    assert.equal(response.status(), 200);
+    await checkCount(0);
+    send('alternate');
+  }
+  if (phase !== 'reference') {
+    const nextGroup = await inspect(state.events[2], true);
+    assert.notEqual(nextGroup, group);
+    await checkCount(1, nextGroup);
+  }
+  for (const section of ['projects', 'settings/projects']) {
+    await page.goto(base + '/north-lab/' + section);
+    await page.getByText('Polar', {exact:true}).first().waitFor();
+    const text = await page.locator('body').innerText();
+    for (const label of Object.values(platforms)) assert(text.includes(label));
+    assert.equal(text.split('No events yet').length - 1, Object.keys(platforms).length);
+    assert(!text.includes('Solar'));
+  }
+  await page.goto(base + '/south-lab/projects');
+  await page.getByText('No events yet', {exact:true}).or(page.getByText(/^No events yet · Go$/)).first().waitFor();
+  assert(!(await page.locator('body').innerText()).includes('unresolved'));
+  console.log(phase, 'activity verified');
+}
 async function run(browser) {
   const page = await browser.newPage();
   page.setDefaultTimeout(12000);
@@ -131,6 +222,7 @@ async function run(browser) {
     }
   }
   console.log(phase, 'selection verified');
+  await projectActivity(page);
 }
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.GOODSENTRY_TEST_CHROMIUM});

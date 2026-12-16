@@ -16,7 +16,7 @@ candidate="goodsentry-password:$(openssl rand -hex 8)"
 cleanup() {
   if [[ -n "${client:-}" ]]; then kill "$client" 2>/dev/null || true; wait "$client" || true; fi
   if [[ -n "${syncdir:-}" ]]; then
-    rm -f -- "$syncdir"/{phase,done}
+    rm -f -- "$syncdir"/{phase,done,fixture,activity.json}
     rmdir "$syncdir"
   fi
   for id in "${app:-}" "${db:-}"; do
@@ -80,6 +80,9 @@ app=$(docker run "${common[@]}" -d --read-only \
 wait_http healthz
 }
 if [[ ${1:-} == --organization-selection ]]; then
+  syncdir=$(mktemp -d)
+  export PROJECT_FIXTURE="$syncdir/fixture" PROJECT_ACTIVITY="$syncdir/activity.json"
+  (cd "$here/../reference/fixture" && GOWORK=off go build -mod=readonly -trimpath -ldflags="-s -w" -o "$PROJECT_FIXTURE" .)
   start_reference
   node "$here/organization-selection.cjs" reference
   stop_writer

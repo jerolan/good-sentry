@@ -970,7 +970,10 @@
                 <div class="item-link">
                   <span>
                     <strong><a href="/projects/{{.ID}}">{{.Name}}</a></strong>
-                    <small>{{if .HasEvents}}Events received{{else}}No events yet{{end}}{{if .Platform}} · {{if eq .Platform "go"}}Go{{else}}{{.Platform}}{{end}}{{end}}</small>
+                    <small>{{if not (or .HasEvents .LastEvent)}}No events yet{{if .PlatformLabel}} · {{end}}{{end}}{{.PlatformLabel}}</small>
+                    {{if and .LastEvent (not $.Settings)}}
+                      <small>Last event <time datetime="{{.LastEvent.Format "2006-01-02T15:04:05Z07:00"}}" title="{{.LastEvent.UTC.Format "Jan 2, 2006 15:04:05 UTC"}}">{{.EventAge}}</time> · <a href="/projects/{{.ID}}?status=unresolved">{{.Unresolved}} unresolved</a></small>
+                    {{end}}
                     {{if $.Settings}}<small>{{range .Teams}}#{{.}} · {{end}}Created {{.Created.Format "Jan 2, 2006"}}</small>{{end}}
                   </span>
                   {{if .CanEdit}}<a class="arrow" aria-label="Settings for {{.Name}}" href="/{{$.Organization.Slug}}/settings/projects/{{.Slug}}">Settings</a>{{end}}
