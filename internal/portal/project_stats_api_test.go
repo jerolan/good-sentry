@@ -35,3 +35,19 @@ func TestProjectTrendUTC(t *testing.T) {
 		t.Fatalf("unexpected trend %+v", trend)
 	}
 }
+
+func TestProjectStatsCompleteDayLimits(t *testing.T) {
+	end := time.Date(2026, 12, 16, 21, 35, 0, 0, time.UTC)
+	for interval, days := range map[string]int{"1m": 1, "1h": 42, "1d": 1001} {
+		start := end.AddDate(0, 0, -days)
+		q := url.Values{"category": {"transaction"}, "field": {"sum(times_seen)"}, "interval": {interval}, "end": {end.Format(time.RFC3339)}}
+		q.Set("start", start.Format(time.RFC3339))
+		if _, ok := parseProjectStats(q); ok {
+			t.Errorf("%s accepted %d complete days", interval, days)
+		}
+		q.Set("start", start.Add(time.Second).Format(time.RFC3339))
+		if _, ok := parseProjectStats(q); !ok {
+			t.Errorf("%s rejected a range one second below %d days", interval, days)
+		}
+	}
+}

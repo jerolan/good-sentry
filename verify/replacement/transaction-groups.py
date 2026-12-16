@@ -48,7 +48,13 @@ def setup():
     foreign = outsider.document("/api/0/api-tokens/", 201, method="POST", payload={
         "label": "Other owner", "scopes": ["event:read"]})["token"]
     org_id = owner.document("/api/0/organizations/")[0]["id"]
-    return {"extra_names":extra_names, "extra_dsns":extra_dsns, "login": login, "org": org, "org_id": org_id, "foreign": {"Authorization": "Bearer " + foreign},
+    stats = {}
+    if os.getenv("VERIFY_TRANSACTION_VOLUME") == "1":
+        for name, account in (("stats", owner), ("outsider", outsider)):
+            grant = account.document("/api/0/api-tokens/", 201, method="POST", payload={
+                "label": "Read hourly volume", "scopes": ["org:read"]})
+            stats[name] = {"Authorization": "Bearer " + grant["token"]}
+    return {**stats, "extra_names":extra_names, "extra_dsns":extra_dsns, "login": login, "org": org, "org_id": org_id, "foreign": {"Authorization": "Bearer " + foreign},
             "limited": {"Authorization": "Bearer " + restricted}, "root": root, "headers": {"Authorization": "Bearer " + token},
             "keys": keys[0]["dsn"]}
 
@@ -59,6 +65,47 @@ dsn = state["keys"]["public"]
 assert client.document(state["root"] + "keys/", headers=headers)[0]["dsn"]["public"] == dsn
 project = int(urlsplit(dsn).path[1:])
 root = f"/api/0/organizations/{state['org']}/transaction-groups/"
+
+
+def check_volume(expected):
+    from datetime import datetime, timedelta, timezone
+    from urllib.parse import urlencode
+
+    now = datetime.now(timezone.utc)
+    lower = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=3)
+    query = dict(category="transaction", field="sum(quantity)", project=project,
+                 start=lower.isoformat(), end=now.isoformat())
+    path = f"/api/0/organizations/{state['org']}/stats_v2/?"
+
+    def series(**changes):
+        parameters = query | changes
+        document = client.document(path + urlencode(parameters), headers=state["stats"])
+        assert len(document["groups"]) == 1
+        values = document["groups"][0]["series"][parameters["field"]]
+        assert len(values) == len(document["intervals"])
+        return values
+
+    hourly = series()
+    assert len(hourly) == 5 and hourly[0] is None and hourly[-1] is None
+    assert sum(value or 0 for value in hourly) == expected
+    assert series(field="sum(times_seen)") == hourly
+    assert series(category="error") == [None] * 5
+    assert series(interval="1d") == [None]
+    minute = series(interval="1m")
+    assert len(minute) == 241
+    assert sum(value or 0 for value in minute) == expected * 60
+    client.request(path + urlencode(query), 401)
+    client.request(path + urlencode(query), 403, headers=state["limited"])
+    client.request(path + urlencode(query), 404, headers=state["outsider"])
+    client.request(path + urlencode(query | {"project": 999999}), 404, headers=state["stats"])
+    print("Volume", phase, "hourly", expected, "scopes and series verified", flush=True)
+
+    for interval, days in (("1h", 42), ("1m", 1), ("1d", 1001)):
+        boundary = now - timedelta(days=days)
+        allowed = series(interval=interval, start=(boundary + timedelta(seconds=1)).isoformat())
+        denied = query | {"interval": interval, "start": boundary.isoformat()}
+        client.request(path + urlencode(denied), 422, headers=state["stats"])
+        print("Volume", phase, interval, len(allowed), "boundary verified", flush=True)
 
 
 def read(path):
@@ -287,6 +334,8 @@ else:
     received = read(root)
     assert received == state["records"], (phase, received, state["records"])
 print(phase, "read transaction groups", flush=True)
+if os.getenv("VERIFY_TRANSACTION_VOLUME") == "1":
+    check_volume(6 if phase == "return" else 3)
 
 records = state["records"]
 numeric = root.replace(state["org"], str(state["org_id"]))
@@ -536,3 +585,6 @@ if phase != "reference":
     state["records"] = records
     catalog.write_text(json.dumps(state))
     print(phase, "verified continued transaction aggregates", flush=True)
+
+    if os.getenv("VERIFY_TRANSACTION_VOLUME") == "1":
+        check_volume(9 if returned else 6)

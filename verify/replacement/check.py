@@ -12050,6 +12050,15 @@ def project_error_volume(state):
     series = data["groups"][0]["series"]["sum(quantity)"]
     assert len(series) == len(data["intervals"]) and series
     total = sum(value or 0 for value in series)
+    if phase == "candidate":
+        boundary = end - timedelta(days=42)
+        for offset, status in ((1, 200), (0, 422)):
+            window = urlencode({"project": state["projects"][project_slug], "category": "transaction",
+                                "field": "sum(quantity)", "interval": "1h", "end": end.isoformat(),
+                                "start": (boundary + timedelta(seconds=offset)).isoformat()})
+            request(f"/api/0/organizations/{state['org']}/stats_v2/?{window}", status,
+                    headers={"Authorization": "Bearer " + state["token"]})
+        print("TransactionVolume hourly range verified", flush=True)
     print("ProjectHourly", phase, total, flush=True)
     return total
 

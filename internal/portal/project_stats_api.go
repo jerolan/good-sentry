@@ -46,12 +46,16 @@ type projectStatsQuery struct {
 	projects     []int64
 }
 
-func projectStatsHour(value string) (time.Time, error) {
+func projectStatsTime(value string) (time.Time, error) {
 	stamp, err := time.Parse(time.RFC3339, value)
 	if err != nil {
 		stamp, err = time.Parse("2006-01-02T15:04:05", value)
 	}
-	return time.Date(stamp.Year(), stamp.Month(), stamp.Day(), stamp.Hour(), 0, 0, 0, stamp.Location()).UTC(), err
+	return stamp, err
+}
+
+func projectStatsHour(stamp time.Time) time.Time {
+	return time.Date(stamp.Year(), stamp.Month(), stamp.Day(), stamp.Hour(), 0, 0, 0, stamp.Location()).UTC()
 }
 
 func parseProjectStats(q url.Values) (projectStatsQuery, bool) {
@@ -90,16 +94,24 @@ func parseProjectStats(q url.Values) (projectStatsQuery, bool) {
 			return stats, false
 		}
 	}
-	start, err := projectStatsHour(q.Get("start"))
+	start, err := projectStatsTime(q.Get("start"))
 	if err != nil {
 		return stats, false
 	}
-	end, err := projectStatsHour(q.Get("end"))
+	end, err := projectStatsTime(q.Get("end"))
 	if err != nil {
 		return stats, false
 	}
-	stats.start, stats.end = start, end.Add(time.Hour)
-	return stats, stats.end.Sub(start) <= 1000*stats.step
+	// The request limit uses complete elapsed days, before aligning the
+	// time axis to local hours and adding the trailing endpoint.
+	const day = 24 * time.Hour
+	wholeDays := int64(end.Sub(start) / day)
+	stepsPerDay := int64(day / stats.step)
+	if wholeDays*stepsPerDay > 1000 {
+		return stats, false
+	}
+	stats.start, stats.end = projectStatsHour(start), projectStatsHour(end).Add(time.Hour)
+	return stats, true
 }
 
 func (p *portal) projectStatsAPI(w http.ResponseWriter, r *http.Request) {
