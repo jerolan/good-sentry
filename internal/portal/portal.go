@@ -49,7 +49,6 @@ var views = template.Must(template.New("portal").Funcs(template.FuncMap{
 
 type projectEditor interface {
 	canEditProject(context.Context, int64) (bool, error)
-	editProjectMetadata(context.Context, int64, string, string) error
 	projectTeamLinks(context.Context, int64) ([]projectTeamLink, bool, error)
 	linkProjectTeam(context.Context, int64, int64) error
 	unlinkProjectTeam(context.Context, int64, int64) error
@@ -450,11 +449,11 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	if p.projectManager != nil {
 		operator.HandleFunc("POST /projects", p.addProject)
 	}
+	operator.HandleFunc("GET /projects/{project}/settings", p.projectSettings)
+	mux.Handle("POST /projects/{project}/settings", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.projectSettings), true)))
 	mux.Handle("POST /projects/{project}/keys", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.addProjectKey), true)))
 	mux.Handle("POST /projects/{project}/keys/{key}/revoke", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.revokeProjectKey), true)))
 	if p.projectEditor != nil {
-		operator.HandleFunc("GET /projects/{project}/settings", p.projectSettings)
-		operator.HandleFunc("POST /projects/{project}/settings", p.projectSettings)
 		operator.HandleFunc("GET /projects/{project}/teams", p.projectTeamsPage)
 		operator.HandleFunc("POST /projects/{project}/teams", p.projectTeamsPage)
 		operator.HandleFunc("GET /projects/{project}/teams/{team}/unlink", p.unlinkProjectTeamPage)
@@ -776,11 +775,11 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	canManageKeys := canEditProject
+	canManageSettings := canEditProject
 	if currentAccountID(r.Context()) > 0 {
-		canManageKeys, err = p.sharedAccounts.canManageProjectKeys(r.Context(), projectID)
+		canManageSettings, err = p.sharedAccounts.canManageProjectSettings(r.Context(), projectID)
 		if err != nil {
-			readError(w, r, "check project key permissions", err)
+			readError(w, r, "check project settings permissions", err)
 			return
 		}
 	}
@@ -799,7 +798,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		Project               project
 		Keys                  []projectKeyView
 		CanEditProject        bool
-		CanManageKeys         bool
+		CanManageSettings     bool
 		Issues                []issue
 		Environments          []projectEnvironment
 		Environment           string
@@ -816,7 +815,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		SelectionLimit        int
 		ResultsQuery          string
 		CanUpdateResults      bool
-	}{selectedProject, keyViews, canEditProject, canManageKeys, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, resultsQuery, canUpdate})
+	}{selectedProject, keyViews, canEditProject, canManageSettings, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, resultsQuery, canUpdate})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

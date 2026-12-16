@@ -18,17 +18,13 @@ type projectSettingsView struct {
 }
 
 func (p *portal) loadEditableProject(w http.ResponseWriter, r *http.Request) (project, bool) {
-	if currentAccountID(r.Context()) != 0 {
-		http.Error(w, "This account has read access", http.StatusForbidden)
-		return project{}, false
-	}
 	id := positiveID(r.PathValue("project"))
 	selected, err := p.project(r.Context(), id)
 	if err != nil {
 		readError(w, r, "read project settings", err)
 		return project{}, false
 	}
-	allowed, err := p.projectEditor.canEditProject(r.Context(), id)
+	allowed, err := p.sharedAccounts.canManageProjectSettings(r.Context(), id)
 	if err != nil {
 		readError(w, r, "check project edit permissions", err)
 		return project{}, false
@@ -41,11 +37,15 @@ func (p *portal) loadEditableProject(w http.ResponseWriter, r *http.Request) (pr
 }
 
 func (p *portal) projectSettings(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && currentAccountID(r.Context()) > 0 && !p.loginTransportAllowed(r) {
+		http.Error(w, "Project changes require HTTPS", http.StatusForbidden)
+		return
+	}
 	selected, ok := p.loadEditableProject(w, r)
 	if !ok {
 		return
 	}
-	view := projectSettingsView{Project: selected, CanDelete: p.sharedAccounts != nil, Name: selected.Name, Platform: selected.Platform}
+	view := projectSettingsView{Project: selected, CanDelete: currentAccountID(r.Context()) == 0 && p.projectEditor != nil, Name: selected.Name, Platform: selected.Platform}
 	if r.Method != http.MethodPost {
 		render(w, "projectSettings", view)
 		return
@@ -68,7 +68,7 @@ func (p *portal) projectSettings(w http.ResponseWriter, r *http.Request) {
 		renderStatus(w, http.StatusUnprocessableEntity, "projectSettings", view)
 		return
 	}
-	if err := p.projectEditor.editProjectMetadata(r.Context(), selected.ID, view.Name, view.Platform); err != nil {
+	if err := p.sharedAccounts.editProjectMetadata(r.Context(), selected.ID, view.Name, view.Platform); err != nil {
 		readError(w, r, "save project settings", err)
 		return
 	}
@@ -76,9 +76,10 @@ func (p *portal) projectSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *postgresStore) editProjectMetadata(ctx context.Context, projectID int64, name, platform string) error {
+	session, _ := currentBrowserSession(ctx)
 	var updatedID int64
-	return s.db.QueryRow(ctx, `
-		UPDATE projects_project p SET name = $3, platform = NULLIF($4, '')
-		WHERE p.id = $1 AND NOT p.is_deleted AND EXISTS (`+projectEditScope+`) RETURNING p.id`,
-		projectID, s.operatorEmail, name, platform).Scan(&updatedID)
+	return s.db.QueryRow(ctx, projectSettingsTargetSQL+`
+		UPDATE projects_project SET name = $5, platform = NULLIF($6, '')
+		WHERE id IN (SELECT id FROM editable_project) AND NOT is_deleted RETURNING id`,
+		session.accountID, session.passwordVersion[:], projectID, s.operatorEmail, name, platform).Scan(&updatedID)
 }

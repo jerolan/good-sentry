@@ -7794,6 +7794,8 @@ def verify_project_metadata_update(state, phase, member):
         assert [item["dsn"]["public"] for item in final_keys] == [fixture["dsn"]]
         record_project_api_event(scoped, fixture, phase, "project-metadata-returned")
         verify_wire_capture_totals(scoped, fixture, phase)
+        assert current["name"] == "From general settings" and current["platform"] == "go"
+        print("PortalSettings return", fixture["events"][0][1], flush=True)
         print("GlitchTip reused the original DSN and read all metadata-update captures after switching back.")
         return owner
 
@@ -7858,6 +7860,25 @@ def verify_project_metadata_update(state, phase, member):
     assert_project_rest_document(project_rest_document(final_path, token), expected)
     assert owner.document(final_path + "keys/")[0]["dsn"]["public"] == fixture["dsn"]
     print("ProjectDetailSession saved", phase, expected["platform"], flush=True)
+    if phase == "candidate":
+        project = f"/projects/{fixture['id']}"
+        settings = project + "/settings"
+        form = {"name": "From general settings", "platform": "go"}
+        _, page = owner.request(project)
+        assert f'href="{settings}"' in page and f'href="{project}/teams"' not in page
+        _, edit = owner.request(settings)
+        assert 'value="Portal metadata candidate"' in edit and 'value="python"' in edit
+        assert "Review deletion" not in edit
+        member.request(settings, 403)
+        member.request(settings, 403, method="POST", form=form)
+        owner.request(settings, 403, method="POST", form=form, headers={"Origin": "https://other.invalid"})
+        owner.request(settings, 422, method="POST", form={**form, "name": " "})
+        assert_project_rest_document(owner.document(final_path), expected)
+        _, saved_page = owner.request(settings, method="POST", form=form)
+        assert fixture["dsn"] in html.unescape(saved_page)
+        expected.update(form)
+        assert_project_rest_document(owner.document(final_path), expected)
+        print("PortalSettings saved", fixture["events"][0][1], flush=True)
     keys = json.loads(request(final_path + "keys/", headers=release_bearer(token)))
     assert [item["dsn"]["public"] for item in keys] == [fixture["dsn"]]
     if phase == "reference":

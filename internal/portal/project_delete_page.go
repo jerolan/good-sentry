@@ -6,6 +6,10 @@ import (
 )
 
 func (p *portal) projectDeletePage(w http.ResponseWriter, r *http.Request) {
+	if currentAccountID(r.Context()) != 0 {
+		http.Error(w, "This account has read access", http.StatusForbidden)
+		return
+	}
 	selected, ok := p.loadEditableProject(w, r)
 	if !ok {
 		return

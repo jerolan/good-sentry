@@ -1026,8 +1026,10 @@
               </div>
             </div>
             <nav class="project-settings" aria-label="Project settings">
-              {{if .CanEditProject}}
+              {{if .CanManageSettings}}
                 <a href="/projects/{{.Project.ID}}/settings">General settings</a>
+              {{end}}
+              {{if .CanEditProject}}
                 <a href="/projects/{{.Project.ID}}/teams">Teams</a>
               {{end}}
               <a href="/projects/{{.Project.ID}}/environments">Environments</a>
@@ -1047,7 +1049,7 @@
                 {{else}}
                 <p class="muted">Inactive</p>
                 {{end}}
-                {{if $.CanManageKeys}}
+                {{if $.CanManageSettings}}
                 <form action="/projects/{{$.Project.ID}}/keys/{{.ID}}/revoke" method="post">
                   <button class="key-revoke" type="submit">Revoke key</button>
                 </form>
@@ -1056,7 +1058,7 @@
               {{else}}
               <p class="muted">This project has no keys.</p>
               {{end}}
-              {{if .CanManageKeys}}
+              {{if .CanManageSettings}}
               <form action="/projects/{{.Project.ID}}/keys" method="post" class="create-form">
                 <label for="key-name">Key name</label>
                 <div class="form-row">

@@ -56,8 +56,8 @@ func (s *postgresStore) canEditProject(ctx context.Context, projectID int64) (bo
 
 // A signed-in account always acts as itself, even on an installation with
 // a configured operator. Recheck membership in the statement that writes.
-const projectKeyTargetSQL = sharedAccountSessionSQL + `,
-key_target AS (
+const projectSettingsTargetSQL = sharedAccountSessionSQL + `,
+editable_project AS (
  SELECT p.id FROM projects_project p
  JOIN organizations_ext_organization o ON o.id = p.organization_id
  JOIN organizations_ext_organizationuser m ON m.organization_id = o.id
@@ -68,10 +68,10 @@ key_target AS (
        OR ($1 = 0 AND u.email = NULLIF($4, '')))
 )`
 
-func (s *postgresStore) canManageProjectKeys(ctx context.Context, projectID int64) (bool, error) {
+func (s *postgresStore) canManageProjectSettings(ctx context.Context, projectID int64) (bool, error) {
 	session, _ := currentBrowserSession(ctx)
 	var allowed bool
-	err := s.db.QueryRow(ctx, projectKeyTargetSQL+" SELECT EXISTS (SELECT 1 FROM key_target)",
+	err := s.db.QueryRow(ctx, projectSettingsTargetSQL+" SELECT EXISTS (SELECT 1 FROM editable_project)",
 		session.accountID, session.passwordVersion[:], projectID, s.operatorEmail).Scan(&allowed)
 	return allowed, err
 }
@@ -79,17 +79,17 @@ func (s *postgresStore) canManageProjectKeys(ctx context.Context, projectID int6
 func (s *postgresStore) addProjectKey(ctx context.Context, projectID int64, name string) error {
 	session, _ := currentBrowserSession(ctx)
 	var id int64
-	return s.db.QueryRow(ctx, projectKeyTargetSQL+`
+	return s.db.QueryRow(ctx, projectSettingsTargetSQL+`
   INSERT INTO projects_projectkey (project_id, public_key, name, created, is_active)
-  SELECT id, $5::text::uuid, $6, CURRENT_TIMESTAMP, true FROM key_target RETURNING id`,
+  SELECT id, $5::text::uuid, $6, CURRENT_TIMESTAMP, true FROM editable_project RETURNING id`,
 		session.accountID, session.passwordVersion[:], projectID, s.operatorEmail, randomEventID(), name).Scan(&id)
 }
 
 func (s *postgresStore) revokeProjectKey(ctx context.Context, projectID, keyID int64) error {
 	session, _ := currentBrowserSession(ctx)
 	var id int64
-	return s.db.QueryRow(ctx, projectKeyTargetSQL+`
-  DELETE FROM projects_projectkey WHERE project_id IN (SELECT id FROM key_target)
+	return s.db.QueryRow(ctx, projectSettingsTargetSQL+`
+  DELETE FROM projects_projectkey WHERE project_id IN (SELECT id FROM editable_project)
   AND id = $5 RETURNING id`, session.accountID, session.passwordVersion[:], projectID, s.operatorEmail, keyID).Scan(&id)
 }
 
