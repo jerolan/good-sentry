@@ -8068,6 +8068,8 @@ def verify_org_providers(state, phase, owner, member):
             owner.request(root + suffix, 422, method="PUT", payload={**update, "clientSecret": ""})
             if row["brand"] != "google":
                 owner.request(root + suffix, 400, method="PUT", payload={**update, "serverUrl": None})
+                if phase == "candidate":
+                    owner.request(root + suffix, 400, method="PUT", payload=update)
                 update["clientSecret"] = token_urlsafe(32)
             assert owner.document(root) == expected
             _, response = owner.request(numeric + suffix, 200, method="PUT", payload=update)

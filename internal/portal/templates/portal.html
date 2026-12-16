@@ -15,8 +15,10 @@
           {{if .Options}}
             <section class="break" aria-labelledby="organization-providers">
               <h2 id="organization-providers">Organization providers</h2>
-              <ul>{{range .Options}}<li>{{.Name}}</li>{{end}}</ul>
-              <p class="muted">Federated sign-in is not yet available. Use your password below.</p>
+              <form method="post" class="signin-form" action="/login/{{.LoginOrg}}/oidc">
+                {{range .Options}}<button name="provider" value="{{.Provider}}">Sign in with {{.Name}}</button>{{end}}
+              </form>
+              <p class="muted">Use an existing linked account or sign in with your password below.</p>
             </section>
           {{end}}
           {{if .PasswordChanged}}<p role="status">Your password changed. Sign in with your new password.</p>{{end}}
@@ -475,7 +477,7 @@
             {{if or .Editing (lt (len .Providers) 10)}}
               <form method="post" id="provider-form" action="/{{.Slug}}/settings/social-apps{{with .Editing}}/{{.ID}}{{end}}" class="detail-card signin-form organization-member-form">
                 <h3>{{with .Editing}}Edit {{.Name}}{{else}}Add a sign-in provider{{end}}</h3>
-                <p class="muted">This saves the configuration for this organization. Federated sign-in is not yet available.</p>
+                <p class="muted">This saves the configuration for this organization. Sign-in requires an existing linked account.</p>
                 <label for="provider-name">Provider name</label>
                 <input id="provider-name" name="name" value="{{with .Editing}}{{.Name}}{{end}}" required maxlength="40">
                 {{if not .Editing}}
@@ -497,7 +499,7 @@
                 <label for="provider-secret">Client secret</label>
                 <input id="provider-secret" type="password" name="clientSecret" {{if .Editing}}aria-describedby="secret-help"{{else}}required{{end}} maxlength="191" autocomplete="new-password">
                 {{if .Editing}}
-                <small id="secret-help">Leave blank to keep the current secret.</small>
+                <small id="secret-help">Leave blank to keep the current secret. Changing the issuer requires a new secret.</small>
                 <button type="submit">Save provider</button>
                 <a href="/{{.Slug}}/settings#providers-heading">Cancel</a>
                 {{else}}
@@ -3523,6 +3525,27 @@
         </dl>
       </section>
       <a href="/profile/notifications">Notification settings</a>
+    </main>
+  </body>
+</html>
+{{end}}
+{{define "oidc-continue"}}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Continue sign-in · GoodSentry</title>
+    <link rel="stylesheet" href="/app.css">
+  </head>
+  <body>
+    <main class="signin-page">
+      <section class="card signin-card break">
+        <h1>Continue sign-in</h1>
+        <p>Your provider will open at <strong>{{.Host}}</strong>.</p>
+        <p><a href="{{.URL}}" rel="noreferrer">Continue to provider</a></p>
+        <form method="post" action="/accounts/oidc/cancel"><button type="submit">Cancel</button></form>
+      </section>
     </main>
   </body>
 </html>

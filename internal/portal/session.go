@@ -51,6 +51,7 @@ type attemptWindow struct {
 }
 
 type sessionRegistry struct {
+	oidcAttempts     map[string]oidcAttempt
 	mu               sync.Mutex
 	sessions         map[string]browserSession
 	reservedSessions int
@@ -81,6 +82,7 @@ func currentAccountID(ctx context.Context) int64 {
 
 func newSessionRegistry() *sessionRegistry {
 	return &sessionRegistry{
+		oidcAttempts:     make(map[string]oidcAttempt),
 		sessions:         make(map[string]browserSession),
 		attempts:         make(map[[sha256.Size]byte]attemptWindow),
 		passwordChanges:  make(map[int64]attemptWindow),
@@ -156,6 +158,11 @@ func (s *sessionRegistry) sweepExpired(now time.Time) {
 	for key, session := range s.sessions {
 		if !now.Before(session.expires) {
 			s.removeSessionLocked(key)
+		}
+	}
+	for token, pending := range s.oidcAttempts {
+		if !now.Before(pending.expires) {
+			delete(s.oidcAttempts, token)
 		}
 	}
 	for token, pending := range s.passkeySignIns {
@@ -410,6 +417,7 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		invitationID = positiveID(r.URL.Query().Get("invitation"))
 	}
 	render(w, "signin", struct {
+		LoginOrg                   string
 		Options                    []loginOption
 		ResumeEmailConfirmation    bool
 		ResumeOrganizationCreation bool
@@ -419,6 +427,7 @@ func (p *portal) showLogin(w http.ResponseWriter, r *http.Request) {
 		PasswordChanged            bool
 		BackupCodeUsed             bool
 	}{
+		LoginOrg:                   r.PathValue("loginOrg"),
 		Options:                    options,
 		ResumeEmailConfirmation:    p.sharedAccounts != nil && r.URL.Query().Get("continue") == "email-confirmation",
 		ResumeOrganizationCreation: p.sharedAccounts != nil && r.URL.Query().Get("continue") == organizationCreateContinuation,
@@ -512,6 +521,13 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	p.completeBrowserSignIn(w, r, actor, identity, destination)
+}
+
+func (p *portal) completeBrowserSignIn(w http.ResponseWriter, r *http.Request, actor browserAccountLogin, identity [sha256.Size]byte, destination string) {
+	if r.URL.Path == "/login" {
+		p.clearOIDC(w, r)
+	}
 	if actor.TOTP || actor.WebAuthn {
 		p.beginTOTPSignIn(w, r, actor, identity, destination)
 		return
@@ -529,6 +545,7 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 func (p *portal) signOut(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	p.sessions.remove(sessionToken(r))
+	p.clearOIDC(w, r)
 	p.clearTOTPSignIn(w, r)
 	p.clearPasskeySignIn(w, r)
 	http.SetCookie(w, p.browserCookie("", -1))

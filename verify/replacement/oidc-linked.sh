@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Run from a Linux Docker host with Chromium, Playwright Core and OpenSSL.
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/../.."
+reference=$(awk '/image: glitchtip/{print $2}' verify/reference/compose.yaml)
+postgres=postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+for image in "$reference" "$postgres"; do
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+done
+tls=$(mktemp -d)
+candidate="goodsentry-oidc:${tls##*.}"
+cleanup() {
+  for id in "${app:-}" "${issuer:-}" "${db:-}"; do
+    if [[ -n "$id" ]]; then docker stop "$id" >/dev/null || true; fi
+  done
+  docker image rm "$candidate" >/dev/null 2>&1 || true
+  rm -f -- "$tls/idp.key" "$tls/idp.crt"
+  rmdir "$tls"
+}
+trap cleanup EXIT
+docker build -t "$candidate" .
+docker image inspect "$candidate" --format 'OIDC candidate {{.Id}}'
+ISSUER_PORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
+OIDC_FIXTURE_SECRET=$(openssl rand -hex 24)
+FIXTURE_PASSWORD=$(openssl rand -hex 24)
+PORTAL_PASSWORD=$(openssl rand -hex 24)
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+SECRET_KEY=$(openssl rand -hex 40)
+export ISSUER_PORT OIDC_FIXTURE_SECRET FIXTURE_PASSWORD PORTAL_PASSWORD POSTGRES_PASSWORD SECRET_KEY
+openssl req -nodes -new -x509 -newkey rsa:2048 -keyout "$tls/idp.key" -out "$tls/idp.crt" \
+  -subj /CN=idp.example.test -days 1 -addext 'subjectAltName=DNS:idp.example.test' 2>/dev/null
+chmod 644 "$tls/idp.crt"
+PIN=$(openssl x509 -in "$tls/idp.crt" -noout -pubkey | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64 -A)
+export PIN
+db=$(docker run --rm --pull never -d --tmpfs /var/lib/postgresql:rw,size=384m \
+  --add-host idp.example.test:127.0.0.1 -p "127.0.0.1:$ISSUER_PORT:$ISSUER_PORT" \
+  -p 127.0.0.1::8000 -e POSTGRES_PASSWORD "$postgres")
+PUBLIC_URL=http://$(docker port "$db" 8000/tcp)
+export PUBLIC_URL DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres?sslmode=disable"
+common=(--rm --pull never --network "container:$db" --tmpfs /tmp --log-driver none)
+issuer=$(docker run "${common[@]}" -d --user "$(id -u):$(id -g)" --read-only \
+  -e ISSUER_PORT -e OIDC_FIXTURE_SECRET -e PUBLIC_URL -v "$tls:/fixture:ro" \
+  -v "$here/oidc-issuer.py:/issuer.py:ro" --entrypoint python "$reference" -B /issuer.py)
+curl --noproxy '*' --cacert "$tls/idp.crt" --resolve "idp.example.test:$ISSUER_PORT:127.0.0.1" \
+  --retry 6 --retry-delay 1 --retry-all-errors -fsS "https://idp.example.test:$ISSUER_PORT/.well-known/openid-configuration" -o /dev/null
+sql() {
+  docker exec -e PGOPTIONS=-cdefault_transaction_read_only=on "$db" \
+    psql -XAtq -U postgres -v ON_ERROR_STOP=1 -c "$1"
+}
+schema() {
+  docker exec "$db" pg_dump -U postgres --schema-only --restrict-key=localcheck postgres | sha256sum
+}
+stop_writer() {
+  docker stop "$app" >/dev/null
+  test -z "$(docker ps -q --filter id="$app")"
+  app=
+}
+wait_http() {
+  for i in {1..55}; do
+    if curl -fs --noproxy '*' -o /dev/null "$PUBLIC_URL/$1"; then return; fi
+    sleep 1
+  done
+  return 1
+}
+ref=("${common[@]}" -e DATABASE_URL -e SECRET_KEY -e EMAIL_URL=consolemail:// \
+  -e GLITCHTIP_DOMAIN="$PUBLIC_URL" -e VALKEY_URL=)
+start_reference() {
+  app=$(docker run "${ref[@]}" -d -v "$tls/idp.crt:/idp.crt:ro" -e SSL_CERT_FILE=/idp.crt \
+    -e SOCIAL_AUTH_BLOCK_PRIVATE_IPS=false -e ENABLE_USER_REGISTRATION=true \
+    -e ENABLE_ORGANIZATION_CREATION=true -e ALLOWED_HOSTS=127.0.0.1 "$reference")
+  wait_http ""
+}
+for i in {1..40}; do docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break; sleep 1; done
+test "$(sql "SELECT count(*) FROM pg_tables WHERE schemaname='public'")" = 0
+docker run "${ref[@]}" "$reference" ./bin/run-migrate.sh >/dev/null 2>&1
+docker run "${ref[@]}" "$reference" ./manage.py migrate --check >/dev/null 2>&1
+before=$(schema)
+start_reference
+python3 -B "$here/oidc-seed.py"
+unset LINKED_ID
+node "$here/oidc-linked.cjs" reference
+LINKED_ID=$(sql "SELECT id FROM users_user WHERE email='linked@example.com'")
+[[ "$LINKED_ID" =~ ^[0-9]+$ ]]
+export LINKED_ID
+stop_writer
+gateway=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.Gateway}}' "$db")
+app=$(docker run "${common[@]}" -d --read-only -v "$tls/idp.crt:/idp.crt:ro" -e SSL_CERT_FILE=/idp.crt \
+  -e GOODSENTRY_OIDC_PRIVATE_ORIGIN="https://idp.example.test:$ISSUER_PORT" \
+  -e GOODSENTRY_SIGNIN_PROXY_CIDRS="$gateway/32" -e DATABASE_URL -e PUBLIC_URL \
+  -e PORT=8000 -e PORTAL_USER=local -e PORTAL_PASSWORD "$candidate" serve)
+wait_http healthz
+node "$here/oidc-linked.cjs" candidate
+stop_writer
+start_reference
+node "$here/oidc-linked.cjs" return
+test "$(sql "SELECT count(*) FROM socialaccount_socialaccount WHERE user_id=$LINKED_ID")" = 1
+test "$(sql "SELECT count(*) FROM users_user")" = 2
+test "$before" = "$(schema)"
+echo "One linked identity on return, Schema unchanged $before"

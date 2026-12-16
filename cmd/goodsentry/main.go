@@ -112,6 +112,13 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	var accounts portal.AccountConfig
+	if raw := strings.TrimSpace(os.Getenv("GOODSENTRY_OIDC_PRIVATE_ORIGIN")); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || raw != "https://"+u.Host {
+			return errors.New("GOODSENTRY_OIDC_PRIVATE_ORIGIN must be an HTTPS origin")
+		}
+		accounts.PrivateOIDCOrigin = raw
+	}
 	if enabled := strings.TrimSpace(os.Getenv("GOODSENTRY_ENABLE_USER_REGISTRATION")); enabled != "" {
 		accounts.RegistrationEnabled, err = strconv.ParseBool(enabled)
 		if err != nil {

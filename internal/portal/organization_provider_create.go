@@ -179,6 +179,7 @@ func (p *portal) writeProvider(w http.ResponseWriter, r *http.Request, tx pgx.Tx
 	ctx := r.Context()
 	var err error
 	var appID int64
+	var previousIssuer string
 	edit := r.PathValue("appID") != ""
 	if edit {
 		appID, err = strconv.ParseInt(r.PathValue("appID"), 10, 64)
@@ -187,9 +188,9 @@ func (p *portal) writeProvider(w http.ResponseWriter, r *http.Request, tx pgx.Tx
 			return
 		}
 		var provider string
-		err = tx.QueryRow(ctx, `SELECT a.provider,COALESCE(a.settings->>'brand','openid_connect')
+		err = tx.QueryRow(ctx, `SELECT a.provider,COALESCE(a.settings->>'brand','openid_connect'),COALESCE(a.settings->>'server_url','')
             FROM socialaccount_socialapp a JOIN organizations_ext_organizationsocialapp l ON l.social_app_id=a.id
-            WHERE l.organization_id=$1 AND a.id=$2 FOR UPDATE OF a,l`, orgID, appID).Scan(&provider, &input.brand)
+            WHERE l.organization_id=$1 AND a.id=$2 FOR UPDATE OF a,l`, orgID, appID).Scan(&provider, &input.brand, &previousIssuer)
 		if errors.Is(err, pgx.ErrNoRows) {
 			reject(404, "Provider not found")
 			return
@@ -209,6 +210,11 @@ func (p *portal) writeProvider(w http.ResponseWriter, r *http.Request, tx pgx.Tx
 	settings, code, message := input.settings(edit)
 	if code != 0 {
 		reject(code, message)
+		return
+	}
+	// Do not forward an existing credential to a different identity provider.
+	if edit && input.secret == "" && oidcIssuer(previousIssuer) != oidcIssuer(settings["server_url"]) {
+		reject(400, "Enter a new client secret when changing the issuer.")
 		return
 	}
 	var document json.RawMessage

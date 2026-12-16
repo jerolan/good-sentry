@@ -66,6 +66,7 @@ type projectEditor interface {
 
 // AccountConfig controls account registration, organization creation and verified invitations.
 type AccountConfig struct {
+	PrivateOIDCOrigin           string
 	Email                       AccountEmailConfig
 	RegistrationEnabled         bool
 	OrganizationCreationEnabled bool
@@ -73,6 +74,7 @@ type AccountConfig struct {
 }
 
 type portal struct {
+	privateOIDCOrigin string
 	eventStore
 	projectManager     projectManager
 	projectEditor      projectEditor
@@ -168,6 +170,7 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.Handle("DELETE "+accountTOTPEnrollmentPath, crossOrigin.Handler(http.HandlerFunc(p.removeAccountTOTP)))
 	p.allowSignup = accounts.RegistrationEnabled
 	p.allowOrgCreate = accounts.OrganizationCreationEnabled
+	p.privateOIDCOrigin = accounts.PrivateOIDCOrigin
 	mux.Handle("POST "+accountSignupPath, crossOrigin.Handler(http.HandlerFunc(p.signupAccount)))
 	mux.HandleFunc("GET "+accountSignupPortalPath, p.showAccountSignup)
 	mux.Handle("POST "+accountSignupPortalPath, crossOrigin.Handler(http.HandlerFunc(p.submitAccountSignup)))
@@ -515,6 +518,9 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	mux.HandleFunc("GET "+feedbackWidgetPath+"{$}", p.embedFeedback)
 	mux.HandleFunc("POST "+feedbackWidgetPath+"{$}", p.embedFeedback)
 	mux.HandleFunc("GET /login", p.showLogin)
+	mux.Handle("POST /accounts/oidc/cancel", crossOrigin.Handler(http.HandlerFunc(p.cancelOIDC)))
+	mux.Handle("POST /login/{loginOrg}/oidc", crossOrigin.Handler(http.HandlerFunc(p.beginOrganizationOIDC)))
+	mux.HandleFunc("GET /accounts/oidc/{provider}/login/callback/{$}", p.finishOrganizationOIDC)
 	mux.HandleFunc("GET /api/settings/{loginOrg}/{$}", p.organizationLoginSettings)
 	loginPages := http.NewServeMux()
 	loginPages.HandleFunc("GET "+totpSignInPath, p.showTOTPSignIn)
