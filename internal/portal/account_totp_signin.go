@@ -157,7 +157,7 @@ func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, account
 		return
 	}
 	if pending.api {
-		p.writeLoginFlows(w, pending)
+		p.writeLoginFlows(w, r, pending)
 		return
 	}
 	http.Redirect(w, r, totpSignInPath, http.StatusSeeOther)

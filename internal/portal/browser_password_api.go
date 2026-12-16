@@ -56,10 +56,33 @@ func (p *portal) browserPasswordLogin(w http.ResponseWriter, r *http.Request) {
 	p.signInPassword(w, r, email, password, true)
 }
 
-func (p *portal) writeLoginFlows(w http.ResponseWriter, pending totpChallenge) {
+func (p *portal) writeLoginFlows(w http.ResponseWriter, r *http.Request, pending totpChallenge) {
 	flows := []map[string]any{{"id": "login"}}
 	if p.allowSignup {
 		flows = append(flows, map[string]any{"id": "signup"})
+	}
+	// The public session lists provider IDs only. Names and client settings
+	// remain scoped to the organization's login page.
+	const query = `SELECT a.provider_id FROM socialaccount_socialapp a
+ WHERE a.provider='openid_connect' AND a.provider_id <> ''
+ AND EXISTS (SELECT 1 FROM organizations_ext_organizationsocialapp l
+ JOIN organizations_ext_organization o ON o.id=l.organization_id
+ WHERE l.social_app_id=a.id AND o.is_active AND NOT o.is_deleted)
+ ORDER BY a.id`
+	rows, err := p.db.Query(r.Context(), query)
+	if err != nil {
+		readError(w, r, "read sign-in providers", err)
+		return
+	}
+	providers, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		readError(w, r, "read sign-in providers", err)
+		return
+	}
+	if len(providers) > 0 {
+		for _, flow := range []string{"provider_redirect", "provider_token"} {
+			flows = append(flows, map[string]any{"id": flow, "providers": providers})
+		}
 	}
 	flows = append(flows, map[string]any{"id": "mfa_login_webauthn"})
 	if pending.api {
@@ -85,7 +108,7 @@ func (p *portal) browserAuthSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodDelete {
 		p.clearBrowserSession(w, r)
-		p.writeLoginFlows(w, totpChallenge{})
+		p.writeLoginFlows(w, r, totpChallenge{})
 		return
 	}
 	p.issueProviderCSRF(w, r)
@@ -120,7 +143,7 @@ func (p *portal) browserTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		p.clearTOTPSignIn(w, r)
-		p.writeLoginFlows(w, totpChallenge{})
+		p.writeLoginFlows(w, r, totpChallenge{})
 		return
 	case errors.Is(err, errIncorrectTOTP):
 		writeAccountFieldErrors(w, accountFieldError{"incorrect_code", "Incorrect code.", "code"})
@@ -150,7 +173,7 @@ func (p *portal) sendBrowserSession(w http.ResponseWriter, r *http.Request, toke
 		if !valid {
 			pending = totpChallenge{}
 		}
-		p.writeLoginFlows(w, pending)
+		p.writeLoginFlows(w, r, pending)
 		return
 	}
 	var email string
@@ -162,7 +185,7 @@ func (p *portal) sendBrowserSession(w http.ResponseWriter, r *http.Request, toke
 		p.sessions.remove(token)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		p.writeLoginFlows(w, totpChallenge{})
+		p.writeLoginFlows(w, r, totpChallenge{})
 		return
 	}
 	if err != nil {

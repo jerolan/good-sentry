@@ -35,6 +35,15 @@ async function enroll(page) {
   fs.writeFileSync(factorFile, seed, {mode: 0o600});
 }
 
+async function checkProviderFlows(page, doc, stage) {
+  const settings = await (await page.request.get(origin + '/api/settings/pilot-lab/')).json();
+  const providers = settings.socialApps.map(app => app.provider);
+  assert.equal(providers.length, 1);
+  const entries = doc.data.flows.filter(f => f.id.startsWith('provider_'));
+  console.log(phase, stage, 'provider flows', entries.length);
+  assert.deepEqual(entries, ['provider_redirect', 'provider_token'].map(id => ({id, providers})));
+}
+
 async function checkFactor(page, reply, started) {
   assert.equal(reply.status(), 302);
   assert.equal(new URL(reply.headers().location, origin).pathname, '/login/finalize');
@@ -43,7 +52,7 @@ async function checkFactor(page, reply, started) {
   const doc = await current.json();
   assert.equal(doc.meta.is_authenticated, false);
   assert(doc.data.flows.some(f => f.id === 'mfa_authenticate' && f.is_pending && f.types.includes('totp')));
-  console.log(phase, 'pending', JSON.stringify(doc.data.flows.map(f => [f.id, Object.keys(f)])));
+  await checkProviderFlows(page, doc, 'pending');
   assert.equal((await page.request.get(catalog)).status(), 401);
   const seed = fs.readFileSync(factorFile, 'utf8');
   // Never reuse a time step across writers or immediately after enrollment.
@@ -75,6 +84,9 @@ async function login(browser, expected) {
   page.setDefaultTimeout(12000);
   await page.goto(origin + '/login/pilot-lab');
   await page.waitForLoadState('networkidle');
+  const initial = await page.request.get(auth + '/session');
+  assert.equal(initial.status(), 401);
+  await checkProviderFlows(page, await initial.json(), 'anonymous');
   const providers = origin + '/_allauth/browser/v1/account/providers';
   const anon = await page.request.get(providers, {maxRedirects: 0});
   assert.equal(anon.status(), 401);

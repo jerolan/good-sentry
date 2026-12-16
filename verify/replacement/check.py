@@ -7981,8 +7981,23 @@ def verify_org_providers(state, phase, owner, member):
     root = f"/api/0/organizations/{slug}/social-apps/"
     org_id = owner.document(f"/api/0/organizations/{slug}/")["id"]
     numeric = f"/api/0/organizations/{org_id}/social-apps/"
+    def check_provider_flows(apps):
+        session = session_check.Browser(base).document(session_check.SESSION_API, 401)
+        assert session["meta"]["is_authenticated"] is False
+        entries = [row for row in session["data"]["flows"] if row["id"].startswith("provider_")]
+        if not apps:
+            assert entries == []
+            return
+        ids = sorted(row["providerID"] for row in apps)
+        assert [row["id"] for row in entries] == ["provider_redirect", "provider_token"]
+        for row in entries:
+            assert set(row) == {"id", "providers"}
+            assert sorted(row["providers"]) == ids
+        assert entries[0]["providers"] == entries[1]["providers"]
+
     if phase == "reference":
         assert owner.document(root) == []
+        check_provider_flows([])
         rows = []
         for name, brand in (("Zephyr", "openid_connect"), ("Acorn", "google")):
             secret = token_urlsafe(32)
@@ -8127,6 +8142,8 @@ def verify_org_providers(state, phase, owner, member):
         assert secret not in login
     else:
         assert anonymous.document("/api/settings/")["socialApps"] == []
+    check_provider_flows(expected)
+    print("ProviderFlows", phase, len(expected), "session provider IDs", flush=True)
     print("OrgLoginSettings", phase, len(options), "scoped public options", flush=True)
 
 

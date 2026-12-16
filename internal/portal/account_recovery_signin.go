@@ -77,7 +77,8 @@ func (p *portal) submitRecoverySignIn(w http.ResponseWriter, r *http.Request, pe
 	case errors.Is(err, pgx.ErrNoRows):
 		p.clearTOTPSignIn(w, r)
 		if api {
-			p.writeLoginFlows(w, totpChallenge{})
+			_ = tx.Rollback(ctx)
+			p.writeLoginFlows(w, r, totpChallenge{})
 			return
 		}
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -102,7 +103,8 @@ func (p *portal) submitRecoverySignIn(w http.ResponseWriter, r *http.Request, pe
 	if errors.Is(err, errFactorChallengeGone) {
 		p.clearTOTPSignIn(w, r)
 		if api {
-			p.writeLoginFlows(w, totpChallenge{})
+			_ = tx.Rollback(ctx)
+			p.writeLoginFlows(w, r, totpChallenge{})
 			return
 		}
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
