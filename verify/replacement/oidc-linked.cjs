@@ -4,6 +4,72 @@ const origin = process.env.PUBLIC_URL;
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
 const phase = process.argv[2];
 
+const fs = require('node:fs');
+const factorFile = process.env.OIDC_FACTOR_FILE;
+const auth = origin + '/_allauth/browser/v1/auth';
+const catalog = origin + '/_allauth/browser/v1/account/authenticators';
+
+async function post(page, url, code) {
+  const csrf = (await page.context().cookies(origin)).find(c => c.name === 'csrftoken');
+  const headers = {Origin: origin, Referer: origin + '/', 'X-CSRFToken': csrf.value};
+  const reply = await page.request.post(url, {headers, data: {code}, maxRedirects: 0});
+  console.log(phase, new URL(url).pathname, reply.status());
+  return reply;
+}
+
+function code(seed) {
+  const program = 'import session_check as sc,sys,time;print(sc.totp_code(sys.stdin.read(), int(time.time())//30))';
+  return require('node:child_process').execFileSync('python3', ['-B', '-c', program],
+    {cwd: __dirname, input: seed, encoding: 'utf8'}).trim();
+}
+
+async function enroll(page) {
+  const url = catalog + '/totp';
+  const preview = await page.request.get(url);
+  assert.equal(preview.status(), 404);
+  const seed = (await preview.json()).meta.secret;
+  assert(seed);
+  const result = await post(page, url, code(seed));
+  assert.equal(result.status(), 200);
+  assert.equal((await result.json()).data.type, 'totp');
+  fs.writeFileSync(factorFile, seed, {mode: 0o600});
+}
+
+async function checkFactor(page, reply, started) {
+  assert.equal(reply.status(), 302);
+  assert.equal(new URL(reply.headers().location, origin).pathname, '/login/finalize');
+  const current = await page.request.get(auth + '/session');
+  assert.equal(current.status(), 401);
+  const doc = await current.json();
+  assert.equal(doc.meta.is_authenticated, false);
+  assert(doc.data.flows.some(f => f.id === 'mfa_authenticate' && f.is_pending && f.types.includes('totp')));
+  console.log(phase, 'pending', JSON.stringify(doc.data.flows.map(f => [f.id, Object.keys(f)])));
+  assert.equal((await page.request.get(catalog)).status(), 401);
+  const seed = fs.readFileSync(factorFile, 'utf8');
+  // Never reuse a time step across writers or immediately after enrollment.
+  await new Promise(resolve => setTimeout(resolve, 30500 - Date.now() % 30000));
+  const result = await post(page, auth + '/2fa/authenticate', code(seed));
+  assert.equal(result.status(), 200);
+  const session = await result.json();
+  assert.equal(session.meta.is_authenticated, true);
+  assert.equal(String(session.data.user.id), process.env.LINKED_ID);
+  assert.equal(session.data.user.email, 'linked@example.com');
+  assert.equal(session.data.user.has_usable_password, false);
+  const [social, factor] = session.data.methods;
+  const settings = await (await page.request.get(origin + '/api/settings/pilot-lab/')).json();
+  assert(Number.isFinite(social.at) && social.at >= started - 1);
+  assert(Number.isFinite(factor.at) && factor.at >= social.at && factor.at <= Date.now() / 1000 + 1);
+  assert(Number.isInteger(factor.id) && factor.id > 0);
+  assert.deepEqual(session.data.methods, [
+    {method: 'socialaccount', provider: settings.socialApps[0].provider, uid: 'linked-user', at: social.at},
+    {method: 'mfa', type: 'totp', id: factor.id, at: factor.at},
+  ]);
+  assert.deepEqual(await (await page.request.get(auth + '/session')).json(), session);
+  assert.equal((await page.request.get(catalog)).status(), 200);
+  assert.equal((await page.request.get(origin + '/api/0/organizations/pilot-lab/')).status(), 200);
+  console.log(phase, 'OIDC TOTP verified', session.data.user.id, factor.id);
+}
+
 async function login(browser, expected) {
   const page = await browser.newPage({viewport: {width: 360, height: 800}});
   page.setDefaultTimeout(12000);
@@ -70,6 +136,7 @@ async function login(browser, expected) {
   }
   const reply = await callback;
   if (!reply) throw new Error('callback missing');
+  if (expected === 'factor') return checkFactor(page, reply, started);
   const status = reply.status();
   if (expected === 'api' || phase === 'reference' || phase === 'return') {
     assert.equal(new URL(reply.headers().location, origin).pathname, '/login/finalize');
@@ -126,6 +193,7 @@ async function login(browser, expected) {
       assert.equal(String(user.id), process.env.LINKED_ID || String(user.id));
     }
     assert.equal((await page.request.get(origin + '/api/0/organizations/pilot-lab/')).status(), 200);
+    if (phase === 'return' && expected === 'linked') await enroll(page);
     console.log(phase, expected + ' account and organization', user.id);
   } else {
     assert.equal(status, 401);
@@ -143,6 +211,7 @@ async function login(browser, expected) {
       '--ignore-certificate-errors-spki-list=' + process.env.PIN],
   });
   try {
+    if (phase.startsWith('mfa-')) return await login(browser, 'factor');
     if (phase === 'tenant') return await login(browser, 'tenant');
     if (phase === 'candidate') {
       for (const scenario of ['cancel', 'issuer', 'audience', 'expiry', 'nonce', 'signature', 'unlinked']) {

@@ -211,7 +211,9 @@ func (s *sessionRegistry) recordLoginFactor(token string, pending totpChallenge,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if session, ok := s.sessions[token]; ok {
-		session.passwordAt = pending.expires.Add(-totpSignInTTL)
+		if pending.oidc.at.IsZero() {
+			session.passwordAt = pending.expires.Add(-totpSignInTTL)
+		}
 		session.factorID = id
 		session.factorType = kind
 		s.sessions[token] = session

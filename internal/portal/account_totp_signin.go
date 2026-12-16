@@ -134,7 +134,7 @@ func (p *portal) clearTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, account browserAccountLogin, loginIdentity [sha256.Size]byte, destination string) {
 	now := time.Now()
 	pending := totpChallenge{
-		api:   r.URL.Path == browserLoginPath,
+		api:   r.URL.Path == browserLoginPath || destination == oidcFinalizePath,
 		actor: account.browserIdentity, oidc: account.oidc, loginIdentity: loginIdentity, destination: destination,
 		recovery: account.Recovery, totp: account.TOTP, webAuthn: account.WebAuthn, expires: now.Add(totpSignInTTL),
 	}
@@ -152,6 +152,10 @@ func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, account
 		http.SetCookie(w, p.browserCookie("", -1))
 	}
 	http.SetCookie(w, p.totpCookie(token, int(totpSignInTTL/time.Second)))
+	if destination == oidcFinalizePath {
+		http.Redirect(w, r, destination, http.StatusFound)
+		return
+	}
 	if pending.api {
 		p.writeLoginFlows(w, pending)
 		return

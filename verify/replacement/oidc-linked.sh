@@ -17,6 +17,7 @@ cleanup() {
   done
   docker image rm "$candidate" >/dev/null 2>&1 || true
   rm -f -- "$tls/idp.key" "$tls/idp.crt"
+  if [[ -n "${factor:-}" ]]; then rm -f -- "$factor"; fi
   rmdir "$tls"
 }
 trap cleanup EXIT
@@ -124,7 +125,16 @@ echo "Tenant issuer granted membership without verifying a global address"
 stop_writer
 start_reference
 OIDC_EMPTY_CHECK=return python3 -B "$here/oidc-seed.py"
+factor=$(mktemp)
+export OIDC_FACTOR_FILE="$factor"
 node "$here/oidc-linked.cjs" return
+node "$here/oidc-linked.cjs" mfa-reference
+stop_writer
+start_candidate "https://idp.example.test:$ISSUER_PORT"
+node "$here/oidc-linked.cjs" mfa-candidate
+stop_writer
+start_reference
+node "$here/oidc-linked.cjs" mfa-return
 test "$(sql "SELECT count(*) FROM socialaccount_socialaccount WHERE user_id=$LINKED_ID")" = 1
 check_member "$NEW_ID"
 test "$(sql "SELECT count(*) FROM socialaccount_socialaccount")" = 3

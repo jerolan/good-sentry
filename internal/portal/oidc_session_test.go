@@ -24,7 +24,8 @@ func TestOIDCIdentitySurvivesSecondFactorOnlyForItsOwnSession(t *testing.T) {
 				}
 				token, _ = registry.finishFactorSession(challenge, "", true, later)
 			}
-			if session, ok := registry.get(token, later); !ok || session.oidc != login || !session.passwordAt.IsZero() {
+			registry.recordLoginFactor(token, pending, method, 7)
+			if session, ok := registry.get(token, later); !ok || session.factorID != 7 || session.oidc != login || !session.passwordAt.IsZero() {
 				t.Fatal("session lost its original OIDC login or reported a password")
 			}
 			next := registry.createPasswordSession(actor, [32]byte{}, token, later)
