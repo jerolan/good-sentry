@@ -2,6 +2,8 @@
 # Run from a Linux Docker host with Python 3 and OpenSSL.
 set -euo pipefail
 umask 077
+[[ $# == 0 || ($# == 1 && $1 == --webauthn) ]] || exit 2
+keys=${1:-}
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
 reference=$(awk '/image: glitchtip/{print $2}' verify/reference/compose.yaml)
@@ -11,6 +13,11 @@ for image in "$reference" "$postgres"; do
 done
 candidate="goodsentry-password:$(openssl rand -hex 8)"
 cleanup() {
+  if [[ -n "${client:-}" ]]; then kill "$client" 2>/dev/null || true; wait "$client" || true; fi
+  if [[ -n "${syncdir:-}" ]]; then
+    rm -f -- "$syncdir"/{phase,done}
+    rmdir "$syncdir"
+  fi
   for id in "${app:-}" "${db:-}"; do
     if [[ -n "$id" ]]; then docker stop "$id" >/dev/null || true; fi
   done
@@ -28,6 +35,7 @@ export FIXTURE_PASSWORD PORTAL_PASSWORD POSTGRES_PASSWORD SECRET_KEY
 db=$(docker run --rm --pull never -d --tmpfs /var/lib/postgresql:rw,size=384m \
   -p 127.0.0.1::8000 -e POSTGRES_PASSWORD "$postgres")
 PUBLIC_URL=http://$(docker port "$db" 8000/tcp)
+if [[ -n "$keys" ]]; then PUBLIC_URL=${PUBLIC_URL/127.0.0.1/localhost}; fi
 export PUBLIC_URL DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres?sslmode=disable"
 common=(--rm --pull never --network "container:$db" --tmpfs /tmp --log-driver none)
 sql() {
@@ -54,7 +62,7 @@ ref=("${common[@]}" -e DATABASE_URL -e SECRET_KEY -e EMAIL_URL=consolemail:// \
 start_reference() {
   app=$(docker run "${ref[@]}" -d \
     -e ENABLE_USER_REGISTRATION="$signup" -e ENABLE_SOCIAL_APPS_USER_REGISTRATION="$signup" \
-    -e ENABLE_ORGANIZATION_CREATION=true -e ALLOWED_HOSTS=127.0.0.1 "$reference")
+    -e ENABLE_ORGANIZATION_CREATION=true -e ALLOWED_HOSTS=127.0.0.1,localhost "$reference")
   wait_http ""
 }
 for i in {1..40}; do docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null && break; sleep 1; done
@@ -70,15 +78,36 @@ docker run "${ref[@]}" -i -e RECOVERY_FIXTURE -e MFA_SEED -e FIXTURE_PASSWORD "$
 import os
 from django.contrib.auth import get_user_model
 from allauth.mfa.models import Authenticator
+from allauth.account.models import EmailAddress
 for name in ["plain","factor"]:
     u=get_user_model().objects.create_user(name+"@example.com",os.environ['FIXTURE_PASSWORD'])
+    if name=="plain":
+        EmailAddress.objects.create(user=u,email=u.email,verified=True,primary=True)
     if name=="factor":
         Authenticator.objects.create(user=u,type="totp",data={"secret":os.environ["MFA_SEED"]})
         Authenticator.objects.create(user=u,type="recovery_codes",data={"migrated_codes":[os.environ["RECOVERY_FIXTURE"][i:i+16] for i in (0,16,32)]})
 
 PY
+check_session() {
+  if [[ -z "$keys" ]]; then
+    python3 -B "$here/password-session.py" "$1"
+    return
+  fi
+  printf '%s' "$1" > "$syncdir/phase"
+  for i in {1..120}; do
+    if [[ -f "$syncdir/done" && $(cat "$syncdir/done") == "$1" ]]; then return; fi
+    kill -0 "$client" 2>/dev/null || return 1
+    sleep 0.5
+  done
+  return 1
+}
 start_reference
-python3 -B "$here/password-session.py" reference
+if [[ -n "$keys" ]]; then
+  syncdir=$(mktemp -d)
+  node "$here/key-session.cjs" "$syncdir" &
+  client=$!
+fi
+check_session reference
 stop_writer
 gateway=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.Gateway}}' "$db")
 start_candidate() {
@@ -88,9 +117,10 @@ app=$(docker run "${common[@]}" -d --read-only \
 wait_http healthz
 }
 start_candidate
-python3 -B "$here/password-session.py" candidate
+check_session candidate
 stop_writer
 start_reference
-python3 -B "$here/password-session.py" return
+check_session return
+if [[ -n "$keys" ]]; then wait "$client"; client=; fi
 test "$before" = "$(schema)"
 echo "Schema unchanged $before"

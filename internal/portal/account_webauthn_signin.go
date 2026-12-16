@@ -302,6 +302,11 @@ func (p *portal) completeSecurityKeyChallenge(w http.ResponseWriter, r *http.Req
 		writeAccountUnauthenticated(w, http.StatusUnauthorized)
 		return
 	}
+	if pending.api {
+		p.sessions.recordLoginFactor(token, pending, "webauthn", keyID)
+		p.sendBrowserSession(w, r, token)
+		return
+	}
 	http.SetCookie(w, p.browserCookie(token, int(browserSessionTTL/time.Second)))
 	h.Set("Location", pending.destination)
 	_ = json.NewEncoder(w).Encode(map[string]any{
