@@ -454,6 +454,13 @@
                   {{if .CallbackURL}}<div class="full"><dt>Callback URL</dt><dd><code>{{.CallbackURL}}</code></dd></div>{{end}}
                 </dl>
                 {{if eq .Provider "openid_connect"}}<a href="?editProvider={{.ID}}#provider-form">Edit {{.Name}}</a>{{end}}
+                <details>
+                  <summary>Remove {{.Name}}</summary>
+                  <p>Removing this provider disables this sign-in option for the organization. Existing accounts will remain.</p>
+                  <form method="post" action="/{{$.Slug}}/settings/social-apps/{{.ID}}/remove">
+                    <button type="submit" name="confirm" value="remove">Confirm removal</button>
+                  </form>
+                </details>
               </article>
             {{else}}
               <p class="detail-card">No sign-in providers configured for this organization.</p>

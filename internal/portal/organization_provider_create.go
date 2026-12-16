@@ -124,6 +124,12 @@ JOIN linked l ON l.social_app_id=a.id
 JOIN organizations_ext_organization o ON o.id=l.organization_id`
 
 func (p *portal) saveProvider(w http.ResponseWriter, r *http.Request, session browserSession, token string, input providerInput, form bool) {
+	p.changeProvider(w, r, session, token, form, func(tx pgx.Tx, orgID int64, orgSlug string, reject func(int, string)) {
+		p.writeProvider(w, r, tx, orgID, orgSlug, input, form, reject)
+	})
+}
+
+func (p *portal) changeProvider(w http.ResponseWriter, r *http.Request, session browserSession, token string, form bool, change func(pgx.Tx, int64, string, func(int, string))) {
 	reject := func(status int, message string) {
 		if form {
 			http.Error(w, message, status)
@@ -132,7 +138,7 @@ func (p *portal) saveProvider(w http.ResponseWriter, r *http.Request, session br
 		}
 	}
 	if !p.loginTransportAllowed(r) {
-		reject(403, "Provider changes requires HTTPS")
+		reject(403, "Provider changes require HTTPS")
 		return
 	}
 	ctx := r.Context()
@@ -166,6 +172,12 @@ func (p *portal) saveProvider(w http.ResponseWriter, r *http.Request, session br
 		reject(403, "forbidden")
 		return
 	}
+	change(tx, *orgID, *orgSlug, reject)
+}
+
+func (p *portal) writeProvider(w http.ResponseWriter, r *http.Request, tx pgx.Tx, orgID int64, orgSlug string, input providerInput, form bool, reject func(int, string)) {
+	ctx := r.Context()
+	var err error
 	var appID int64
 	edit := r.PathValue("appID") != ""
 	if edit {
@@ -177,7 +189,7 @@ func (p *portal) saveProvider(w http.ResponseWriter, r *http.Request, session br
 		var provider string
 		err = tx.QueryRow(ctx, `SELECT a.provider,COALESCE(a.settings->>'brand','openid_connect')
             FROM socialaccount_socialapp a JOIN organizations_ext_organizationsocialapp l ON l.social_app_id=a.id
-            WHERE l.organization_id=$1 AND a.id=$2 FOR UPDATE OF a,l`, *orgID, appID).Scan(&provider, &input.brand)
+            WHERE l.organization_id=$1 AND a.id=$2 FOR UPDATE OF a,l`, orgID, appID).Scan(&provider, &input.brand)
 		if errors.Is(err, pgx.ErrNoRows) {
 			reject(404, "Provider not found")
 			return
@@ -202,10 +214,10 @@ func (p *portal) saveProvider(w http.ResponseWriter, r *http.Request, session br
 	var document json.RawMessage
 	publicURL := strings.TrimRight(p.publicURL.String(), "/")
 	if edit {
-		err = tx.QueryRow(ctx, updateProviderSQL, input.name, input.client, input.secret, settings["server_url"], appID, *orgID, publicURL).Scan(&document)
+		err = tx.QueryRow(ctx, updateProviderSQL, input.name, input.client, input.secret, settings["server_url"], appID, orgID, publicURL).Scan(&document)
 	} else {
 		var count int
-		err = tx.QueryRow(ctx, "SELECT count(*) FROM organizations_ext_organizationsocialapp WHERE organization_id=$1", *orgID).Scan(&count)
+		err = tx.QueryRow(ctx, "SELECT count(*) FROM organizations_ext_organizationsocialapp WHERE organization_id=$1", orgID).Scan(&count)
 		if err != nil {
 			readError(w, r, "count organization providers", err)
 			return
@@ -214,7 +226,7 @@ func (p *portal) saveProvider(w http.ResponseWriter, r *http.Request, session br
 			reject(400, "Maximum number of SSO providers reached")
 			return
 		}
-		prefix := []rune(*orgSlug)
+		prefix := []rune(orgSlug)
 		if len(prefix) > 150 {
 			prefix = prefix[:150]
 		}
@@ -237,7 +249,7 @@ func (p *portal) saveProvider(w http.ResponseWriter, r *http.Request, session br
 			return
 		}
 
-		err = tx.QueryRow(ctx, insertProviderSQL, input.name, providerID, input.client, input.secret, settings, *orgID, publicURL).Scan(&document)
+		err = tx.QueryRow(ctx, insertProviderSQL, input.name, providerID, input.client, input.secret, settings, orgID, publicURL).Scan(&document)
 	}
 	if err != nil {
 		readError(w, r, "save organization provider", err)
@@ -248,7 +260,7 @@ func (p *portal) saveProvider(w http.ResponseWriter, r *http.Request, session br
 		return
 	}
 	if form {
-		http.Redirect(w, r, "/"+url.PathEscape(*orgSlug)+"/settings", http.StatusSeeOther)
+		http.Redirect(w, r, "/"+url.PathEscape(orgSlug)+"/settings", http.StatusSeeOther)
 		return
 	}
 	if !edit {

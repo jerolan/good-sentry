@@ -8077,6 +8077,38 @@ def verify_org_providers(state, phase, owner, member):
             assert json.loads(response) == row
     assert owner.document(root) == expected
     print("OrgProviderEdit", phase, len(expected), "stable callback and brand", flush=True)
+    if phase != "return":
+        if phase == "reference":
+            _, body = owner.request(root, 201, method="POST", payload=data)
+            target = json.loads(body)
+        else:
+            target = expected.pop(0)
+        suffix = str(target["id"]) + "/"
+        before = owner.document(root)
+        assert target in before
+        member.request(root + suffix, 403, method="DELETE")
+        anonymous.request(root + suffix, 403, method="DELETE", headers=release_bearer(state["token"]))
+        owner.request(f"/api/0/organizations/{state['org']}/social-apps/{suffix}", 404, method="DELETE")
+        if phase == "candidate":
+            owner.request(root + suffix, 403, method="DELETE", headers=other)
+            form = f"/{slug}/settings/social-apps/{target['id']}/remove"
+            member.request(form, 403, method="POST", form={"confirm": "remove"})
+            owner.request(form, 400, method="POST", form={"confirm": "cancel"})
+            owner.request(form, 403, method="POST", form={"confirm": "remove"}, headers=other)
+        assert owner.document(root) == before
+        client, headers = (anonymous, writer) if phase == "candidate" else (owner, {})
+        _, empty = client.request(numeric + suffix, 204, method="DELETE", headers=headers)
+        assert not empty
+        owner.request(root + suffix, 404, method="DELETE")
+        assert owner.document(root) == expected
+        if phase == "candidate":
+            _, body = owner.request(root, 201, method="POST", payload={**data, "name": "Willow"})
+            replacement = json.loads(body)
+            assert replacement["callbackUrl"] != target["callbackUrl"]
+            expected.append(replacement)
+            expected.sort(key=lambda row: row["name"])
+    assert owner.document(numeric) == expected
+    print("OrgProviderRemove", phase, len(expected), "scoped removal and retained catalog", flush=True)
 
 
 
