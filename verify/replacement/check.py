@@ -7550,6 +7550,41 @@ def verify_project_key_revoke(state, phase):
     print(f"REST key revocation in {phase} preserved historical captures and the control key.")
 
 
+def rotate_portal_key(scoped, item, root, owner, member):
+    project = f"/projects/{item['id']}"
+    action = project + "/keys"
+    _, before = owner.request(project)
+    assert "Create key" in before and "Revoke key" in before
+    _, readonly = member.request(project)
+    assert "Create key" not in readonly and "Revoke key" not in readonly
+    assert item["dsn"] in readonly
+    form = {"name": "Portal staging"}
+    foreign = {"Origin": "https://other.invalid"}
+    member.request(action, 404, method="POST", form=form)
+    owner.request(action, 403, method="POST", form=form, headers=foreign)
+    owner.request(action, 400, method="POST", form={"name": "x" * 65})
+    _, page = owner.request(action, method="POST", form=form)
+    keys = owner.document(root)
+    assert len(keys) == 3
+    added, = [key for key in keys if key["name"] == form["name"]]
+    assert added["dsn"]["public"] in page
+    match = re.search(r'<h3>Portal staging</h3>.*?action="(/projects/\d+/keys/\d+/revoke)"', page, re.S)
+    assert match and match[1].startswith(action + "/")
+    revoke = match[1]
+    read_revocation_capture(scoped, item, "candidate", added, "portal-staging")
+    member.request(revoke, 404, method="POST", form={})
+    owner.request(revoke, 403, method="POST", form={}, headers=foreign)
+    other = f"/projects/{scoped['projects']['synthetic-backend']}"
+    owner.request(revoke.replace(project + "/", other + "/"), 404, method="POST", form={})
+    assert_project_key_document(owner.document(root + added["id"] + "/"), added)
+    _, page = owner.request(revoke, method="POST", form={})
+    assert added["dsn"]["public"] not in page and item["dsn"] in page
+    owner.request(revoke, 404, method="POST", form={})
+    rejected_key(added["dsn"]["public"])
+    item["portal_revoked"] = added
+    print("PortalKeys candidate revoked", item["events"][-1][1], flush=True)
+
+
 def verify_session_keys(state, phase, owner, member):
     if phase == "reference":
         item = ingest_fixture_project("tied-catalog", "key-detail", "session-key-rotation")
@@ -7603,6 +7638,13 @@ def verify_session_keys(state, phase, owner, member):
         assert len(owner.document(root)) == 2
         item["secondary"] = key
         read_revocation_capture(scoped, item, phase, key, "session-secondary-" + phase)
+    if phase == "candidate":
+        rotate_portal_key(scoped, item, root, owner, member)
+    elif phase == "return":
+        revoked = item["portal_revoked"]
+        owner.request(root + revoked["id"] + "/", 404)
+        rejected_key(revoked["dsn"]["public"])
+        print("PortalKeys return retained", item["events"][-2][1], flush=True)
     verify_wire_capture_totals(scoped, item, phase)
     print("SessionKeys", phase, "revoked", len(item["revoked"]), [e[1] for e in item["events"]], flush=True)
 

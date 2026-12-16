@@ -53,8 +53,6 @@ type projectEditor interface {
 	projectTeamLinks(context.Context, int64) ([]projectTeamLink, bool, error)
 	linkProjectTeam(context.Context, int64, int64) error
 	unlinkProjectTeam(context.Context, int64, int64) error
-	addProjectKey(context.Context, int64, string) error
-	revokeProjectKey(context.Context, int64, int64) error
 	setEnvironmentHidden(context.Context, int64, int64, bool) error
 	hasProjectOperatorMembership(context.Context, int64) (bool, error)
 	createRelease(context.Context, int64, releaseRegistration) error
@@ -452,6 +450,8 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 	if p.projectManager != nil {
 		operator.HandleFunc("POST /projects", p.addProject)
 	}
+	mux.Handle("POST /projects/{project}/keys", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.addProjectKey), true)))
+	mux.Handle("POST /projects/{project}/keys/{key}/revoke", crossOrigin.Handler(p.authenticate(http.HandlerFunc(p.revokeProjectKey), true)))
 	if p.projectEditor != nil {
 		operator.HandleFunc("GET /projects/{project}/settings", p.projectSettings)
 		operator.HandleFunc("POST /projects/{project}/settings", p.projectSettings)
@@ -459,8 +459,6 @@ func (p *portal) routes(operatorEmail string, scrubPolicy EventScrubPolicy, acco
 		operator.HandleFunc("POST /projects/{project}/teams", p.projectTeamsPage)
 		operator.HandleFunc("GET /projects/{project}/teams/{team}/unlink", p.unlinkProjectTeamPage)
 		operator.HandleFunc("POST /projects/{project}/teams/{team}/unlink", p.unlinkProjectTeamPage)
-		operator.HandleFunc("POST /projects/{project}/keys", p.addProjectKey)
-		operator.HandleFunc("POST /projects/{project}/keys/{key}/revoke", p.revokeProjectKey)
 		operator.HandleFunc("POST /projects/{project}/environments/{environment}", p.setEnvironmentHidden)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/status", p.setIssueStatus)
 		operator.HandleFunc("POST /projects/{project}/issues/{issue}/resolve-in-release", p.resolveIssueInRelease)
@@ -778,6 +776,14 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	canManageKeys := canEditProject
+	if currentAccountID(r.Context()) > 0 {
+		canManageKeys, err = p.sharedAccounts.canManageProjectKeys(r.Context(), projectID)
+		if err != nil {
+			readError(w, r, "check project key permissions", err)
+			return
+		}
+	}
 	var issueActionsIntegrity, bulkStatusEndpoint, mergeEndpoint string
 	if currentAccountID(r.Context()) > 0 && selectedProject.OrganizationID != 0 && len(issues) != 0 {
 		organization := strconv.FormatInt(selectedProject.OrganizationID, 10)
@@ -793,6 +799,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		Project               project
 		Keys                  []projectKeyView
 		CanEditProject        bool
+		CanManageKeys         bool
 		Issues                []issue
 		Environments          []projectEnvironment
 		Environment           string
@@ -809,7 +816,7 @@ func (p *portal) showProject(w http.ResponseWriter, r *http.Request) {
 		SelectionLimit        int
 		ResultsQuery          string
 		CanUpdateResults      bool
-	}{selectedProject, keyViews, canEditProject, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, resultsQuery, canUpdate})
+	}{selectedProject, keyViews, canEditProject, canManageKeys, issues, environments, environment, otherEnvironment, statusCode, issueStatusOptions[:], sort.Code, issueSortOptions[:], query, tag, bulkStatusEndpoint, mergeEndpoint, issueActionsIntegrity, projectStatusSelectionLimit, resultsQuery, canUpdate})
 }
 
 func (p *portal) showIssue(w http.ResponseWriter, r *http.Request) {

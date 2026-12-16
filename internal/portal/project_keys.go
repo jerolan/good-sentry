@@ -54,20 +54,51 @@ func (s *postgresStore) canEditProject(ctx context.Context, projectID int64) (bo
 	return allowed, err
 }
 
+// A signed-in account always acts as itself, even on an installation with
+// a configured operator. Recheck membership in the statement that writes.
+const projectKeyTargetSQL = sharedAccountSessionSQL + `,
+key_target AS (
+ SELECT p.id FROM projects_project p
+ JOIN organizations_ext_organization o ON o.id = p.organization_id
+ JOIN organizations_ext_organizationuser m ON m.organization_id = o.id
+ JOIN users_user u ON u.id = m.user_id
+ WHERE p.id = $3 AND NOT p.is_deleted AND NOT o.is_deleted AND u.is_active
+  AND m.role IN (1, 2, 3)
+  AND (u.id IN (SELECT id FROM current_account)
+       OR ($1 = 0 AND u.email = NULLIF($4, '')))
+)`
+
+func (s *postgresStore) canManageProjectKeys(ctx context.Context, projectID int64) (bool, error) {
+	session, _ := currentBrowserSession(ctx)
+	var allowed bool
+	err := s.db.QueryRow(ctx, projectKeyTargetSQL+" SELECT EXISTS (SELECT 1 FROM key_target)",
+		session.accountID, session.passwordVersion[:], projectID, s.operatorEmail).Scan(&allowed)
+	return allowed, err
+}
+
 func (s *postgresStore) addProjectKey(ctx context.Context, projectID int64, name string) error {
+	session, _ := currentBrowserSession(ctx)
 	var id int64
-	return s.db.QueryRow(ctx, `
-		INSERT INTO projects_projectkey (project_id, public_key, name, created, is_active)
-		SELECT $1, $3::text::uuid, $4, CURRENT_TIMESTAMP, true
-		WHERE EXISTS (`+projectEditScope+`) RETURNING id`,
-		projectID, s.operatorEmail, randomEventID(), name).Scan(&id)
+	return s.db.QueryRow(ctx, projectKeyTargetSQL+`
+  INSERT INTO projects_projectkey (project_id, public_key, name, created, is_active)
+  SELECT id, $5::text::uuid, $6, CURRENT_TIMESTAMP, true FROM key_target RETURNING id`,
+		session.accountID, session.passwordVersion[:], projectID, s.operatorEmail, randomEventID(), name).Scan(&id)
 }
 
 func (s *postgresStore) revokeProjectKey(ctx context.Context, projectID, keyID int64) error {
+	session, _ := currentBrowserSession(ctx)
 	var id int64
-	return s.db.QueryRow(ctx, `
-		DELETE FROM projects_projectkey WHERE project_id = $1 AND id = $3
-		AND EXISTS (`+projectEditScope+`) RETURNING id`, projectID, s.operatorEmail, keyID).Scan(&id)
+	return s.db.QueryRow(ctx, projectKeyTargetSQL+`
+  DELETE FROM projects_projectkey WHERE project_id IN (SELECT id FROM key_target)
+  AND id = $5 RETURNING id`, session.accountID, session.passwordVersion[:], projectID, s.operatorEmail, keyID).Scan(&id)
+}
+
+func (p *portal) projectKeyWriteAllowed(w http.ResponseWriter, r *http.Request) bool {
+	if currentAccountID(r.Context()) > 0 && !p.loginTransportAllowed(r) {
+		http.Error(w, "Project key changes require HTTPS", http.StatusForbidden)
+		return false
+	}
+	return true
 }
 
 func (p *portal) projectKeyView(projectID int64, key projectKey) projectKeyView {
@@ -82,18 +113,21 @@ func (p *portal) projectKeyView(projectID int64, key projectKey) projectKeyView 
 }
 
 func (p *portal) addProjectKey(w http.ResponseWriter, r *http.Request) {
+	if !p.projectKeyWriteAllowed(w, r) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Invalid key form", http.StatusBadRequest)
 		return
 	}
 	name := strings.TrimSpace(r.PostForm.Get("name"))
-	if utf8.RuneCountInString(name) > 64 {
+	if !utf8.ValidString(name) || !validAPIText(name, 64) {
 		http.Error(w, "Key names must contain at most 64 characters", http.StatusBadRequest)
 		return
 	}
 	projectID := positiveID(r.PathValue("project"))
-	if err := p.projectEditor.addProjectKey(r.Context(), projectID, name); err != nil {
+	if err := p.sharedAccounts.addProjectKey(r.Context(), projectID, name); err != nil {
 		readError(w, r, "add project key", err)
 		return
 	}
@@ -101,9 +135,12 @@ func (p *portal) addProjectKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *portal) revokeProjectKey(w http.ResponseWriter, r *http.Request) {
+	if !p.projectKeyWriteAllowed(w, r) {
+		return
+	}
 	keyID := positiveID(r.PathValue("key"))
 	projectID := positiveID(r.PathValue("project"))
-	if err := p.projectEditor.revokeProjectKey(r.Context(), projectID, keyID); err != nil {
+	if err := p.sharedAccounts.revokeProjectKey(r.Context(), projectID, keyID); err != nil {
 		readError(w, r, "revoke project key", err)
 		return
 	}

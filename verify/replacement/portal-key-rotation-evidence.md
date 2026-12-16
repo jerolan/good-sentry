@@ -1,0 +1,13 @@
+# Rotación de claves desde la ficha del proyecto · #465
+
+**Documentado.** La [API de proyectos](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/apps/projects/api.py) y los [permisos de v7](https://gitlab.com/glitchtip/glitchtip-backend/-/blob/v7.0.0/glitchtip/api/permissions.py) delimitan el acceso a las claves por proyecto. La ficha de GoodSentry permite efectuar la rotación con la cuenta del usuario. [#462](project-key-session-evidence.md) cubre la sesión en REST.
+
+**Referencia observada el 15 de diciembre de 2026 UTC.** GlitchTip 7.0.0 en linux/amd64, digest `sha256:ffded5293e71141a6018b95857ccd081d1655e4b426d9dfd9938bafbb41db0bc`, creó por REST una clave adicional con la sesión del propietario de `session-key-rotation`. El DSN inicial recibió `961e78a7032240f99a8eb64ea29e544d` y la nueva clave `3ed318c934be4993a650aec17a85e2d9`. El miembro pudo consultar el detalle al volver y recibió 403 al intentar revocar por REST.
+
+**Candidata verificada entre el 15 y el 16 de diciembre de 2026 UTC.** GoodSentry leyó las dos capturas, revocó la secundaria y probó otra por REST. La ficha del proyecto mostró Create key y Revoke key al propietario. El miembro vio el DSN sin botones de escritura. El servidor rechazó su envío directo, otro proyecto, otra organización y solicitudes de otro origen. Un nombre de 65 caracteres devolvió 400. El formulario creó Portal staging, que recibió `f654fb0c3feb4f0b92c645de06b45277`. La revocación retiró esa clave de la ficha y repetirla devolvió 404.
+
+Al volver, la referencia recuperó el historial, incluida la captura de Portal staging, rechazó su DSN y conservó el original. Tras recibir `2b661a5bb9c947aba513483761f5c5aa` quedó un total de seis eventos. No se guardaron valores de claves en la evidencia.
+
+En otro ensayo local sin correo de operador, Chromium confirmó que en `4793abf7` el propietario veía el DSN y ningún botón Create key. Con la candidata creó Staging, comparó su DSN con la API, lo revocó desde la ficha y comprobó que el DSN inicial no había cambiado. Abrió Alerts antes de finalizar.
+
+Ejecutar `bash verify/replacement/replacement.sh 10.147.110.0/24` en una subred libre. El relevo mantuvo un escritor por turno sobre la misma PostgreSQL 18.7, URL y DSN de control. La huella de esquema e historial fue `ebff01015ec75d08bed03c70ab81798e6a3c010468e78f25db56ad7a9940b841`. La regresión con sentry-go 0.50.0 y fixture `12d730d20c69e7952e8522f85f04bca38bc0d233` recuperó `f61e913642c54cb9804cc49d55a97185`. Por espacio se montó en solo lectura el ejecutable local SHA-256 `3cbd9e927f53655eb5c7862d2687d4612b9445b7dc4372c74dc38f382907e39a`. CI construye la imagen habitual.

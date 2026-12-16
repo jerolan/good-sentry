@@ -255,7 +255,7 @@ def verify_candidate(base, state):
     project = f"/projects/{account['project']['id']}"
     _, project_page = browser.request(project)
     assert "Account Portal" in project_page
-    assert "Revoke key" not in project_page and "Create key" not in project_page
+    assert "Revoke key" in project_page and "Create key" in project_page
     event_id = account["event_id"]
     issue_path = re.search(r'href="(' + re.escape(project) + r'/issues/[0-9]+)"', browser.request(project)[1]).group(1)
     assert event_id in browser.request(issue_path)[1]
@@ -268,7 +268,7 @@ def verify_candidate(base, state):
     browser.request(f"/projects/{other['id']}/issues/{other['issue_id']}", 404)
     query = urlencode({"organization": state["org"], "short_id": other["short_id"]})
     browser.request("/issues/lookup?" + query, 404)
-    browser.request(project + "/keys", 403, method="POST", form={"name": "Local scope check"})
+    browser.request(control + "/keys", 404, method="POST", form={"name": "Other organization"})
     browser.request(issue_path + "/status", 403, method="POST", form={"status": "resolved"})
     browser.request(issue_path + "/assignment", 403, method="POST", form={"team_id": ""})
     browser.request(issue_path + "/assignment/person", 403, method="POST", form={"person_id": "1"})

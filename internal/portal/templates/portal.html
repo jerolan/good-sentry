@@ -1047,7 +1047,7 @@
                 {{else}}
                 <p class="muted">Inactive</p>
                 {{end}}
-                {{if $.CanEditProject}}
+                {{if $.CanManageKeys}}
                 <form action="/projects/{{$.Project.ID}}/keys/{{.ID}}/revoke" method="post">
                   <button class="key-revoke" type="submit">Revoke key</button>
                 </form>
@@ -1056,7 +1056,7 @@
               {{else}}
               <p class="muted">This project has no keys.</p>
               {{end}}
-              {{if .CanEditProject}}
+              {{if .CanManageKeys}}
               <form action="/projects/{{.Project.ID}}/keys" method="post" class="create-form">
                 <label for="key-name">Key name</label>
                 <div class="form-row">
