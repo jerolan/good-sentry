@@ -71,13 +71,22 @@ func (p *portal) submitRecoverySignIn(w http.ResponseWriter, r *http.Request, pe
 	}
 	defer tx.Rollback(ctx)
 
-	err = consumeRecoveryCode(ctx, tx, pending.actor, code)
+	api := r.URL.Path == browserFactorPath
+	id, err := consumeRecoveryCode(ctx, tx, pending.actor, code)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		p.clearTOTPSignIn(w, r)
+		if api {
+			p.writeLoginFlows(w, totpChallenge{})
+			return
+		}
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	case errors.Is(err, errIncorrectRecoveryCode):
+		if api {
+			writeAccountFieldErrors(w, accountFieldError{"incorrect_code", "Incorrect code.", "code"})
+			return
+		}
 		prompt.Error = "Backup code is incorrect or has already been used."
 		renderStatus(w, http.StatusBadRequest, "signin-totp", prompt)
 		return
@@ -92,10 +101,18 @@ func (p *portal) submitRecoverySignIn(w http.ResponseWriter, r *http.Request, pe
 	err = p.sessions.reserveRecoverySession(challenge, cancel, time.Now())
 	if errors.Is(err, errFactorChallengeGone) {
 		p.clearTOTPSignIn(w, r)
+		if api {
+			p.writeLoginFlows(w, totpChallenge{})
+			return
+		}
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
 	if err != nil {
+		if api {
+			writeAccountStatus(w, 429)
+			return
+		}
 		prompt.Error = "Try signing in again shortly."
 		renderStatus(w, http.StatusTooManyRequests, "signin-totp", prompt)
 		return
@@ -105,6 +122,10 @@ func (p *portal) submitRecoverySignIn(w http.ResponseWriter, r *http.Request, pe
 	token, active := p.sessions.finishFactorSession(challenge, sessionToken(r), err == nil, time.Now())
 	http.SetCookie(w, p.totpCookie("", -1))
 	if !active {
+		if api {
+			writeAccountStatus(w, 409)
+			return
+		}
 		destination := "/login"
 		if err == nil {
 			destination = "/login?backup=used"
@@ -114,6 +135,11 @@ func (p *portal) submitRecoverySignIn(w http.ResponseWriter, r *http.Request, pe
 	}
 	if err != nil {
 		readError(w, r, "finish backup-code sign-in", err)
+		return
+	}
+	if api {
+		p.sessions.recordLoginFactor(token, pending, "recovery_codes", id)
+		p.sendBrowserSession(w, r, token)
 		return
 	}
 	p.redirectAfterFactor(w, r, token, pending.destination)
@@ -127,9 +153,9 @@ type recoveryEnrollment struct {
 	MigratedCodes []string `json:"migrated_codes"`
 }
 
-func consumeRecoveryCode(ctx context.Context, tx pgx.Tx, actor browserIdentity, code string) error {
+func consumeRecoveryCode(ctx context.Context, tx pgx.Tx, actor browserIdentity, code string) (int64, error) {
 	if err := lockRecoveryAccount(ctx, tx, actor.accountID); err != nil {
-		return err
+		return 0, err
 	}
 	var id int64
 	var stored json.RawMessage
@@ -142,16 +168,16 @@ func consumeRecoveryCode(ctx context.Context, tx pgx.Tx, actor browserIdentity, 
 		)
 		FOR NO KEY UPDATE OF r`, actor.accountID, actor.passwordVersion[:]).Scan(&id, &stored)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	var enrollment recoveryEnrollment
 	if err = json.Unmarshal(stored, &enrollment); err != nil {
-		return errIncorrectRecoveryCode
+		return 0, errIncorrectRecoveryCode
 	}
 	index := enrollment.match(code)
 	if index < 0 {
-		return errIncorrectRecoveryCode
+		return 0, errIncorrectRecoveryCode
 	}
 	now := time.Now()
 	if enrollment.MigratedCodes != nil {
@@ -164,7 +190,7 @@ func consumeRecoveryCode(ctx context.Context, tx pgx.Tx, actor browserIdentity, 
 			SET data = jsonb_set(data, '{used_mask}', to_jsonb($2::integer)), last_used_at = $3
 			WHERE id = $1 `, id, int32(mask), now)
 	}
-	return err
+	return id, err
 }
 
 func (e recoveryEnrollment) match(code string) int {

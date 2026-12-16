@@ -41,6 +41,9 @@ type browserIdentity struct {
 }
 
 type browserSession struct {
+	passwordAt time.Time
+	factorID   int64
+	factorType string
 	browserIdentity
 	expires time.Time
 }
@@ -189,6 +192,30 @@ func (s *sessionRegistry) create(actor browserIdentity, identity [sha256.Size]by
 	return s.createLocked(actor, identity, prior, now)
 }
 
+// Record the authentication event before giving the new cookie to the browser.
+// A later change to the enrolled authenticators must not rewrite its history.
+func (s *sessionRegistry) recordLoginFactor(token string, pending totpChallenge, kind string, id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if session, ok := s.sessions[token]; ok {
+		session.passwordAt = pending.expires.Add(-totpSignInTTL)
+		session.factorID = id
+		session.factorType = kind
+		s.sessions[token] = session
+	}
+}
+
+func (s *sessionRegistry) createPasswordSession(actor browserIdentity, identity [sha256.Size]byte, prior string, now time.Time) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token := s.createLocked(actor, identity, prior, now)
+	if token != "" {
+		session := s.sessions[token]
+		session.passwordAt = now
+		s.sessions[token] = session
+	}
+	return token
+}
 func (s *sessionRegistry) createLocked(actor browserIdentity, identity [sha256.Size]byte, prior string, now time.Time) string {
 	delete(s.attempts, identity)
 	s.removeSessionLocked(prior)
@@ -479,18 +506,29 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid sign-in credentials", http.StatusUnauthorized)
 		return
 	}
+	p.signInPassword(w, r, user, password, false)
+}
+
+func (p *portal) signInPassword(w http.ResponseWriter, r *http.Request, user, password string, api bool) {
+	limited := func() {
+		if api {
+			writeAccountStatus(w, http.StatusTooManyRequests)
+			return
+		}
+		http.Error(w, "Try signing in again shortly", http.StatusTooManyRequests)
+	}
 	source, _, _ := net.SplitHostPort(r.RemoteAddr)
 	identity := sha256.Sum256([]byte(source + "\x00" + strings.ToLower(user)))
 	select {
 	case p.sessions.workers <- struct{}{}:
 		defer func() { <-p.sessions.workers }()
 	default:
-		http.Error(w, "Try signing in again shortly", http.StatusTooManyRequests)
+		limited()
 		return
 	}
 	now := time.Now()
 	if !p.sessions.allowLogin(identity, now) {
-		http.Error(w, "Try signing in again shortly", http.StatusTooManyRequests)
+		limited()
 		return
 	}
 
@@ -509,6 +547,10 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		var err error
 		actor, err = p.sharedAccounts.signInAccount(r.Context(), user, password)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if api {
+				writeAccountFieldErrors(w, accountFieldError{"email_password_mismatch", "The email address and/or password you specified are not correct.", "password"})
+				return
+			}
 			http.Error(w, "Invalid sign-in credentials", http.StatusUnauthorized)
 			return
 		}
@@ -521,6 +563,21 @@ func (p *portal) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if api {
+		p.clearOIDC(w, r)
+		if actor.TOTP || actor.WebAuthn {
+			p.beginTOTPSignIn(w, r, actor, identity, "/")
+			return
+		}
+		token := p.sessions.createPasswordSession(actor.browserIdentity, identity, sessionToken(r), time.Now())
+		if token == "" {
+			limited()
+			return
+		}
+		p.clearTOTPSignIn(w, r)
+		p.sendBrowserSession(w, r, token)
+		return
+	}
 	p.completeBrowserSignIn(w, r, actor, identity, destination)
 }
 
@@ -548,12 +605,15 @@ func (p *portal) completeBrowserSignIn(w http.ResponseWriter, r *http.Request, a
 
 func (p *portal) signOut(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	p.clearBrowserSession(w, r)
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+func (p *portal) clearBrowserSession(w http.ResponseWriter, r *http.Request) {
 	p.sessions.remove(sessionToken(r))
 	p.clearOIDC(w, r)
 	p.clearTOTPSignIn(w, r)
 	p.clearPasskeySignIn(w, r)
 	http.SetCookie(w, p.browserCookie("", -1))
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 func (p *portal) browserCookie(value string, maxAge int) *http.Cookie {

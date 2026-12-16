@@ -372,6 +372,7 @@ def verify_candidate(base, state):
     assert staged_owner.document(AUTHENTICATORS + "/totp", method="DELETE") == {"status": 200}
     assert staged_owner.document(RECOVERY_CODES)["data"]["unused_codes"] == codes
     staged_owner.request("/logout", method="POST", form={})
+    verify_password_api(base, account["credentials"], mfa, "candidate")
     print(f"GoodSentry verified scoped sign-in and logout for existing event {event_id}.")
 
 
@@ -401,3 +402,42 @@ def verify_reference_return(base, fixture):
     assert row["total_code_count"] == row["unused_code_count"] == 0
     assert row["last_used_at"] >= recovery["last_used_at"]
     print("GlitchTip accepted the same password and TOTP accounts and preserved used backup codes after returning.")
+
+def verify_password_api(base, credentials, mfa, phase):
+    browser = Browser(base)
+
+    def inactive(reply, pending=False):
+        assert reply["status"] == 401 and reply["meta"]["is_authenticated"] is False
+        flows = {row["id"]: row for row in reply["data"]["flows"]}
+        assert "login" in flows and ("mfa_authenticate" in flows) == pending
+        if pending:
+            assert flows["mfa_authenticate"]["is_pending"] and "totp" in flows["mfa_authenticate"]["types"]
+
+    def active(reply, email, methods):
+        assert reply["status"] == 200 and reply["meta"]["is_authenticated"] is True
+        user = reply["data"]["user"]
+        assert user["email"] == email and user["has_usable_password"] is True
+        assert browser.document("/api/0/users/me/")["id"] == str(user["id"])
+        assert [item["method"] for item in reply["data"]["methods"]] == methods
+        assert reply["data"]["methods"][0]["email"] == email
+        assert browser.document(SESSION_API) == reply
+
+    inactive(browser.document(SESSION_API, 401))
+    rejected = browser.document(ACCOUNT_API + "/login", 400, method="POST",
+                                payload={**credentials, "password": credentials["password"] + "x"})
+    assert rejected["errors"][0]["code"] == "email_password_mismatch"
+    inactive(browser.document(SESSION_API, 401))
+    active(browser.document(ACCOUNT_API + "/login", method="POST", payload=credentials),
+           credentials["email"], ["password"])
+    browser.request(ACCOUNT_API + "/login", 409, method="POST", payload=credentials)
+    inactive(browser.document(SESSION_API, 401, method="DELETE"))
+    inactive(browser.document(SESSION_API, 401))
+    browser.request("/api/0/users/me/", (401, 403))
+    inactive(browser.document(ACCOUNT_API + "/login", 401, method="POST", payload=mfa["credentials"]), True)
+    inactive(browser.document(SESSION_API, 401), True)
+    browser.request("/api/0/users/me/", (401, 403))
+    verified = browser.document(ACCOUNT_API + "/2fa/authenticate", method="POST", payload={"code": next_totp(mfa)})
+    active(verified, mfa["credentials"]["email"], ["password", "mfa"])
+    assert verified["data"]["methods"][1]["type"] == "totp"
+    reference_logout(browser)
+    print("Password API", phase, "verified rejection, login, conflict, logout and TOTP")

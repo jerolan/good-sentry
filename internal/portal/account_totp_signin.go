@@ -29,6 +29,7 @@ const (
 )
 
 type totpChallenge struct {
+	api            bool
 	actor          browserIdentity
 	loginIdentity  [sha256.Size]byte
 	destination    string
@@ -132,11 +133,16 @@ func (p *portal) clearTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, account browserAccountLogin, loginIdentity [sha256.Size]byte, destination string) {
 	now := time.Now()
 	pending := totpChallenge{
+		api:   r.URL.Path == browserLoginPath,
 		actor: account.browserIdentity, loginIdentity: loginIdentity, destination: destination,
 		recovery: account.Recovery, totp: account.TOTP, webAuthn: account.WebAuthn, expires: now.Add(totpSignInTTL),
 	}
 	token := p.sessions.openTOTP(totpChallengeToken(r), pending, now)
 	if token == "" {
+		if pending.api {
+			writeAccountStatus(w, 429)
+			return
+		}
 		http.Error(w, "Try signing in again shortly", http.StatusTooManyRequests)
 		return
 	}
@@ -145,6 +151,10 @@ func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, account
 		http.SetCookie(w, p.browserCookie("", -1))
 	}
 	http.SetCookie(w, p.totpCookie(token, int(totpSignInTTL/time.Second)))
+	if pending.api {
+		p.writeLoginFlows(w, pending)
+		return
+	}
 	http.Redirect(w, r, totpSignInPath, http.StatusSeeOther)
 }
 
@@ -222,7 +232,7 @@ func (p *portal) submitTOTPSignIn(w http.ResponseWriter, r *http.Request) {
 		p.submitRecoverySignIn(w, r, pending, prompt, code)
 		return
 	}
-	err := p.sharedAccounts.authenticateTOTP(r.Context(), pending.actor, code)
+	_, err := p.sharedAccounts.authenticateTOTP(r.Context(), pending.actor, code)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		p.clearTOTPSignIn(w, r)
@@ -256,13 +266,13 @@ func (p *portal) redirectAfterFactor(w http.ResponseWriter, r *http.Request, tok
 
 var errIncorrectTOTP = errors.New("incorrect verification code")
 
-func (s *postgresStore) authenticateTOTP(ctx context.Context, actor browserIdentity, code string) error {
+func (s *postgresStore) authenticateTOTP(ctx context.Context, actor browserIdentity, code string) (int64, error) {
 	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
-		return errIncorrectTOTP
+		return 0, errIncorrectTOTP
 	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback(ctx)
 
@@ -274,11 +284,11 @@ func (s *postgresStore) authenticateTOTP(ctx context.Context, actor browserIdent
 		WHERE u.id = $1 AND u.is_active AND `+accountTOTPVersionSQL+` = $2
 		FOR NO KEY UPDATE OF u, m`, actor.accountID, actor.passwordVersion[:]).Scan(&id, &seed)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	now := time.Now()
 	if !matchesTOTP(seed, code, now) {
-		return errIncorrectTOTP
+		return 0, errIncorrectTOTP
 	}
 
 	// The stored replay record uses Django's version-1 cache key and a base64
@@ -291,15 +301,15 @@ func (s *postgresStore) authenticateTOTP(ctx context.Context, actor browserIdent
 		WHERE existing.expires <= $4 OR existing.value IS DISTINCT FROM EXCLUDED.value`,
 		key, used, now.Add(totpPeriod).Truncate(time.Second), now)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if claim.RowsAffected() == 0 {
-		return errIncorrectTOTP
+		return 0, errIncorrectTOTP
 	}
 	if _, err = tx.Exec(ctx, ` UPDATE mfa_authenticator SET last_used_at = $2 WHERE id = $1 `, id, now); err != nil {
-		return err
+		return 0, err
 	}
-	return tx.Commit(ctx)
+	return id, tx.Commit(ctx)
 }
 
 func matchesTOTP(seed, code string, now time.Time) bool {
