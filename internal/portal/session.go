@@ -40,7 +40,14 @@ type browserIdentity struct {
 	passwordVersion [sha256.Size]byte // Also binds the enrolled TOTP factor when present.
 }
 
+// Retain only the public identity used at sign-in, independent of account changes.
+type oidcLogin struct {
+	provider, subject string
+	at                time.Time
+}
+
 type browserSession struct {
+	oidc       oidcLogin
 	passwordAt time.Time
 	factorID   int64
 	factorType string
@@ -192,6 +199,12 @@ func (s *sessionRegistry) create(actor browserIdentity, identity [sha256.Size]by
 	return s.createLocked(actor, identity, prior, now)
 }
 
+func (s *sessionRegistry) createBrowserLogin(actor browserAccountLogin, identity [sha256.Size]byte, prior string, now time.Time) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.createLoginLocked(actor.browserIdentity, actor.oidc, identity, prior, now)
+}
+
 // Record the authentication event before giving the new cookie to the browser.
 // A later change to the enrolled authenticators must not rewrite its history.
 func (s *sessionRegistry) recordLoginFactor(token string, pending totpChallenge, kind string, id int64) {
@@ -217,13 +230,17 @@ func (s *sessionRegistry) createPasswordSession(actor browserIdentity, identity 
 	return token
 }
 func (s *sessionRegistry) createLocked(actor browserIdentity, identity [sha256.Size]byte, prior string, now time.Time) string {
+	return s.createLoginLocked(actor, oidcLogin{}, identity, prior, now)
+}
+
+func (s *sessionRegistry) createLoginLocked(actor browserIdentity, oidc oidcLogin, identity [sha256.Size]byte, prior string, now time.Time) string {
 	delete(s.attempts, identity)
 	s.removeSessionLocked(prior)
 	if len(s.sessions)+s.reservedSessions >= maxBrowserSessions {
 		return ""
 	}
 	token := base64.RawURLEncoding.EncodeToString(randomBytes(32))
-	s.sessions[token] = browserSession{browserIdentity: actor, expires: now.Add(browserSessionTTL)}
+	s.sessions[token] = browserSession{browserIdentity: actor, oidc: oidc, expires: now.Add(browserSessionTTL)}
 	return token
 }
 
@@ -335,6 +352,7 @@ type passwordLoginCandidate struct {
 }
 
 type browserAccountLogin struct {
+	oidc oidcLogin
 	browserIdentity
 	TOTP     bool
 	Recovery bool
@@ -589,7 +607,7 @@ func (p *portal) completeBrowserSignIn(w http.ResponseWriter, r *http.Request, a
 		p.beginTOTPSignIn(w, r, actor, identity, destination)
 		return
 	}
-	token := p.sessions.create(actor.browserIdentity, identity, sessionToken(r), time.Now())
+	token := p.sessions.createBrowserLogin(actor, identity, sessionToken(r), time.Now())
 	if token == "" {
 		http.Error(w, "Try signing in again shortly", http.StatusTooManyRequests)
 		return

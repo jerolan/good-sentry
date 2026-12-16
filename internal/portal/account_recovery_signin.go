@@ -56,7 +56,7 @@ func (s *sessionRegistry) finishFactorSession(challenge, prior string, committed
 	if !committed {
 		return "", true
 	}
-	token := s.createLocked(pending.actor, pending.loginIdentity, prior, now)
+	token := s.createLoginLocked(pending.actor, pending.oidc, pending.loginIdentity, prior, now)
 	delete(s.totpAttempts, pending.actor.accountID)
 	return token, true
 }

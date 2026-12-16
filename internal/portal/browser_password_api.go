@@ -174,6 +174,9 @@ func (p *portal) sendBrowserSession(w http.ResponseWriter, r *http.Request, toke
 	}
 	user := map[string]any{"id": session.accountID, "email": email, "display": email, "has_usable_password": usable}
 	methods := []map[string]any{}
+	if login := session.oidc; !login.at.IsZero() {
+		methods = append(methods, map[string]any{"method": "socialaccount", "provider": login.provider, "uid": login.subject, "at": float64(login.at.UnixMicro()) / 1e6})
+	}
 	if !session.passwordAt.IsZero() {
 		methods = append(methods, map[string]any{"method": "password", "email": email, "at": float64(session.passwordAt.UnixMicro()) / 1e6})
 	}

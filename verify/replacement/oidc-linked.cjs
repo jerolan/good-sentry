@@ -29,6 +29,7 @@ async function login(browser, expected) {
     await page.context().close();
     return;
   }
+  const started = Date.now() / 1000;
   const callback = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/login/callback/')).catch(() => null);
   if (['candidate', 'tenant'].includes(phase) && expected !== 'api') {
     await sign.click();
@@ -99,6 +100,21 @@ async function login(browser, expected) {
       },
     }]});
     console.log(phase, 'scoped provider metadata', user.id);
+    const sessionURL = origin + '/_allauth/browser/v1/auth/session';
+    const response = await page.request.get(sessionURL, {maxRedirects: 0});
+    assert.equal(response.status(), 200);
+    const session = await response.json();
+    assert.equal(session.meta.is_authenticated, true);
+    assert.equal(String(session.data.user.id), String(user.id));
+    assert.equal(session.data.user.email, user.email);
+    const methods = session.data.methods;
+    console.log(phase, expected, 'method count', methods.length);
+    assert.equal(methods.length, 1);
+    const at = methods[0].at;
+    assert(Number.isFinite(at) && at >= started - 1 && at <= Date.now() / 1000 + 1);
+    assert.deepEqual(methods, [{method: 'socialaccount', at, provider: opts.provider, uid}]);
+    assert.deepEqual(await (await page.request.get(sessionURL)).json(), session);
+    console.log(phase, expected, 'OIDC session verified', user.id);
     if (expected === 'tenant') {
       assert.equal(user.email, 'tenant@example.com');
     } else if (expected === 'new') {

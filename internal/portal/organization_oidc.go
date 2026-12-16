@@ -233,6 +233,7 @@ func (p *portal) finishOrganizationOIDC(w http.ResponseWriter, r *http.Request) 
 		fail()
 		return
 	}
+	actor.oidc = oidcLogin{provider: app.Provider, subject: id.Subject, at: time.Now()}
 	destination := "/?organization=" + url.QueryEscape(app.Org)
 	if attempt.browserAPI {
 		destination = oidcFinalizePath

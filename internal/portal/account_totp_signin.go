@@ -29,6 +29,7 @@ const (
 )
 
 type totpChallenge struct {
+	oidc           oidcLogin
 	api            bool
 	actor          browserIdentity
 	loginIdentity  [sha256.Size]byte
@@ -102,7 +103,7 @@ func (s *sessionRegistry) finishTOTP(token, priorSession string, now time.Time) 
 		return "", false
 	}
 	delete(s.totpChallenges, token)
-	replacement := s.createLocked(pending.actor, pending.loginIdentity, priorSession, now)
+	replacement := s.createLoginLocked(pending.actor, pending.oidc, pending.loginIdentity, priorSession, now)
 	if replacement != "" {
 		delete(s.totpAttempts, pending.actor.accountID)
 	}
@@ -134,7 +135,7 @@ func (p *portal) beginTOTPSignIn(w http.ResponseWriter, r *http.Request, account
 	now := time.Now()
 	pending := totpChallenge{
 		api:   r.URL.Path == browserLoginPath,
-		actor: account.browserIdentity, loginIdentity: loginIdentity, destination: destination,
+		actor: account.browserIdentity, oidc: account.oidc, loginIdentity: loginIdentity, destination: destination,
 		recovery: account.Recovery, totp: account.TOTP, webAuthn: account.WebAuthn, expires: now.Add(totpSignInTTL),
 	}
 	token := p.sessions.openTOTP(totpChallengeToken(r), pending, now)
