@@ -72,7 +72,7 @@ cleanup() {
     bash "$reference" stop "$run" || { (( status != 0 )) || status=1; }
   fi
   docker image rm "$CANDIDATE_IMAGE" >/dev/null 2>&1 || true
-  rm -f -- "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/heartbeat-detail.json" "$scratch/heartbeat-create.json" "$scratch/heartbeat-checkin.json" "$scratch/heartbeat-overdue.json" "$scratch/status-page-read.json" "$scratch/status-page-create.json" "$scratch/status-page-catalog.json" "$scratch/status-page-settings.json" "$scratch/monitor-checks-history.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
+  rm -f -- "$scratch/transaction" "$scratch/otlp-logs" "$scratch/compress" "$scratch/start.log" "$scratch/fixture" "$scratch/state.json" "$scratch/heartbeat-detail.json" "$scratch/heartbeat-create.json" "$scratch/heartbeat-checkin.json" "$scratch/heartbeat-overdue.json" "$scratch/status-page-read.json" "$scratch/status-page-create.json" "$scratch/status-page-catalog.json" "$scratch/status-page-settings.json" "$scratch/monitor-checks-history.json" "$scratch/archived-log-detail.json" "$scratch/mfa-password" "$scratch/mfa-seed" "$scratch/deploy-member-password" "$scratch/recovery-fixture" "$scratch/linked-removal-fixture"
   rm -f -- "$scratch/active-http-get.json" "$scratch/http-get-create.json" "$scratch/monitor-catalog.json" "$scratch/monitor-text-sorts.json" "$scratch/monitor-bigint.json" "$scratch/monitor-update.json" "$scratch/ping-monitor.json" "$scratch/monitor-removal.json" "$target_state/mode" "$target_state/next" "$target_state/ping" "$target_state/ping-next" "$scratch/post-monitor.json" "$target_state/post" "$target_state/post-next" "$scratch/monitor-method-switch.json" "$scratch/monitor-recheck.json" "$scratch/ping-to-get.json" "$scratch/get-to-ping.json" "$target_state/get-to-ping" "$scratch/ping-post.json" "$target_state/ping-post-reference" "$target_state/ping-post-candidate" "$scratch/status-page-live.json" "$target_state/status-page-live" "$scratch/tcp-port.json"
   rm -f -- "$archive_json/state.json" "$archive_json/proof.json" "$archive_json/archived.json" "$archive_json/new.json" "$archive_json/archived-detail.json" "$archive_json/hot-contexts.json"
   rmdir -- "$archive_json"
@@ -114,12 +114,15 @@ check() {
 source "$here/schema-check.sh"
 source "$here/heartbeat-checkin-storage.sh"
 if "$maintenance"; then
+  source "$here/project-partitions.sh"
+  (cd "$root/verify/reference/fixture" && GOWORK=off go build -mod=readonly -trimpath -o "$scratch/transaction" ./transaction)
   check maintenance-seed
   compose stop -t 30 web
   record_cutover_schema
   start_candidate
   check maintenance-ready
   verify_cutover_schema
+  verify_project_partitions '8|0|8'
   echo "Waiting for the first hourly partition maintenance cycle."
   sleep 3600
   for attempt in {1..60}; do
@@ -139,6 +142,11 @@ SQLLOGWEEK
 )"
   [[ "$previous_week_attached" == t ]]
   echo "GoodSentry attached the previous weekly log statistics range before the return."
+  for attempt in {1..30}; do
+    if verify_project_partitions '8|2|10'; then break; fi
+    sleep 1
+  done
+  verify_project_partitions '8|2|10'
   check maintenance-write
   stop_candidate
   [[ "$(compose ps -q postgres)" == "$db_container" ]]

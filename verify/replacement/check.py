@@ -12040,10 +12040,10 @@ def verify_browser_logs_shell(state):
 
 
 state_path = scratch / "state.json"
-def project_error_volume(state):
+def project_volume(state, category="error"):
     end = datetime.now(timezone.utc)
     start = end.replace(minute=0, second=0, microsecond=0) - timedelta(hours=3)
-    params = urlencode({"project": state["projects"][project_slug], "category": "error", "interval": "1h",
+    params = urlencode({"project": state["projects"][project_slug], "category": category, "interval": "1h",
                         "field": "sum(quantity)", "start": start.isoformat(), "end": end.isoformat()})
     route = f"/api/0/organizations/{state['org']}/stats_v2/?{params}"
     data = json.loads(request(route, headers={"Authorization": "Bearer " + state["token"]}))
@@ -12063,6 +12063,17 @@ def project_error_volume(state):
     return total
 
 
+def verify_maintenance_activity(state):
+    event_id = state["maintenance_event"]
+    root = f"/api/0/projects/{state['org']}/{project_slug}/"
+    event = read_project_event_by_path(root, event_id, release_bearer(state["token"]))
+    entries = json.dumps(event["entries"])
+    assert expected_message in entries and expected_frame in entries
+    assert project_volume(state) == 1
+    assert project_volume(state, "transaction") == 3
+    print("ProjectPartitions", phase, project_slug, event_id, "message and frame, one error and three transactions")
+
+
 if phase == "maintenance-seed":
     state = seed_state()
     state["written_logs"] = []
@@ -12072,12 +12083,17 @@ elif phase == "maintenance-ready":
 elif phase == "maintenance-write":
     state = json.loads(state_path.read_text())
     verify_candidate_window_log(state, previous_day=True)
+    state["maintenance_event"] = send_exception(state, verify_receipt=True)
+    subprocess.run([scratch / "transaction"], check=True, timeout=30, stdout=subprocess.DEVNULL,
+                   env={**os.environ, "SENTRY_DSN": state["dsn"], "GOODSENTRY_TRANSACTION_VARIANT": "initial"})
+    verify_maintenance_activity(state)
     state_path.write_text(json.dumps(state))
     print("The hourly worker made the preceding UTC day writable.")
 elif phase == "maintenance-return":
     wait_for("/_health/", 200)
     state = json.loads(state_path.read_text())
     verify_window_log_on_return(state)
+    verify_maintenance_activity(state)
     keys = json.loads(request(f"/api/0/projects/{state['org']}/{project_slug}/keys/", headers=release_bearer(state["token"])))
     assert keys[0]["dsn"]["public"] == state["dsn"]
     print("Returning reference read the prior-day log on the original database, URL and DSN.")
@@ -12221,7 +12237,7 @@ elif phase == "reference":
     seed_person_assignment(state)
     state["before"] = send_exception(state)
     read_glitchtip(state, state["before"])
-    assert project_error_volume(state) >= 1
+    assert project_volume(state) >= 1
     state["sdk_origin"] = sdk_provenance(state, "before")
     state["legacy_before"] = send_legacy_exception(state)
     read_glitchtip(state, state["legacy_before"])
@@ -12497,10 +12513,10 @@ elif phase == "candidate":
     assert expected_message in html.unescape(body)
     request(f"/unrelated-organization/issues/{linked_issue}", 404, headers=candidate_authorization())
     print("GoodSentry opened the original authenticated organization issue link and rejected a different organization.")
-    prior_volume = project_error_volume(state)
+    prior_volume = project_volume(state)
     state["after"] = send_exception(state)
     read_candidate(state, state["after"])
-    state["hourly_volume"] = project_error_volume(state)
+    state["hourly_volume"] = project_volume(state)
     assert state["hourly_volume"] == prior_volume + 1
     assert sdk_provenance(state, "after") == state["sdk_origin"]
     state["legacy_after"] = send_legacy_exception(state)
@@ -12544,7 +12560,7 @@ elif phase == "return":
     wait_for("/_health/", 200)
     read_glitchtip(state, state["before"])
     read_glitchtip(state, state["after"])
-    assert project_error_volume(state) >= state["hourly_volume"]
+    assert project_volume(state) >= state["hourly_volume"]
     for key in ("before", "after"):
         assert sdk_provenance(state, key) == state["sdk_origin"]
     read_glitchtip(state, state["legacy_before"])

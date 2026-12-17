@@ -256,6 +256,16 @@ func ensureSharedPartitions(ctx context.Context, db *pgxpool.Pool) {
 	if checkWeeks+statWeeks != 0 {
 		log.Printf("Created uptime partitions: %d check weeks and %d statistics weeks", checkWeeks, statWeeks)
 	}
+
+	projectAttempt, cancelProject := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelProject()
+	issueWeeks, transactionWeeks, err := portal.ReconcileProjectPartitions(projectAttempt, db, time.Now())
+	if err != nil && ctx.Err() == nil {
+		log.Printf("Maintain project partitions: %v", err)
+	}
+	if issueWeeks+transactionWeeks != 0 {
+		log.Printf("Created project partitions: %d error weeks and %d transaction weeks", issueWeeks, transactionWeeks)
+	}
 }
 
 func monitorOverdueHeartbeats(ctx context.Context, db *pgxpool.Pool, mail *portal.HeartbeatMail) {

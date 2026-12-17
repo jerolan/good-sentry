@@ -101,10 +101,7 @@ func ReconcileLogPartitions(ctx context.Context, db *pgxpool.Pool, now time.Time
 		table: "logs_logevent", key: "RANGE (id)", active: today, days: 1, futureRanges: 7,
 		formatBound: func(day time.Time) string { return organizationLogTimeBound(day).String() },
 	}
-	weekly := sharedPartitionPlan{
-		table: "projects_logprojecthourlystatistic", key: "RANGE (date)", active: monday, days: 7, futureRanges: 4,
-		formatBound: func(day time.Time) string { return day.Format("2006-01-02 15:04:05+00") },
-	}
+	weekly := weeklyStatisticPlan("projects_logprojecthourlystatistic", monday)
 	days, dailyErr := reconcileSharedPartitionPlan(ctx, db, daily)
 	weeks, weeklyErr := reconcileSharedPartitionPlan(ctx, db, weekly)
 	return days, weeks, errors.Join(dailyErr, weeklyErr)
@@ -117,13 +114,27 @@ func ReconcileUptimePartitions(ctx context.Context, db *pgxpool.Pool, now time.T
 		table: "uptime_monitorcheck", key: "RANGE (id)", active: monday, days: 7, futureRanges: 3,
 		formatBound: func(day time.Time) string { return organizationLogTimeBound(day).String() },
 	}
-	statistics := sharedPartitionPlan{
-		table: "uptime_uptimecheckhourlystatistic", key: "RANGE (date)", active: monday, days: 7, futureRanges: 4,
-		formatBound: func(day time.Time) string { return day.Format("2006-01-02 15:04:05+00") },
-	}
+	statistics := weeklyStatisticPlan("uptime_uptimecheckhourlystatistic", monday)
 	checkWeeks, checkErr := reconcileSharedPartitionPlan(ctx, db, checks)
 	statWeeks, statErr := reconcileSharedPartitionPlan(ctx, db, statistics)
 	return checkWeeks, statWeeks, errors.Join(checkErr, statErr)
+}
+
+func weeklyStatisticPlan(table string, monday time.Time) sharedPartitionPlan {
+	return sharedPartitionPlan{
+		table: table, key: "RANGE (date)", active: monday, days: 7, futureRanges: 4,
+		formatBound: func(day time.Time) string { return day.Format("2006-01-02 15:04:05+00") },
+	}
+}
+
+// ReconcileProjectPartitions extends the weekly project counters used by SDK ingestion.
+func ReconcileProjectPartitions(ctx context.Context, db *pgxpool.Pool, now time.Time) (int, int, error) {
+	monday := sharedPartitionMonday(now)
+	issues := weeklyStatisticPlan("projects_issueeventprojecthourlystatistic", monday)
+	transactions := weeklyStatisticPlan("projects_transactioneventprojecthourlystatistic", monday)
+	issueWeeks, issueErr := reconcileSharedPartitionPlan(ctx, db, issues)
+	transactionWeeks, transactionErr := reconcileSharedPartitionPlan(ctx, db, transactions)
+	return issueWeeks, transactionWeeks, errors.Join(issueErr, transactionErr)
 }
 
 func sharedPartitionMonday(now time.Time) time.Time {
